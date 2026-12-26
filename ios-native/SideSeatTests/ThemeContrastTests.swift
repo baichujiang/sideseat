@@ -7,7 +7,7 @@ final class ThemeContrastTests: XCTestCase {
     func testActivityChoiceContrastInLightAndDarkAppearances() {
         for style in [UIUserInterfaceStyle.light, .dark] {
             for foreground in [SideSeatTheme.textPrimary, SideSeatTheme.utilityAction] {
-                assertContrast(foreground: UIColor(foreground), background: UIColor(SideSeatTheme.surface),
+                assertContrast(foreground: foreground, background: SideSeatTheme.surface,
                     style: style, minimum: 4.5)
             }
         }
@@ -16,8 +16,8 @@ final class ThemeContrastTests: XCTestCase {
     func testInterestStarContrastInLightAndDarkAppearances() {
         for style in [UIUserInterfaceStyle.light, .dark] {
             for background in [SideSeatTheme.Together.decisionHandle, SideSeatTheme.Together.decisionWell] {
-                assertContrast(foreground: UIColor(SideSeatTheme.Together.decisionHandleInk),
-                    background: UIColor(background), style: style, minimum: 4.5)
+                assertContrast(foreground: SideSeatTheme.Together.decisionHandleInk,
+                    background: background, style: style, minimum: 4.5)
             }
         }
     }
@@ -25,13 +25,13 @@ final class ThemeContrastTests: XCTestCase {
     func testActivityHeaderContrastInLightAndDarkAppearances() {
         for style in [UIUserInterfaceStyle.light, .dark] {
             for topic in NativeWeeklyIntentTopic.allCases {
-                let background = UIColor(SideSeatTheme.Together.headerFill(for: topic))
-                for foreground in [UIColor.label, UIColor(SideSeatTheme.textSecondaryStrong),
-                    UIColor(SideSeatTheme.Together.categoryInk(for: topic))] {
+                let background = SideSeatTheme.Together.headerFill(for: topic)
+                for foreground in [Color(uiColor: .label), SideSeatTheme.textSecondaryStrong,
+                    SideSeatTheme.Together.categoryInk(for: topic)] {
                     assertContrast(foreground: foreground, background: background,
                         style: style, minimum: 4.5)
                 }
-                assertContrast(foreground: UIColor(SideSeatTheme.verifiedSeal), background: background,
+                assertContrast(foreground: SideSeatTheme.verifiedSeal, background: background,
                     style: style, minimum: 3)
             }
         }
@@ -43,7 +43,7 @@ final class ThemeContrastTests: XCTestCase {
                 (SideSeatTheme.utilityAction, SideSeatTheme.Together.navigationSelection),
                 (SideSeatTheme.Together.ink, SideSeatTheme.Together.decisionWell),
             ] {
-                assertContrast(foreground: UIColor(foreground), background: UIColor(background),
+                assertContrast(foreground: foreground, background: background,
                     style: style, minimum: 4.5)
             }
         }
@@ -51,24 +51,24 @@ final class ThemeContrastTests: XCTestCase {
 
     func testNeutralSelectionAndEmphasizedActionContrastInLightAndDarkAppearances() {
         for style in [UIUserInterfaceStyle.light, .dark] {
-            assertContrast(foreground: UIColor(SideSeatTheme.utilityAction),
-                background: UIColor(SideSeatTheme.ControlSelection.fill), style: style, minimum: 7)
-            assertContrast(foreground: UIColor(SideSeatTheme.BrandAction.foreground),
-                background: UIColor(SideSeatTheme.BrandAction.fill), style: style, minimum: 7)
+            assertContrast(foreground: SideSeatTheme.utilityAction,
+                background: SideSeatTheme.ControlSelection.fill, style: style, minimum: 7)
+            assertContrast(foreground: SideSeatTheme.BrandAction.foreground,
+                background: SideSeatTheme.BrandAction.fill, style: style, minimum: 7)
         }
     }
 
     func testProductActionAndActivityInsetContrastInLightAndDarkAppearances() {
         for style in [UIUserInterfaceStyle.light, .dark] {
             assertContrast(
-                foreground: UIColor(SideSeatTheme.ProductAction.foreground),
-                background: UIColor(SideSeatTheme.ProductAction.fill),
+                foreground: SideSeatTheme.ProductAction.foreground,
+                background: SideSeatTheme.ProductAction.fill,
                 style: style,
                 minimum: 4.5
             )
             assertContrast(
-                foreground: UIColor(SideSeatTheme.textSecondaryStrong),
-                background: UIColor(SideSeatTheme.activityInset),
+                foreground: SideSeatTheme.textSecondaryStrong,
+                background: SideSeatTheme.activityInset,
                 style: style,
                 minimum: 4.5
             )
@@ -85,14 +85,14 @@ final class ThemeContrastTests: XCTestCase {
 
     func testCalendarNowBadgeContrastInLightAndDarkAppearances() {
         assertContrast(
-            foreground: UIColor(SideSeatTheme.calendarNowForeground),
-            background: UIColor(SideSeatTheme.calendarNowFill),
+            foreground: SideSeatTheme.calendarNowForeground,
+            background: SideSeatTheme.calendarNowFill,
             style: .light,
             minimum: 4.5
         )
         assertContrast(
-            foreground: UIColor(SideSeatTheme.calendarNowForeground),
-            background: UIColor(SideSeatTheme.calendarNowFill),
+            foreground: SideSeatTheme.calendarNowForeground,
+            background: SideSeatTheme.calendarNowFill,
             style: .dark,
             minimum: 4.5
         )
@@ -101,8 +101,8 @@ final class ThemeContrastTests: XCTestCase {
     func testTodayButtonContrastOnNeutralControlSurface() {
         for style in [UIUserInterfaceStyle.light, .dark] {
             assertContrast(
-                foreground: UIColor(CalendarChrome.nowAccent),
-                background: UIColor(CalendarChrome.todayControlFill),
+                foreground: CalendarChrome.nowAccent,
+                background: CalendarChrome.todayControlFill,
                 style: style,
                 minimum: 4.5
             )
@@ -112,8 +112,8 @@ final class ThemeContrastTests: XCTestCase {
     func testCalendarCreateIconHasReadableContrastInLightAndDarkAppearances() {
         for style in [UIUserInterfaceStyle.light, .dark] {
             assertContrast(
-                foreground: UIColor(SideSeatTheme.textPrimary),
-                background: UIColor(SideSeatTheme.fillTertiary),
+                foreground: SideSeatTheme.textPrimary,
+                background: SideSeatTheme.fillTertiary,
                 style: style,
                 minimum: 4.5
             )
@@ -122,14 +122,14 @@ final class ThemeContrastTests: XCTestCase {
 
     func testCalendarNowUsesTheUnifiedBrandRosePalette() {
         let lightTraits = UITraitCollection(userInterfaceStyle: .light)
-        let light = rgba(UIColor(SideSeatTheme.calendarNow).resolvedColor(with: lightTraits))
+        let light = rgba(resolve(SideSeatTheme.calendarNow, with: lightTraits))
         XCTAssertEqual(light.red, 0.82, accuracy: 0.001)
         XCTAssertEqual(light.green, 0.102, accuracy: 0.001)
         XCTAssertEqual(light.blue, 0.38, accuracy: 0.001)
 
         let darkTraits = UITraitCollection(userInterfaceStyle: .dark)
-        let calendarDark = rgba(UIColor(SideSeatTheme.calendarNow).resolvedColor(with: darkTraits))
-        let accentDark = rgba(UIColor(SideSeatTheme.accent).resolvedColor(with: darkTraits))
+        let calendarDark = rgba(resolve(SideSeatTheme.calendarNow, with: darkTraits))
+        let accentDark = rgba(resolve(SideSeatTheme.accent, with: darkTraits))
         XCTAssertEqual(calendarDark.red, accentDark.red, accuracy: 0.001)
         XCTAssertEqual(calendarDark.green, accentDark.green, accuracy: 0.001)
         XCTAssertEqual(calendarDark.blue, accentDark.blue, accuracy: 0.001)
@@ -137,13 +137,13 @@ final class ThemeContrastTests: XCTestCase {
 
     func testCalendarNowMarkerContrastInLightAndDarkAppearances() {
         assertContrast(
-            foreground: UIColor(SideSeatTheme.calendarNow),
+            foreground: SideSeatTheme.calendarNow,
             background: .white,
             style: .light,
             minimum: 4.5
         )
         assertContrast(
-            foreground: UIColor(SideSeatTheme.calendarNow),
+            foreground: SideSeatTheme.calendarNow,
             background: .black,
             style: .dark,
             minimum: 4.5
@@ -152,14 +152,14 @@ final class ThemeContrastTests: XCTestCase {
 
     func testPlaceholderContrastOnFieldFillInLightAndDarkAppearances() {
         assertContrast(
-            foreground: UIColor(SideSeatTheme.placeholderText),
-            background: UIColor(SideSeatTheme.fillTertiary),
+            foreground: SideSeatTheme.placeholderText,
+            background: SideSeatTheme.fillTertiary,
             style: .light,
             minimum: 4.5
         )
         assertContrast(
-            foreground: UIColor(SideSeatTheme.placeholderText),
-            background: UIColor(SideSeatTheme.fillTertiary),
+            foreground: SideSeatTheme.placeholderText,
+            background: SideSeatTheme.fillTertiary,
             style: .dark,
             minimum: 4.5
         )
@@ -167,14 +167,14 @@ final class ThemeContrastTests: XCTestCase {
 
     func testPrimaryAuthActionContrastInLightAndDarkAppearances() {
         assertContrast(
-            foreground: .label,
-            background: .secondarySystemGroupedBackground,
+            foreground: Color(uiColor: .label),
+            background: Color(uiColor: .secondarySystemGroupedBackground),
             style: .light,
             minimum: 4.5
         )
         assertContrast(
-            foreground: .label,
-            background: .secondarySystemGroupedBackground,
+            foreground: Color(uiColor: .label),
+            background: Color(uiColor: .secondarySystemGroupedBackground),
             style: .dark,
             minimum: 4.5
         )
@@ -182,14 +182,14 @@ final class ThemeContrastTests: XCTestCase {
 
     func testDisabledPrimaryActionContrastInLightAndDarkAppearances() {
         assertContrast(
-            foreground: .label,
-            background: UIColor(SideSeatTheme.Interaction.disabledFill),
+            foreground: Color(uiColor: .label),
+            background: SideSeatTheme.Interaction.disabledFill,
             style: .light,
             minimum: 4.5
         )
         assertContrast(
-            foreground: .label,
-            background: UIColor(SideSeatTheme.Interaction.disabledFill),
+            foreground: Color(uiColor: .label),
+            background: SideSeatTheme.Interaction.disabledFill,
             style: .dark,
             minimum: 4.5
         )
@@ -204,7 +204,7 @@ final class ThemeContrastTests: XCTestCase {
                 over: canvas
             )
             let disabledFill = composite(
-                UIColor(SideSeatTheme.Interaction.disabledFill).resolvedColor(with: traits),
+                resolve(SideSeatTheme.Interaction.disabledFill, with: traits),
                 over: surface
             )
 
@@ -218,14 +218,14 @@ final class ThemeContrastTests: XCTestCase {
 
     func testToolbarActionContrastInLightAndDarkAppearances() {
         assertContrast(
-            foreground: .label,
-            background: .systemBackground,
+            foreground: Color(uiColor: .label),
+            background: Color(uiColor: .systemBackground),
             style: .light,
             minimum: 4.5
         )
         assertContrast(
-            foreground: .label,
-            background: .systemBackground,
+            foreground: Color(uiColor: .label),
+            background: Color(uiColor: .systemBackground),
             style: .dark,
             minimum: 4.5
         )
@@ -233,14 +233,14 @@ final class ThemeContrastTests: XCTestCase {
 
     func testUtilityActionContrastInLightAndDarkAppearances() {
         assertContrast(
-            foreground: UIColor(SideSeatTheme.utilityAction),
-            background: .systemBackground,
+            foreground: SideSeatTheme.utilityAction,
+            background: Color(uiColor: .systemBackground),
             style: .light,
             minimum: 4.5
         )
         assertContrast(
-            foreground: UIColor(SideSeatTheme.utilityAction),
-            background: .systemBackground,
+            foreground: SideSeatTheme.utilityAction,
+            background: Color(uiColor: .systemBackground),
             style: .dark,
             minimum: 4.5
         )
@@ -248,14 +248,14 @@ final class ThemeContrastTests: XCTestCase {
 
     func testStrongSecondaryTextContrastOnSystemBackground() {
         assertContrast(
-            foreground: UIColor(SideSeatTheme.textSecondaryStrong),
-            background: .systemBackground,
+            foreground: SideSeatTheme.textSecondaryStrong,
+            background: Color(uiColor: .systemBackground),
             style: .light,
             minimum: 4.5
         )
         assertContrast(
-            foreground: UIColor(SideSeatTheme.textSecondaryStrong),
-            background: .systemBackground,
+            foreground: SideSeatTheme.textSecondaryStrong,
+            background: Color(uiColor: .systemBackground),
             style: .dark,
             minimum: 4.5
         )
@@ -263,14 +263,14 @@ final class ThemeContrastTests: XCTestCase {
 
     func testCompactTextOnAccentContrast() {
         assertContrast(
-            foreground: UIColor(SideSeatTheme.onAccent),
-            background: UIColor(SideSeatTheme.accent),
+            foreground: SideSeatTheme.onAccent,
+            background: SideSeatTheme.accent,
             style: .light,
             minimum: 4.5
         )
         assertContrast(
-            foreground: UIColor(SideSeatTheme.onAccent),
-            background: UIColor(SideSeatTheme.accent),
+            foreground: SideSeatTheme.onAccent,
+            background: SideSeatTheme.accent,
             style: .dark,
             minimum: 4.5
         )
@@ -279,20 +279,20 @@ final class ThemeContrastTests: XCTestCase {
     func testOwnChatBubbleContrastInLightAndDarkAppearances() {
         for style in [UIUserInterfaceStyle.light, .dark] {
             assertContrast(
-                foreground: UIColor(SideSeatTheme.Chat.ownBubbleForeground),
-                background: UIColor(SideSeatTheme.Chat.ownBubble),
+                foreground: SideSeatTheme.Chat.ownBubbleForeground,
+                background: SideSeatTheme.Chat.ownBubble,
                 style: style,
                 minimum: 4.5
             )
             assertContrast(
-                foreground: UIColor(SideSeatTheme.Chat.ownBubbleForeground.opacity(0.78)),
-                background: UIColor(SideSeatTheme.Chat.ownBubble),
+                foreground: SideSeatTheme.Chat.ownBubbleForeground.opacity(0.78),
+                background: SideSeatTheme.Chat.ownBubble,
                 style: style,
                 minimum: 4.5
             )
             assertContrast(
-                foreground: UIColor(SideSeatTheme.Chat.ownBubbleForeground.opacity(0.72)),
-                background: UIColor(SideSeatTheme.Chat.ownBubble),
+                foreground: SideSeatTheme.Chat.ownBubbleForeground.opacity(0.72),
+                background: SideSeatTheme.Chat.ownBubble,
                 style: style,
                 minimum: 3.0
             )
@@ -302,14 +302,14 @@ final class ThemeContrastTests: XCTestCase {
     func testPeerChatBubbleContrastInLightAndDarkAppearances() {
         for style in [UIUserInterfaceStyle.light, .dark] {
             assertContrast(
-                foreground: .label,
-                background: UIColor(SideSeatTheme.Chat.peerBubble),
+                foreground: Color(uiColor: .label),
+                background: SideSeatTheme.Chat.peerBubble,
                 style: style,
                 minimum: 4.5
             )
             assertContrast(
-                foreground: UIColor(SideSeatTheme.textSecondaryStrong),
-                background: UIColor(SideSeatTheme.Chat.peerBubble),
+                foreground: SideSeatTheme.textSecondaryStrong,
+                background: SideSeatTheme.Chat.peerBubble,
                 style: style,
                 minimum: 4.5
             )
@@ -319,8 +319,8 @@ final class ThemeContrastTests: XCTestCase {
     func testStructuredChatCardSecondaryTextContrastInLightAndDarkAppearances() {
         for style in [UIUserInterfaceStyle.light, .dark] {
             assertContrast(
-                foreground: UIColor(SideSeatTheme.textSecondaryStrong),
-                background: UIColor(SideSeatTheme.Chat.cardSurface),
+                foreground: SideSeatTheme.textSecondaryStrong,
+                background: SideSeatTheme.Chat.cardSurface,
                 style: style,
                 minimum: 4.5
             )
@@ -330,14 +330,14 @@ final class ThemeContrastTests: XCTestCase {
     func testChatBubbleSurfacesSeparateFromConversationCanvas() {
         for style in [UIUserInterfaceStyle.light, .dark] {
             assertContrast(
-                foreground: UIColor(SideSeatTheme.Chat.ownBubble),
-                background: UIColor(SideSeatTheme.Chat.canvas),
+                foreground: SideSeatTheme.Chat.ownBubble,
+                background: SideSeatTheme.Chat.canvas,
                 style: style,
                 minimum: 1.5
             )
             assertContrast(
-                foreground: UIColor(SideSeatTheme.Chat.peerBubble),
-                background: UIColor(SideSeatTheme.Chat.canvas),
+                foreground: SideSeatTheme.Chat.peerBubble,
+                background: SideSeatTheme.Chat.canvas,
                 style: style,
                 minimum: 1.45
             )
@@ -347,7 +347,7 @@ final class ThemeContrastTests: XCTestCase {
     func testOwnChatBubbleStaysLowSaturation() {
         for style in [UIUserInterfaceStyle.light, .dark] {
             let traits = UITraitCollection(userInterfaceStyle: style)
-            let bubble = UIColor(SideSeatTheme.Chat.ownBubble).resolvedColor(with: traits)
+            let bubble = resolve(SideSeatTheme.Chat.ownBubble, with: traits)
             XCTAssertLessThanOrEqual(
                 hslSaturation(bubble),
                 0.60,
@@ -358,14 +358,14 @@ final class ThemeContrastTests: XCTestCase {
 
     func testAccentTextContrastOnProductSurfaces() {
         assertContrast(
-            foreground: UIColor(SideSeatTheme.accentText),
-            background: .systemBackground,
+            foreground: SideSeatTheme.accentText,
+            background: Color(uiColor: .systemBackground),
             style: .light,
             minimum: 4.5
         )
         assertContrast(
-            foreground: UIColor(SideSeatTheme.accentText),
-            background: .systemBackground,
+            foreground: SideSeatTheme.accentText,
+            background: Color(uiColor: .systemBackground),
             style: .dark,
             minimum: 4.5
         )
@@ -373,43 +373,43 @@ final class ThemeContrastTests: XCTestCase {
 
     func testSectionHeaderContrastOnGroupedBackground() {
         assertContrast(
-            foreground: .label,
-            background: .systemGroupedBackground,
+            foreground: Color(uiColor: .label),
+            background: Color(uiColor: .systemGroupedBackground),
             style: .light,
             minimum: 4.5
         )
         assertContrast(
-            foreground: .label,
-            background: .systemGroupedBackground,
+            foreground: Color(uiColor: .label),
+            background: Color(uiColor: .systemGroupedBackground),
             style: .dark,
             minimum: 4.5
         )
     }
 
     func testCalendarEventTextContrastAcrossWorstCaseTints() {
-        let darkestLightEventFill = UIColor.black.withAlphaComponent(0.2)
+        let darkestLightEventFill = Color.black.opacity(0.2)
         assertContrast(
-            foreground: .label,
+            foreground: Color(uiColor: .label),
             background: darkestLightEventFill,
             style: .light,
             minimum: 4.5
         )
         assertContrast(
-            foreground: UIColor(SideSeatTheme.textSecondaryStrong),
+            foreground: SideSeatTheme.textSecondaryStrong,
             background: darkestLightEventFill,
             style: .light,
             minimum: 4.5
         )
 
-        let lightestDarkEventFill = UIColor.white.withAlphaComponent(0.2)
+        let lightestDarkEventFill = Color.white.opacity(0.2)
         assertContrast(
-            foreground: .label,
+            foreground: Color(uiColor: .label),
             background: lightestDarkEventFill,
             style: .dark,
             minimum: 4.5
         )
         assertContrast(
-            foreground: UIColor(SideSeatTheme.textSecondaryStrong),
+            foreground: SideSeatTheme.textSecondaryStrong,
             background: lightestDarkEventFill,
             style: .dark,
             minimum: 4.5
@@ -420,13 +420,13 @@ final class ThemeContrastTests: XCTestCase {
         for tile in SideSeatTheme.AvatarPalette.tiles {
             assertContrast(
                 foreground: .white,
-                background: UIColor(tile),
+                background: tile,
                 style: .light,
                 minimum: 4.5
             )
             assertContrast(
                 foreground: .white,
-                background: UIColor(tile),
+                background: tile,
                 style: .dark,
                 minimum: 4.5
             )
@@ -443,14 +443,14 @@ final class ThemeContrastTests: XCTestCase {
 
         for (foreground, background) in pairs {
             assertContrast(
-                foreground: UIColor(foreground),
-                background: UIColor(background),
+                foreground: foreground,
+                background: background,
                 style: .light,
                 minimum: 4.5
             )
             assertContrast(
-                foreground: UIColor(foreground),
-                background: UIColor(background),
+                foreground: foreground,
+                background: background,
                 style: .dark,
                 minimum: 4.5
             )
@@ -467,23 +467,39 @@ final class ThemeContrastTests: XCTestCase {
 
         for (foreground, background) in pairs {
             assertContrast(
-                foreground: UIColor(foreground),
-                background: UIColor(background),
+                foreground: foreground,
+                background: background,
                 style: .light,
                 minimum: 4.5
             )
             assertContrast(
-                foreground: UIColor(foreground),
-                background: UIColor(background),
+                foreground: foreground,
+                background: background,
                 style: .dark,
                 minimum: 4.5
             )
         }
     }
 
+    // On iOS 17, bridging Color to UIColor before selecting an appearance can
+    // freeze the current palette. Resolve both SwiftUI and UIKit in the tested style.
+    private func resolve(_ color: Color, with traits: UITraitCollection) -> UIColor {
+        var result = UIColor.clear
+        traits.performAsCurrent {
+            var environment = EnvironmentValues()
+            environment.colorScheme = traits.userInterfaceStyle == .dark ? .dark : .light
+            let value = color.resolve(in: environment)
+            result = UIColor(
+                red: CGFloat(value.red), green: CGFloat(value.green),
+                blue: CGFloat(value.blue), alpha: CGFloat(value.opacity)
+            )
+        }
+        return result
+    }
+
     private func assertContrast(
-        foreground: UIColor,
-        background: UIColor,
+        foreground: Color,
+        background: Color,
         style: UIUserInterfaceStyle,
         minimum: CGFloat,
         file: StaticString = #filePath,
@@ -492,11 +508,11 @@ final class ThemeContrastTests: XCTestCase {
         let traits = UITraitCollection(userInterfaceStyle: style)
         let canvas = style == .dark ? UIColor.black : UIColor.white
         let resolvedBackground = composite(
-            background.resolvedColor(with: traits),
+            resolve(background, with: traits),
             over: canvas
         )
         let resolvedForeground = composite(
-            foreground.resolvedColor(with: traits),
+            resolve(foreground, with: traits),
             over: resolvedBackground
         )
         let ratio = contrastRatio(resolvedForeground, resolvedBackground)

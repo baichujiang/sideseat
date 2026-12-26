@@ -206,23 +206,33 @@ struct PlanPresentationTests {
     @Test("A compact candidate span retains the actual number of selectable dates")
     func overviewCandidateRangeAndActualCount() throws {
         let reference = try #require(ISO8601DateFormatter().date(from: "2026-10-25T12:00:00Z"))
-        for (language, month, range) in [
-            ("en_GB", "Oct", "25 – 31"), ("zh_Hans", "10月", "25 – 31日"), ("de_DE", "Okt", "25.–31.")
+        let dayKey = DateFormatter()
+        dayKey.locale = Locale(identifier: "en_US_POSIX")
+        dayKey.timeZone = TimeZone(identifier: "Europe/Berlin")
+        dayKey.dateFormat = "yyyy-MM-dd"
+        let week = (25...31).map { "2026-10-\($0)" }
+        // DateIntervalFormatter uses an unspaced en dash in en_GB on iOS 17.
+        for (language, month, ranges) in [
+            ("en_GB", "Oct", ["25–31", "25 – 31"]), ("zh_Hans", "10月", ["25 – 31日"]), ("de_DE", "Okt", ["25.–31."])
         ] {
             var display = PlanOverviewTiming(start: nil, end: nil,
-                candidateDates: (25...31).map { "2026-10-\($0)" }, timeZone: "Europe/Berlin", now: reference,
+                candidateDates: week, timeZone: "Europe/Berlin", now: reference,
                 locale: Locale(identifier: language))
             let fullRange = try #require(display.candidateRangeText)
-            #expect(fullRange.replacingOccurrences(of: "\u{2009}", with: " ") == range)
+            let normalizedRange = fullRange.replacingOccurrences(of: "\u{2009}", with: " ")
+            #expect(ranges.contains(normalizedRange))
             #expect(display.candidateRangeContext == month)
             #expect(display.candidateDays.count == 7)
+            #expect(display.candidateDays.map { dayKey.string(from: $0) } == week)
             #expect(display.dateText.hasPrefix(String(format: AppLocalization.string("%d dates · %@"), 7, "")))
             display.candidateDates = ["2026-10-31", "2026-10-25"]
             #expect(display.candidateRangeText == fullRange && display.candidateRangeContext == month)
             #expect(display.candidateDays.count == 2)
+            #expect(display.candidateDays.map { dayKey.string(from: $0) } == ["2026-10-25", "2026-10-31"])
             #expect(display.dateText.hasPrefix(String(format: AppLocalization.string("%d dates · %@"), 2, "")))
             #expect(display.clockText == nil)
             display.candidateDates = ["2027-10-25", "2027-10-31"]
+            #expect(display.candidateDays.map { dayKey.string(from: $0) } == ["2027-10-25", "2027-10-31"])
             #expect(display.candidateRangeContext?.contains("2027") == true)
             #expect(display.candidateRangeText == fullRange)
         }
