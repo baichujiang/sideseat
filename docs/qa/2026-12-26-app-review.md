@@ -1,0 +1,41 @@
+# SideSeat 1.0 审核账号本地演练
+
+2026-12-26 01:21 UTC，使用 `codex/ios-uxui-20260922` 工作区的[演练脚本](../../scripts/qa/rehearse-app-review.mjs)，对本机候选服务连续执行两次，均通过并清理。新销售关闭。本轮仅验证原生客户端所依赖的 API 和数据库状态，未运行 iOS 界面、调用 Apple 或操作生产账号。
+
+## 实测结果
+
+| 测试 | 观察到的结果 |
+| --- | --- |
+| 登录 | 审核员通过注册接口建立账号，再用用户名和密码登录。未绑定邮箱或手机，学生认证为 `UNVERIFIED`，已完成引导。重新登录后 `readiness.canUseApp=true`，`readiness.ready=false`。 |
+| 示例计划 | 审核员创建未来的固定时间球局并发布。无人接受时，每周预览返回 404。同伴明确接受当前邀请版本后，审核员在列表中看到自己组织的 `CONFIRMED` 计划，详情包含另一人的有效接受记录，两人各有一条日历记录。 |
+| 每周预览 | 原活动为柏林时间 12 月 29 日，预览日期为次年 1 月 5 日，地点与时间范围相符。会员为 `FREE`，无订阅到期日。商品 ID 为 `app.sideseat.plus.monthly`，有账号绑定标识，`purchasingEnabled=false`。尝试开启自动草稿得到 403 和 `PLUS_REQUIRED`，列表为空。 |
+| 独立来信 | 第三人发来的文字出现在收件箱和对话中。审核员屏蔽该账号后，在已屏蔽列表中能找到它。原计划、两条日历记录和每周预览仍然有效。 |
+| 最后删号 | 删除审核员后，原访问凭据读取个人资料返回 401。清理后核查本轮账号、会话、计划、日历、屏蔽关系、会话消息、实时事件、购买账号绑定及各次写入的幂等记录均无残留。 |
+
+另测非回环地址被拒绝，退出码为 2。故意指向无服务的回环端口时首次登录失败，退出码为 1，预先创建的同伴账号已清理。脚本不清空数据库或重置共享限流计数器。
+
+## 核对审核说明
+
+- [审核说明](../releases/2026-12-26-store-review/review-notes.txt)中的 `Plans → Confirmed → 示例计划 → Plan again next week → Explore Plus membership` 与[计划详情](../../ios-native/SideSeat/Features/Chat/UnifiedPlanViews.swift)及[每周预览](../../ios-native/SideSeat/Features/Chat/WeeklyPlanView.swift)的展示条件一致。上述登录与预览没有使用短信、学校邮箱、校园网或定位。[应用导航](../../ios-native/SideSeat/Features/Shell/AppShellView.swift)对 Together 另有资格检查。
+- [会员页](../../ios-native/SideSeat/Features/Settings/MembershipView.swift)仅在从预览进入、会员未开通、服务允许购买且 StoreKit 返回商品时显示价格和订阅按钮。本轮对应“订阅暂不可用”。恢复和管理入口可从会员页进入。按钮、价格与实际操作仍需在最终签名包验证。
+- 本轮固定时间计划用于准备审核样例。自由选时、访客接受与下周重约另见[网页邀约验收](2026-12-26-weekly-plans.md)。本脚本没有验证真机分享、长按举报、可选 AI 同意、推送、订阅购买或恢复。
+
+## 送审前仍需完成
+
+1. 按[送审准备说明](../releases/2026-12-26-store-review/README.md)准备持续有效的专用免费账号。由两人分别接受计划、发送消息。如果让唯一接受者兼任来信者，先测试屏蔽可能影响后续的计划入口。临近审核时复查计划仍在未来，且当前版本已被接受。
+2. 仅将专用审核账号的用户 ID 加入服务端允许接收沙盒凭据的 `STOREKIT_PLUS_SANDBOX_USER_IDS` 范围。核对正式部署、德国区商品与新销售配置。用另一个专用测试账号在指定 iPhone 14 Plus 完成沙盒购买、交付、恢复及失效测试，保留审核账号的免费状态。
+3. 在非校园网络用审核账号走到德国区月订阅价格页，核对无须额外验证码。凭据只填入 App Store Connect 专用字段。删除账号安排在审核测试最后。若需复审，先确认账号仍有效，必要时更换账号并同步更新沙盒配置和审核资料。
+
+## 复现
+
+使用已完成迁移、关闭新销售及外发服务的独立本机测试环境。在仓库根目录先检查监听进程及工作目录。本轮 3767 指向候选副本 `sideseat-candidate-03m1ll6l`，15526 指向隔离 PostgreSQL。脚本不会启动服务。
+
+```sh
+lsof -nP -iTCP:3767 -sTCP:LISTEN
+lsof -nP -a -p "$(lsof -t -iTCP:3767 -sTCP:LISTEN)" -d cwd
+lsof -nP -iTCP:15526 -sTCP:LISTEN
+LOCAL_PG_PORT=15526 LOCAL_TEST_DB_NAME=sideseat_launch_20261226 \
+  node scripts/with-local-test-db.mjs node scripts/qa/rehearse-app-review.mjs
+```
+
+脚本默认访问 `http://127.0.0.1:3767`。如需改端口，`REVIEW_LOCAL_ORIGIN` 只接受同一回环主机的 HTTP 地址。两名同伴通过本地数据库创建，脚本先核对首个登录会话确实写入同一测试库，再注册审核员。每次运行使用全新的临时账号，不登记推送设备，不发送邮件，不注入付费权益。结束时删除本次数据，不能用这个脚本创建供 Apple 持续登录的账号。

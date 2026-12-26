@@ -1,4 +1,4 @@
-SideSeat helps university students plan real activities. Use the SideSeat sign-in supplied in App Review Information. This account has completed onboarding and includes a published plan with a participant who accepted. University email verification, access to a campus network and location access are not required for this review.
+SideSeat helps university students plan real activities. Use the SideSeat sign-in supplied in App Review Information. This account has completed onboarding and includes a published plan with a participant who accepted. These plan and subscription steps do not require a university email, campus network or location permission. Together has separate student eligibility checks. The demo conversation is with a different account from the participant who accepted the plan.
 
 Testing the free flow
 
@@ -12,7 +12,7 @@ After subscribing, open the weekly preview and choose Prepare a draft every week
 
 Account controls
 
-In Messages, open a conversation and press and hold an incoming message to report it. Open conversation details to block the other account. Blocked users, Send feedback and Delete account are in Me → Settings. Please test account deletion last as it permanently removes the review account.
+In Messages, open a conversation and press and hold an incoming message to report it. Open conversation details to block the other account. Blocked users, Send feedback and Delete account are in Me → Settings. Please test account deletion last. It permanently removes the review account and its Plus access. Apple subscriptions must be cancelled separately in Manage subscription.
 
 Optional calendar assistance
 
