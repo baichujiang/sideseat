@@ -63,12 +63,17 @@ enum MVPPlanRoute {
 struct PlansRootView: View {
     @Environment(SessionStore.self) private var session
     @Environment(RouterPath.self) private var router
+    @Environment(DeepLinkRouter.self) private var links
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var store = PlansStore()
     @State private var selectedSection: MVPPlanSection = .waitingResponse
     @State private var scrollPositions = PlanListScrollPositions()
     @State private var now = Date()
     @State private var coordinatedPlans: [NativeTimePollList.Item] = []
+    @State private var weeklyDrafts: [WeeklyPlanDraft] = []
+    @State private var weeklyIssue: String?
+    @State private var linkedDraft: WeeklyPlanDraft?
+    @State private var createdWeeklyToken: String?
     @State private var showsAllWaiting = false
     @State private var waitingScrollID: String?
     @State private var showsPlanCreation = false
@@ -131,6 +136,25 @@ struct PlansRootView: View {
             if !old.isEmpty && new.isEmpty { Task { await loadCoordinatedPlans() } }
         }
         .task { await loadCoordinatedPlans() }
+        .task(id: links.pendingWeeklyPlan) {
+            guard !isHistory, links.pendingWeeklyPlan != nil else { return }
+            selectedSection = .waitingResponse
+            await loadWeeklyDrafts()
+        }
+        .sheet(item: $linkedDraft, onDismiss: {
+            NotificationCenter.default.post(name: .sideSeatPlansNeedsRefresh, object: nil)
+            if let token = createdWeeklyToken {
+                createdWeeklyToken = nil
+                router.openPlan(token: token)
+            }
+        }) { draft in
+            NavigationStack {
+                WeeklyPlanSheet(token: draft.sourceToken) { token in
+                    createdWeeklyToken = token
+                    linkedDraft = nil
+                }
+            }.tint(SideSeatTheme.utilityAction)
+        }
         .background(PlanListReturnObserver(positions: scrollPositions))
         .task { if !store.hasLoaded { await store.load(using: session) } }
         .onAppear { now = Date() }
@@ -197,6 +221,15 @@ struct PlansRootView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: SideSeatTheme.spaceMD) {
                 if section != .ended { sectionHeading(section) }
+                if section == .waitingResponse {
+                    ForEach(weeklyDrafts) { draft in
+                        WeeklyPlanButton(token: draft.sourceToken, draft: draft)
+                    }
+                    if let weeklyIssue {
+                        Text(weeklyIssue).font(.footnote).foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                        Button("Try again") { Task { await loadWeeklyDrafts() } }
+                    }
+                }
                 sectionContent(section)
             }
             .padding(.horizontal, SideSeatTheme.screenHorizontal)
@@ -467,6 +500,27 @@ struct PlansRootView: View {
                 : $0.updatedAt > $1.updatedAt
         }
     }
+    private func loadWeeklyDrafts() async {
+        guard !isHistory, session.canMakeAuthenticatedRequests else { return }
+        let epoch = session.authorizationGeneration
+        let link = links.pendingWeeklyPlan
+        do {
+            let response: APIEnvelope<WeeklyPlanList> = try await session.sendAuthorized("api/v1/me/weekly-plans")
+            guard epoch == session.authorizationGeneration, !Task.isCancelled else { return }
+            weeklyDrafts = response.data.plans
+            weeklyIssue = nil
+            if let link, link == links.pendingWeeklyPlan {
+                selectedSection = .waitingResponse
+                linkedDraft = response.data.readyDraft(for: link.sourceID)
+                links.finishWeeklyPlanLink(link)
+            }
+        } catch {
+            guard epoch == session.authorizationGeneration else { return }
+            if Task.isCancelled { return }
+            weeklyIssue = AppLocalization.string("Weekly plans are temporarily unavailable.")
+        }
+    }
+
     private func loadCoordinatedPlans() async {
         guard !coordinationLoading else { return }
         coordinationLoading = true
@@ -477,6 +531,7 @@ struct PlansRootView: View {
             guard generation == session.authorizationGeneration else { return }
             coordinatedPlans = result.data.polls; coordinationError = nil
         } catch { coordinationError = error.localizedDescription }
+        await loadWeeklyDrafts()
     }
 
     private func overviewHeading(_ title: LocalizedStringKey, count: Int, identifier: String,

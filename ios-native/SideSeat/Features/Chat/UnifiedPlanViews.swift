@@ -82,7 +82,7 @@ struct PlanInvitationSettingsView: View {
                                 Spacer(minLength: SideSeatTheme.spaceSM)
                                 Image(systemName: extraInviteeIDs.contains(person.id) ? "checkmark.circle.fill" : "circle")
                             }.frame(minHeight: 44)
-                        }.disabled(!store.canMutate)
+                        }.disabled(!store.canMutate || (selectedFriends >= 19 && !extraInviteeIDs.contains(person.id)))
                             .accessibilityIdentifier("unified-plan-extra-person-\(person.id)")
                             .accessibilityValue(extraInviteeIDs.contains(person.id) ? "Selected" : "Not selected")
                     }
@@ -96,7 +96,7 @@ struct PlanInvitationSettingsView: View {
                 Section {
                     if linkParticipantCount != nil || currentPoll.hasFixedTime || selectedFriends == 0 {
                         Stepper(value: Binding(get: { displayedLinkCount },
-                                               set: { linkParticipantCount = $0 }), in: minimumLinkCount...Int(Int32.max)) {
+                                               set: { linkParticipantCount = $0 }), in: minimumLinkCount...max(20, minimumLinkCount)) {
                             Text(String(format: AppLocalization.string("Plan for %d people, including you"), displayedLinkCount))
                         }.accessibilityIdentifier("unified-plan-link-count")
                         Text("Friends can open this invitation link and confirm the selected time directly. They don't need to fill in availability first.")
@@ -106,7 +106,7 @@ struct PlanInvitationSettingsView: View {
                                 .accessibilityIdentifier("unified-plan-link-off")
                         }
                     } else {
-                        Button("Invite more friends by link") { linkParticipantCount = max(2, selectedFriends + 2) }
+                        Button("Invite more friends by link") { linkParticipantCount = min(20, max(2, selectedFriends + 2)) }
                             .accessibilityIdentifier("unified-plan-link-on")
                     }
                 } header: { Text("Invitation link") }
@@ -174,6 +174,10 @@ struct UnifiedPlanConfirmationView: View {
                     Label(calendarExplanation, systemImage: poll.planningPhase == "CONFIRMED" && included ? "calendar.badge.checkmark" : "info.circle")
                         .font(.footnote).foregroundStyle(SideSeatTheme.textSecondaryStrong)
                         .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("unified-plan-calendar-status")
+                }
+                if poll.isOwner && poll.planningPhase == "CONFIRMED" &&
+                    poll.allInvitations.contains(where: { !$0.isMe && $0.selected && $0.status == "ACCEPTED" }) {
+                    WeeklyPlanButton(token: poll.token)
                 }
                 if !poll.isOwner && mine == nil && poll.planningMode != "FIXED" {
                     Text("You are not included in this invitation. Your availability is saved.")

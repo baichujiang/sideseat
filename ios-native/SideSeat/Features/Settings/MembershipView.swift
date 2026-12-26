@@ -1,10 +1,14 @@
 import SwiftUI
+import StoreKit
 
 struct MembershipView: View {
     @Environment(SessionStore.self) private var session
     @Environment(\.scenePhase) private var scenePhase
     @Bindable var store: MembershipStore
+    var fromWeeklyPreview = false
     @State private var code = ""
+    @State private var subscription = PlusSubscription()
+    @State private var showingManagement = false
     @FocusState private var codeFocused: Bool
 
     var body: some View {
@@ -27,6 +31,8 @@ struct MembershipView: View {
                 }
             } header: { Text("Your membership") }
 
+            plusSection
+            #if DEVELOPMENT
             Section {
                 TextField("Invitation code", text: $code, axis: .vertical)
                     .font(.body.monospaced())
@@ -53,6 +59,7 @@ struct MembershipView: View {
                 Text("Each code can be redeemed once per account. If you already have Plus, the added days extend your current membership.")
             }
 
+            #endif
             if let confirmation = store.confirmation {
                 Section {
                     Label(confirmation, systemImage: "checkmark.circle.fill")
@@ -69,10 +76,65 @@ struct MembershipView: View {
         }
         .navigationTitle("Membership")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await store.load(using: session) }
-        .refreshable { await store.load(using: session) }
+        .manageSubscriptionsSheet(isPresented: $showingManagement)
+        .task { await refresh() }
+        .refreshable { await refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: .sideSeatSubscriptionUpdated)) { _ in
+            if !subscription.working { Task { await refresh() } }
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await store.load(using: session) } }
+            if phase == .active && !subscription.working { Task { await refresh() } }
+        }
+    }
+
+    private func refresh() async {
+        await store.load(using: session)
+        await subscription.refresh(fromWeeklyPreview ? store.membership?.storeKit : nil)
+    }
+
+    @ViewBuilder private var plusSection: some View {
+        Section {
+            Label("SideSeat Plus", systemImage: "calendar.badge.clock").font(.headline)
+            Text("Get a private draft every week with the same activity, place and time options. Only you can share it. Friends decide again each time.")
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Publish a plan and have someone else accept. Open that plan, choose Plan again next week, then turn on weekly drafts after subscribing.")
+                .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            if let membership = store.membership, !membership.isPlus && fromWeeklyPreview {
+                if let offer = membership.storeKit, offer.acceptsNewPurchase {
+                    if let product = subscription.product {
+                        Button {
+                            Task {
+                                await subscription.purchase(offer: offer, using: session, store: store)
+                            }
+                        } label: {
+                            Text(String(format: AppLocalization.string("Subscribe for %@ per month"), product.displayPrice))
+                                .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                        }.accessibilityIdentifier("plus-subscribe")
+                        Text("Renews monthly until cancelled. Manage or cancel in your Apple Account before the next renewal.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else if subscription.loadingProduct {
+                        ProgressView()
+                    } else {
+                        Text("Subscriptions are currently unavailable.").foregroundStyle(.secondary)
+                        Button("Try again") { Task { await refresh() } }
+                    }
+                } else {
+                    Text("Subscriptions are currently unavailable.").foregroundStyle(.secondary)
+                }
+            }
+            if subscription.working { ProgressView() }
+            if let message = subscription.message { Text(message).font(.footnote) }
+            Button("Restore purchases") {
+                Task {
+                    await subscription.restore(using: session, store: store)
+                }
+            }.accessibilityIdentifier("plus-restore")
+            Button("Manage subscription") { showingManagement = true }.accessibilityIdentifier("plus-manage")
+        }
+        .disabled(subscription.working || store.isLoading)
+        Section {
+            Link("Privacy policy", destination: URL(string: "https://www.sideseat.de/privacy")!)
+            Link("Terms of use", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
         }
     }
 }

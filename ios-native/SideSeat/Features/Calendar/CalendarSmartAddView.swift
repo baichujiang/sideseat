@@ -14,6 +14,7 @@ struct CalendarSmartAddView: View {
     @State private var text = ""
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var showsPhotoPicker = false
+    @State private var requestingAIConsent = false
     @State private var isReadingImage = false
     @State private var imageReadTask: Task<Void, Never>?
     @State private var imagePreviewData: Data?
@@ -61,6 +62,15 @@ struct CalendarSmartAddView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .interactiveDismissDisabled(store.isSaving)
+            .alert("Use AI for this preview?", isPresented: $requestingAIConsent) {
+                Button("Allow once") { Task { await parse(allowDashScope: true) } }
+                    .accessibilityIdentifier("smart-consent-once")
+                Button("Use basic preview") { Task { await parse(allowDashScope: false) } }
+                    .accessibilityIdentifier("smart-consent-basic")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("SideSeat can send the text shown here, including text from photos or speech, to Alibaba Cloud DashScope to identify events. Basic preview keeps processing on SideSeat. Images and audio stay on your device.")
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 smartFillHeader
             }
@@ -506,7 +516,7 @@ struct CalendarSmartAddView: View {
         voiceStartTask?.cancel()
         voiceInput.stop()
         isInputFocused = false
-        Task { await parse() }
+        requestingAIConsent = true
     }
 
     private func eventCountLabel(_ count: Int) -> String {
@@ -608,9 +618,9 @@ struct CalendarSmartAddView: View {
         }
     }
 
-    private func parse() async {
+    private func parse(allowDashScope: Bool) async {
         let language = Locale.current.language.languageCode?.identifier == "zh" ? "zh-CN" : "en"
-        await store.parse(text: text, locale: language, using: session)
+        await store.parse(text: text, locale: language, using: session, allowDashScope: allowDashScope)
     }
 
     private func save() async {

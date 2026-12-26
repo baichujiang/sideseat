@@ -50,6 +50,23 @@ struct NativeTimePoll: Decodable, Sendable {
     let chosenEnd: Date?
     var hasFixedTime: Bool { planningMode == "FIXED" && chosenStart != nil && chosenEnd != nil }
     let invitations: [Invitation]?
+    struct Collaboration: Decodable, Sendable {
+        let finalized: Bool
+        let activityType: String
+    }
+    var collaboration: Collaboration? = nil
+    var supportReference: String? = nil
+    var canReportOrganizer: Bool? = nil
+    var needsWebEditor: Bool { collaboration?.finalized == false && planningPhase == "COLLECTING" }
+    var editorURL: URL {
+        #if DEVELOPMENT
+        if let host = shareUrl.host, ["localhost", "127.0.0.1"].contains(host),
+           let url = URL(string: "/web/plans/", relativeTo: shareUrl) {
+            return url.appendingPathComponent(token)
+        }
+        #endif
+        return URL(string: "https://www.sideseat.de/web/plans/")!.appendingPathComponent(token)
+    }
     var activitySelection: NativePlanActivity? = nil
     var invitees: [Participant]? = nil
     var sharedWithUserIds: [String]? = nil

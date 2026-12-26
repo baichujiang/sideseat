@@ -3,6 +3,7 @@ import Foundation
 struct NativeCalendarNaturalParseRequest: Encodable, Sendable {
     let text: String
     let locale: String
+    var allowDashScope: Bool = false
 }
 
 struct NativeCalendarNaturalDraft: Decodable, Identifiable, Sendable {

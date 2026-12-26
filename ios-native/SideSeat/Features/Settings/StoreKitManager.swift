@@ -116,6 +116,7 @@ final class StoreKitManager {
         case .unverified(_, let error):
             issue = error.localizedDescription
         case .verified(let transaction):
+            guard StoreKitProductIDs.all.contains(transaction.productID) else { return }
             do {
                 let jws = update.jwsRepresentation
                 let _: APIEnvelope<NativeStoreKitAcknowledgePayload> = try await session.sendAuthorized(

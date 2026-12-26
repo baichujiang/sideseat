@@ -127,6 +127,10 @@ struct AppShellView: View {
     var body: some View {
         notificationAwareSurface
         .environment(routers)
+        .task(id: AppShellAuthenticatedLoadID(userID: session.currentUser?.id,
+            canMakeAuthenticatedRequests: session.canMakeAuthenticatedRequests)) {
+            await PlusTransactionDelivery.listen(using: session)
+        }
         .task {
             routePendingDeepLink()
         }

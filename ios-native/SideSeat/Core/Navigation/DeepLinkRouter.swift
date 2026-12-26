@@ -4,22 +4,20 @@ import Observation
 @MainActor
 @Observable
 final class DeepLinkRouter {
+    struct WeeklyPlanLink: Equatable {
+        let epoch: Int
+        let sourceID: String?
+    }
+
     private(set) var pendingRoute: AppRoute?
     private(set) var pendingTab: AppTab?
+    private(set) var pendingWeeklyPlan: WeeklyPlanLink?
     private(set) var navigationEpoch = 0
 
     func handle(_ url: URL) {
         guard Self.isSupportedScheme(url) else { return }
-        if let tabRoute = Self.tabRoute(forAppPath: Self.appPath(for: url)) {
-            pendingTab = tabRoute.tab
-            pendingRoute = tabRoute.route
-            navigationEpoch += 1
-            return
-        }
-        guard let route = Self.route(for: url) else { return }
-        pendingRoute = route
-        pendingTab = Self.tab(for: route)
-        navigationEpoch += 1
+        if handleTab(Self.appPath(for: url), query: URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems) { return }
+        if let route = Self.route(for: url) { handleAppRoute(route) }
     }
 
     /// Handles absolute URLs or relative app paths from push payloads (`/connections/{id}`).
@@ -40,27 +38,43 @@ final class DeepLinkRouter {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let normalized = trimmed.hasPrefix("/") ? trimmed : "/\(trimmed)"
-        if let tabRoute = Self.tabRoute(forAppPath: normalized) {
-            pendingTab = tabRoute.tab
-            pendingRoute = tabRoute.route
-            navigationEpoch += 1
-            return
+        let parsed = URLComponents(string: normalized)
+        if handleTab(parsed?.path ?? normalized, query: parsed?.queryItems) { return }
+        if let route = Self.route(forPath: normalized) { handleAppRoute(route) }
+    }
+
+    private func handleTab(_ path: String, query: [URLQueryItem]?) -> Bool {
+        guard let target = Self.tabRoute(forAppPath: path) else { return false }
+        pendingTab = target.tab
+        pendingRoute = target.route
+        navigationEpoch += 1
+        if path == "/web/plans" {
+            let values = query?.filter { $0.name == "sourceId" } ?? []
+            let id = values.count == 1 ? values.first?.value : nil
+            // Legacy or malformed notifications still reveal the Planning section.
+            let valid = id?.range(of: "^[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil
+            pendingWeeklyPlan = WeeklyPlanLink(epoch: navigationEpoch, sourceID: valid ? id : nil)
+        } else {
+            pendingWeeklyPlan = nil
         }
-        if let route = Self.route(forPath: normalized) {
-            pendingRoute = route
-            pendingTab = Self.tab(for: route)
-            navigationEpoch += 1
-        }
+        return true
+    }
+
+    // The shell consumes the tab first. Keep the selection until the signed-in list arrives.
+    func finishWeeklyPlanLink(_ link: WeeklyPlanLink) {
+        if pendingWeeklyPlan == link { pendingWeeklyPlan = nil }
     }
 
     /// Cross-tab handoff for an already-parsed canonical app route.
     func handleAppRoute(_ route: AppRoute) {
+        pendingWeeklyPlan = nil
         pendingRoute = route
         pendingTab = Self.tab(for: route)
         navigationEpoch += 1
     }
 
     func reset() {
+        pendingWeeklyPlan = nil
         pendingRoute = nil
         pendingTab = nil
     }
@@ -198,7 +212,7 @@ final class DeepLinkRouter {
             return (.discover, nil)
         case "/inbox":
             return (.chats, nil)
-        case "/plans":
+        case "/plans", "/web/plans":
             return (.plans, nil)
         case "/courses":
             return (.me, .courses)

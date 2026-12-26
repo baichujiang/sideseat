@@ -4,6 +4,27 @@ import Testing
 
 @Suite("Navigation")
 struct NavigationTests {
+    @MainActor @Test("Signed-out plan links offer a canonical guest page and retain the login destination")
+    func signedOutPlanInvitation() throws {
+        let token = String(repeating: "Ab_-", count: 8)
+        let link = try #require(URL(string: "https://sideseat.de/time-polls/\(token)?source=message#section"))
+        let router = DeepLinkRouter()
+        router.handle(link)
+        let guest = try #require(SignedOutPlanLink.url(for: router.pendingRoute))
+        #expect(guest.absoluteString == "https://www.sideseat.de/time-polls/\(token)")
+        #expect(router.consumePendingTab() == .plans)
+        #expect(router.consumePendingRoute() == .timePoll(token: token))
+        #expect(SignedOutPlanLink.url(for: router.pendingRoute) == nil)
+        #expect(SignedOutPlanLink.url(for: .settings) == nil)
+        #expect(SignedOutPlanLink.url(for: .timePoll(token: "short")) == nil)
+        #expect(SignedOutPlanLink.url(for: .timePoll(token: String(repeating: "a", count: 31) + "/")) == nil)
+        #expect(SignedOutPlanLink.url(for: .timePoll(token: token + "?next=other")) == nil)
+        router.handle(link)
+        router.reset()
+        #expect(SignedOutPlanLink.url(for: router.pendingRoute) == nil)
+        #expect(router.pendingTab == nil)
+    }
+
     @MainActor @Test("Shared plan entry always returns directly to the Plans root")
     func sharedPlanHasOneCanonicalLevel() {
         let router = RouterPath()

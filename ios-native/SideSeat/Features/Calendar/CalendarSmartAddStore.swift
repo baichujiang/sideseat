@@ -10,7 +10,7 @@ final class CalendarSmartAddStore {
     private(set) var isSaving = false
     private(set) var issue: String?
 
-    func parse(text: String, locale: String, using session: SessionStore, referenceTime: Date = Date()) async {
+    func parse(text: String, locale: String, using session: SessionStore, referenceTime: Date = Date(), allowDashScope: Bool = false) async {
         guard !isParsing, !isSaving else { return }
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else {
@@ -46,7 +46,7 @@ final class CalendarSmartAddStore {
             let response: APIEnvelope<NativeCalendarNaturalParseResult> = try await session.sendAuthorized(
                 "api/v1/calendar/parse-natural",
                 method: .post,
-                body: NativeCalendarNaturalParseRequest(text: normalized, locale: locale),
+                body: NativeCalendarNaturalParseRequest(text: normalized, locale: locale, allowDashScope: allowDashScope),
                 idempotencyKey: UUID().uuidString
             )
             drafts = response.data.events

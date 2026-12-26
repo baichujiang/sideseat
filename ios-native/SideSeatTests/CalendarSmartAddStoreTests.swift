@@ -158,6 +158,7 @@ struct CalendarSmartAddStoreTests {
         let draft = try #require(store.drafts.first)
         #expect(await transport.parseText == "Tomorrow at 3")
         #expect(await transport.parseLocale == "en")
+        #expect(await transport.allowedCloudParsing == false)
         #expect(draft.title == "Library study")
         #expect(store.originalText == "Tomorrow at 3")
         #expect(await transport.savedTitles.isEmpty)
@@ -240,9 +241,10 @@ struct CalendarSmartAddStoreTests {
         await session.login(identifier: "test_001", password: "Password123")
         let store = CalendarSmartAddStore()
         #expect(await transport.parseText == nil, "Recognizing an image does not call the model")
-        await store.parse(text: combined, locale: "en", using: session)
+        await store.parse(text: combined, locale: "en", using: session, allowDashScope: true)
         #expect(await transport.parseText == combined)
-        #expect(await transport.parseBodyKeys == ["locale", "text"], "The source image never leaves the device")
+        #expect(await transport.allowedCloudParsing == true)
+        #expect(await transport.parseBodyKeys == ["allowDashScope", "locale", "text"], "The source image never leaves the device")
         #expect(store.drafts.count == 1)
         #expect(await transport.savedTitles.isEmpty)
         #expect(await store.save(using: session))
@@ -377,6 +379,7 @@ private actor CalendarSmartAddMemoryCredentialStore: CredentialStore {
 private actor CalendarSmartAddTestTransport: APITransport {
     private(set) var parseText: String?
     private(set) var parseLocale: String?
+    private(set) var allowedCloudParsing: Bool?
     private(set) var parseBodyKeys: [String] = []
     private(set) var savedTitles: [String] = []
     private(set) var savedCategoryIDs: [String?] = []
@@ -401,10 +404,11 @@ private actor CalendarSmartAddTestTransport: APITransport {
         case "/api/v1/calendar/parse-natural":
             if parseUnavailable { throw URLError(.notConnectedToInternet) }
             let body = try #require(request.httpBody)
-            let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: String])
+            let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            allowedCloudParsing = json["allowDashScope"] as? Bool
             parseBodyKeys = json.keys.sorted()
-            parseText = json["text"]
-            parseLocale = json["locale"]
+            parseText = json["text"] as? String
+            parseLocale = json["locale"] as? String
             return response(
                 for: request,
                 status: 200,

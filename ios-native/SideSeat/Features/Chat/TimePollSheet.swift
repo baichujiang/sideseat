@@ -390,7 +390,7 @@ struct TimePollDetailView: View {
                 if poll.isOwner {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        if poll.planningPhase == "COLLECTING" || choosingAgain {
+                        if (poll.planningPhase == "COLLECTING" || choosingAgain) && !poll.needsWebEditor {
                             Button("Edit invitation", systemImage: "person.badge.plus") {
                                 prepareInvitation(poll); showsInvitationSettings = true
                             }.accessibilityIdentifier("unified-plan-edit-invitation")
@@ -403,6 +403,10 @@ struct TimePollDetailView: View {
                     .buttonStyle(SSActionButtonStyle(size: .toolbar)).accessibilityIdentifier("time-poll-menu")
                     .disabled(sendingInvitations || store.acting)
                 }.ssStandaloneAction()
+                } else if poll.canReportOrganizer == true {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        PlanSafetyMenu(token: poll.token) { dismiss() }
+                    }.ssStandaloneAction()
                 }
             }
         }
@@ -584,7 +588,7 @@ struct TimePollDetailView: View {
     private func collectionHeader(_ poll: NativeTimePoll) -> some View {
         VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
             PlanInlineInformation(poll: poll, store: store,
-                editable: poll.planningPhase == "COLLECTING" && poll.isOwner && poll.activitySelection?.selectedIdeaId == nil,
+                editable: !poll.needsWebEditor && poll.planningPhase == "COLLECTING" && poll.isOwner && poll.activitySelection?.selectedIdeaId == nil,
                 showsSharing: !editingActivity, editing: $editingInformation)
                 .disabled(!store.canMutate)
             if pickingFinalTime {
@@ -593,7 +597,10 @@ struct TimePollDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("plan-final-time-context")
             }
-            if poll.activitySelection?.isOpen == true {
+            if let activity = poll.collaboration?.activityType, !activity.isEmpty, activity != poll.title {
+                Label(activity, systemImage: "figure.socialdance").font(.subheadline)
+            }
+            if !poll.needsWebEditor && poll.activitySelection?.isOpen == true {
                 PlanActivityIdeasView(poll: poll, store: store, draftTitle: $activityDraftTitle,
                     showsSuggestion: $editingActivity, selectedActivityID: $invitationActivityID,
                     selectingFinalTime: pickingFinalTime)
@@ -607,7 +614,16 @@ struct TimePollDetailView: View {
 
     private func collectionFooter(_ poll: NativeTimePoll) -> some View {
         VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
-            if pickingFinalTime {
+            if poll.needsWebEditor {
+                Link(destination: poll.editorURL) {
+                    Label(poll.isOwner ? "Review options and invite on the web" : "Choose preferences on the web",
+                          systemImage: "safari")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }.accessibilityIdentifier("plan-web-options")
+                Text("Sign in with the same SideSeat account to continue this collaborative plan.")
+                    .font(.footnote).foregroundStyle(SideSeatTheme.textSecondaryStrong)
+            }
+            if pickingFinalTime && !poll.needsWebEditor {
                 if !poll.hasFixedTime {
                     FinalTimeControls(slots: poll.finalTimeSlots, timeZone: poll.timeZone, selection: $finalSelected)
                 }
@@ -631,14 +647,14 @@ struct TimePollDetailView: View {
                                 Task { await submitAvailability() }
                             }.disabled(!store.hasChanges || store.saving || store.acting)
                         }
-                        if poll.isOwner {
+                        if poll.isOwner && !poll.needsWebEditor {
                             PlanActionButton(title: AppLocalization.string("Choose final time"), symbol: "calendar.badge.clock", kind: .edit,
                                 accessibilityID: "unified-plan-invite-window") { beginFinalSelection(poll) }
                                 .disabled(!store.canMutate || poll.slots.isEmpty)
                         }
                     }
                 }
-                if poll.isOwner && poll.hasFixedTime {
+                if poll.isOwner && poll.hasFixedTime && !poll.needsWebEditor {
                     invitationAction(poll)
                 }
                 if !poll.isOwner {

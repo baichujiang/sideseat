@@ -1,0 +1,237 @@
+import Foundation
+import SwiftUI
+
+struct WeeklyPlanDraft: Decodable, Identifiable, Sendable {
+    enum Status: String, Decodable, Sendable { case preview = "PREVIEW", active = "ACTIVE", paused = "PAUSED", stopped = "STOPPED" }
+    let sourceId: String?
+    let sourceToken: String
+    let title: String
+    let location: String?
+    let timeZone: String
+    let dates: [String]
+    let startMinute: Int
+    let endMinute: Int
+    let occurrenceDate: String
+    let status: Status
+    let isPlus: Bool
+    let draftReady: Bool
+    var id: String { sourceId ?? sourceToken }
+
+    var timeLabel: String {
+        String(format: "%02d:%02d – %02d:%02d", startMinute / 60, startMinute % 60, endMinute / 60, endMinute % 60)
+    }
+
+    var dateSummary: String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: timeZone)
+        formatter.dateFormat = "yyyy-MM-dd"
+        let days = dates.compactMap { formatter.date(from: $0) }
+        formatter.locale = AppLocalization.selectedLanguage.locale
+        formatter.setLocalizedDateFormatFromTemplate("MMM d E")
+        return days.map { formatter.string(from: $0) }.joined(separator: " · ")
+    }
+
+    var statusLabel: String {
+        if status == .paused { return AppLocalization.string("Paused") }
+        if draftReady { return AppLocalization.string("Weekly draft ready") }
+        if !isPlus { return AppLocalization.string("SideSeat Plus") }
+        return AppLocalization.string("Next weekly plan")
+    }
+}
+
+struct WeeklyPlanList: Decodable, Sendable {
+    let plans: [WeeklyPlanDraft]
+
+    /// Only the authenticated list may supply the token used by WeeklyPlanSheet.
+    func readyDraft(for sourceID: String?) -> WeeklyPlanDraft? {
+        guard let sourceID, !sourceID.isEmpty else { return nil }
+        return plans.first {
+            $0.sourceId == sourceID && $0.status == .active && $0.isPlus && $0.draftReady
+        }
+    }
+}
+
+struct WeeklyPlanButton: View {
+    @Environment(RouterPath.self) private var router: RouterPath?
+    @Environment(DeepLinkRouter.self) private var links
+    let token: String
+    var draft: WeeklyPlanDraft? = nil
+    @State private var presenting = false
+    @State private var createdToken: String?
+
+    var body: some View {
+        Button { presenting = true } label: {
+            HStack(spacing: SideSeatTheme.spaceMD) {
+                Image(systemName: "calendar.badge.clock").font(.title3)
+                VStack(alignment: .leading, spacing: SideSeatTheme.spaceXS) {
+                    if let draft {
+                        Text(draft.title).font(.headline)
+                        Text(draft.statusLabel + " · " + draft.occurrenceDate)
+                            .font(.subheadline).foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                    } else {
+                        Text("Plan again next week").font(.headline)
+                        Text("Preview a private draft").font(.subheadline).foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
+            }
+            .padding(SideSeatTheme.spaceMD)
+            .background(SideSeatTheme.fillTertiary, in: RoundedRectangle(cornerRadius: 14))
+            .foregroundStyle(SideSeatTheme.utilityAction)
+        }.buttonStyle(SSPressButtonStyle())
+        .accessibilityIdentifier(draft == nil ? "weekly-plan-preview" : "weekly-plan-open")
+        .sheet(isPresented: $presenting, onDismiss: {
+            NotificationCenter.default.post(name: .sideSeatPlansNeedsRefresh, object: nil)
+            if let createdToken {
+                self.createdToken = nil
+                if let router { router.openPlan(token: createdToken) }
+                else { links.handleAppRoute(.timePoll(token: createdToken)) }
+            }
+        }) {
+            NavigationStack {
+                WeeklyPlanSheet(token: token) { newToken in
+                    createdToken = newToken
+                    presenting = false
+                }
+            }.tint(SideSeatTheme.utilityAction)
+        }
+    }
+}
+
+struct WeeklyPlanSheet: View {
+    @Environment(SessionStore.self) private var session
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var membership = MembershipStore()
+    @State private var draft: WeeklyPlanDraft?
+    @State private var showingPlus = false
+    @State private var busy = false
+    @State private var issue: String?
+    @State private var confirmStop = false
+    @State private var confirmSkip = false
+    let token: String
+    let onCreate: (String) -> Void
+
+    private struct Result: Decodable, Sendable {
+        let plan: WeeklyPlanDraft
+        let createdPollToken: String?
+    }
+    private struct Change: Encodable, Sendable {
+        let action: String
+        let occurrenceDate: String
+    }
+    private var path: String { "api/v1/time-polls/\(token)/weekly-plan" }
+
+    var body: some View {
+        Form {
+            if let draft {
+                Section {
+                    Text(draft.title).font(.title3.bold())
+                    if let place = draft.location, !place.isEmpty { Label(place, systemImage: "mappin") }
+                    Label(draft.dateSummary, systemImage: "calendar")
+                    Label(draft.timeLabel, systemImage: "clock")
+                    Text(draft.timeZone).font(.caption).foregroundStyle(.secondary)
+                } header: { Text(draft.statusLabel) }
+                footer: {
+                    Text("Each week starts with a new link. Nobody is invited and no replies are copied.")
+                }
+                actions(draft)
+            }
+            if busy { ProgressView() }
+            if let issue {
+                Section {
+                    Text(issue).foregroundStyle(SideSeatTheme.danger)
+                    Button("Refresh") { Task { await load() } }
+                }
+            }
+        }
+        .disabled(busy)
+        .interactiveDismissDisabled(busy)
+        .navigationTitle("Weekly plans")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $showingPlus) {
+            MembershipView(store: membership, fromWeeklyPreview: true)
+                .onChange(of: membership.membership?.isPlus) { _, isPlus in
+                    if isPlus == true { showingPlus = false }
+                }
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Close", systemImage: "xmark") { dismiss() }.disabled(busy)
+            }
+        }
+        .task { await load() }
+        .onChange(of: showingPlus) { _, showing in
+            if !showing { Task { await load() } }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && !showingPlus { Task { await load() } }
+        }
+        .confirmationDialog("Stop preparing future drafts?", isPresented: $confirmStop, titleVisibility: .visible) {
+            Button("Stop weekly drafts", role: .destructive) { change("STOP") }
+        } message: { Text("Shared plans and your subscription stay unchanged.") }
+        .confirmationDialog("Skip this week?", isPresented: $confirmSkip, titleVisibility: .visible) {
+            Button("Skip this week", role: .destructive) { change("SKIP") }
+        }
+    }
+
+    @ViewBuilder private func actions(_ plan: WeeklyPlanDraft) -> some View {
+        Section {
+            if !plan.isPlus {
+                Button("Explore Plus membership") { showingPlus = true }.accessibilityIdentifier("weekly-plan-offer")
+                Text("You can always start a plan manually for free.").font(.footnote).foregroundStyle(.secondary)
+            } else if plan.status == .preview || plan.status == .stopped {
+                Button("Prepare a draft every week") { change("ENABLE") }.accessibilityIdentifier("weekly-plan-enable")
+            } else if plan.status == .paused {
+                Button("Resume weekly drafts") { change("RESUME") }.accessibilityIdentifier("weekly-plan-resume")
+            } else if plan.draftReady {
+                Button("Create plan from draft") { change("CONFIRM") }.accessibilityIdentifier("weekly-plan-create")
+                Button("Skip this week") { confirmSkip = true }.accessibilityIdentifier("weekly-plan-skip")
+            } else {
+                Text("Your next draft will be ready a week in advance.")
+            }
+        }
+        if plan.status == .active || plan.status == .paused {
+            Section {
+                if plan.status == .active {
+                    Button("Pause weekly drafts") { change("PAUSE") }.accessibilityIdentifier("weekly-plan-pause")
+                }
+                Button("Stop weekly drafts", role: .destructive) { confirmStop = true }.accessibilityIdentifier("weekly-plan-stop")
+            } footer: { Text("Shared plans and your subscription stay unchanged.") }
+        }
+    }
+
+    private func load() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        let epoch = session.authorizationGeneration
+        do {
+            let result: APIEnvelope<WeeklyPlanDraft> = try await session.sendAuthorized(path)
+            guard epoch == session.authorizationGeneration else { return }
+            draft = result.data
+            issue = nil
+        } catch { issue = error.localizedDescription }
+    }
+
+    private func change(_ action: String) {
+        guard let draft, !busy else { return }
+        let epoch = session.authorizationGeneration
+        busy = true
+        issue = nil
+        Task {
+            defer { busy = false }
+            do {
+                guard epoch == session.authorizationGeneration else { return }
+                let response: APIEnvelope<Result> = try await session.sendAuthorized(
+                    path, method: .post, body: Change(action: action, occurrenceDate: draft.occurrenceDate))
+                guard epoch == session.authorizationGeneration else { return }
+                self.draft = response.data.plan
+                if let token = response.data.createdPollToken { onCreate(token) }
+                else if action == "STOP" { dismiss() }
+            } catch { issue = error.localizedDescription }
+        }
+    }
+}

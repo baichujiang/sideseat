@@ -426,6 +426,9 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/v1/storekit/transactions/acknowledge`.
     /// - Remark: Generated from `#/paths//api/v1/storekit/transactions/acknowledge/post(acknowledgeStoreKitTransaction)`.
     func acknowledgeStoreKitTransaction(_ input: Operations.AcknowledgeStoreKitTransaction.Input) async throws -> Operations.AcknowledgeStoreKitTransaction.Output
+    /// - Remark: HTTP `POST /api/v1/storekit/notifications`.
+    /// - Remark: Generated from `#/paths//api/v1/storekit/notifications/post(receiveStoreKitNotification)`.
+    func receiveStoreKitNotification(_ input: Operations.ReceiveStoreKitNotification.Input) async throws -> Operations.ReceiveStoreKitNotification.Output
     /// - Remark: HTTP `GET /api/v1/me/blocks`.
     /// - Remark: Generated from `#/paths//api/v1/me/blocks/get(listBlockedUsers)`.
     func listBlockedUsers(_ input: Operations.ListBlockedUsers.Input) async throws -> Operations.ListBlockedUsers.Output
@@ -494,6 +497,9 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /api/v1/me/mutual-opportunities/{opportunityId}/decision`.
     /// - Remark: Generated from `#/paths//api/v1/me/mutual-opportunities/{opportunityId}/decision/delete(withdrawMutualOpportunityDecision)`.
     func withdrawMutualOpportunityDecision(_ input: Operations.WithdrawMutualOpportunityDecision.Input) async throws -> Operations.WithdrawMutualOpportunityDecision.Output
+    /// - Remark: HTTP `POST /api/v1/me/mutual-opportunities/{opportunityId}/safety`.
+    /// - Remark: Generated from `#/paths//api/v1/me/mutual-opportunities/{opportunityId}/safety/post(performOpportunitySafetyAction)`.
+    func performOpportunitySafetyAction(_ input: Operations.PerformOpportunitySafetyAction.Input) async throws -> Operations.PerformOpportunitySafetyAction.Output
     /// - Remark: HTTP `POST /api/v1/discover/posts/{postId}/interest`.
     /// - Remark: Generated from `#/paths//api/v1/discover/posts/{postId}/interest/post(expressActionInterest)`.
     func expressActionInterest(_ input: Operations.ExpressActionInterest.Input) async throws -> Operations.ExpressActionInterest.Output
@@ -575,6 +581,9 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/v1/me/membership`.
     /// - Remark: Generated from `#/paths//api/v1/me/membership/get(getMembership)`.
     func getMembership(_ input: Operations.GetMembership.Input) async throws -> Operations.GetMembership.Output
+    /// - Remark: HTTP `POST /api/v1/me/membership/transactions`.
+    /// - Remark: Generated from `#/paths//api/v1/me/membership/transactions/post(verifyPlusTransaction)`.
+    func verifyPlusTransaction(_ input: Operations.VerifyPlusTransaction.Input) async throws -> Operations.VerifyPlusTransaction.Output
     /// Idempotent per authenticated account and code, including retries after expiry or capacity exhaustion. Membership days extend the later of now or current expiry.
     ///
     /// - Remark: HTTP `POST /api/v1/me/membership/redeem`.
@@ -626,6 +635,9 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /api/v1/time-polls/{token}/display-name`.
     /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/display-name/patch(renameTimePollParticipant)`.
     func renameTimePollParticipant(_ input: Operations.RenameTimePollParticipant.Input) async throws -> Operations.RenameTimePollParticipant.Output
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/guest-recovery`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/guest-recovery/post(issueLegacyGuestRecovery)`.
+    func issueLegacyGuestRecovery(_ input: Operations.IssueLegacyGuestRecovery.Input) async throws -> Operations.IssueLegacyGuestRecovery.Output
     /// Suggest an activity while the shared-theme plan is collecting ideas.
     ///
     /// - Remark: HTTP `POST /api/v1/time-polls/{token}/activities`.
@@ -641,6 +653,15 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/v1/time-polls/{token}/activities/choose`.
     /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/activities/choose/post(chooseTimePollActivity)`.
     func chooseTimePollActivity(_ input: Operations.ChooseTimePollActivity.Input) async throws -> Operations.ChooseTimePollActivity.Output
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/options`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/post(suggestTimePollOption)`.
+    func suggestTimePollOption(_ input: Operations.SuggestTimePollOption.Input) async throws -> Operations.SuggestTimePollOption.Output
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/options/interest`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/interest/post(setTimePollOptionInterest)`.
+    func setTimePollOptionInterest(_ input: Operations.SetTimePollOptionInterest.Input) async throws -> Operations.SetTimePollOptionInterest.Output
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/preferences`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/preferences/post(saveTimePollPreferences)`.
+    func saveTimePollPreferences(_ input: Operations.SaveTimePollPreferences.Input) async throws -> Operations.SaveTimePollPreferences.Output
     /// Deliver a native plan card to accepted App contacts without submitting availability or accepting attendance.
     ///
     /// - Remark: HTTP `POST /api/v1/time-polls/{token}/contacts`.
@@ -654,6 +675,20 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /api/v1/time-polls/{token}/details`.
     /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/details/patch(updateTimePollDetails)`.
     func updateTimePollDetails(_ input: Operations.UpdateTimePollDetails.Input) async throws -> Operations.UpdateTimePollDetails.Output
+    /// - Remark: HTTP `GET /api/v1/me/weekly-plans`.
+    /// - Remark: Generated from `#/paths//api/v1/me/weekly-plans/get(listWeeklyPlans)`.
+    func listWeeklyPlans(_ input: Operations.ListWeeklyPlans.Input) async throws -> Operations.ListWeeklyPlans.Output
+    /// - Remark: HTTP `GET /api/v1/time-polls/{token}/weekly-plan`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/get(getWeeklyPlan)`.
+    func getWeeklyPlan(_ input: Operations.GetWeeklyPlan.Input) async throws -> Operations.GetWeeklyPlan.Output
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/weekly-plan`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/post(changeWeeklyPlan)`.
+    func changeWeeklyPlan(_ input: Operations.ChangeWeeklyPlan.Input) async throws -> Operations.ChangeWeeklyPlan.Output
+    /// Report or block the organizer without exposing a private user identifier.
+    ///
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/safety`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/safety/post(submitPlanSafetyAction)`.
+    func submitPlanSafetyAction(_ input: Operations.SubmitPlanSafetyAction.Input) async throws -> Operations.SubmitPlanSafetyAction.Output
 }
 
 /// Convenience overloads for operation inputs.
@@ -2107,6 +2142,17 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// - Remark: HTTP `POST /api/v1/storekit/notifications`.
+    /// - Remark: Generated from `#/paths//api/v1/storekit/notifications/post(receiveStoreKitNotification)`.
+    internal func receiveStoreKitNotification(
+        headers: Operations.ReceiveStoreKitNotification.Input.Headers = .init(),
+        body: Operations.ReceiveStoreKitNotification.Input.Body
+    ) async throws -> Operations.ReceiveStoreKitNotification.Output {
+        try await receiveStoreKitNotification(Operations.ReceiveStoreKitNotification.Input(
+            headers: headers,
+            body: body
+        ))
+    }
     /// - Remark: HTTP `GET /api/v1/me/blocks`.
     /// - Remark: Generated from `#/paths//api/v1/me/blocks/get(listBlockedUsers)`.
     internal func listBlockedUsers(headers: Operations.ListBlockedUsers.Input.Headers = .init()) async throws -> Operations.ListBlockedUsers.Output {
@@ -2277,6 +2323,19 @@ extension APIProtocol {
         try await withdrawMutualOpportunityDecision(Operations.WithdrawMutualOpportunityDecision.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// - Remark: HTTP `POST /api/v1/me/mutual-opportunities/{opportunityId}/safety`.
+    /// - Remark: Generated from `#/paths//api/v1/me/mutual-opportunities/{opportunityId}/safety/post(performOpportunitySafetyAction)`.
+    internal func performOpportunitySafetyAction(
+        path: Operations.PerformOpportunitySafetyAction.Input.Path,
+        headers: Operations.PerformOpportunitySafetyAction.Input.Headers,
+        body: Operations.PerformOpportunitySafetyAction.Input.Body
+    ) async throws -> Operations.PerformOpportunitySafetyAction.Output {
+        try await performOpportunitySafetyAction(Operations.PerformOpportunitySafetyAction.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// - Remark: HTTP `POST /api/v1/discover/posts/{postId}/interest`.
@@ -2580,6 +2639,17 @@ extension APIProtocol {
     internal func getMembership(headers: Operations.GetMembership.Input.Headers = .init()) async throws -> Operations.GetMembership.Output {
         try await getMembership(Operations.GetMembership.Input(headers: headers))
     }
+    /// - Remark: HTTP `POST /api/v1/me/membership/transactions`.
+    /// - Remark: Generated from `#/paths//api/v1/me/membership/transactions/post(verifyPlusTransaction)`.
+    internal func verifyPlusTransaction(
+        headers: Operations.VerifyPlusTransaction.Input.Headers = .init(),
+        body: Operations.VerifyPlusTransaction.Input.Body
+    ) async throws -> Operations.VerifyPlusTransaction.Output {
+        try await verifyPlusTransaction(Operations.VerifyPlusTransaction.Input(
+            headers: headers,
+            body: body
+        ))
+    }
     /// Idempotent per authenticated account and code, including retries after expiry or capacity exhaustion. Membership days extend the later of now or current expiry.
     ///
     /// - Remark: HTTP `POST /api/v1/me/membership/redeem`.
@@ -2751,6 +2821,19 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/guest-recovery`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/guest-recovery/post(issueLegacyGuestRecovery)`.
+    internal func issueLegacyGuestRecovery(
+        path: Operations.IssueLegacyGuestRecovery.Input.Path,
+        headers: Operations.IssueLegacyGuestRecovery.Input.Headers = .init(),
+        body: Operations.IssueLegacyGuestRecovery.Input.Body
+    ) async throws -> Operations.IssueLegacyGuestRecovery.Output {
+        try await issueLegacyGuestRecovery(Operations.IssueLegacyGuestRecovery.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Suggest an activity while the shared-theme plan is collecting ideas.
     ///
     /// - Remark: HTTP `POST /api/v1/time-polls/{token}/activities`.
@@ -2796,6 +2879,45 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/options`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/post(suggestTimePollOption)`.
+    internal func suggestTimePollOption(
+        path: Operations.SuggestTimePollOption.Input.Path,
+        headers: Operations.SuggestTimePollOption.Input.Headers = .init(),
+        body: Operations.SuggestTimePollOption.Input.Body
+    ) async throws -> Operations.SuggestTimePollOption.Output {
+        try await suggestTimePollOption(Operations.SuggestTimePollOption.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/options/interest`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/interest/post(setTimePollOptionInterest)`.
+    internal func setTimePollOptionInterest(
+        path: Operations.SetTimePollOptionInterest.Input.Path,
+        headers: Operations.SetTimePollOptionInterest.Input.Headers = .init(),
+        body: Operations.SetTimePollOptionInterest.Input.Body
+    ) async throws -> Operations.SetTimePollOptionInterest.Output {
+        try await setTimePollOptionInterest(Operations.SetTimePollOptionInterest.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/preferences`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/preferences/post(saveTimePollPreferences)`.
+    internal func saveTimePollPreferences(
+        path: Operations.SaveTimePollPreferences.Input.Path,
+        headers: Operations.SaveTimePollPreferences.Input.Headers = .init(),
+        body: Operations.SaveTimePollPreferences.Input.Body
+    ) async throws -> Operations.SaveTimePollPreferences.Output {
+        try await saveTimePollPreferences(Operations.SaveTimePollPreferences.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Deliver a native plan card to accepted App contacts without submitting availability or accepting attendance.
     ///
     /// - Remark: HTTP `POST /api/v1/time-polls/{token}/contacts`.
@@ -2834,6 +2956,50 @@ extension APIProtocol {
         body: Operations.UpdateTimePollDetails.Input.Body
     ) async throws -> Operations.UpdateTimePollDetails.Output {
         try await updateTimePollDetails(Operations.UpdateTimePollDetails.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// - Remark: HTTP `GET /api/v1/me/weekly-plans`.
+    /// - Remark: Generated from `#/paths//api/v1/me/weekly-plans/get(listWeeklyPlans)`.
+    internal func listWeeklyPlans(headers: Operations.ListWeeklyPlans.Input.Headers = .init()) async throws -> Operations.ListWeeklyPlans.Output {
+        try await listWeeklyPlans(Operations.ListWeeklyPlans.Input(headers: headers))
+    }
+    /// - Remark: HTTP `GET /api/v1/time-polls/{token}/weekly-plan`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/get(getWeeklyPlan)`.
+    internal func getWeeklyPlan(
+        path: Operations.GetWeeklyPlan.Input.Path,
+        headers: Operations.GetWeeklyPlan.Input.Headers = .init()
+    ) async throws -> Operations.GetWeeklyPlan.Output {
+        try await getWeeklyPlan(Operations.GetWeeklyPlan.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/weekly-plan`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/post(changeWeeklyPlan)`.
+    internal func changeWeeklyPlan(
+        path: Operations.ChangeWeeklyPlan.Input.Path,
+        headers: Operations.ChangeWeeklyPlan.Input.Headers = .init(),
+        body: Operations.ChangeWeeklyPlan.Input.Body
+    ) async throws -> Operations.ChangeWeeklyPlan.Output {
+        try await changeWeeklyPlan(Operations.ChangeWeeklyPlan.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Report or block the organizer without exposing a private user identifier.
+    ///
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/safety`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/safety/post(submitPlanSafetyAction)`.
+    internal func submitPlanSafetyAction(
+        path: Operations.SubmitPlanSafetyAction.Input.Path,
+        headers: Operations.SubmitPlanSafetyAction.Input.Headers,
+        body: Operations.SubmitPlanSafetyAction.Input.Body
+    ) async throws -> Operations.SubmitPlanSafetyAction.Output {
+        try await submitPlanSafetyAction(Operations.SubmitPlanSafetyAction.Input(
             path: path,
             headers: headers,
             body: body
@@ -10318,6 +10484,244 @@ internal enum Components {
                 ])
             }
         }
+        /// - Remark: Generated from `#/components/schemas/OpportunitySafetyRequest`.
+        internal enum OpportunitySafetyRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/OpportunitySafetyRequest/case1`.
+            internal struct Case1Payload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/OpportunitySafetyRequest/case1/action`.
+                internal enum ActionPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case block = "BLOCK"
+                }
+                /// - Remark: Generated from `#/components/schemas/OpportunitySafetyRequest/case1/action`.
+                internal var action: Components.Schemas.OpportunitySafetyRequest.Case1Payload.ActionPayload
+                /// Creates a new `Case1Payload`.
+                ///
+                /// - Parameters:
+                ///   - action:
+                internal init(action: Components.Schemas.OpportunitySafetyRequest.Case1Payload.ActionPayload) {
+                    self.action = action
+                }
+                internal enum CodingKeys: String, CodingKey {
+                    case action
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.action = try container.decode(
+                        Components.Schemas.OpportunitySafetyRequest.Case1Payload.ActionPayload.self,
+                        forKey: .action
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "action"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/OpportunitySafetyRequest/case1`.
+            case case1(Components.Schemas.OpportunitySafetyRequest.Case1Payload)
+            /// - Remark: Generated from `#/components/schemas/OpportunitySafetyRequest/case2`.
+            internal struct Case2Payload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/OpportunitySafetyRequest/case2/action`.
+                internal enum ActionPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case report = "REPORT"
+                }
+                /// - Remark: Generated from `#/components/schemas/OpportunitySafetyRequest/case2/action`.
+                internal var action: Components.Schemas.OpportunitySafetyRequest.Case2Payload.ActionPayload
+                /// - Remark: Generated from `#/components/schemas/OpportunitySafetyRequest/case2/reason`.
+                internal enum ReasonPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case harassment = "HARASSMENT"
+                    case repeatedUnwantedContact = "REPEATED_UNWANTED_CONTACT"
+                    case offensiveLanguage = "OFFENSIVE_LANGUAGE"
+                    case spam = "SPAM"
+                    case fakeIdentity = "FAKE_IDENTITY"
+                    case other = "OTHER"
+                }
+                /// - Remark: Generated from `#/components/schemas/OpportunitySafetyRequest/case2/reason`.
+                internal var reason: Components.Schemas.OpportunitySafetyRequest.Case2Payload.ReasonPayload
+                /// - Remark: Generated from `#/components/schemas/OpportunitySafetyRequest/case2/details`.
+                internal var details: Swift.String?
+                /// Creates a new `Case2Payload`.
+                ///
+                /// - Parameters:
+                ///   - action:
+                ///   - reason:
+                ///   - details:
+                internal init(
+                    action: Components.Schemas.OpportunitySafetyRequest.Case2Payload.ActionPayload,
+                    reason: Components.Schemas.OpportunitySafetyRequest.Case2Payload.ReasonPayload,
+                    details: Swift.String? = nil
+                ) {
+                    self.action = action
+                    self.reason = reason
+                    self.details = details
+                }
+                internal enum CodingKeys: String, CodingKey {
+                    case action
+                    case reason
+                    case details
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.action = try container.decode(
+                        Components.Schemas.OpportunitySafetyRequest.Case2Payload.ActionPayload.self,
+                        forKey: .action
+                    )
+                    self.reason = try container.decode(
+                        Components.Schemas.OpportunitySafetyRequest.Case2Payload.ReasonPayload.self,
+                        forKey: .reason
+                    )
+                    self.details = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .details
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "action",
+                        "reason",
+                        "details"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/OpportunitySafetyRequest/case2`.
+            case case2(Components.Schemas.OpportunitySafetyRequest.Case2Payload)
+            internal init(from decoder: any Swift.Decoder) throws {
+                var errors: [any Swift.Error] = []
+                do {
+                    self = .case1(try .init(from: decoder))
+                    return
+                } catch {
+                    errors.append(error)
+                }
+                do {
+                    self = .case2(try .init(from: decoder))
+                    return
+                } catch {
+                    errors.append(error)
+                }
+                throw Swift.DecodingError.failedToDecodeOneOfSchema(
+                    type: Self.self,
+                    codingPath: decoder.codingPath,
+                    errors: errors
+                )
+            }
+            internal func encode(to encoder: any Swift.Encoder) throws {
+                switch self {
+                case let .case1(value):
+                    try value.encode(to: encoder)
+                case let .case2(value):
+                    try value.encode(to: encoder)
+                }
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/OpportunitySafetyEnvelope`.
+        internal struct OpportunitySafetyEnvelope: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/OpportunitySafetyEnvelope/data`.
+            internal enum DataPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/OpportunitySafetyEnvelope/data/case1`.
+                internal struct Case1Payload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/components/schemas/OpportunitySafetyEnvelope/data/case1/blocked`.
+                    internal var blocked: Swift.Bool
+                    /// Creates a new `Case1Payload`.
+                    ///
+                    /// - Parameters:
+                    ///   - blocked:
+                    internal init(blocked: Swift.Bool) {
+                        self.blocked = blocked
+                    }
+                    internal enum CodingKeys: String, CodingKey {
+                        case blocked
+                    }
+                    internal init(from decoder: any Swift.Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.blocked = try container.decode(
+                            Swift.Bool.self,
+                            forKey: .blocked
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "blocked"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/OpportunitySafetyEnvelope/data/case1`.
+                case case1(Components.Schemas.OpportunitySafetyEnvelope.DataPayload.Case1Payload)
+                /// - Remark: Generated from `#/components/schemas/OpportunitySafetyEnvelope/data/case2`.
+                internal struct Case2Payload: Codable, Hashable, Sendable {
+                    /// CUID.
+                    ///
+                    /// - Remark: Generated from `#/components/schemas/OpportunitySafetyEnvelope/data/case2/id`.
+                    internal var id: Swift.String
+                    /// Creates a new `Case2Payload`.
+                    ///
+                    /// - Parameters:
+                    ///   - id: CUID.
+                    internal init(id: Swift.String) {
+                        self.id = id
+                    }
+                    internal enum CodingKeys: String, CodingKey {
+                        case id
+                    }
+                    internal init(from decoder: any Swift.Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.id = try container.decode(
+                            Swift.String.self,
+                            forKey: .id
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "id"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/OpportunitySafetyEnvelope/data/case2`.
+                case case2(Components.Schemas.OpportunitySafetyEnvelope.DataPayload.Case2Payload)
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self = .case1(try .init(from: decoder))
+                        return
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self = .case2(try .init(from: decoder))
+                        return
+                    } catch {
+                        errors.append(error)
+                    }
+                    throw Swift.DecodingError.failedToDecodeOneOfSchema(
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    switch self {
+                    case let .case1(value):
+                        try value.encode(to: encoder)
+                    case let .case2(value):
+                        try value.encode(to: encoder)
+                    }
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/OpportunitySafetyEnvelope/data`.
+            internal var data: Components.Schemas.OpportunitySafetyEnvelope.DataPayload
+            /// Creates a new `OpportunitySafetyEnvelope`.
+            ///
+            /// - Parameters:
+            ///   - data:
+            internal init(data: Components.Schemas.OpportunitySafetyEnvelope.DataPayload) {
+                self.data = data
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case data
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.data = try container.decode(
+                    Components.Schemas.OpportunitySafetyEnvelope.DataPayload.self,
+                    forKey: .data
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "data"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/OpportunityMessageRequest`.
         internal struct OpportunityMessageRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/OpportunityMessageRequest/body`.
@@ -12981,6 +13385,10 @@ internal enum Components {
         internal struct CalendarNaturalParseRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CalendarNaturalParseRequest/text`.
             internal var text: Swift.String
+            /// Set only after explicit consent for this request. Otherwise use basic parsing without a third-party call.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CalendarNaturalParseRequest/allowDashScope`.
+            internal var allowDashScope: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/CalendarNaturalParseRequest/locale`.
             internal enum LocalePayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case en = "en"
@@ -12992,16 +13400,20 @@ internal enum Components {
             ///
             /// - Parameters:
             ///   - text:
+            ///   - allowDashScope: Set only after explicit consent for this request. Otherwise use basic parsing without a third-party call.
             ///   - locale:
             internal init(
                 text: Swift.String,
+                allowDashScope: Swift.Bool? = nil,
                 locale: Components.Schemas.CalendarNaturalParseRequest.LocalePayload? = nil
             ) {
                 self.text = text
+                self.allowDashScope = allowDashScope
                 self.locale = locale
             }
             internal enum CodingKeys: String, CodingKey {
                 case text
+                case allowDashScope
                 case locale
             }
         }
@@ -20906,6 +21318,288 @@ internal enum Components {
                 ])
             }
         }
+        /// - Remark: Generated from `#/components/schemas/SubscriptionMembershipStatus`.
+        internal struct SubscriptionMembershipStatus: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SubscriptionMembershipStatus/tier`.
+            internal enum TierPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case free = "FREE"
+                case plus = "PLUS"
+            }
+            /// - Remark: Generated from `#/components/schemas/SubscriptionMembershipStatus/tier`.
+            internal var tier: Components.Schemas.SubscriptionMembershipStatus.TierPayload
+            /// - Remark: Generated from `#/components/schemas/SubscriptionMembershipStatus/plusExpiresAt`.
+            internal var plusExpiresAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/SubscriptionMembershipStatus/storeKit`.
+            internal var storeKit: Components.Schemas.PlusStoreKitStatus
+            /// Creates a new `SubscriptionMembershipStatus`.
+            ///
+            /// - Parameters:
+            ///   - tier:
+            ///   - plusExpiresAt:
+            ///   - storeKit:
+            internal init(
+                tier: Components.Schemas.SubscriptionMembershipStatus.TierPayload,
+                plusExpiresAt: Foundation.Date? = nil,
+                storeKit: Components.Schemas.PlusStoreKitStatus
+            ) {
+                self.tier = tier
+                self.plusExpiresAt = plusExpiresAt
+                self.storeKit = storeKit
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case tier
+                case plusExpiresAt
+                case storeKit
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.tier = try container.decode(
+                    Components.Schemas.SubscriptionMembershipStatus.TierPayload.self,
+                    forKey: .tier
+                )
+                self.plusExpiresAt = try container.decodeIfPresent(
+                    Foundation.Date.self,
+                    forKey: .plusExpiresAt
+                )
+                self.storeKit = try container.decode(
+                    Components.Schemas.PlusStoreKitStatus.self,
+                    forKey: .storeKit
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "tier",
+                    "plusExpiresAt",
+                    "storeKit"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PlusStoreKitStatus`.
+        internal struct PlusStoreKitStatus: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PlusStoreKitStatus/productId`.
+            internal enum ProductIdPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case app_sideseat_plus_monthly = "app.sideseat.plus.monthly"
+            }
+            /// - Remark: Generated from `#/components/schemas/PlusStoreKitStatus/productId`.
+            internal var productId: Components.Schemas.PlusStoreKitStatus.ProductIdPayload
+            /// Account binding for StoreKit purchases. Private to the authenticated user.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PlusStoreKitStatus/appAccountToken`.
+            internal var appAccountToken: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PlusStoreKitStatus/purchasingEnabled`.
+            internal var purchasingEnabled: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/PlusStoreKitStatus/subscriptionExpiresAt`.
+            internal var subscriptionExpiresAt: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/PlusStoreKitStatus/environment`.
+            internal enum EnvironmentPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case production = "Production"
+                case sandbox = "Sandbox"
+                case _empty_ = ""
+            }
+            /// - Remark: Generated from `#/components/schemas/PlusStoreKitStatus/environment`.
+            internal var environment: Components.Schemas.PlusStoreKitStatus.EnvironmentPayload?
+            /// - Remark: Generated from `#/components/schemas/PlusStoreKitStatus/purchaseEnvironment`.
+            internal enum PurchaseEnvironmentPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case sandbox = "Sandbox"
+                case production = "Production"
+            }
+            /// - Remark: Generated from `#/components/schemas/PlusStoreKitStatus/purchaseEnvironment`.
+            internal var purchaseEnvironment: Components.Schemas.PlusStoreKitStatus.PurchaseEnvironmentPayload
+            /// Creates a new `PlusStoreKitStatus`.
+            ///
+            /// - Parameters:
+            ///   - productId:
+            ///   - appAccountToken: Account binding for StoreKit purchases. Private to the authenticated user.
+            ///   - purchasingEnabled:
+            ///   - subscriptionExpiresAt:
+            ///   - environment:
+            ///   - purchaseEnvironment:
+            internal init(
+                productId: Components.Schemas.PlusStoreKitStatus.ProductIdPayload,
+                appAccountToken: Swift.String,
+                purchasingEnabled: Swift.Bool,
+                subscriptionExpiresAt: Foundation.Date? = nil,
+                environment: Components.Schemas.PlusStoreKitStatus.EnvironmentPayload? = nil,
+                purchaseEnvironment: Components.Schemas.PlusStoreKitStatus.PurchaseEnvironmentPayload
+            ) {
+                self.productId = productId
+                self.appAccountToken = appAccountToken
+                self.purchasingEnabled = purchasingEnabled
+                self.subscriptionExpiresAt = subscriptionExpiresAt
+                self.environment = environment
+                self.purchaseEnvironment = purchaseEnvironment
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case productId
+                case appAccountToken
+                case purchasingEnabled
+                case subscriptionExpiresAt
+                case environment
+                case purchaseEnvironment
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.productId = try container.decode(
+                    Components.Schemas.PlusStoreKitStatus.ProductIdPayload.self,
+                    forKey: .productId
+                )
+                self.appAccountToken = try container.decode(
+                    Swift.String.self,
+                    forKey: .appAccountToken
+                )
+                self.purchasingEnabled = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .purchasingEnabled
+                )
+                self.subscriptionExpiresAt = try container.decodeIfPresent(
+                    Foundation.Date.self,
+                    forKey: .subscriptionExpiresAt
+                )
+                self.environment = try container.decodeIfPresent(
+                    Components.Schemas.PlusStoreKitStatus.EnvironmentPayload.self,
+                    forKey: .environment
+                )
+                self.purchaseEnvironment = try container.decode(
+                    Components.Schemas.PlusStoreKitStatus.PurchaseEnvironmentPayload.self,
+                    forKey: .purchaseEnvironment
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "productId",
+                    "appAccountToken",
+                    "purchasingEnabled",
+                    "subscriptionExpiresAt",
+                    "environment",
+                    "purchaseEnvironment"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SubscriptionMembershipEnvelope`.
+        internal struct SubscriptionMembershipEnvelope: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SubscriptionMembershipEnvelope/data`.
+            internal var data: Components.Schemas.SubscriptionMembershipStatus
+            /// Creates a new `SubscriptionMembershipEnvelope`.
+            ///
+            /// - Parameters:
+            ///   - data:
+            internal init(data: Components.Schemas.SubscriptionMembershipStatus) {
+                self.data = data
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case data
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.data = try container.decode(
+                    Components.Schemas.SubscriptionMembershipStatus.self,
+                    forKey: .data
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "data"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/VerifyPlusTransactionRequest`.
+        internal struct VerifyPlusTransactionRequest: Codable, Hashable, Sendable {
+            /// StoreKit signed transaction JWS.
+            ///
+            /// - Remark: Generated from `#/components/schemas/VerifyPlusTransactionRequest/signedTransaction`.
+            internal var signedTransaction: Swift.String
+            /// Creates a new `VerifyPlusTransactionRequest`.
+            ///
+            /// - Parameters:
+            ///   - signedTransaction: StoreKit signed transaction JWS.
+            internal init(signedTransaction: Swift.String) {
+                self.signedTransaction = signedTransaction
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case signedTransaction
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.signedTransaction = try container.decode(
+                    Swift.String.self,
+                    forKey: .signedTransaction
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "signedTransaction"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StoreKitNotificationRequest`.
+        internal struct StoreKitNotificationRequest: Codable, Hashable, Sendable {
+            /// App Store Server Notifications V2 JWS.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StoreKitNotificationRequest/signedPayload`.
+            internal var signedPayload: Swift.String
+            /// Creates a new `StoreKitNotificationRequest`.
+            ///
+            /// - Parameters:
+            ///   - signedPayload: App Store Server Notifications V2 JWS.
+            internal init(signedPayload: Swift.String) {
+                self.signedPayload = signedPayload
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case signedPayload
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.signedPayload = try container.decode(
+                    Swift.String.self,
+                    forKey: .signedPayload
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "signedPayload"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StoreKitNotificationEnvelope`.
+        internal struct StoreKitNotificationEnvelope: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/StoreKitNotificationEnvelope/data`.
+            internal struct DataPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/StoreKitNotificationEnvelope/data/received`.
+                internal var received: Swift.Bool
+                /// Creates a new `DataPayload`.
+                ///
+                /// - Parameters:
+                ///   - received:
+                internal init(received: Swift.Bool) {
+                    self.received = received
+                }
+                internal enum CodingKeys: String, CodingKey {
+                    case received
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.received = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .received
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "received"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/StoreKitNotificationEnvelope/data`.
+            internal var data: Components.Schemas.StoreKitNotificationEnvelope.DataPayload
+            /// Creates a new `StoreKitNotificationEnvelope`.
+            ///
+            /// - Parameters:
+            ///   - data:
+            internal init(data: Components.Schemas.StoreKitNotificationEnvelope.DataPayload) {
+                self.data = data
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case data
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.data = try container.decode(
+                    Components.Schemas.StoreKitNotificationEnvelope.DataPayload.self,
+                    forKey: .data
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "data"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/MembershipRedemptionRequest`.
         internal struct MembershipRedemptionRequest: Codable, Hashable, Sendable {
             /// 8 letters/digits, displayed as XXXX-XXXX. Previously issued 32-character hexadecimal codes remain valid. Spaces, hyphens and letter case are ignored.
@@ -21320,6 +22014,14 @@ internal enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TimePollParticipant/didRespond`.
             internal var didRespond: Swift.Bool?
+            /// Visible only to the organizer for guest records. True while the guest has not secured legacy access.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimePollParticipant/needsGuestRecovery`.
+            internal var needsGuestRecovery: Swift.Bool?
+            /// Included for the organizer’s invitee list.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimePollParticipant/selected`.
+            internal var selected: Swift.Bool?
             /// Creates a new `TimePollParticipant`.
             ///
             /// - Parameters:
@@ -21329,13 +22031,17 @@ internal enum Components {
             ///   - isMe:
             ///   - isGuest: True for a poll-scoped guest participating through the share page.
             ///   - didRespond: False for an App invitee who has not submitted availability.
+            ///   - needsGuestRecovery: Visible only to the organizer for guest records. True while the guest has not secured legacy access.
+            ///   - selected: Included for the organizer’s invitee list.
             internal init(
                 id: Swift.String,
                 displayName: Swift.String,
                 slotIds: [Swift.Int],
                 isMe: Swift.Bool,
                 isGuest: Swift.Bool? = nil,
-                didRespond: Swift.Bool? = nil
+                didRespond: Swift.Bool? = nil,
+                needsGuestRecovery: Swift.Bool? = nil,
+                selected: Swift.Bool? = nil
             ) {
                 self.id = id
                 self.displayName = displayName
@@ -21343,6 +22049,8 @@ internal enum Components {
                 self.isMe = isMe
                 self.isGuest = isGuest
                 self.didRespond = didRespond
+                self.needsGuestRecovery = needsGuestRecovery
+                self.selected = selected
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
@@ -21351,6 +22059,8 @@ internal enum Components {
                 case isMe
                 case isGuest
                 case didRespond
+                case needsGuestRecovery
+                case selected
             }
             internal init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -21378,13 +22088,23 @@ internal enum Components {
                     Swift.Bool.self,
                     forKey: .didRespond
                 )
+                self.needsGuestRecovery = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .needsGuestRecovery
+                )
+                self.selected = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .selected
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "id",
                     "displayName",
                     "slotIds",
                     "isMe",
                     "isGuest",
-                    "didRespond"
+                    "didRespond",
+                    "needsGuestRecovery",
+                    "selected"
                 ])
             }
         }
@@ -21519,6 +22239,188 @@ internal enum Components {
                 ])
             }
         }
+        /// - Remark: Generated from `#/components/schemas/TimePollOption`.
+        internal struct TimePollOption: Codable, Hashable, Sendable {
+            /// CUID.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimePollOption/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TimePollOption/kind`.
+            internal enum KindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case activity = "ACTIVITY"
+                case location = "LOCATION"
+            }
+            /// - Remark: Generated from `#/components/schemas/TimePollOption/kind`.
+            internal var kind: Components.Schemas.TimePollOption.KindPayload
+            /// - Remark: Generated from `#/components/schemas/TimePollOption/value`.
+            internal var value: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TimePollOption/authorName`.
+            internal var authorName: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TimePollOption/isMine`.
+            internal var isMine: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/TimePollOption/interestedBy`.
+            internal var interestedBy: [Components.Schemas.TimePollActivitySupporter]
+            /// Creates a new `TimePollOption`.
+            ///
+            /// - Parameters:
+            ///   - id: CUID.
+            ///   - kind:
+            ///   - value:
+            ///   - authorName:
+            ///   - isMine:
+            ///   - interestedBy:
+            internal init(
+                id: Swift.String,
+                kind: Components.Schemas.TimePollOption.KindPayload,
+                value: Swift.String,
+                authorName: Swift.String,
+                isMine: Swift.Bool,
+                interestedBy: [Components.Schemas.TimePollActivitySupporter]
+            ) {
+                self.id = id
+                self.kind = kind
+                self.value = value
+                self.authorName = authorName
+                self.isMine = isMine
+                self.interestedBy = interestedBy
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case kind
+                case value
+                case authorName
+                case isMine
+                case interestedBy
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.id = try container.decode(
+                    Swift.String.self,
+                    forKey: .id
+                )
+                self.kind = try container.decode(
+                    Components.Schemas.TimePollOption.KindPayload.self,
+                    forKey: .kind
+                )
+                self.value = try container.decode(
+                    Swift.String.self,
+                    forKey: .value
+                )
+                self.authorName = try container.decode(
+                    Swift.String.self,
+                    forKey: .authorName
+                )
+                self.isMine = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .isMine
+                )
+                self.interestedBy = try container.decode(
+                    [Components.Schemas.TimePollActivitySupporter].self,
+                    forKey: .interestedBy
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "id",
+                    "kind",
+                    "value",
+                    "authorName",
+                    "isMine",
+                    "interestedBy"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/TimePollCollaboration`.
+        internal struct TimePollCollaboration: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TimePollCollaboration/version`.
+            internal var version: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/TimePollCollaboration/activity`.
+            internal var activity: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/TimePollCollaboration/location`.
+            internal var location: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/TimePollCollaboration/time`.
+            internal var time: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/TimePollCollaboration/activityType`.
+            internal var activityType: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TimePollCollaboration/finalized`.
+            internal var finalized: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/TimePollCollaboration/options`.
+            internal var options: [Components.Schemas.TimePollOption]
+            /// Creates a new `TimePollCollaboration`.
+            ///
+            /// - Parameters:
+            ///   - version:
+            ///   - activity:
+            ///   - location:
+            ///   - time:
+            ///   - activityType:
+            ///   - finalized:
+            ///   - options:
+            internal init(
+                version: Swift.Int,
+                activity: Swift.Bool,
+                location: Swift.Bool,
+                time: Swift.Bool,
+                activityType: Swift.String,
+                finalized: Swift.Bool,
+                options: [Components.Schemas.TimePollOption]
+            ) {
+                self.version = version
+                self.activity = activity
+                self.location = location
+                self.time = time
+                self.activityType = activityType
+                self.finalized = finalized
+                self.options = options
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case version
+                case activity
+                case location
+                case time
+                case activityType
+                case finalized
+                case options
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.version = try container.decode(
+                    Swift.Int.self,
+                    forKey: .version
+                )
+                self.activity = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .activity
+                )
+                self.location = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .location
+                )
+                self.time = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .time
+                )
+                self.activityType = try container.decode(
+                    Swift.String.self,
+                    forKey: .activityType
+                )
+                self.finalized = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .finalized
+                )
+                self.options = try container.decode(
+                    [Components.Schemas.TimePollOption].self,
+                    forKey: .options
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "version",
+                    "activity",
+                    "location",
+                    "time",
+                    "activityType",
+                    "finalized",
+                    "options"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/TimePoll`.
         internal struct TimePoll: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/TimePoll/token`.
@@ -21594,6 +22496,18 @@ internal enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TimePoll/sharedWithUserIds`.
             internal var sharedWithUserIds: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/TimePoll/preferenceSubmitted`.
+            internal var preferenceSubmitted: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/TimePoll/collaboration`.
+            internal var collaboration: Components.Schemas.TimePollCollaboration?
+            /// Non-secret plan reference for support. Does not grant access.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimePoll/supportReference`.
+            internal var supportReference: Swift.String?
+            /// True only for a signed-in viewer other than the organizer.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimePoll/canReportOrganizer`.
+            internal var canReportOrganizer: Swift.Bool?
             /// Creates a new `TimePoll`.
             ///
             /// - Parameters:
@@ -21625,6 +22539,10 @@ internal enum Components {
             ///   - activitySelection:
             ///   - invitees: Owner-only invitation-review candidates including delivered App contacts who have not submitted availability.
             ///   - sharedWithUserIds: Owner-only contact delivery membership; does not imply attendance or a response.
+            ///   - preferenceSubmitted:
+            ///   - collaboration:
+            ///   - supportReference: Non-secret plan reference for support. Does not grant access.
+            ///   - canReportOrganizer: True only for a signed-in viewer other than the organizer.
             internal init(
                 token: Swift.String,
                 title: Swift.String,
@@ -21653,7 +22571,11 @@ internal enum Components {
                 expiresAt: Foundation.Date? = nil,
                 activitySelection: Components.Schemas.TimePollActivitySelection? = nil,
                 invitees: [Components.Schemas.TimePollParticipant]? = nil,
-                sharedWithUserIds: [Swift.String]? = nil
+                sharedWithUserIds: [Swift.String]? = nil,
+                preferenceSubmitted: Swift.Bool? = nil,
+                collaboration: Components.Schemas.TimePollCollaboration? = nil,
+                supportReference: Swift.String? = nil,
+                canReportOrganizer: Swift.Bool? = nil
             ) {
                 self.token = token
                 self.title = title
@@ -21683,6 +22605,10 @@ internal enum Components {
                 self.activitySelection = activitySelection
                 self.invitees = invitees
                 self.sharedWithUserIds = sharedWithUserIds
+                self.preferenceSubmitted = preferenceSubmitted
+                self.collaboration = collaboration
+                self.supportReference = supportReference
+                self.canReportOrganizer = canReportOrganizer
             }
             internal enum CodingKeys: String, CodingKey {
                 case token
@@ -21713,6 +22639,10 @@ internal enum Components {
                 case activitySelection
                 case invitees
                 case sharedWithUserIds
+                case preferenceSubmitted
+                case collaboration
+                case supportReference
+                case canReportOrganizer
             }
             internal init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -21828,6 +22758,22 @@ internal enum Components {
                     [Swift.String].self,
                     forKey: .sharedWithUserIds
                 )
+                self.preferenceSubmitted = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .preferenceSubmitted
+                )
+                self.collaboration = try container.decodeIfPresent(
+                    Components.Schemas.TimePollCollaboration.self,
+                    forKey: .collaboration
+                )
+                self.supportReference = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .supportReference
+                )
+                self.canReportOrganizer = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .canReportOrganizer
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "token",
                     "title",
@@ -21856,7 +22802,11 @@ internal enum Components {
                     "expiresAt",
                     "activitySelection",
                     "invitees",
-                    "sharedWithUserIds"
+                    "sharedWithUserIds",
+                    "preferenceSubmitted",
+                    "collaboration",
+                    "supportReference",
+                    "canReportOrganizer"
                 ])
             }
         }
@@ -22315,10 +23265,94 @@ internal enum Components {
             internal var planningMode: Components.Schemas.CreateTimePollRequest.PlanningModePayload?
             /// - Remark: Generated from `#/components/schemas/CreateTimePollRequest/fixedStart`.
             internal var fixedStart: Foundation.Date?
-            /// Optional shared-theme stage before scheduling; supported with COLLECT only. Existing plans omit it.
+            /// Optional activity suggestions with either flexible or fixed time. With FIXED, the chosen time is retained in COLLECTING at version zero until the activity is chosen and invitations are explicitly sent. Existing plans omit it.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTimePollRequest/chooseActivityTogether`.
             internal var chooseActivityTogether: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/CreateTimePollRequest/collaboration`.
+            internal struct CollaborationPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/CreateTimePollRequest/collaboration/activity`.
+                internal var activity: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/CreateTimePollRequest/collaboration/location`.
+                internal var location: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/CreateTimePollRequest/collaboration/time`.
+                internal var time: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/CreateTimePollRequest/collaboration/activityType`.
+                internal var activityType: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/CreateTimePollRequest/collaboration/activityOptions`.
+                internal var activityOptions: [Swift.String]
+                /// - Remark: Generated from `#/components/schemas/CreateTimePollRequest/collaboration/locationOptions`.
+                internal var locationOptions: [Swift.String]
+                /// Creates a new `CollaborationPayload`.
+                ///
+                /// - Parameters:
+                ///   - activity:
+                ///   - location:
+                ///   - time:
+                ///   - activityType:
+                ///   - activityOptions:
+                ///   - locationOptions:
+                internal init(
+                    activity: Swift.Bool,
+                    location: Swift.Bool,
+                    time: Swift.Bool,
+                    activityType: Swift.String? = nil,
+                    activityOptions: [Swift.String],
+                    locationOptions: [Swift.String]
+                ) {
+                    self.activity = activity
+                    self.location = location
+                    self.time = time
+                    self.activityType = activityType
+                    self.activityOptions = activityOptions
+                    self.locationOptions = locationOptions
+                }
+                internal enum CodingKeys: String, CodingKey {
+                    case activity
+                    case location
+                    case time
+                    case activityType
+                    case activityOptions
+                    case locationOptions
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.activity = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .activity
+                    )
+                    self.location = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .location
+                    )
+                    self.time = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .time
+                    )
+                    self.activityType = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .activityType
+                    )
+                    self.activityOptions = try container.decode(
+                        [Swift.String].self,
+                        forKey: .activityOptions
+                    )
+                    self.locationOptions = try container.decode(
+                        [Swift.String].self,
+                        forKey: .locationOptions
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "activity",
+                        "location",
+                        "time",
+                        "activityType",
+                        "activityOptions",
+                        "locationOptions"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/CreateTimePollRequest/collaboration`.
+            internal var collaboration: Components.Schemas.CreateTimePollRequest.CollaborationPayload?
             /// Creates a new `CreateTimePollRequest`.
             ///
             /// - Parameters:
@@ -22332,7 +23366,8 @@ internal enum Components {
             ///   - expectedCount:
             ///   - planningMode:
             ///   - fixedStart:
-            ///   - chooseActivityTogether: Optional shared-theme stage before scheduling; supported with COLLECT only. Existing plans omit it.
+            ///   - chooseActivityTogether: Optional activity suggestions with either flexible or fixed time. With FIXED, the chosen time is retained in COLLECTING at version zero until the activity is chosen and invitations are explicitly sent. Existing plans omit it.
+            ///   - collaboration:
             internal init(
                 title: Swift.String,
                 timeZone: Swift.String,
@@ -22344,7 +23379,8 @@ internal enum Components {
                 expectedCount: Swift.Int? = nil,
                 planningMode: Components.Schemas.CreateTimePollRequest.PlanningModePayload? = nil,
                 fixedStart: Foundation.Date? = nil,
-                chooseActivityTogether: Swift.Bool? = nil
+                chooseActivityTogether: Swift.Bool? = nil,
+                collaboration: Components.Schemas.CreateTimePollRequest.CollaborationPayload? = nil
             ) {
                 self.title = title
                 self.timeZone = timeZone
@@ -22357,6 +23393,7 @@ internal enum Components {
                 self.planningMode = planningMode
                 self.fixedStart = fixedStart
                 self.chooseActivityTogether = chooseActivityTogether
+                self.collaboration = collaboration
             }
             internal enum CodingKeys: String, CodingKey {
                 case title
@@ -22370,6 +23407,7 @@ internal enum Components {
                 case planningMode
                 case fixedStart
                 case chooseActivityTogether
+                case collaboration
             }
             internal init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -22417,6 +23455,10 @@ internal enum Components {
                     Swift.Bool.self,
                     forKey: .chooseActivityTogether
                 )
+                self.collaboration = try container.decodeIfPresent(
+                    Components.Schemas.CreateTimePollRequest.CollaborationPayload.self,
+                    forKey: .collaboration
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "title",
                     "timeZone",
@@ -22428,7 +23470,8 @@ internal enum Components {
                     "expectedCount",
                     "planningMode",
                     "fixedStart",
-                    "chooseActivityTogether"
+                    "chooseActivityTogether",
+                    "collaboration"
                 ])
             }
         }
@@ -22542,6 +23585,10 @@ internal enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TimePollInvitation/isGuest`.
             internal var isGuest: Swift.Bool?
+            /// Visible only to the organizer for guest records. True while the guest has not secured legacy access.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimePollInvitation/needsGuestRecovery`.
+            internal var needsGuestRecovery: Swift.Bool?
             /// Creates a new `TimePollInvitation`.
             ///
             /// - Parameters:
@@ -22551,13 +23598,15 @@ internal enum Components {
             ///   - selected:
             ///   - isMe:
             ///   - isGuest: True for a poll-scoped guest participating through the share page.
+            ///   - needsGuestRecovery: Visible only to the organizer for guest records. True while the guest has not secured legacy access.
             internal init(
                 id: Swift.String,
                 displayName: Swift.String,
                 status: Components.Schemas.TimePollInvitation.StatusPayload,
                 selected: Swift.Bool,
                 isMe: Swift.Bool,
-                isGuest: Swift.Bool? = nil
+                isGuest: Swift.Bool? = nil,
+                needsGuestRecovery: Swift.Bool? = nil
             ) {
                 self.id = id
                 self.displayName = displayName
@@ -22565,6 +23614,7 @@ internal enum Components {
                 self.selected = selected
                 self.isMe = isMe
                 self.isGuest = isGuest
+                self.needsGuestRecovery = needsGuestRecovery
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
@@ -22573,6 +23623,7 @@ internal enum Components {
                 case selected
                 case isMe
                 case isGuest
+                case needsGuestRecovery
             }
             internal init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -22600,13 +23651,18 @@ internal enum Components {
                     Swift.Bool.self,
                     forKey: .isGuest
                 )
+                self.needsGuestRecovery = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .needsGuestRecovery
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "id",
                     "displayName",
                     "status",
                     "selected",
                     "isMe",
-                    "isGuest"
+                    "isGuest",
+                    "needsGuestRecovery"
                 ])
             }
         }
@@ -22626,6 +23682,57 @@ internal enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SendPollInvitationsRequest/linkParticipantCount`.
             internal var linkParticipantCount: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/SendPollInvitationsRequest/arrangement`.
+            internal struct ArrangementPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/SendPollInvitationsRequest/arrangement/title`.
+                internal var title: Swift.String
+                /// - Remark: Generated from `#/components/schemas/SendPollInvitationsRequest/arrangement/activityType`.
+                internal var activityType: Swift.String
+                /// - Remark: Generated from `#/components/schemas/SendPollInvitationsRequest/arrangement/location`.
+                internal var location: Swift.String
+                /// Creates a new `ArrangementPayload`.
+                ///
+                /// - Parameters:
+                ///   - title:
+                ///   - activityType:
+                ///   - location:
+                internal init(
+                    title: Swift.String,
+                    activityType: Swift.String,
+                    location: Swift.String
+                ) {
+                    self.title = title
+                    self.activityType = activityType
+                    self.location = location
+                }
+                internal enum CodingKeys: String, CodingKey {
+                    case title
+                    case activityType
+                    case location
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.title = try container.decode(
+                        Swift.String.self,
+                        forKey: .title
+                    )
+                    self.activityType = try container.decode(
+                        Swift.String.self,
+                        forKey: .activityType
+                    )
+                    self.location = try container.decode(
+                        Swift.String.self,
+                        forKey: .location
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "title",
+                        "activityType",
+                        "location"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/SendPollInvitationsRequest/arrangement`.
+            internal var arrangement: Components.Schemas.SendPollInvitationsRequest.ArrangementPayload?
             /// Creates a new `SendPollInvitationsRequest`.
             ///
             /// - Parameters:
@@ -22634,18 +23741,21 @@ internal enum Components {
             ///   - version:
             ///   - end: Explicit end chosen by the creator; supports half-day/full-day ranges. If omitted, older clients keep the stored duration or 60-minute fallback.
             ///   - linkParticipantCount: Optional total including the organizer. Generates an open fixed-time invitation on the same plan/link so friends can confirm without an availability response. When omitted, attendeeIds remains a closed roster with at least one other person.
+            ///   - arrangement:
             internal init(
                 start: Foundation.Date,
                 attendeeIds: [Swift.String],
                 version: Swift.Int,
                 end: Foundation.Date? = nil,
-                linkParticipantCount: Swift.Int? = nil
+                linkParticipantCount: Swift.Int? = nil,
+                arrangement: Components.Schemas.SendPollInvitationsRequest.ArrangementPayload? = nil
             ) {
                 self.start = start
                 self.attendeeIds = attendeeIds
                 self.version = version
                 self.end = end
                 self.linkParticipantCount = linkParticipantCount
+                self.arrangement = arrangement
             }
             internal enum CodingKeys: String, CodingKey {
                 case start
@@ -22653,6 +23763,7 @@ internal enum Components {
                 case version
                 case end
                 case linkParticipantCount
+                case arrangement
             }
             internal init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -22676,12 +23787,17 @@ internal enum Components {
                     Swift.Int.self,
                     forKey: .linkParticipantCount
                 )
+                self.arrangement = try container.decodeIfPresent(
+                    Components.Schemas.SendPollInvitationsRequest.ArrangementPayload.self,
+                    forKey: .arrangement
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "start",
                     "attendeeIds",
                     "version",
                     "end",
-                    "linkParticipantCount"
+                    "linkParticipantCount",
+                    "arrangement"
                 ])
             }
         }
@@ -22775,6 +23891,208 @@ internal enum Components {
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "displayName"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/GuestRecoveryRequest`.
+        internal struct GuestRecoveryRequest: Codable, Hashable, Sendable {
+            /// CUID of the guest response or invitation in this plan.
+            ///
+            /// - Remark: Generated from `#/components/schemas/GuestRecoveryRequest/participantId`.
+            internal var participantId: Swift.String
+            /// Creates a new `GuestRecoveryRequest`.
+            ///
+            /// - Parameters:
+            ///   - participantId: CUID of the guest response or invitation in this plan.
+            internal init(participantId: Swift.String) {
+                self.participantId = participantId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case participantId
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.participantId = try container.decode(
+                    Swift.String.self,
+                    forKey: .participantId
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "participantId"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/GuestRecoveryEnvelope`.
+        internal struct GuestRecoveryEnvelope: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GuestRecoveryEnvelope/data`.
+            internal struct DataPayload: Codable, Hashable, Sendable {
+                /// Contains a private credential in the URL fragment. Never log or redistribute it.
+                ///
+                /// - Remark: Generated from `#/components/schemas/GuestRecoveryEnvelope/data/recoveryUrl`.
+                internal var recoveryUrl: Swift.String
+                /// Creates a new `DataPayload`.
+                ///
+                /// - Parameters:
+                ///   - recoveryUrl: Contains a private credential in the URL fragment. Never log or redistribute it.
+                internal init(recoveryUrl: Swift.String) {
+                    self.recoveryUrl = recoveryUrl
+                }
+                internal enum CodingKeys: String, CodingKey {
+                    case recoveryUrl
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.recoveryUrl = try container.decode(
+                        Swift.String.self,
+                        forKey: .recoveryUrl
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "recoveryUrl"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/GuestRecoveryEnvelope/data`.
+            internal var data: Components.Schemas.GuestRecoveryEnvelope.DataPayload
+            /// Creates a new `GuestRecoveryEnvelope`.
+            ///
+            /// - Parameters:
+            ///   - data:
+            internal init(data: Components.Schemas.GuestRecoveryEnvelope.DataPayload) {
+                self.data = data
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case data
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.data = try container.decode(
+                    Components.Schemas.GuestRecoveryEnvelope.DataPayload.self,
+                    forKey: .data
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "data"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SuggestTimePollOptionRequest`.
+        internal struct SuggestTimePollOptionRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SuggestTimePollOptionRequest/kind`.
+            internal enum KindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case activity = "ACTIVITY"
+                case location = "LOCATION"
+            }
+            /// - Remark: Generated from `#/components/schemas/SuggestTimePollOptionRequest/kind`.
+            internal var kind: Components.Schemas.SuggestTimePollOptionRequest.KindPayload
+            /// - Remark: Generated from `#/components/schemas/SuggestTimePollOptionRequest/value`.
+            internal var value: Swift.String
+            /// Creates a new `SuggestTimePollOptionRequest`.
+            ///
+            /// - Parameters:
+            ///   - kind:
+            ///   - value:
+            internal init(
+                kind: Components.Schemas.SuggestTimePollOptionRequest.KindPayload,
+                value: Swift.String
+            ) {
+                self.kind = kind
+                self.value = value
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case kind
+                case value
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.kind = try container.decode(
+                    Components.Schemas.SuggestTimePollOptionRequest.KindPayload.self,
+                    forKey: .kind
+                )
+                self.value = try container.decode(
+                    Swift.String.self,
+                    forKey: .value
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "kind",
+                    "value"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SetTimePollOptionInterestRequest`.
+        internal struct SetTimePollOptionInterestRequest: Codable, Hashable, Sendable {
+            /// CUID.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SetTimePollOptionInterestRequest/optionId`.
+            internal var optionId: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SetTimePollOptionInterestRequest/interested`.
+            internal var interested: Swift.Bool
+            /// Creates a new `SetTimePollOptionInterestRequest`.
+            ///
+            /// - Parameters:
+            ///   - optionId: CUID.
+            ///   - interested:
+            internal init(
+                optionId: Swift.String,
+                interested: Swift.Bool
+            ) {
+                self.optionId = optionId
+                self.interested = interested
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case optionId
+                case interested
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.optionId = try container.decode(
+                    Swift.String.self,
+                    forKey: .optionId
+                )
+                self.interested = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .interested
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "optionId",
+                    "interested"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SaveTimePollPreferencesRequest`.
+        internal struct SaveTimePollPreferencesRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SaveTimePollPreferencesRequest/optionIds`.
+            internal var optionIds: [Swift.String]
+            /// Omit to preserve availability. Send an empty array to report no availability.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveTimePollPreferencesRequest/slotIds`.
+            internal var slotIds: [Swift.Int]?
+            /// Creates a new `SaveTimePollPreferencesRequest`.
+            ///
+            /// - Parameters:
+            ///   - optionIds:
+            ///   - slotIds: Omit to preserve availability. Send an empty array to report no availability.
+            internal init(
+                optionIds: [Swift.String],
+                slotIds: [Swift.Int]? = nil
+            ) {
+                self.optionIds = optionIds
+                self.slotIds = slotIds
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case optionIds
+                case slotIds
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.optionIds = try container.decode(
+                    [Swift.String].self,
+                    forKey: .optionIds
+                )
+                self.slotIds = try container.decodeIfPresent(
+                    [Swift.Int].self,
+                    forKey: .slotIds
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "optionIds",
+                    "slotIds"
                 ])
             }
         }
@@ -23288,6 +24606,535 @@ internal enum Components {
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "title",
                     "location"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WeeklyPlan`.
+        internal struct WeeklyPlan: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/sourceToken`.
+            internal var sourceToken: Swift.String
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/title`.
+            internal var title: Swift.String
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/location`.
+            internal var location: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/timeZone`.
+            internal var timeZone: Swift.String
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/dates`.
+            internal var dates: [Swift.String]
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/startMinute`.
+            internal var startMinute: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/endMinute`.
+            internal var endMinute: Swift.Int
+            /// Local calendar date in the organizer’s plan time zone.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/occurrenceDate`.
+            internal var occurrenceDate: Swift.String
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/status`.
+            internal enum StatusPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case preview = "PREVIEW"
+                case active = "ACTIVE"
+                case paused = "PAUSED"
+                case stopped = "STOPPED"
+            }
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/status`.
+            internal var status: Components.Schemas.WeeklyPlan.StatusPayload
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/isPlus`.
+            internal var isPlus: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/draftReady`.
+            internal var draftReady: Swift.Bool
+            /// Non-secret plan reference. Always resolve within the signed-in organizer's weekly list.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/sourceId`.
+            internal var sourceId: Swift.String
+            /// Creates a new `WeeklyPlan`.
+            ///
+            /// - Parameters:
+            ///   - sourceToken:
+            ///   - title:
+            ///   - location:
+            ///   - timeZone:
+            ///   - dates:
+            ///   - startMinute:
+            ///   - endMinute:
+            ///   - occurrenceDate: Local calendar date in the organizer’s plan time zone.
+            ///   - status:
+            ///   - isPlus:
+            ///   - draftReady:
+            ///   - sourceId: Non-secret plan reference. Always resolve within the signed-in organizer's weekly list.
+            internal init(
+                sourceToken: Swift.String,
+                title: Swift.String,
+                location: Swift.String? = nil,
+                timeZone: Swift.String,
+                dates: [Swift.String],
+                startMinute: Swift.Int,
+                endMinute: Swift.Int,
+                occurrenceDate: Swift.String,
+                status: Components.Schemas.WeeklyPlan.StatusPayload,
+                isPlus: Swift.Bool,
+                draftReady: Swift.Bool,
+                sourceId: Swift.String
+            ) {
+                self.sourceToken = sourceToken
+                self.title = title
+                self.location = location
+                self.timeZone = timeZone
+                self.dates = dates
+                self.startMinute = startMinute
+                self.endMinute = endMinute
+                self.occurrenceDate = occurrenceDate
+                self.status = status
+                self.isPlus = isPlus
+                self.draftReady = draftReady
+                self.sourceId = sourceId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case sourceToken
+                case title
+                case location
+                case timeZone
+                case dates
+                case startMinute
+                case endMinute
+                case occurrenceDate
+                case status
+                case isPlus
+                case draftReady
+                case sourceId
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.sourceToken = try container.decode(
+                    Swift.String.self,
+                    forKey: .sourceToken
+                )
+                self.title = try container.decode(
+                    Swift.String.self,
+                    forKey: .title
+                )
+                self.location = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .location
+                )
+                self.timeZone = try container.decode(
+                    Swift.String.self,
+                    forKey: .timeZone
+                )
+                self.dates = try container.decode(
+                    [Swift.String].self,
+                    forKey: .dates
+                )
+                self.startMinute = try container.decode(
+                    Swift.Int.self,
+                    forKey: .startMinute
+                )
+                self.endMinute = try container.decode(
+                    Swift.Int.self,
+                    forKey: .endMinute
+                )
+                self.occurrenceDate = try container.decode(
+                    Swift.String.self,
+                    forKey: .occurrenceDate
+                )
+                self.status = try container.decode(
+                    Components.Schemas.WeeklyPlan.StatusPayload.self,
+                    forKey: .status
+                )
+                self.isPlus = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .isPlus
+                )
+                self.draftReady = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .draftReady
+                )
+                self.sourceId = try container.decode(
+                    Swift.String.self,
+                    forKey: .sourceId
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "sourceToken",
+                    "title",
+                    "location",
+                    "timeZone",
+                    "dates",
+                    "startMinute",
+                    "endMinute",
+                    "occurrenceDate",
+                    "status",
+                    "isPlus",
+                    "draftReady",
+                    "sourceId"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WeeklyPlanEnvelope`.
+        internal struct WeeklyPlanEnvelope: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlanEnvelope/data`.
+            internal var data: Components.Schemas.WeeklyPlan
+            /// Creates a new `WeeklyPlanEnvelope`.
+            ///
+            /// - Parameters:
+            ///   - data:
+            internal init(data: Components.Schemas.WeeklyPlan) {
+                self.data = data
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case data
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.data = try container.decode(
+                    Components.Schemas.WeeklyPlan.self,
+                    forKey: .data
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "data"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WeeklyPlanListEnvelope`.
+        internal struct WeeklyPlanListEnvelope: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlanListEnvelope/data`.
+            internal struct DataPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/WeeklyPlanListEnvelope/data/plans`.
+                internal var plans: [Components.Schemas.WeeklyPlan]
+                /// Creates a new `DataPayload`.
+                ///
+                /// - Parameters:
+                ///   - plans:
+                internal init(plans: [Components.Schemas.WeeklyPlan]) {
+                    self.plans = plans
+                }
+                internal enum CodingKeys: String, CodingKey {
+                    case plans
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.plans = try container.decode(
+                        [Components.Schemas.WeeklyPlan].self,
+                        forKey: .plans
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "plans"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlanListEnvelope/data`.
+            internal var data: Components.Schemas.WeeklyPlanListEnvelope.DataPayload
+            /// Creates a new `WeeklyPlanListEnvelope`.
+            ///
+            /// - Parameters:
+            ///   - data:
+            internal init(data: Components.Schemas.WeeklyPlanListEnvelope.DataPayload) {
+                self.data = data
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case data
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.data = try container.decode(
+                    Components.Schemas.WeeklyPlanListEnvelope.DataPayload.self,
+                    forKey: .data
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "data"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WeeklyPlanChangeRequest`.
+        internal struct WeeklyPlanChangeRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlanChangeRequest/action`.
+            internal enum ActionPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case enable = "ENABLE"
+                case pause = "PAUSE"
+                case resume = "RESUME"
+                case skip = "SKIP"
+                case stop = "STOP"
+                case confirm = "CONFIRM"
+            }
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlanChangeRequest/action`.
+            internal var action: Components.Schemas.WeeklyPlanChangeRequest.ActionPayload
+            /// Local calendar date in the organizer’s plan time zone.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlanChangeRequest/occurrenceDate`.
+            internal var occurrenceDate: Swift.String
+            /// Creates a new `WeeklyPlanChangeRequest`.
+            ///
+            /// - Parameters:
+            ///   - action:
+            ///   - occurrenceDate: Local calendar date in the organizer’s plan time zone.
+            internal init(
+                action: Components.Schemas.WeeklyPlanChangeRequest.ActionPayload,
+                occurrenceDate: Swift.String
+            ) {
+                self.action = action
+                self.occurrenceDate = occurrenceDate
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case action
+                case occurrenceDate
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.action = try container.decode(
+                    Components.Schemas.WeeklyPlanChangeRequest.ActionPayload.self,
+                    forKey: .action
+                )
+                self.occurrenceDate = try container.decode(
+                    Swift.String.self,
+                    forKey: .occurrenceDate
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "action",
+                    "occurrenceDate"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/WeeklyPlanChangeEnvelope`.
+        internal struct WeeklyPlanChangeEnvelope: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlanChangeEnvelope/data`.
+            internal struct DataPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/WeeklyPlanChangeEnvelope/data/plan`.
+                internal var plan: Components.Schemas.WeeklyPlan
+                /// Only CONFIRM returns a fresh poll token. Replaying a confirmed occurrence returns the same token.
+                ///
+                /// - Remark: Generated from `#/components/schemas/WeeklyPlanChangeEnvelope/data/createdPollToken`.
+                internal var createdPollToken: Swift.String?
+                /// Creates a new `DataPayload`.
+                ///
+                /// - Parameters:
+                ///   - plan:
+                ///   - createdPollToken: Only CONFIRM returns a fresh poll token. Replaying a confirmed occurrence returns the same token.
+                internal init(
+                    plan: Components.Schemas.WeeklyPlan,
+                    createdPollToken: Swift.String? = nil
+                ) {
+                    self.plan = plan
+                    self.createdPollToken = createdPollToken
+                }
+                internal enum CodingKeys: String, CodingKey {
+                    case plan
+                    case createdPollToken
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.plan = try container.decode(
+                        Components.Schemas.WeeklyPlan.self,
+                        forKey: .plan
+                    )
+                    self.createdPollToken = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .createdPollToken
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "plan",
+                        "createdPollToken"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlanChangeEnvelope/data`.
+            internal var data: Components.Schemas.WeeklyPlanChangeEnvelope.DataPayload
+            /// Creates a new `WeeklyPlanChangeEnvelope`.
+            ///
+            /// - Parameters:
+            ///   - data:
+            internal init(data: Components.Schemas.WeeklyPlanChangeEnvelope.DataPayload) {
+                self.data = data
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case data
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.data = try container.decode(
+                    Components.Schemas.WeeklyPlanChangeEnvelope.DataPayload.self,
+                    forKey: .data
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "data"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PlanOrganizerReport`.
+        internal struct PlanOrganizerReport: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PlanOrganizerReport/action`.
+            internal enum ActionPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case report = "REPORT"
+            }
+            /// - Remark: Generated from `#/components/schemas/PlanOrganizerReport/action`.
+            internal var action: Components.Schemas.PlanOrganizerReport.ActionPayload
+            /// - Remark: Generated from `#/components/schemas/PlanOrganizerReport/reason`.
+            internal enum ReasonPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case harassment = "HARASSMENT"
+                case repeatedUnwantedContact = "REPEATED_UNWANTED_CONTACT"
+                case offensiveLanguage = "OFFENSIVE_LANGUAGE"
+                case spam = "SPAM"
+                case fakeIdentity = "FAKE_IDENTITY"
+                case other = "OTHER"
+            }
+            /// - Remark: Generated from `#/components/schemas/PlanOrganizerReport/reason`.
+            internal var reason: Components.Schemas.PlanOrganizerReport.ReasonPayload
+            /// - Remark: Generated from `#/components/schemas/PlanOrganizerReport/details`.
+            internal var details: Swift.String?
+            /// Creates a new `PlanOrganizerReport`.
+            ///
+            /// - Parameters:
+            ///   - action:
+            ///   - reason:
+            ///   - details:
+            internal init(
+                action: Components.Schemas.PlanOrganizerReport.ActionPayload,
+                reason: Components.Schemas.PlanOrganizerReport.ReasonPayload,
+                details: Swift.String? = nil
+            ) {
+                self.action = action
+                self.reason = reason
+                self.details = details
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case action
+                case reason
+                case details
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.action = try container.decode(
+                    Components.Schemas.PlanOrganizerReport.ActionPayload.self,
+                    forKey: .action
+                )
+                self.reason = try container.decode(
+                    Components.Schemas.PlanOrganizerReport.ReasonPayload.self,
+                    forKey: .reason
+                )
+                self.details = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .details
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "action",
+                    "reason",
+                    "details"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PlanOrganizerBlock`.
+        internal struct PlanOrganizerBlock: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PlanOrganizerBlock/action`.
+            internal enum ActionPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case block = "BLOCK"
+            }
+            /// - Remark: Generated from `#/components/schemas/PlanOrganizerBlock/action`.
+            internal var action: Components.Schemas.PlanOrganizerBlock.ActionPayload
+            /// Creates a new `PlanOrganizerBlock`.
+            ///
+            /// - Parameters:
+            ///   - action:
+            internal init(action: Components.Schemas.PlanOrganizerBlock.ActionPayload) {
+                self.action = action
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case action
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.action = try container.decode(
+                    Components.Schemas.PlanOrganizerBlock.ActionPayload.self,
+                    forKey: .action
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "action"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PlanSafetyRequest`.
+        internal enum PlanSafetyRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PlanSafetyRequest/case1`.
+            case PlanOrganizerReport(Components.Schemas.PlanOrganizerReport)
+            /// - Remark: Generated from `#/components/schemas/PlanSafetyRequest/case2`.
+            case PlanOrganizerBlock(Components.Schemas.PlanOrganizerBlock)
+            internal init(from decoder: any Swift.Decoder) throws {
+                var errors: [any Swift.Error] = []
+                do {
+                    self = .PlanOrganizerReport(try .init(from: decoder))
+                    return
+                } catch {
+                    errors.append(error)
+                }
+                do {
+                    self = .PlanOrganizerBlock(try .init(from: decoder))
+                    return
+                } catch {
+                    errors.append(error)
+                }
+                throw Swift.DecodingError.failedToDecodeOneOfSchema(
+                    type: Self.self,
+                    codingPath: decoder.codingPath,
+                    errors: errors
+                )
+            }
+            internal func encode(to encoder: any Swift.Encoder) throws {
+                switch self {
+                case let .PlanOrganizerReport(value):
+                    try value.encode(to: encoder)
+                case let .PlanOrganizerBlock(value):
+                    try value.encode(to: encoder)
+                }
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PlanSafetyEnvelope`.
+        internal struct PlanSafetyEnvelope: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PlanSafetyEnvelope/data`.
+            internal struct DataPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/PlanSafetyEnvelope/data/action`.
+                internal enum ActionPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case report = "REPORT"
+                    case block = "BLOCK"
+                }
+                /// - Remark: Generated from `#/components/schemas/PlanSafetyEnvelope/data/action`.
+                internal var action: Components.Schemas.PlanSafetyEnvelope.DataPayload.ActionPayload
+                /// Creates a new `DataPayload`.
+                ///
+                /// - Parameters:
+                ///   - action:
+                internal init(action: Components.Schemas.PlanSafetyEnvelope.DataPayload.ActionPayload) {
+                    self.action = action
+                }
+                internal enum CodingKeys: String, CodingKey {
+                    case action
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.action = try container.decode(
+                        Components.Schemas.PlanSafetyEnvelope.DataPayload.ActionPayload.self,
+                        forKey: .action
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "action"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/PlanSafetyEnvelope/data`.
+            internal var data: Components.Schemas.PlanSafetyEnvelope.DataPayload
+            /// Creates a new `PlanSafetyEnvelope`.
+            ///
+            /// - Parameters:
+            ///   - data:
+            internal init(data: Components.Schemas.PlanSafetyEnvelope.DataPayload) {
+                self.data = data
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case data
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.data = try container.decode(
+                    Components.Schemas.PlanSafetyEnvelope.DataPayload.self,
+                    forKey: .data
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "data"
                 ])
             }
         }
@@ -55928,6 +57775,240 @@ internal enum Operations {
             }
         }
     }
+    /// - Remark: HTTP `POST /api/v1/storekit/notifications`.
+    /// - Remark: Generated from `#/paths//api/v1/storekit/notifications/post(receiveStoreKitNotification)`.
+    internal enum ReceiveStoreKitNotification {
+        internal static let id: Swift.String = "receiveStoreKitNotification"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/v1/storekit/notifications/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ReceiveStoreKitNotification.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ReceiveStoreKitNotification.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ReceiveStoreKitNotification.Input.Headers
+            /// - Remark: Generated from `#/paths/api/v1/storekit/notifications/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/storekit/notifications/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.StoreKitNotificationRequest)
+            }
+            internal var body: Operations.ReceiveStoreKitNotification.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                headers: Operations.ReceiveStoreKitNotification.Input.Headers = .init(),
+                body: Operations.ReceiveStoreKitNotification.Input.Body
+            ) {
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/storekit/notifications/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/v1/storekit/notifications/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.StoreKitNotificationEnvelope)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.StoreKitNotificationEnvelope {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ReceiveStoreKitNotification.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ReceiveStoreKitNotification.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// App Store Server Notifications V2 signed payload received. Authentication is by Apple signature, not a user session.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/storekit/notifications/post(receiveStoreKitNotification)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ReceiveStoreKitNotification.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ReceiveStoreKitNotification.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/storekit/notifications/post(receiveStoreKitNotification)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            internal var badRequest: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/storekit/notifications/post(receiveStoreKitNotification)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            internal var conflict: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/storekit/notifications/post(receiveStoreKitNotification)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/storekit/notifications/post(receiveStoreKitNotification)/responses/500`.
+            ///
+            /// HTTP response code: `500 internalServerError`.
+            case internalServerError(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.internalServerError`.
+            ///
+            /// - Throws: An error if `self` is not `.internalServerError`.
+            /// - SeeAlso: `.internalServerError`.
+            internal var internalServerError: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .internalServerError(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/storekit/notifications/post(receiveStoreKitNotification)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            internal var serviceUnavailable: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// - Remark: HTTP `GET /api/v1/me/blocks`.
     /// - Remark: Generated from `#/paths//api/v1/me/blocks/get(listBlockedUsers)`.
     internal enum ListBlockedUsers {
@@ -59923,6 +62004,309 @@ internal enum Operations {
             /// Stable API error.
             ///
             /// - Remark: Generated from `#/paths//api/v1/me/mutual-opportunities/{opportunityId}/decision/delete(withdrawMutualOpportunityDecision)/responses/500`.
+            ///
+            /// HTTP response code: `500 internalServerError`.
+            case internalServerError(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.internalServerError`.
+            ///
+            /// - Throws: An error if `self` is not `.internalServerError`.
+            /// - SeeAlso: `.internalServerError`.
+            internal var internalServerError: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .internalServerError(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// - Remark: HTTP `POST /api/v1/me/mutual-opportunities/{opportunityId}/safety`.
+    /// - Remark: Generated from `#/paths//api/v1/me/mutual-opportunities/{opportunityId}/safety/post(performOpportunitySafetyAction)`.
+    internal enum PerformOpportunitySafetyAction {
+        internal static let id: Swift.String = "performOpportunitySafetyAction"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/v1/me/mutual-opportunities/{opportunityId}/safety/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/me/mutual-opportunities/{opportunityId}/safety/POST/path/opportunityId`.
+                internal var opportunityId: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - opportunityId:
+                internal init(opportunityId: Swift.String) {
+                    self.opportunityId = opportunityId
+                }
+            }
+            internal var path: Operations.PerformOpportunitySafetyAction.Input.Path
+            /// - Remark: Generated from `#/paths/api/v1/me/mutual-opportunities/{opportunityId}/safety/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/me/mutual-opportunities/{opportunityId}/safety/POST/header/Idempotency-Key`.
+                internal var idempotencyKey: Swift.String
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.PerformOpportunitySafetyAction.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - idempotencyKey:
+                ///   - accept:
+                internal init(
+                    idempotencyKey: Swift.String,
+                    accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.PerformOpportunitySafetyAction.AcceptableContentType>] = .defaultValues()
+                ) {
+                    self.idempotencyKey = idempotencyKey
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.PerformOpportunitySafetyAction.Input.Headers
+            /// - Remark: Generated from `#/paths/api/v1/me/mutual-opportunities/{opportunityId}/safety/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/me/mutual-opportunities/{opportunityId}/safety/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.OpportunitySafetyRequest)
+            }
+            internal var body: Operations.PerformOpportunitySafetyAction.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.PerformOpportunitySafetyAction.Input.Path,
+                headers: Operations.PerformOpportunitySafetyAction.Input.Headers,
+                body: Operations.PerformOpportunitySafetyAction.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/me/mutual-opportunities/{opportunityId}/safety/POST/responses/201/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/v1/me/mutual-opportunities/{opportunityId}/safety/POST/responses/201/content/application\/json`.
+                    case json(Components.Schemas.OpportunitySafetyEnvelope)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.OpportunitySafetyEnvelope {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.PerformOpportunitySafetyAction.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.PerformOpportunitySafetyAction.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// Peer blocked or report created. The peer identifier is resolved on the server.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/mutual-opportunities/{opportunityId}/safety/post(performOpportunitySafetyAction)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.PerformOpportunitySafetyAction.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            internal var created: Operations.PerformOpportunitySafetyAction.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/mutual-opportunities/{opportunityId}/safety/post(performOpportunitySafetyAction)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            internal var badRequest: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/mutual-opportunities/{opportunityId}/safety/post(performOpportunitySafetyAction)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            internal var unauthorized: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/mutual-opportunities/{opportunityId}/safety/post(performOpportunitySafetyAction)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            internal var forbidden: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/mutual-opportunities/{opportunityId}/safety/post(performOpportunitySafetyAction)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            internal var notFound: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/mutual-opportunities/{opportunityId}/safety/post(performOpportunitySafetyAction)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            internal var conflict: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/mutual-opportunities/{opportunityId}/safety/post(performOpportunitySafetyAction)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/mutual-opportunities/{opportunityId}/safety/post(performOpportunitySafetyAction)/responses/500`.
             ///
             /// HTTP response code: `500 internalServerError`.
             case internalServerError(Components.Responses._Error)
@@ -67514,28 +69898,13 @@ internal enum Operations {
             internal struct Ok: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/v1/me/membership/GET/responses/200/content`.
                 internal enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/v1/me/membership/GET/responses/200/content/json`.
-                    internal struct JsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/v1/me/membership/GET/responses/200/content/json/data`.
-                        internal var data: Components.Schemas.MembershipStatus
-                        /// Creates a new `JsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - data:
-                        internal init(data: Components.Schemas.MembershipStatus) {
-                            self.data = data
-                        }
-                        internal enum CodingKeys: String, CodingKey {
-                            case data
-                        }
-                    }
                     /// - Remark: Generated from `#/paths/api/v1/me/membership/GET/responses/200/content/application\/json`.
-                    case json(Operations.GetMembership.Output.Ok.Body.JsonPayload)
+                    case json(Components.Schemas.SubscriptionMembershipEnvelope)
                     /// The associated value of the enum case if `self` is `.json`.
                     ///
                     /// - Throws: An error if `self` is not `.json`.
                     /// - SeeAlso: `.json`.
-                    internal var json: Operations.GetMembership.Output.Ok.Body.JsonPayload {
+                    internal var json: Components.Schemas.SubscriptionMembershipEnvelope {
                         get throws {
                             switch self {
                             case let .json(body):
@@ -67641,6 +70010,309 @@ internal enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// - Remark: HTTP `POST /api/v1/me/membership/transactions`.
+    /// - Remark: Generated from `#/paths//api/v1/me/membership/transactions/post(verifyPlusTransaction)`.
+    internal enum VerifyPlusTransaction {
+        internal static let id: Swift.String = "verifyPlusTransaction"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/v1/me/membership/transactions/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.VerifyPlusTransaction.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.VerifyPlusTransaction.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.VerifyPlusTransaction.Input.Headers
+            /// - Remark: Generated from `#/paths/api/v1/me/membership/transactions/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/me/membership/transactions/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.VerifyPlusTransactionRequest)
+            }
+            internal var body: Operations.VerifyPlusTransaction.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                headers: Operations.VerifyPlusTransaction.Input.Headers = .init(),
+                body: Operations.VerifyPlusTransaction.Input.Body
+            ) {
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/me/membership/transactions/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/v1/me/membership/transactions/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.SubscriptionMembershipEnvelope)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.SubscriptionMembershipEnvelope {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.VerifyPlusTransaction.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.VerifyPlusTransaction.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Updated membership after verifying an Apple-signed transaction against the signed-in account.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/transactions/post(verifyPlusTransaction)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.VerifyPlusTransaction.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.VerifyPlusTransaction.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/transactions/post(verifyPlusTransaction)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            internal var badRequest: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/transactions/post(verifyPlusTransaction)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            internal var unauthorized: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/transactions/post(verifyPlusTransaction)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            internal var forbidden: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/transactions/post(verifyPlusTransaction)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            internal var conflict: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/transactions/post(verifyPlusTransaction)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/transactions/post(verifyPlusTransaction)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            internal var tooManyRequests: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/transactions/post(verifyPlusTransaction)/responses/500`.
+            ///
+            /// HTTP response code: `500 internalServerError`.
+            case internalServerError(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.internalServerError`.
+            ///
+            /// - Throws: An error if `self` is not `.internalServerError`.
+            /// - SeeAlso: `.internalServerError`.
+            internal var internalServerError: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .internalServerError(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/transactions/post(verifyPlusTransaction)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            internal var serviceUnavailable: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
                             response: self
                         )
                     }
@@ -71483,6 +74155,302 @@ internal enum Operations {
             }
         }
     }
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/guest-recovery`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/guest-recovery/post(issueLegacyGuestRecovery)`.
+    internal enum IssueLegacyGuestRecovery {
+        internal static let id: Swift.String = "issueLegacyGuestRecovery"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/guest-recovery/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/guest-recovery/POST/path/token`.
+                internal var token: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - token:
+                internal init(token: Swift.String) {
+                    self.token = token
+                }
+            }
+            internal var path: Operations.IssueLegacyGuestRecovery.Input.Path
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/guest-recovery/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.IssueLegacyGuestRecovery.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.IssueLegacyGuestRecovery.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.IssueLegacyGuestRecovery.Input.Headers
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/guest-recovery/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/guest-recovery/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.GuestRecoveryRequest)
+            }
+            internal var body: Operations.IssueLegacyGuestRecovery.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.IssueLegacyGuestRecovery.Input.Path,
+                headers: Operations.IssueLegacyGuestRecovery.Input.Headers = .init(),
+                body: Operations.IssueLegacyGuestRecovery.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/guest-recovery/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/guest-recovery/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.GuestRecoveryEnvelope)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.GuestRecoveryEnvelope {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.IssueLegacyGuestRecovery.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.IssueLegacyGuestRecovery.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Recovery link for the organizer to share privately with the unclaimed guest. Issuing another invalidates the previous link.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/guest-recovery/post(issueLegacyGuestRecovery)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.IssueLegacyGuestRecovery.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.IssueLegacyGuestRecovery.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/guest-recovery/post(issueLegacyGuestRecovery)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            internal var badRequest: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/guest-recovery/post(issueLegacyGuestRecovery)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            internal var unauthorized: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/guest-recovery/post(issueLegacyGuestRecovery)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            internal var forbidden: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/guest-recovery/post(issueLegacyGuestRecovery)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            internal var notFound: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/guest-recovery/post(issueLegacyGuestRecovery)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            internal var conflict: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/guest-recovery/post(issueLegacyGuestRecovery)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/guest-recovery/post(issueLegacyGuestRecovery)/responses/500`.
+            ///
+            /// HTTP response code: `500 internalServerError`.
+            case internalServerError(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.internalServerError`.
+            ///
+            /// - Throws: An error if `self` is not `.internalServerError`.
+            /// - SeeAlso: `.internalServerError`.
+            internal var internalServerError: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .internalServerError(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Suggest an activity while the shared-theme plan is collecting ideas.
     ///
     /// - Remark: HTTP `POST /api/v1/time-polls/{token}/activities`.
@@ -72257,6 +75225,894 @@ internal enum Operations {
             /// Stable API error.
             ///
             /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/activities/choose/post(chooseTimePollActivity)/responses/500`.
+            ///
+            /// HTTP response code: `500 internalServerError`.
+            case internalServerError(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.internalServerError`.
+            ///
+            /// - Throws: An error if `self` is not `.internalServerError`.
+            /// - SeeAlso: `.internalServerError`.
+            internal var internalServerError: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .internalServerError(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/options`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/post(suggestTimePollOption)`.
+    internal enum SuggestTimePollOption {
+        internal static let id: Swift.String = "suggestTimePollOption"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/POST/path/token`.
+                internal var token: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - token:
+                internal init(token: Swift.String) {
+                    self.token = token
+                }
+            }
+            internal var path: Operations.SuggestTimePollOption.Input.Path
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SuggestTimePollOption.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SuggestTimePollOption.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.SuggestTimePollOption.Input.Headers
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.SuggestTimePollOptionRequest)
+            }
+            internal var body: Operations.SuggestTimePollOption.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.SuggestTimePollOption.Input.Path,
+                headers: Operations.SuggestTimePollOption.Input.Headers = .init(),
+                body: Operations.SuggestTimePollOption.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.TimePollEnvelope)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.TimePollEnvelope {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.SuggestTimePollOption.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.SuggestTimePollOption.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Suggest an activity or location while a collaborative plan is collecting preferences.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/post(suggestTimePollOption)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.SuggestTimePollOption.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.SuggestTimePollOption.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/post(suggestTimePollOption)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            internal var badRequest: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/post(suggestTimePollOption)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            internal var unauthorized: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/post(suggestTimePollOption)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            internal var forbidden: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/post(suggestTimePollOption)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            internal var notFound: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/post(suggestTimePollOption)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            internal var conflict: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/post(suggestTimePollOption)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/post(suggestTimePollOption)/responses/500`.
+            ///
+            /// HTTP response code: `500 internalServerError`.
+            case internalServerError(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.internalServerError`.
+            ///
+            /// - Throws: An error if `self` is not `.internalServerError`.
+            /// - SeeAlso: `.internalServerError`.
+            internal var internalServerError: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .internalServerError(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/options/interest`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/interest/post(setTimePollOptionInterest)`.
+    internal enum SetTimePollOptionInterest {
+        internal static let id: Swift.String = "setTimePollOptionInterest"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/interest/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/interest/POST/path/token`.
+                internal var token: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - token:
+                internal init(token: Swift.String) {
+                    self.token = token
+                }
+            }
+            internal var path: Operations.SetTimePollOptionInterest.Input.Path
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/interest/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SetTimePollOptionInterest.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SetTimePollOptionInterest.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.SetTimePollOptionInterest.Input.Headers
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/interest/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/interest/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.SetTimePollOptionInterestRequest)
+            }
+            internal var body: Operations.SetTimePollOptionInterest.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.SetTimePollOptionInterest.Input.Path,
+                headers: Operations.SetTimePollOptionInterest.Input.Headers = .init(),
+                body: Operations.SetTimePollOptionInterest.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/interest/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/options/interest/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.TimePollEnvelope)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.TimePollEnvelope {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.SetTimePollOptionInterest.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.SetTimePollOptionInterest.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Set the current participant’s preference for an open option.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/interest/post(setTimePollOptionInterest)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.SetTimePollOptionInterest.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.SetTimePollOptionInterest.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/interest/post(setTimePollOptionInterest)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            internal var badRequest: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/interest/post(setTimePollOptionInterest)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            internal var unauthorized: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/interest/post(setTimePollOptionInterest)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            internal var forbidden: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/interest/post(setTimePollOptionInterest)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            internal var notFound: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/interest/post(setTimePollOptionInterest)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            internal var conflict: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/interest/post(setTimePollOptionInterest)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/options/interest/post(setTimePollOptionInterest)/responses/500`.
+            ///
+            /// HTTP response code: `500 internalServerError`.
+            case internalServerError(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.internalServerError`.
+            ///
+            /// - Throws: An error if `self` is not `.internalServerError`.
+            /// - SeeAlso: `.internalServerError`.
+            internal var internalServerError: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .internalServerError(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/preferences`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/preferences/post(saveTimePollPreferences)`.
+    internal enum SaveTimePollPreferences {
+        internal static let id: Swift.String = "saveTimePollPreferences"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/preferences/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/preferences/POST/path/token`.
+                internal var token: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - token:
+                internal init(token: Swift.String) {
+                    self.token = token
+                }
+            }
+            internal var path: Operations.SaveTimePollPreferences.Input.Path
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/preferences/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SaveTimePollPreferences.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SaveTimePollPreferences.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.SaveTimePollPreferences.Input.Headers
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/preferences/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/preferences/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.SaveTimePollPreferencesRequest)
+            }
+            internal var body: Operations.SaveTimePollPreferences.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.SaveTimePollPreferences.Input.Path,
+                headers: Operations.SaveTimePollPreferences.Input.Headers = .init(),
+                body: Operations.SaveTimePollPreferences.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/preferences/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/preferences/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.TimePollEnvelope)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.TimePollEnvelope {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.SaveTimePollPreferences.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.SaveTimePollPreferences.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Replace open preferences and, when provided, the submitted availability together.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/preferences/post(saveTimePollPreferences)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.SaveTimePollPreferences.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.SaveTimePollPreferences.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/preferences/post(saveTimePollPreferences)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            internal var badRequest: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/preferences/post(saveTimePollPreferences)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            internal var unauthorized: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/preferences/post(saveTimePollPreferences)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            internal var forbidden: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/preferences/post(saveTimePollPreferences)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            internal var notFound: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/preferences/post(saveTimePollPreferences)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            internal var conflict: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/preferences/post(saveTimePollPreferences)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/preferences/post(saveTimePollPreferences)/responses/500`.
             ///
             /// HTTP response code: `500 internalServerError`.
             case internalServerError(Components.Responses._Error)
@@ -73087,6 +76943,1025 @@ internal enum Operations {
             /// Stable API error.
             ///
             /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/details/patch(updateTimePollDetails)/responses/500`.
+            ///
+            /// HTTP response code: `500 internalServerError`.
+            case internalServerError(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.internalServerError`.
+            ///
+            /// - Throws: An error if `self` is not `.internalServerError`.
+            /// - SeeAlso: `.internalServerError`.
+            internal var internalServerError: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .internalServerError(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// - Remark: HTTP `GET /api/v1/me/weekly-plans`.
+    /// - Remark: Generated from `#/paths//api/v1/me/weekly-plans/get(listWeeklyPlans)`.
+    internal enum ListWeeklyPlans {
+        internal static let id: Swift.String = "listWeeklyPlans"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/v1/me/weekly-plans/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListWeeklyPlans.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListWeeklyPlans.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ListWeeklyPlans.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            internal init(headers: Operations.ListWeeklyPlans.Input.Headers = .init()) {
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/me/weekly-plans/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/v1/me/weekly-plans/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.WeeklyPlanListEnvelope)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.WeeklyPlanListEnvelope {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ListWeeklyPlans.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ListWeeklyPlans.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Weekly plans owned by the account, including paused series.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/weekly-plans/get(listWeeklyPlans)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ListWeeklyPlans.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ListWeeklyPlans.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/weekly-plans/get(listWeeklyPlans)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            internal var unauthorized: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/weekly-plans/get(listWeeklyPlans)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            internal var forbidden: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/weekly-plans/get(listWeeklyPlans)/responses/500`.
+            ///
+            /// HTTP response code: `500 internalServerError`.
+            case internalServerError(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.internalServerError`.
+            ///
+            /// - Throws: An error if `self` is not `.internalServerError`.
+            /// - SeeAlso: `.internalServerError`.
+            internal var internalServerError: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .internalServerError(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// - Remark: HTTP `GET /api/v1/time-polls/{token}/weekly-plan`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/get(getWeeklyPlan)`.
+    internal enum GetWeeklyPlan {
+        internal static let id: Swift.String = "getWeeklyPlan"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/weekly-plan/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/weekly-plan/GET/path/token`.
+                internal var token: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - token:
+                internal init(token: Swift.String) {
+                    self.token = token
+                }
+            }
+            internal var path: Operations.GetWeeklyPlan.Input.Path
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/weekly-plan/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetWeeklyPlan.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetWeeklyPlan.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.GetWeeklyPlan.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            internal init(
+                path: Operations.GetWeeklyPlan.Input.Path,
+                headers: Operations.GetWeeklyPlan.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/weekly-plan/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/weekly-plan/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.WeeklyPlanEnvelope)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.WeeklyPlanEnvelope {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.GetWeeklyPlan.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.GetWeeklyPlan.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Preview the next private draft for a published plan owned by this account.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/get(getWeeklyPlan)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.GetWeeklyPlan.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.GetWeeklyPlan.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/get(getWeeklyPlan)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            internal var unauthorized: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/get(getWeeklyPlan)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            internal var forbidden: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/get(getWeeklyPlan)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            internal var notFound: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/get(getWeeklyPlan)/responses/500`.
+            ///
+            /// HTTP response code: `500 internalServerError`.
+            case internalServerError(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.internalServerError`.
+            ///
+            /// - Throws: An error if `self` is not `.internalServerError`.
+            /// - SeeAlso: `.internalServerError`.
+            internal var internalServerError: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .internalServerError(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/weekly-plan`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/post(changeWeeklyPlan)`.
+    internal enum ChangeWeeklyPlan {
+        internal static let id: Swift.String = "changeWeeklyPlan"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/weekly-plan/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/weekly-plan/POST/path/token`.
+                internal var token: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - token:
+                internal init(token: Swift.String) {
+                    self.token = token
+                }
+            }
+            internal var path: Operations.ChangeWeeklyPlan.Input.Path
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/weekly-plan/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ChangeWeeklyPlan.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ChangeWeeklyPlan.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ChangeWeeklyPlan.Input.Headers
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/weekly-plan/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/weekly-plan/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.WeeklyPlanChangeRequest)
+            }
+            internal var body: Operations.ChangeWeeklyPlan.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.ChangeWeeklyPlan.Input.Path,
+                headers: Operations.ChangeWeeklyPlan.Input.Headers = .init(),
+                body: Operations.ChangeWeeklyPlan.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/weekly-plan/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/weekly-plan/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.WeeklyPlanChangeEnvelope)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.WeeklyPlanChangeEnvelope {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ChangeWeeklyPlan.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ChangeWeeklyPlan.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Manage a weekly schedule or explicitly create a new poll for the displayed occurrence.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/post(changeWeeklyPlan)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ChangeWeeklyPlan.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ChangeWeeklyPlan.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/post(changeWeeklyPlan)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            internal var badRequest: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/post(changeWeeklyPlan)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            internal var unauthorized: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/post(changeWeeklyPlan)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            internal var forbidden: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/post(changeWeeklyPlan)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            internal var notFound: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/post(changeWeeklyPlan)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            internal var conflict: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/post(changeWeeklyPlan)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/post(changeWeeklyPlan)/responses/500`.
+            ///
+            /// HTTP response code: `500 internalServerError`.
+            case internalServerError(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.internalServerError`.
+            ///
+            /// - Throws: An error if `self` is not `.internalServerError`.
+            /// - SeeAlso: `.internalServerError`.
+            internal var internalServerError: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .internalServerError(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Report or block the organizer without exposing a private user identifier.
+    ///
+    /// - Remark: HTTP `POST /api/v1/time-polls/{token}/safety`.
+    /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/safety/post(submitPlanSafetyAction)`.
+    internal enum SubmitPlanSafetyAction {
+        internal static let id: Swift.String = "submitPlanSafetyAction"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/safety/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/safety/POST/path/token`.
+                internal var token: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - token:
+                internal init(token: Swift.String) {
+                    self.token = token
+                }
+            }
+            internal var path: Operations.SubmitPlanSafetyAction.Input.Path
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/safety/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/safety/POST/header/Idempotency-Key`.
+                internal var idempotencyKey: Swift.String
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SubmitPlanSafetyAction.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - idempotencyKey:
+                ///   - accept:
+                internal init(
+                    idempotencyKey: Swift.String,
+                    accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.SubmitPlanSafetyAction.AcceptableContentType>] = .defaultValues()
+                ) {
+                    self.idempotencyKey = idempotencyKey
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.SubmitPlanSafetyAction.Input.Headers
+            /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/safety/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/safety/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.PlanSafetyRequest)
+            }
+            internal var body: Operations.SubmitPlanSafetyAction.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.SubmitPlanSafetyAction.Input.Path,
+                headers: Operations.SubmitPlanSafetyAction.Input.Headers,
+                body: Operations.SubmitPlanSafetyAction.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/safety/POST/responses/201/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/safety/POST/responses/201/content/application\/json`.
+                    case json(Components.Schemas.PlanSafetyEnvelope)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.PlanSafetyEnvelope {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.SubmitPlanSafetyAction.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.SubmitPlanSafetyAction.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// Safety action recorded.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/safety/post(submitPlanSafetyAction)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.SubmitPlanSafetyAction.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            internal var created: Operations.SubmitPlanSafetyAction.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/safety/post(submitPlanSafetyAction)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            internal var badRequest: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/safety/post(submitPlanSafetyAction)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            internal var unauthorized: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/safety/post(submitPlanSafetyAction)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            internal var forbidden: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/safety/post(submitPlanSafetyAction)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            internal var notFound: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/safety/post(submitPlanSafetyAction)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            internal var conflict: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/safety/post(submitPlanSafetyAction)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/safety/post(submitPlanSafetyAction)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            internal var tooManyRequests: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/safety/post(submitPlanSafetyAction)/responses/500`.
             ///
             /// HTTP response code: `500 internalServerError`.
             case internalServerError(Components.Responses._Error)

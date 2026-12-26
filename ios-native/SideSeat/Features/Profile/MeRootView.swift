@@ -172,6 +172,9 @@ struct MeRootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await membershipStore.load(using: session) } }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .sideSeatSubscriptionUpdated)) { _ in
+            Task { await membershipStore.load(using: session) }
+        }
         .sheet(isPresented: $showsMembership) {
             NavigationStack {
                 MembershipView(store: membershipStore)

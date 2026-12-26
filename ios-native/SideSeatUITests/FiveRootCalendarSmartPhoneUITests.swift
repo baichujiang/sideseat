@@ -58,6 +58,7 @@ import Darwin
         try phase("input-ready")
         // Exactly one UI parse tap. Never retry AI, replace its fields, or patch an API result to pass.
         try tap(parse)
+        try tap(app.buttons["smart-consent-once"])
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'smart-schedule-draft-'"))
         try require(element("smart-schedule-result-summary").waitForExistence(timeout: 90)
             && rows.count == 1 && rows.firstMatch.label == title, "The one real parse must produce exactly the explicitly named event.")

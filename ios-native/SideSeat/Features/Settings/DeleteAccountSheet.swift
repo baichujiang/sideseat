@@ -1,9 +1,11 @@
 import SwiftUI
+import StoreKit
 
 struct DeleteAccountSheet: View {
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
 
+    @State private var managingSubscription = false
     @State private var understood = false
     @State private var confirmText = ""
     @State private var isDeleting = false
@@ -29,6 +31,12 @@ struct DeleteAccountSheet: View {
                 .foregroundStyle(.secondary)
 
                 Section {
+                    Text("Deleting your account does not cancel an Apple subscription. Cancel it separately to stop future charges.")
+                    Button("Manage subscription") { managingSubscription = true }
+                        .accessibilityIdentifier("delete-account-subscriptions")
+                }
+
+                Section {
                     Toggle("I understand this permanently deletes my account and data.", isOn: $understood)
                         .tint(SideSeatTheme.danger)
                         .accessibilityIdentifier("delete-account-understood")
@@ -46,6 +54,7 @@ struct DeleteAccountSheet: View {
                     }
                 }
             }
+            .manageSubscriptionsSheet(isPresented: $managingSubscription)
             .navigationTitle("Delete account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

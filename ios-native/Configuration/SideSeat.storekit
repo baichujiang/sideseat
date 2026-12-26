@@ -101,7 +101,44 @@
     ]
   },
   "subscriptionGroups" : [
-
+    {
+      "id" : "EC2B7C10-F80D-447B-B870-E85A3D9D62A1",
+      "localizations" : [],
+      "name" : "SideSeat Plus",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "2.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "56AC9212-26CF-4EA7-9AD1-C1573F1BA9C9",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "A new private plan draft every week.",
+              "displayName" : "SideSeat Plus",
+              "locale" : "en_US"
+            },
+            {
+              "description" : "Jede Woche ein neuer privater Planentwurf.",
+              "displayName" : "SideSeat Plus",
+              "locale" : "de_DE"
+            },
+            {
+              "description" : "每周自动准备下一场活动的私密草稿。",
+              "displayName" : "SideSeat Plus",
+              "locale" : "zh_CN"
+            }
+          ],
+          "productID" : "app.sideseat.plus.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Plus Monthly",
+          "subscriptionGroupID" : "EC2B7C10-F80D-447B-B870-E85A3D9D62A1",
+          "type" : "RecurringSubscription"
+        }
+      ]
+    }
   ],
   "version" : {
     "major" : 3,

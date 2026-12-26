@@ -12,6 +12,11 @@ import XCTest
     override func setUpWithError() throws {
         continueAfterFailure = false
         let env = ProcessInfo.processInfo.environment
+        if name.contains("testWeekly"), let url = env["SIDESEAT_TIME_POLL_QA_API"],
+           URL(string: url)?.host == "127.0.0.1", URL(string: url)?.scheme == "http" {
+            api = url
+            return
+        }
         try XCTSkipUnless(env["SIDESEAT_UNIFIED_PLAN_QA"] == "1", "Enable isolated unified-plan QA explicitly.")
         api = env["SIDESEAT_UNIFIED_PLAN_QA_API"] ?? "http://127.0.0.1:3099"
         if let bundle = env["SIDESEAT_UNIFIED_PLAN_QA_BUNDLE"], !bundle.isEmpty { app = XCUIApplication(bundleIdentifier: bundle) }
@@ -23,6 +28,74 @@ import XCTest
         }
         XCTAssertFalse(accounts.isEmpty)
 
+    }
+
+    /// Only disposable, locally registered accounts. No purchase is initiated.
+    func testWeeklyFreePreviewAndRecoveryActions() throws {
+        try XCTSkipUnless(URL(string: api)?.host == "127.0.0.1" &&
+            ProcessInfo.processInfo.environment["SIDESEAT_TIME_POLL_QA"] == "weekly")
+        let stamp = UUID().uuidString.lowercased().prefix(8)
+        let password = "Local" + stamp + "Aa4"
+        func signup(_ prefix: String) throws -> String {
+            let name = "week_\(prefix.lowercased())_\(stamp)"
+            let result = try call("/api/auth/signup", method: "POST", body: [
+                "username": name, "password": password, "displayName": prefix + " " + stamp.prefix(4),
+                "school": "TUM", "studentStatus": "CURRENT_STUDENT", "degreeLevel": "MASTER", "semester": 3
+            ], expectedStatus: 201)
+            accounts.append(["identifier": name, "password": password])
+            let data = try XCTUnwrap(result["data"] as? [String: Any])
+            return try XCTUnwrap(data["accessToken"] as? String)
+        }
+        let owner = try signup("Alex")
+        defer {
+            app.terminate()
+            _ = try? call("/api/v1/me", method: "DELETE", auth: owner, body: ["confirmUsername": accounts[0]["identifier"]!])
+        }
+        let peer = try signup("Kim")
+        defer { _ = try? call("/api/v1/me", method: "DELETE", auth: peer, body: ["confirmUsername": accounts[1]["identifier"]!]) }
+
+        let date = String(ISO8601DateFormatter().string(from: Date().addingTimeInterval(3 * 86400)).prefix(10))
+        let created = try call("/api/v1/time-polls", method: "POST", auth: owner, body: [
+            "title": "Badminton", "location": "Olympiapark", "timeZone": "Europe/Berlin",
+            "dates": [date], "startMinute": 540, "endMinute": 1020, "durationMinutes": 60,
+            "expectedCount": 2, "planningMode": "FIXED", "fixedStart": date + "T12:00:00Z"
+        ], expectedStatus: 201)
+        token = try XCTUnwrap((created["data"] as? [String: Any])?["token"] as? String)
+        let path = "/api/v1/time-polls/\(token)"
+        _ = try call(path + "/publish", method: "POST", auth: owner, body: ["version": 1])
+        _ = try call(path + "/invitation-response", method: "PUT", auth: peer, body: ["version": 1, "status": "ACCEPTED"])
+
+        func reveal(_ button: XCUIElement) {
+            for _ in 0..<7 where !button.isHittable { app.swipeUp() }
+            XCTAssertTrue(button.isHittable)
+        }
+        loginUI(0)
+        tab("Plans")
+        app.buttons["plans-tab-upcoming"].tap()
+        let card = app.buttons["plans-coordinated-\(token)"]
+        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        card.tap()
+        XCTAssertTrue(app.staticTexts["unified-plan-confirmation-count"].waitForExistence(timeout: 15))
+        let preview = app.buttons["weekly-plan-preview"]
+        reveal(preview)
+        attach("weekly-confirmed")
+        preview.tap()
+        let offer = app.buttons["weekly-plan-offer"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Olympiapark"].exists)
+        XCTAssertFalse(app.buttons["weekly-plan-create"].exists)
+        attach("weekly-private-preview")
+        offer.tap()
+        let restore = app.buttons["plus-restore"]
+        XCTAssertTrue(restore.waitForExistence(timeout: 15))
+        reveal(restore)
+        XCTAssertTrue(restore.isEnabled)
+        XCTAssertTrue(app.buttons["plus-manage"].exists)
+        XCTAssertFalse(app.buttons["plus-subscribe"].exists, "Sales are disabled in this local run.")
+        attach("weekly-sales-disabled")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(offer.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["weekly-plan-create"].exists)
     }
 
     private func authenticateAccounts() throws {

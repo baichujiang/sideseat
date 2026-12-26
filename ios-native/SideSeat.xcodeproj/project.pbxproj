@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		012C5659C7BF89B98FF83D59 /* FinalTimeSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A302EA1614F754BA2ADD1AA4 /* FinalTimeSelection.swift */; };
 		017F900917DE557A3AA83583 /* UITestingChatFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1902D449D76776DDF5990B3 /* UITestingChatFixtures.swift */; };
 		04972E19F7E6C5E3D96AD230 /* PlansRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA6EAEC43670BED2E9DC894C /* PlansRootView.swift */; };
 		05CF0DBAAF84A9627D62F722 /* AppContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB010BD5F8DB63B711470EE8 /* AppContainer.swift */; };
@@ -14,6 +15,7 @@
 		06BDA040FEDBE68BD43F6E86 /* InboxNotificationsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFD613F19B0F7C2268A1E184 /* InboxNotificationsUITests.swift */; };
 		07070A12766A58FB55D520B8 /* ExploreIntentListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C475CBBA5DBD9CB51770FD13 /* ExploreIntentListView.swift */; };
 		0837487E783800A799143F1D /* MembershipBadgeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D3D43D06D8F59ED1468DB84 /* MembershipBadgeUITests.swift */; };
+		085B32DECEF0FA54FF8284C4 /* FiveRootTogetherDiscoveryEdgesLiveUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2F0E11D5065E969EA96DC45 /* FiveRootTogetherDiscoveryEdgesLiveUITests.swift */; };
 		098A49FDF628D4BA6BC03F3B /* CourseListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF63124AA170A11C705B9D6B /* CourseListView.swift */; };
 		09929A20245210C6BC2ACE7C /* Popovers in Frameworks */ = {isa = PBXBuildFile; productRef = 23EDC420FCF38B5D123039DF /* Popovers */; };
 		0A2F26B54A0C6AE985BC285C /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = A70C11E84789F771E2AFAE5A /* InfoPlist.strings */; };
@@ -32,6 +34,7 @@
 		1681721EA1722C523139D459 /* HomeScheduleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECBBAFB0BF6B3C95630B9EC4 /* HomeScheduleStore.swift */; };
 		178AA54161FA6D8176959198 /* OpenAPIRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = CD401C2EB62D85C42C0C5C86 /* OpenAPIRuntime */; };
 		17AD008AA30A696415873C89 /* DiscoverPlanShareTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E148EB3A71EA8CB00D298207 /* DiscoverPlanShareTests.swift */; };
+		17C6BE99400DD2C9AA9AA843 /* FiveRootCalendarCompanionsPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89E4A80EFAD3600CB94A2994 /* FiveRootCalendarCompanionsPhoneUITests.swift */; };
 		1801F835EA046BB80FC779BC /* PushRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBCD065BA769FCE2746CFF5B /* PushRegistration.swift */; };
 		186D180AFBDDFACE4D6A3C6F /* InboxStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84D9B7E4E90D0246C91B6C35 /* InboxStore.swift */; };
 		192F3E751DAB7AAC424C38AB /* CreateChooserSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4F88078731B89C2C0298D66 /* CreateChooserSheet.swift */; };
@@ -42,28 +45,37 @@
 		1BDC19A71CE7274FCC8B3AC9 /* StudentVerificationSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1A055A6EA2F80F2C51A5A5E /* StudentVerificationSheet.swift */; };
 		1C65C5B189C7EE4BCCF43C51 /* SignupSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CB4A0C2F244A86B7B5B78EC /* SignupSheet.swift */; };
 		1CCFCF52AE29AD9BB71E659F /* ContactsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4877D42DC56DD9AFA40E0F52 /* ContactsModels.swift */; };
+		1D4DEFDEB43927ECDC759D1B /* FiveRootCalendarToolbar239VisualUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD4A0C62BCB2978437A296A2 /* FiveRootCalendarToolbar239VisualUITests.swift */; };
 		1ECC26E920DE0A1F88DC73EB /* CalendarSmartAddModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CCB06D77347B4207E25CF13 /* CalendarSmartAddModels.swift */; };
+		206CB7FFE91E251B9B948FE1 /* PlanHourMenuRegressionPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C36FB102F6BA824437851F47 /* PlanHourMenuRegressionPhoneUITests.swift */; };
 		20C6299766AE502DCA6196FF /* UnifiedPlanViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4288FF3A5DE5DC6C4C42ED1 /* UnifiedPlanViews.swift */; };
 		2187E8EED36F1D1928D9E958 /* PlanDetailHierarchyUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BE5ECE4FEA8404AA27B6235 /* PlanDetailHierarchyUITests.swift */; };
 		2188BA3876536036C48F3B87 /* SSFlowCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7BBE47B8C85A36913574BC0 /* SSFlowCard.swift */; };
 		239D2A57E0CA358D00F90250 /* UnifiedPlanLiveUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82B7F0AEA42C1F86E5B3207C /* UnifiedPlanLiveUITests.swift */; };
 		252F38EB1C429112CA5E42FB /* FeedbackRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05297190706209F0E28ED8E9 /* FeedbackRootView.swift */; };
 		2783CAE0C2CD0A38FE5BF083 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3118E7610273B103B5A2FBE0 /* APIClient.swift */; };
+		282BABEC2C4EF252B2DC382E /* FeedbackVoteRequestContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9A29279D1C58EC1EFA86F43 /* FeedbackVoteRequestContractTests.swift */; };
 		2867C263B537ED5BD56AE53E /* MembershipView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41DA8E7180D77128923A93A4 /* MembershipView.swift */; };
+		2B8D4C9571DA7AF3EF207F2F /* SSActionButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB2DFB794A121A580C822446 /* SSActionButtonStyle.swift */; };
 		2D6F5EBFC5DB75CA33F0F3FA /* DiscoverDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3DB966A27DF9A982A0FC8B1 /* DiscoverDetailViews.swift */; };
 		2DDCA00097CA22D4AFBA4316 /* ProfileStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34C26C5FA985B4C6A201CAE9 /* ProfileStoreTests.swift */; };
 		2DE8D32AC9195F4B48941752 /* CourseScreenshotImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB30FD8D94239AB56B89B3E5 /* CourseScreenshotImportView.swift */; };
 		2DEAFD5CD619760E2313AEB8 /* StoreKitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49DC930CC5BBB2F79B937782 /* StoreKitTests.swift */; };
 		2E49E8F0E5331E2CE6153497 /* DeepLinkRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E56A57977F5529D517DA271 /* DeepLinkRouter.swift */; };
 		2E4ADF28E51FE6D546E078E6 /* DiscoverCityPreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AAAEC305E145814C51CDE9B /* DiscoverCityPreference.swift */; };
+		2E56A349CBA3FDF95512F845 /* TypographyLayoutPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6CDA72ACF25D3DE16982D6C /* TypographyLayoutPhoneUITests.swift */; };
 		3019843A92C48CAF427773F2 /* ClientConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 552B30C2604314E5CB4F7EB5 /* ClientConfigurationTests.swift */; };
 		30E5C930381A6DDE1C4AEAC8 /* ContactsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB1DDE44E260D324CBA2E141 /* ContactsView.swift */; };
+		337B23FA5B514F9F97E282CF /* PlanInformationEditorPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F42B3259D4C36E1B50DDB46 /* PlanInformationEditorPhoneUITests.swift */; };
+		35D3775A9092C8ADD06DC6AE /* PlanSafetyMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = C445F3ED160D26F29F824DBC /* PlanSafetyMenu.swift */; };
+		365478B07CBA7D5861EBE869 /* FiveRootCalendarTransferUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B96A0F362DBA0AB5291F1572 /* FiveRootCalendarTransferUITests.swift */; };
 		3773083EA509D53F3112DBA5 /* TabRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDFC29920481D7B2982AD5C5 /* TabRouter.swift */; };
 		380D79AFE0F10D75282FA25F /* PlanFirstUsePhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA67DC1151C5EAB4163C2C68 /* PlanFirstUsePhoneUITests.swift */; };
 		3817959905E02C849C413328 /* ContactsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F214C2F712C9A6079E5D9B9 /* ContactsStore.swift */; };
 		3AAE24E8F188B390FAF48C7A /* SSViewModifiers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B047DABCEDBE71A957EE08A /* SSViewModifiers.swift */; };
 		3B65315EA91520FEF8663688 /* OpenConversationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40F65DB3EA5FF74F95C95FAD /* OpenConversationStore.swift */; };
 		3BB8D43C1B685ACB43856FC7 /* SSSectionPager.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA09D44976186BF2D2D187CE /* SSSectionPager.swift */; };
+		3C57C4B2D731E64F82C25187 /* FiveRootTogetherLiveUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D2BA1B1AC50085CA31D24C3 /* FiveRootTogetherLiveUITests.swift */; };
 		3CBFB62CAF5F49D250BCC3CA /* CalendarLiveUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64B4F7AFF1F2EEF950896417 /* CalendarLiveUITests.swift */; };
 		3DF4DD4F4C5097FC12CDC8BC /* DirectChatPlaceholderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B56511EF60D953582EB93A5E /* DirectChatPlaceholderView.swift */; };
 		3F1B2DFD7BA2F4E51FEE91F2 /* DiscoverCityPreferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22F420D7045FA8264D98B094 /* DiscoverCityPreferenceTests.swift */; };
@@ -74,30 +86,40 @@
 		420555A92E86125524178A24 /* TimePollStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E8949EDFC00E4F92635CFCA /* TimePollStore.swift */; };
 		420811ECC1989B461B3F676B /* CalendarTimelineScrollAnchor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02567893D80FDF128456D3C /* CalendarTimelineScrollAnchor.swift */; };
 		427EBACB2C89FA3576D664D4 /* CalendarImageInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F64CDB3CE97C3E2B027F55A /* CalendarImageInput.swift */; };
+		4380966655F21F328469B713 /* InlineInvitationRosterPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C9B8CC45839414849C5F459 /* InlineInvitationRosterPhoneUITests.swift */; };
+		4392DF723A444280A85C9349 /* PlanNavigationRegressionPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F7B95A68FB0AE1B6A25067 /* PlanNavigationRegressionPhoneUITests.swift */; };
 		4551268BD3F3306EE05F11F7 /* CalendarSmartAddView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82E40DE4CD91068AA6B73C09 /* CalendarSmartAddView.swift */; };
 		4AD9ABC0281E5E1642612680 /* DiscoverCreateViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39ADC6411B25D680FD66CBE0 /* DiscoverCreateViews.swift */; };
 		4BB80E77BDC66779A686C5E4 /* AuthenticationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6432CCCAF6CC10DF7090C564 /* AuthenticationUITests.swift */; };
+		4D0F44D82269287A1E751401 /* ChatEntryButtonPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21421CD03F86BE1E6FCEBDFD /* ChatEntryButtonPhoneUITests.swift */; };
+		4DFA8A6A4FBC78829F2EC71A /* CombinedTogetherPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 581649B790BC39B0A74B8CA6 /* CombinedTogetherPhoneUITests.swift */; };
 		4E2D07BF1D5EC43C407546E3 /* PlansStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C191A45032E16A760B9C346 /* PlansStore.swift */; };
 		4F5F7BC65A341DF5A2679E75 /* PlanCancellationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50815624BB3031A64ACBCAC5 /* PlanCancellationUITests.swift */; };
 		4FE0DE4EE144BD5386F72EA5 /* PlanPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F81D54C02CFCBEB4751ABA8 /* PlanPresentation.swift */; };
 		504A1CFABEDCD77FCD4B366E /* PlanCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 496182E114CE1ADDF9CBD1B2 /* PlanCardView.swift */; };
+		5065B866C94367309F3885C8 /* PlanDetailLoadingPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E1B0079AB3F2B2C6F9841FC /* PlanDetailLoadingPhoneUITests.swift */; };
 		523744A49A445E7B5401E49F /* ScheduleSharePhotoLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EEC67F6581568857A4D683F /* ScheduleSharePhotoLibrary.swift */; };
+		5440C05F7845B6BDCFFBB21F /* IntentionHistoryPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BAD3BB298349F229413919F /* IntentionHistoryPhoneUITests.swift */; };
 		56B7BB197380DD90C99290C2 /* ClientConfigurationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 125E4B37FD7D44B65F061093 /* ClientConfigurationStore.swift */; };
 		570A443A005F73126E88612A /* SmartTimeScheduling.swift in Sources */ = {isa = PBXBuildFile; fileRef = 404AFC630C3200DF37360B09 /* SmartTimeScheduling.swift */; };
+		58690641BCF1E24CF477C91A /* OutlineStylePhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ED4822F6A83E58F7D90FA68 /* OutlineStylePhoneUITests.swift */; };
 		587B4155F909D66AE1A09ABC /* ChatReportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F21B276F08D07BF4858A80A4 /* ChatReportSheet.swift */; };
 		5BBB72BE33DFF1E4A0CC70C9 /* ChatStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5929F6766FF38C93D6016E1F /* ChatStoreTests.swift */; };
 		5CDB8905DCC9731CE4806DFA /* PlanCreationPresentationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE5ED6A12BCFE19FCCC15803 /* PlanCreationPresentationUITests.swift */; };
 		5CE226134F2A1AAE599D0C4F /* SSCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77D718DD32E95C9B343AA7F4 /* SSCard.swift */; };
+		5D9F96904ED053305790A703 /* PlanDirectInvitationPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 500D0458A4DBAFA337B37EB9 /* PlanDirectInvitationPhoneUITests.swift */; };
 		5DEBB822D48BDEF8C0060622 /* HomeScheduleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD6E43D6350D929117151777 /* HomeScheduleTests.swift */; };
 		5E1C6664F8A6497D386F9471 /* ExploreIntentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83B5CEA5BA2004D2FAC864A8 /* ExploreIntentModels.swift */; };
 		5E949561AF62445A1636745E /* ScheduleShareCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD7104F613D511F0D719BA9D /* ScheduleShareCardView.swift */; };
 		5EFD7FF90057F04A692D2E28 /* SSScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E03559233B7049C88E32E1 /* SSScreen.swift */; };
+		5F463802AA225E83B514C6F8 /* TimetableRenderingPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5D80CC80B4913AA88EEADC8 /* TimetableRenderingPhoneUITests.swift */; };
 		615BA456C3DF225BE273A328 /* WeeklyIntentStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB7DFAE92C513B06169BF265 /* WeeklyIntentStore.swift */; };
 		6162A67250044040B48193EE /* ScheduleShareModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEA0636CBA8A710105D407D2 /* ScheduleShareModels.swift */; };
 		6209AFB500A1DD38CDD9876F /* CommunityChatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4326049DE489F8D80711720F /* CommunityChatModels.swift */; };
 		621E73EB512EFA9A54B9445F /* MyPostsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CE8AF3D0E906CC7B7A39459 /* MyPostsView.swift */; };
 		633E883E463EE786E77E2D2C /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97F1FDCB0D2F92250F6A32AB /* LoginView.swift */; };
 		6511C18E561BA1C959174F7F /* SettingsRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C468BD9DED03DE05528A642 /* SettingsRootView.swift */; };
+		6734E64345757F28C27FC1F5 /* FiveRootPlanLocalizedPushPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46B453D9282D8CF3A73885C7 /* FiveRootPlanLocalizedPushPhoneUITests.swift */; };
 		69B201839D3F7FA4577433C3 /* SSShareComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF7DEEFE1BFFD55F7F04FD8B /* SSShareComponents.swift */; };
 		69C6C5E596EAEA8EC1F8B8A9 /* TimePollTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ADB7414BEB982CDFA26C43A /* TimePollTests.swift */; };
 		69E0505855B19BEF62188A88 /* CalendarEventTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72F2512976085BF070CD3F4B /* CalendarEventTransfer.swift */; };
@@ -106,15 +128,22 @@
 		6CB2D75E8203267551627626 /* HomeScheduleModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CAA3783FEFE6BD91D6FF4E8 /* HomeScheduleModels.swift */; };
 		6D8A095CAE47AE50623CF2A8 /* DiscoverStores.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEC905827C24F6CC783D7D4C /* DiscoverStores.swift */; };
 		6ECA3BEF8761D23C0B563C04 /* SSSectionHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D97A39039117E9C225EC47C /* SSSectionHeader.swift */; };
+		6F973041109831D9ABB40532 /* FiveRootMessagesRemarkPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F5DCBF86E94ECFA6FACAA3 /* FiveRootMessagesRemarkPhoneUITests.swift */; };
+		6FD9D6255F3E717EF540BE83 /* FiveRootMeSettingsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02DF0A65E92ECDD5ED93A923 /* FiveRootMeSettingsUITests.swift */; };
+		70C11EB5E16F6EF1E186EA20 /* StatusMetadataPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE3DA88D9A20F708690CA1A8 /* StatusMetadataPhoneUITests.swift */; };
 		7109014BCA8B249F11F47315 /* SSPrimaryButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1AB8EFDDB08C466B6D4199 /* SSPrimaryButton.swift */; };
 		713C6EF7B91CEEAD47181039 /* ChatLocationCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDD944FD0E1667B0F2FD1471 /* ChatLocationCapture.swift */; };
 		7255198411EA5A3CD58E8641 /* DiscoverPlanShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DFF1B221A5ED72A5959924E /* DiscoverPlanShare.swift */; };
 		726B379303A676CF8AED40DB /* TogetherRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 565501EF903FE964AC960048 /* TogetherRootView.swift */; };
+		72B1B1E1FC296666CC4CC0C9 /* PlanPerformancePhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35EC5E08566F091B27B6477D /* PlanPerformancePhoneUITests.swift */; };
+		731D34EE0585C8B4644B1D41 /* SectionNavigationStylePhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77FE77B2ABF343EDA375159E /* SectionNavigationStylePhoneUITests.swift */; };
 		744825C1623226FC9702C827 /* CalendarTransferModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48D6461C672158775F8E93A2 /* CalendarTransferModels.swift */; };
+		75DF885DC7F679B17C2705D2 /* FiveRootMessagesPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACCE9A8B629D34C9AB22AE1B /* FiveRootMessagesPhoneUITests.swift */; };
 		767B30F79B4FF3362F3BCEE4 /* DiscoverImagePreprocessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7CDF3B3AE4D27632C78CCFB /* DiscoverImagePreprocessor.swift */; };
 		76A2A47EA27413612076FE65 /* HomeRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 685349FEAE957E5EE3B3045A /* HomeRootView.swift */; };
 		76C7AB994F965F1115771AED /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 0F0CC6E11A165A3B719A5B36 /* Localizable.strings */; };
 		77001344FA523F4A5CE81366 /* ConversationPlansTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25FEA39CE720EBB74D7B997 /* ConversationPlansTests.swift */; };
+		79EA55C1680E8D406EC23B6B /* FiveRootCalendarConnectionsPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E28CAB9DBBE8B8432014B9C /* FiveRootCalendarConnectionsPhoneUITests.swift */; };
 		79EC6D4BC19B474B33DB432F /* PlanCancellationSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00F2DD0C7E13C0AE7ECEEB12 /* PlanCancellationSheet.swift */; };
 		7B10B0D37AB3F45EEE7D61EF /* ForgotPasswordSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BD749E6183CC90A658FE209 /* ForgotPasswordSheet.swift */; };
 		7E006D49F781591EF03F268D /* OpenConversationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 625FA40C22F15C5BDF81967C /* OpenConversationModels.swift */; };
@@ -129,11 +158,14 @@
 		879B17FC38045E95B547F3CC /* DiscoverImagePreprocessorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E073C688D902C02A99DC2B75 /* DiscoverImagePreprocessorTests.swift */; };
 		87BF6FEB54142D503EBBBC02 /* CalendarAllDayBand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 431B29E7CF89FAE4DCC9B67C /* CalendarAllDayBand.swift */; };
 		87DB5E6B8061B553356DDDDF /* CalendarTransferStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 916BC5CB89EF656BD01C07E8 /* CalendarTransferStoreTests.swift */; };
+		885CDEEC2D500F313FE87691 /* SideSeat.storekit in Resources */ = {isa = PBXBuildFile; fileRef = CE65FB6A3FE35422B3B69089 /* SideSeat.storekit */; };
 		899F59B62C3CB40579CFE803 /* WeeklyIntentModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B08373095BFE0A36E38B3E34 /* WeeklyIntentModels.swift */; };
+		8B203DE6579B86EC49FC4348 /* PlusSubscription.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CFF73349F90A5FA16490272 /* PlusSubscription.swift */; };
 		8D7ABA25A762779EEB5ABFC9 /* HomeWeekWindowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 784E9C59FFE992F378473968 /* HomeWeekWindowTests.swift */; };
 		8DC598A42878C6B111E4EC24 /* PlanPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5722C6625EA06B178B28E62D /* PlanPresentationTests.swift */; };
 		8DF79E2B171692FB620629D9 /* MeRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7C8AD35571A76E6F5A402AA /* MeRootView.swift */; };
 		8F185009BFC56BD54F47D9D3 /* SSEmptyState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ECC089BBB5641CAF4370E41 /* SSEmptyState.swift */; };
+		9005A38112D7520CE4B5F4B2 /* PlanPhysicalPushPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94D2FC7397E72BBE7CEC99FE /* PlanPhysicalPushPhoneUITests.swift */; };
 		90376EC7D97C3014590E2B41 /* Client.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D6D6302A2092FF92C83BCDA /* Client.swift */; };
 		90ADB3D2C81172F69F3259A8 /* VisualQAScreenshotUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAC02EF84D2731B1C13E4F1B /* VisualQAScreenshotUITests.swift */; };
 		9210AB46B48F229A8BD52454 /* LiveLoginSmokeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7301DBAEBCC79573895478FE /* LiveLoginSmokeUITests.swift */; };
@@ -142,6 +174,9 @@
 		937540572427482906A332C1 /* ChatThreadSearchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61296F4A17048648BE39BAFB /* ChatThreadSearchSheet.swift */; };
 		97DCB6EA0AA1036481074510 /* ThemeContrastTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A3340179AA96558BA6FFACC /* ThemeContrastTests.swift */; };
 		99B4A2584377C5122ED1A82B /* SideSeatTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9E3EBDD9BC84D23382AA843 /* SideSeatTheme.swift */; };
+		99F7E0A7EA06FB4DF66CD4FC /* FiveRootCalendarSmartPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A44584470B78ABDA6540886 /* FiveRootCalendarSmartPhoneUITests.swift */; };
+		9ACF35E0608E93A25FB2DD8F /* FiveRootMePhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17EA02775313BF7A3B4112B5 /* FiveRootMePhoneUITests.swift */; };
+		9BC5E50A86B0CF27416BC61D /* SSRootTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 520CB457045400BD379B6FD0 /* SSRootTabs.swift */; };
 		9BC714AFF1549D31D7976ED6 /* ProfileAppearanceUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8B42C9C3CA89ADE66162B0F /* ProfileAppearanceUITests.swift */; };
 		9C0743FAAE96FC13EC0CD377 /* CalendarAgendaListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7DB4CDB43D47ECF6D2D4BAE /* CalendarAgendaListView.swift */; };
 		9CBFCC8F6AF6BA59FEF3B51E /* PlanFlowViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C442B57FCEDC94450F983926 /* PlanFlowViews.swift */; };
@@ -151,6 +186,7 @@
 		9EEC881673C6D2A08D3B97AA /* CalendarEventShareViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2181B2E4D53B989291A9632 /* CalendarEventShareViews.swift */; };
 		9FD902631981BD1AA8666944 /* ChatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22C8CE032ACEB321C2797799 /* ChatModels.swift */; };
 		A020209BB1D70B69EB954C86 /* DirectChatStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93D553AA379EE2BE32D3D719 /* DirectChatStore.swift */; };
+		A11EB5AC0E3DC9C9DC73BFE7 /* PlanSixParticipantPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D0E3479CC90CC6AFE777A5F /* PlanSixParticipantPhoneUITests.swift */; };
 		A373F3BC4801DAD43BEE881B /* PlanGuidanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF8E9B9BD32482D539F23E07 /* PlanGuidanceTests.swift */; };
 		A41120119EB90BAEAD38BA33 /* DiscoverModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E4C6F2C3D61764D6514D45F /* DiscoverModels.swift */; };
 		A4429AAA28FA0E7AC2F497BD /* ProfileEditSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 519EB859556A4DAF07E9A170 /* ProfileEditSheet.swift */; };
@@ -162,34 +198,46 @@
 		A880EACB94A49EF012261D7A /* CommunityChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D85D3F2CE3E6DD2E1AA74289 /* CommunityChatView.swift */; };
 		A8A119D08701EB746B073C98 /* AppShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D856098D6E0B6E262F79125 /* AppShellView.swift */; };
 		A9D97C30BA547C645A59476A /* SideSeatAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C2047C3A354B99FCC0B518C /* SideSeatAppDelegate.swift */; };
+		AA01DCC188F12D5681C1F8B2 /* FiveRootMessagesTerminalUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63E336AA8EE9F6FF5F262FA7 /* FiveRootMessagesTerminalUITests.swift */; };
 		AAA2DB3DCF09E3EEDE541A61 /* CourseDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9F262109DEABEB86CBB96C5 /* CourseDetailView.swift */; };
 		AC6F7D9A2E2AD631C9A90C7B /* CoursesLiveUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2994C3E92F406A2707D7361E /* CoursesLiveUITests.swift */; };
+		ACF30D203297C16BA70332FF /* PlanOpenLinkCapacityPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB57440CA77629C38CF4259D /* PlanOpenLinkCapacityPhoneUITests.swift */; };
 		B17C4DAD1BF034C18A80FD76 /* ScheduleSharePhotoLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C75F2229901EF85748CE39B1 /* ScheduleSharePhotoLibraryTests.swift */; };
 		B21714276709413C0A8A19BB /* SSTextField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45363266681D7B7AE45D61B4 /* SSTextField.swift */; };
 		B25584AAF5955E1A32445EC1 /* SupportStoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32D43EADFD3E8BF732514BE3 /* SupportStoreView.swift */; };
 		B26F9C6D4F9482E3C74118CF /* CourseScreenshotImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A2FCCFE16AB3B59090235CB /* CourseScreenshotImport.swift */; };
+		B27525A27C7419F59FF47EF3 /* FiveRootQAReadBarrier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C52AC5B7F45E2663EDCA8FF /* FiveRootQAReadBarrier.swift */; };
 		B2B5A3549718D7E8FB9F587B /* InboxNotificationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DE53BA7801E4894A9A11FA7 /* InboxNotificationsView.swift */; };
 		B36F943E120850600DA9057B /* GroupChatManageModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DCA9EDEBD8EB96EB222260F /* GroupChatManageModels.swift */; };
 		B38EC3DB03C3967CF65B829E /* CalendarVoiceInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BF7F0B0BE6539441B903817 /* CalendarVoiceInput.swift */; };
 		B44B3BB6A5D79326BEA03BEC /* PlanHomeArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ED1DFB6065BC33C0292BA2A /* PlanHomeArtwork.swift */; };
 		B4C1147D9A51907BCDB60A4C /* ProfileAppearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2456ED392E82C96DFD3955E8 /* ProfileAppearance.swift */; };
+		B5AA0ADAE3270D09CED44E50 /* FiveRootTogetherInputEdgesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F7FC7B87703AE7707C10B83 /* FiveRootTogetherInputEdgesUITests.swift */; };
 		B60DC1B70CCCB2115A605C52 /* CalendarSmartAddStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2F9B1D8217108C54A294505 /* CalendarSmartAddStore.swift */; };
 		B73F9F8CF6B3B4332D3FC798 /* CrashReporting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53153421E0B86C234BBA457A /* CrashReporting.swift */; };
 		B747F2B0B8E6E5FB8D74C5D5 /* ProductTutorialOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40578AADCCC97E917D8B4FFA /* ProductTutorialOverlay.swift */; };
+		B8D268B6F42CBE9A5B5DA3B8 /* FiveRootMeSafetyUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D6A40F1DB0AF73393B0CF60 /* FiveRootMeSafetyUITests.swift */; };
 		B8F9C4290A08A7ED01FF5784 /* PlanReliabilityUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68C6B284045DA49A2C3BA9C3 /* PlanReliabilityUITests.swift */; };
 		BA9E27FA8C2D8464D1593F19 /* CalendarCategoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E105066676F44745C8A89430 /* CalendarCategoryStore.swift */; };
 		BBF030F792632741DFF06B8C /* CalendarSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33917ED8E5DA8CB40FC038D6 /* CalendarSearchView.swift */; };
 		BCFFEF26B903AA84938F4044 /* SessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28B11CE999B48C0D30C39E10 /* SessionStoreTests.swift */; };
 		BD498C9F1E00261DD9B8A473 /* PublicProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50F59563C1A9474C96F4654C /* PublicProfileView.swift */; };
 		BD58C99DA94AA40C539CC243 /* AuthModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D41EB3163D1FA1155F23EC3 /* AuthModels.swift */; };
+		BF37D28842FB9D0B1211DB0B /* IntentionCardActionsPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 481FE4402BE2956D46692389 /* IntentionCardActionsPhoneUITests.swift */; };
+		BF412047C013BBAFEE8DCBD6 /* PlanMixedWebPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8731FCA2D62E90C8116C8313 /* PlanMixedWebPhoneUITests.swift */; };
+		C29F2BC4667E107B511315D5 /* RootFoundationPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4589DDF47F752FA901BED2C4 /* RootFoundationPhoneUITests.swift */; };
 		C38DDA604399F9E1A372F7D8 /* DirectChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FEBE4F2ACF6A60EF3E8737A /* DirectChatView.swift */; };
 		C3C8D8A42F2A7A565E59014C /* BlockedUsersStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0D4965EA7CE24DFB6822A53 /* BlockedUsersStore.swift */; };
 		C42A8EEB30F94B60696CB2B5 /* SSLoadingState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78FCAB137C746EE1FA54D76B /* SSLoadingState.swift */; };
+		C6DAF669043ED5914E609B36 /* FiveRootPlanActivityPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 973CAF54FBCAFA12AEC8908B /* FiveRootPlanActivityPhoneUITests.swift */; };
 		C7163426B3FEB99DC288BAFB /* CalendarTimelineScrollAnchorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA2946A8CE4ECDA9CBFE4A12 /* CalendarTimelineScrollAnchorTests.swift */; };
 		C75C99A7E543FC1FE9B9ED78 /* DirectChatCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E73FCD44512CF8B201D14F2 /* DirectChatCache.swift */; };
 		C859C690A1E14371D66096AF /* CourseManualAddView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2BDFC41299BFEAA585462ED /* CourseManualAddView.swift */; };
+		C89EE961FEDA1ED61D2D23EA /* ButtonOutlinePhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F837F9DCDB6F4219239C2A5 /* ButtonOutlinePhoneUITests.swift */; };
 		CA31652EA2F547F5808E0401 /* HomeWeekTimetableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DFBE1FE825C1633DB8C3E2D /* HomeWeekTimetableView.swift */; };
+		CBC4808CEF0D872D703F0912 /* PopupAndConfirmedCardPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B142E834EFF51046CF6D14F /* PopupAndConfirmedCardPhoneUITests.swift */; };
 		CC138832AECB7E02E9FE6DAF /* TimePollLiveUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E44BC1E89288E0B8796F7921 /* TimePollLiveUITests.swift */; };
+		CCB5282249CA77C7BEAF00DB /* FiveRootTogetherPublicPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F046518E46814EC9EB809860 /* FiveRootTogetherPublicPhoneUITests.swift */; };
 		CED0E87BF207BC73E506B34D /* SideSeatApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D3411983EFB3808E94B856 /* SideSeatApp.swift */; };
 		CF1995B97F5C7776EEB67C50 /* CalendarDayTimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AEF74EA0D86C379B0C1ECD6 /* CalendarDayTimelineView.swift */; };
 		D08954EB796596A5D2E6AB92 /* CalendarSmartInputPolicy.json in Resources */ = {isa = PBXBuildFile; fileRef = AF002FFED2B34C2454F5F507 /* CalendarSmartInputPolicy.json */; };
@@ -198,15 +246,23 @@
 		D3F1A79AEA6DD5DCE3BB330F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = E4F9ED145119860B00693A89 /* PrivacyInfo.xcprivacy */; };
 		D5176297472AAFED2AEE7CAD /* CalendarEventPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF8842FFFA21FD89D3D41EF2 /* CalendarEventPresentation.swift */; };
 		D660C2198E556DDD95A0C2FE /* ProfileAvatarPreprocessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F8B24F33D337C2525B5E7D7 /* ProfileAvatarPreprocessor.swift */; };
+		D73B45F6D7DE5537DDC07F52 /* PlanHeadingCreatePhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7AAB411BD1DAFB166EB2B4D /* PlanHeadingCreatePhoneUITests.swift */; };
 		D741CE49475A26343E019F63 /* GroupCreateSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBB4CAFBBA78E438A185B8A0 /* GroupCreateSheet.swift */; };
 		D83F380EAE09E90DB0A1B00D /* SideSeatAppShare.swift in Sources */ = {isa = PBXBuildFile; fileRef = 794B80B8C6CA6B93C9E9FBFE /* SideSeatAppShare.swift */; };
 		DA5AF475FC523F1855EE30BC /* CourseModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3841B46647A86508AB1446B1 /* CourseModelsTests.swift */; };
+		DA7BEB26FA2A779C0EB280B7 /* FiveRootPlanInputPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EB29E71E4004958216E52C9 /* FiveRootPlanInputPhoneUITests.swift */; };
 		DCBA4685737799E2093D8F19 /* DirectChatInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F03F6B2D96D052258ABA1372 /* DirectChatInfoView.swift */; };
 		DD88264E3F8EC79053A45EB9 /* CalendarCategoryModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 815AF51FC3CF52331459AF17 /* CalendarCategoryModels.swift */; };
+		E3888F6D578D172623E65ACE /* RecommendationEmptyPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C49EA5E398C23A292956407 /* RecommendationEmptyPhoneUITests.swift */; };
+		E4C501B233C9C53E360B5090 /* FiveRootMeCampusUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D563884358C2D2E4BB6AA1B0 /* FiveRootMeCampusUITests.swift */; };
 		E52483890E09BF20DFD284DB /* SSListRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14B49A6F281466CD2C625A3D /* SSListRow.swift */; };
+		E5A4257CD78E7F354D4CCF38 /* SubmitSharePhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33B7D939E685B8DEF0565576 /* SubmitSharePhoneUITests.swift */; };
+		E5C572B6E68E3778D8407B2E /* FiveRootCalendarAdvancedPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 466104518E728FB17CBB3898 /* FiveRootCalendarAdvancedPhoneUITests.swift */; };
+		E61F8420F6224101CEA6DCD5 /* FiveRootCalendarPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A8F60EF685E0F206A456620 /* FiveRootCalendarPhoneUITests.swift */; };
 		E70C0097B7514E4CE55D0A6B /* BlockedUsersView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9748456C73AEA6D53A6CD6CD /* BlockedUsersView.swift */; };
 		E71F11FADCB88D69FDEA344F /* ChatSSEClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E4EC5C6BE658AA2886D46F1 /* ChatSSEClient.swift */; };
 		E831E2D532EA9375B78E2B20 /* HomeDateStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BD41CABAEE2DE875752743A /* HomeDateStripView.swift */; };
+		E8DBEFAFF732AB0087AE0F8E /* WeeklyPlanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3E775EC36C9744FEB402D4A /* WeeklyPlanView.swift */; };
 		E9F07750FC80E3A55898B669 /* AppRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B8D4E37B43C570A523DFC5B /* AppRootView.swift */; };
 		EAF190C983026C87BE311BB2 /* ProfileAppearanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74F9ECCBA3A3C27943291510 /* ProfileAppearanceTests.swift */; };
 		EB4EC2A62C9A608071AC6902 /* CredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECA6BDFC8E1906BE22DF662D /* CredentialStore.swift */; };
@@ -215,6 +271,8 @@
 		EE53E8F5660517E7C3C13E14 /* CourseStores.swift in Sources */ = {isa = PBXBuildFile; fileRef = 843627AD8F218DA5D2232BC6 /* CourseStores.swift */; };
 		F092DFF0949FAAE41D59AD3F /* InboxNotificationsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61D5A1F27AB70649AD942ACC /* InboxNotificationsStore.swift */; };
 		F5FEDDB5CD95DC3D74BE1775 /* PlanStatePresentationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2AA49A7E3080962FA0D89D1 /* PlanStatePresentationUITests.swift */; };
+		F63CD7A586A56A3E890D404D /* SavedProfileHeaderPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B252DFD99797FCA949BF509 /* SavedProfileHeaderPhoneUITests.swift */; };
+		F6B8EC106DF7051F85EC9CA8 /* FiveRootCalendarSharePhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A77190A899D4E8DC3E2F1D39 /* FiveRootCalendarSharePhoneUITests.swift */; };
 		F7023DF7D44EA574E377F53E /* InboxNotificationsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F6F0514D8378C0483FC78BE /* InboxNotificationsTests.swift */; };
 		F74A8D688F6C8CC98B89D758 /* TimePollSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF620B25C8B323A0AFCED41F /* TimePollSheet.swift */; };
 		F983BA64B5182A6129C4A602 /* MembershipStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C6045F7F931B6BBCE7736F0 /* MembershipStore.swift */; };
@@ -246,6 +304,7 @@
 /* Begin PBXFileReference section */
 		005C5F6C3F35E558E3362CFF /* Staging.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Staging.xcconfig; sourceTree = "<group>"; };
 		00F2DD0C7E13C0AE7ECEEB12 /* PlanCancellationSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanCancellationSheet.swift; sourceTree = "<group>"; };
+		02DF0A65E92ECDD5ED93A923 /* FiveRootMeSettingsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootMeSettingsUITests.swift; sourceTree = "<group>"; };
 		05297190706209F0E28ED8E9 /* FeedbackRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackRootView.swift; sourceTree = "<group>"; };
 		0734BE3DC79B717B41D4F6A0 /* Development.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Development.xcconfig; sourceTree = "<group>"; };
 		089E013102B28074C0C566BA /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -260,12 +319,14 @@
 		0F81D54C02CFCBEB4751ABA8 /* PlanPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanPresentation.swift; sourceTree = "<group>"; };
 		125E4B37FD7D44B65F061093 /* ClientConfigurationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientConfigurationStore.swift; sourceTree = "<group>"; };
 		14B49A6F281466CD2C625A3D /* SSListRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSListRow.swift; sourceTree = "<group>"; };
+		17EA02775313BF7A3B4112B5 /* FiveRootMePhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootMePhoneUITests.swift; sourceTree = "<group>"; };
 		19A675FE957FB469D2AEDEFB /* GroupInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupInfoView.swift; sourceTree = "<group>"; };
 		1A416AF70202E49A8A019030 /* CalendarCategoryModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarCategoryModelsTests.swift; sourceTree = "<group>"; };
 		1AAAEC305E145814C51CDE9B /* DiscoverCityPreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverCityPreference.swift; sourceTree = "<group>"; };
 		1DCB595CA475FBE1636C29DD /* AvailabilityGestureUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvailabilityGestureUITests.swift; sourceTree = "<group>"; };
 		1F214C2F712C9A6079E5D9B9 /* ContactsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsStore.swift; sourceTree = "<group>"; };
 		1F64CDB3CE97C3E2B027F55A /* CalendarImageInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarImageInput.swift; sourceTree = "<group>"; };
+		21421CD03F86BE1E6FCEBDFD /* ChatEntryButtonPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatEntryButtonPhoneUITests.swift; sourceTree = "<group>"; };
 		22C8CE032ACEB321C2797799 /* ChatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatModels.swift; sourceTree = "<group>"; };
 		22F420D7045FA8264D98B094 /* DiscoverCityPreferenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverCityPreferenceTests.swift; sourceTree = "<group>"; };
 		2456ED392E82C96DFD3955E8 /* ProfileAppearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileAppearance.swift; sourceTree = "<group>"; };
@@ -274,27 +335,35 @@
 		28B11CE999B48C0D30C39E10 /* SessionStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStoreTests.swift; sourceTree = "<group>"; };
 		28D4377A9632FA4FF3206223 /* CalendarCategoryListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarCategoryListView.swift; sourceTree = "<group>"; };
 		2994C3E92F406A2707D7361E /* CoursesLiveUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoursesLiveUITests.swift; sourceTree = "<group>"; };
+		2A44584470B78ABDA6540886 /* FiveRootCalendarSmartPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootCalendarSmartPhoneUITests.swift; sourceTree = "<group>"; };
 		2C04483F7C4A1007527A63A2 /* CalendarSmartInputDefaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarSmartInputDefaults.swift; sourceTree = "<group>"; };
 		2C6045F7F931B6BBCE7736F0 /* MembershipStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MembershipStore.swift; sourceTree = "<group>"; };
 		2DCA9EDEBD8EB96EB222260F /* GroupChatManageModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupChatManageModels.swift; sourceTree = "<group>"; };
 		2DFBE1FE825C1633DB8C3E2D /* HomeWeekTimetableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWeekTimetableView.swift; sourceTree = "<group>"; };
+		2E1B0079AB3F2B2C6F9841FC /* PlanDetailLoadingPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanDetailLoadingPhoneUITests.swift; sourceTree = "<group>"; };
 		3118E7610273B103B5A2FBE0 /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClient.swift; sourceTree = "<group>"; };
 		3208D76590787780948C57C0 /* CalendarSmartAddStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarSmartAddStoreTests.swift; sourceTree = "<group>"; };
 		32D43EADFD3E8BF732514BE3 /* SupportStoreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupportStoreView.swift; sourceTree = "<group>"; };
 		336572F6D3C36E1FD11C967C /* CalendarNowTimeBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarNowTimeBadge.swift; sourceTree = "<group>"; };
 		33917ED8E5DA8CB40FC038D6 /* CalendarSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarSearchView.swift; sourceTree = "<group>"; };
+		33B7D939E685B8DEF0565576 /* SubmitSharePhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubmitSharePhoneUITests.swift; sourceTree = "<group>"; };
 		34C26C5FA985B4C6A201CAE9 /* ProfileStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileStoreTests.swift; sourceTree = "<group>"; };
+		35EC5E08566F091B27B6477D /* PlanPerformancePhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanPerformancePhoneUITests.swift; sourceTree = "<group>"; };
 		3841B46647A86508AB1446B1 /* CourseModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseModelsTests.swift; sourceTree = "<group>"; };
 		38BEA797299BAF44C3D8932A /* Types.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Types.swift; sourceTree = "<group>"; };
 		39A8C7BAEF22D50B86A08F65 /* CourseModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseModels.swift; sourceTree = "<group>"; };
 		39ADC6411B25D680FD66CBE0 /* DiscoverCreateViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverCreateViews.swift; sourceTree = "<group>"; };
 		39CFEC8F4D75CC777D4FBDF5 /* ProfileStores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileStores.swift; sourceTree = "<group>"; };
+		3A8F60EF685E0F206A456620 /* FiveRootCalendarPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootCalendarPhoneUITests.swift; sourceTree = "<group>"; };
 		3ADB7414BEB982CDFA26C43A /* TimePollTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimePollTests.swift; sourceTree = "<group>"; };
 		3AEF74EA0D86C379B0C1ECD6 /* CalendarDayTimelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarDayTimelineView.swift; sourceTree = "<group>"; };
 		3B8D4E37B43C570A523DFC5B /* AppRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRootView.swift; sourceTree = "<group>"; };
 		3C2047C3A354B99FCC0B518C /* SideSeatAppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SideSeatAppDelegate.swift; sourceTree = "<group>"; };
+		3C52AC5B7F45E2663EDCA8FF /* FiveRootQAReadBarrier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootQAReadBarrier.swift; sourceTree = "<group>"; };
 		3D6D6302A2092FF92C83BCDA /* Client.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Client.swift; sourceTree = "<group>"; };
 		3E5853D68C955BD8E3128D99 /* ProfileModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileModels.swift; sourceTree = "<group>"; };
+		3ED4822F6A83E58F7D90FA68 /* OutlineStylePhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutlineStylePhoneUITests.swift; sourceTree = "<group>"; };
+		3F42B3259D4C36E1B50DDB46 /* PlanInformationEditorPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanInformationEditorPhoneUITests.swift; sourceTree = "<group>"; };
 		404AFC630C3200DF37360B09 /* SmartTimeScheduling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartTimeScheduling.swift; sourceTree = "<group>"; };
 		40578AADCCC97E917D8B4FFA /* ProductTutorialOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductTutorialOverlay.swift; sourceTree = "<group>"; };
 		407962945A373CE5CE86946D /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
@@ -304,20 +373,28 @@
 		4326049DE489F8D80711720F /* CommunityChatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityChatModels.swift; sourceTree = "<group>"; };
 		45283F13EF638C68289B21B4 /* MutualOpportunityStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MutualOpportunityStore.swift; sourceTree = "<group>"; };
 		45363266681D7B7AE45D61B4 /* SSTextField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSTextField.swift; sourceTree = "<group>"; };
+		4589DDF47F752FA901BED2C4 /* RootFoundationPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootFoundationPhoneUITests.swift; sourceTree = "<group>"; };
 		45AFD430F7A65DE81CE20749 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		466104518E728FB17CBB3898 /* FiveRootCalendarAdvancedPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootCalendarAdvancedPhoneUITests.swift; sourceTree = "<group>"; };
+		46B453D9282D8CF3A73885C7 /* FiveRootPlanLocalizedPushPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootPlanLocalizedPushPhoneUITests.swift; sourceTree = "<group>"; };
 		48095586E7D8C973171065C4 /* CommunityChatStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityChatStore.swift; sourceTree = "<group>"; };
+		481FE4402BE2956D46692389 /* IntentionCardActionsPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntentionCardActionsPhoneUITests.swift; sourceTree = "<group>"; };
 		4877D42DC56DD9AFA40E0F52 /* ContactsModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsModels.swift; sourceTree = "<group>"; };
 		48D6461C672158775F8E93A2 /* CalendarTransferModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarTransferModels.swift; sourceTree = "<group>"; };
 		496182E114CE1ADDF9CBD1B2 /* PlanCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanCardView.swift; sourceTree = "<group>"; };
 		49DC930CC5BBB2F79B937782 /* StoreKitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreKitTests.swift; sourceTree = "<group>"; };
+		4C49EA5E398C23A292956407 /* RecommendationEmptyPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecommendationEmptyPhoneUITests.swift; sourceTree = "<group>"; };
 		4CB4A0C2F244A86B7B5B78EC /* SignupSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignupSheet.swift; sourceTree = "<group>"; };
+		500D0458A4DBAFA337B37EB9 /* PlanDirectInvitationPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanDirectInvitationPhoneUITests.swift; sourceTree = "<group>"; };
 		50815624BB3031A64ACBCAC5 /* PlanCancellationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanCancellationUITests.swift; sourceTree = "<group>"; };
 		50F59563C1A9474C96F4654C /* PublicProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PublicProfileView.swift; sourceTree = "<group>"; };
 		519EB859556A4DAF07E9A170 /* ProfileEditSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileEditSheet.swift; sourceTree = "<group>"; };
+		520CB457045400BD379B6FD0 /* SSRootTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSRootTabs.swift; sourceTree = "<group>"; };
 		53153421E0B86C234BBA457A /* CrashReporting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReporting.swift; sourceTree = "<group>"; };
 		552B30C2604314E5CB4F7EB5 /* ClientConfigurationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientConfigurationTests.swift; sourceTree = "<group>"; };
 		565501EF903FE964AC960048 /* TogetherRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TogetherRootView.swift; sourceTree = "<group>"; };
 		5722C6625EA06B178B28E62D /* PlanPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanPresentationTests.swift; sourceTree = "<group>"; };
+		581649B790BC39B0A74B8CA6 /* CombinedTogetherPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CombinedTogetherPhoneUITests.swift; sourceTree = "<group>"; };
 		5929F6766FF38C93D6016E1F /* ChatStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatStoreTests.swift; sourceTree = "<group>"; };
 		5989ECB14FAD6FA2713CB01F /* StoreKitModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreKitModels.swift; sourceTree = "<group>"; };
 		5C482A58F5EEB3600479A040 /* SmartTimeSchedulingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartTimeSchedulingTests.swift; sourceTree = "<group>"; };
@@ -327,15 +404,19 @@
 		61296F4A17048648BE39BAFB /* ChatThreadSearchSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatThreadSearchSheet.swift; sourceTree = "<group>"; };
 		61D5A1F27AB70649AD942ACC /* InboxNotificationsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxNotificationsStore.swift; sourceTree = "<group>"; };
 		625FA40C22F15C5BDF81967C /* OpenConversationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenConversationModels.swift; sourceTree = "<group>"; };
+		63E336AA8EE9F6FF5F262FA7 /* FiveRootMessagesTerminalUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootMessagesTerminalUITests.swift; sourceTree = "<group>"; };
 		6432CCCAF6CC10DF7090C564 /* AuthenticationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticationUITests.swift; sourceTree = "<group>"; };
 		64B4F7AFF1F2EEF950896417 /* CalendarLiveUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarLiveUITests.swift; sourceTree = "<group>"; };
 		685349FEAE957E5EE3B3045A /* HomeRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeRootView.swift; sourceTree = "<group>"; };
 		68C6B284045DA49A2C3BA9C3 /* PlanReliabilityUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanReliabilityUITests.swift; sourceTree = "<group>"; };
 		6A0AAA03F585C445C1D387FF /* ScheduleShareComposeSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduleShareComposeSheet.swift; sourceTree = "<group>"; };
+		6BAD3BB298349F229413919F /* IntentionHistoryPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntentionHistoryPhoneUITests.swift; sourceTree = "<group>"; };
 		6BD41CABAEE2DE875752743A /* HomeDateStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeDateStripView.swift; sourceTree = "<group>"; };
 		6C191A45032E16A760B9C346 /* PlansStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlansStore.swift; sourceTree = "<group>"; };
+		6D2BA1B1AC50085CA31D24C3 /* FiveRootTogetherLiveUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootTogetherLiveUITests.swift; sourceTree = "<group>"; };
 		6D3D43D06D8F59ED1468DB84 /* MembershipBadgeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MembershipBadgeUITests.swift; sourceTree = "<group>"; };
 		6E73FCD44512CF8B201D14F2 /* DirectChatCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectChatCache.swift; sourceTree = "<group>"; };
+		6EB29E71E4004958216E52C9 /* FiveRootPlanInputPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootPlanInputPhoneUITests.swift; sourceTree = "<group>"; };
 		71782E45E5D9809F6A5A68EB /* AppRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRoute.swift; sourceTree = "<group>"; };
 		72F2512976085BF070CD3F4B /* CalendarEventTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarEventTransfer.swift; sourceTree = "<group>"; };
 		7301DBAEBCC79573895478FE /* LiveLoginSmokeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveLoginSmokeUITests.swift; sourceTree = "<group>"; };
@@ -345,6 +426,7 @@
 		75118340767EE65354F2967E /* HomeWeekWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWeekWindow.swift; sourceTree = "<group>"; };
 		776459AB6D5EF8706F887742 /* SSSecondaryButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSSecondaryButton.swift; sourceTree = "<group>"; };
 		77D718DD32E95C9B343AA7F4 /* SSCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSCard.swift; sourceTree = "<group>"; };
+		77FE77B2ABF343EDA375159E /* SectionNavigationStylePhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SectionNavigationStylePhoneUITests.swift; sourceTree = "<group>"; };
 		784E9C59FFE992F378473968 /* HomeWeekWindowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeWeekWindowTests.swift; sourceTree = "<group>"; };
 		7851706B2EB16A806D83FA14 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		78FCAB137C746EE1FA54D76B /* SSLoadingState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSLoadingState.swift; sourceTree = "<group>"; };
@@ -352,13 +434,17 @@
 		799A8270E2BCDE41A83A57B8 /* CalendarTransferStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarTransferStore.swift; sourceTree = "<group>"; };
 		7A2FCCFE16AB3B59090235CB /* CourseScreenshotImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseScreenshotImport.swift; sourceTree = "<group>"; };
 		7A3340179AA96558BA6FFACC /* ThemeContrastTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeContrastTests.swift; sourceTree = "<group>"; };
+		7B142E834EFF51046CF6D14F /* PopupAndConfirmedCardPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupAndConfirmedCardPhoneUITests.swift; sourceTree = "<group>"; };
 		7B751761CBC12061ED1B5694 /* OpenConversationStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenConversationStoreTests.swift; sourceTree = "<group>"; };
 		7BD749E6183CC90A658FE209 /* ForgotPasswordSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForgotPasswordSheet.swift; sourceTree = "<group>"; };
 		7BE5ECE4FEA8404AA27B6235 /* PlanDetailHierarchyUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanDetailHierarchyUITests.swift; sourceTree = "<group>"; };
 		7CCB06D77347B4207E25CF13 /* CalendarSmartAddModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarSmartAddModels.swift; sourceTree = "<group>"; };
 		7CE8AF3D0E906CC7B7A39459 /* MyPostsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyPostsView.swift; sourceTree = "<group>"; };
+		7CFF73349F90A5FA16490272 /* PlusSubscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlusSubscription.swift; sourceTree = "<group>"; };
+		7D6A40F1DB0AF73393B0CF60 /* FiveRootMeSafetyUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootMeSafetyUITests.swift; sourceTree = "<group>"; };
 		7D856098D6E0B6E262F79125 /* AppShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppShellView.swift; sourceTree = "<group>"; };
 		7DE982D5D5C77FDAB46E733F /* DiscoverStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverStoreTests.swift; sourceTree = "<group>"; };
+		7E28CAB9DBBE8B8432014B9C /* FiveRootCalendarConnectionsPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootCalendarConnectionsPhoneUITests.swift; sourceTree = "<group>"; };
 		815AF51FC3CF52331459AF17 /* CalendarCategoryModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarCategoryModels.swift; sourceTree = "<group>"; };
 		82B7F0AEA42C1F86E5B3207C /* UnifiedPlanLiveUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedPlanLiveUITests.swift; sourceTree = "<group>"; };
 		82E40DE4CD91068AA6B73C09 /* CalendarSmartAddView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarSmartAddView.swift; sourceTree = "<group>"; };
@@ -366,16 +452,25 @@
 		843627AD8F218DA5D2232BC6 /* CourseStores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseStores.swift; sourceTree = "<group>"; };
 		84D9B7E4E90D0246C91B6C35 /* InboxStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxStore.swift; sourceTree = "<group>"; };
 		8654D880631FDE3377FA8560 /* SessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStore.swift; sourceTree = "<group>"; };
+		8731FCA2D62E90C8116C8313 /* PlanMixedWebPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanMixedWebPhoneUITests.swift; sourceTree = "<group>"; };
+		89E4A80EFAD3600CB94A2994 /* FiveRootCalendarCompanionsPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootCalendarCompanionsPhoneUITests.swift; sourceTree = "<group>"; };
+		8B252DFD99797FCA949BF509 /* SavedProfileHeaderPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedProfileHeaderPhoneUITests.swift; sourceTree = "<group>"; };
+		8C9B8CC45839414849C5F459 /* InlineInvitationRosterPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineInvitationRosterPhoneUITests.swift; sourceTree = "<group>"; };
 		8CAA3783FEFE6BD91D6FF4E8 /* HomeScheduleModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeScheduleModels.swift; sourceTree = "<group>"; };
 		8E4EC5C6BE658AA2886D46F1 /* ChatSSEClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatSSEClient.swift; sourceTree = "<group>"; };
 		8E56A57977F5529D517DA271 /* DeepLinkRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkRouter.swift; sourceTree = "<group>"; };
+		8F7FC7B87703AE7707C10B83 /* FiveRootTogetherInputEdgesUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootTogetherInputEdgesUITests.swift; sourceTree = "<group>"; };
+		8F837F9DCDB6F4219239C2A5 /* ButtonOutlinePhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ButtonOutlinePhoneUITests.swift; sourceTree = "<group>"; };
 		916BC5CB89EF656BD01C07E8 /* CalendarTransferStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarTransferStoreTests.swift; sourceTree = "<group>"; };
 		93D553AA379EE2BE32D3D719 /* DirectChatStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectChatStore.swift; sourceTree = "<group>"; };
+		94D2FC7397E72BBE7CEC99FE /* PlanPhysicalPushPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanPhysicalPushPhoneUITests.swift; sourceTree = "<group>"; };
 		955B999108F8DF50B0560FCC /* CalendarEventEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarEventEditorView.swift; sourceTree = "<group>"; };
+		973CAF54FBCAFA12AEC8908B /* FiveRootPlanActivityPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootPlanActivityPhoneUITests.swift; sourceTree = "<group>"; };
 		9748456C73AEA6D53A6CD6CD /* BlockedUsersView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlockedUsersView.swift; sourceTree = "<group>"; };
 		97F1FDCB0D2F92250F6A32AB /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		9B28E7A928C47B3A2885B16D /* AccessibilityAuditUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityAuditUITests.swift; sourceTree = "<group>"; };
 		9C468BD9DED03DE05528A642 /* SettingsRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsRootView.swift; sourceTree = "<group>"; };
+		9D0E3479CC90CC6AFE777A5F /* PlanSixParticipantPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanSixParticipantPhoneUITests.swift; sourceTree = "<group>"; };
 		9DFF1B221A5ED72A5959924E /* DiscoverPlanShare.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverPlanShare.swift; sourceTree = "<group>"; };
 		9E8949EDFC00E4F92635CFCA /* TimePollStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimePollStore.swift; sourceTree = "<group>"; };
 		9ED1DFB6065BC33C0292BA2A /* PlanHomeArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanHomeArtwork.swift; sourceTree = "<group>"; };
@@ -389,10 +484,14 @@
 		A0D4965EA7CE24DFB6822A53 /* BlockedUsersStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlockedUsersStore.swift; sourceTree = "<group>"; };
 		A1D3411983EFB3808E94B856 /* SideSeatApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SideSeatApp.swift; sourceTree = "<group>"; };
 		A2FAF0DAF0FAFC178BC3E535 /* APIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIModels.swift; sourceTree = "<group>"; };
+		A302EA1614F754BA2ADD1AA4 /* FinalTimeSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinalTimeSelection.swift; sourceTree = "<group>"; };
 		A3181EA2DF662D919A060A4C /* SideSeat.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SideSeat.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A6CDA72ACF25D3DE16982D6C /* TypographyLayoutPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypographyLayoutPhoneUITests.swift; sourceTree = "<group>"; };
+		A77190A899D4E8DC3E2F1D39 /* FiveRootCalendarSharePhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootCalendarSharePhoneUITests.swift; sourceTree = "<group>"; };
 		A7DB4CDB43D47ECF6D2D4BAE /* CalendarAgendaListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarAgendaListView.swift; sourceTree = "<group>"; };
 		A9E5DAE668D58722F5C01566 /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
 		A9F262109DEABEB86CBB96C5 /* CourseDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseDetailView.swift; sourceTree = "<group>"; };
+		ACCE9A8B629D34C9AB22AE1B /* FiveRootMessagesPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootMessagesPhoneUITests.swift; sourceTree = "<group>"; };
 		AF002FFED2B34C2454F5F507 /* CalendarSmartInputPolicy.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = CalendarSmartInputPolicy.json; sourceTree = "<group>"; };
 		AF63124AA170A11C705B9D6B /* CourseListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseListView.swift; sourceTree = "<group>"; };
 		AF7DEEFE1BFFD55F7F04FD8B /* SSShareComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSShareComponents.swift; sourceTree = "<group>"; };
@@ -402,17 +501,21 @@
 		B1902D449D76776DDF5990B3 /* UITestingChatFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestingChatFixtures.swift; sourceTree = "<group>"; };
 		B1A055A6EA2F80F2C51A5A5E /* StudentVerificationSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudentVerificationSheet.swift; sourceTree = "<group>"; };
 		B56511EF60D953582EB93A5E /* DirectChatPlaceholderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectChatPlaceholderView.swift; sourceTree = "<group>"; };
+		B96A0F362DBA0AB5291F1572 /* FiveRootCalendarTransferUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootCalendarTransferUITests.swift; sourceTree = "<group>"; };
 		B9E3EBDD9BC84D23382AA843 /* SideSeatTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SideSeatTheme.swift; sourceTree = "<group>"; };
 		BA09D44976186BF2D2D187CE /* SSSectionPager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSSectionPager.swift; sourceTree = "<group>"; };
 		BA67DC1151C5EAB4163C2C68 /* PlanFirstUsePhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanFirstUsePhoneUITests.swift; sourceTree = "<group>"; };
 		BC1AA25C8E1519C34F995F44 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		BD03F633A5C67F0135C4C02C /* CalendarDayTimelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarDayTimelineTests.swift; sourceTree = "<group>"; };
 		BD784401C3E398DA91867FFB /* StoreKitManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreKitManager.swift; sourceTree = "<group>"; };
+		BE3DA88D9A20F708690CA1A8 /* StatusMetadataPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusMetadataPhoneUITests.swift; sourceTree = "<group>"; };
 		BEA0636CBA8A710105D407D2 /* ScheduleShareModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduleShareModels.swift; sourceTree = "<group>"; };
 		C1EC7B6461F3CFDB8B3510A1 /* ScheduleShareRecipientView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScheduleShareRecipientView.swift; sourceTree = "<group>"; };
 		C2181B2E4D53B989291A9632 /* CalendarEventShareViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarEventShareViews.swift; sourceTree = "<group>"; };
 		C25FEA39CE720EBB74D7B997 /* ConversationPlansTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationPlansTests.swift; sourceTree = "<group>"; };
+		C36FB102F6BA824437851F47 /* PlanHourMenuRegressionPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanHourMenuRegressionPhoneUITests.swift; sourceTree = "<group>"; };
 		C442B57FCEDC94450F983926 /* PlanFlowViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanFlowViews.swift; sourceTree = "<group>"; };
+		C445F3ED160D26F29F824DBC /* PlanSafetyMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanSafetyMenu.swift; sourceTree = "<group>"; };
 		C475CBBA5DBD9CB51770FD13 /* ExploreIntentListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreIntentListView.swift; sourceTree = "<group>"; };
 		C4F88078731B89C2C0298D66 /* CreateChooserSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreateChooserSheet.swift; sourceTree = "<group>"; };
 		C5C94D3EB90356BB435A3B8F /* SideSeatUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SideSeatUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -422,16 +525,22 @@
 		CA1AB8EFDDB08C466B6D4199 /* SSPrimaryButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSPrimaryButton.swift; sourceTree = "<group>"; };
 		CA6EAEC43670BED2E9DC894C /* PlansRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlansRootView.swift; sourceTree = "<group>"; };
 		CAC02EF84D2731B1C13E4F1B /* VisualQAScreenshotUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisualQAScreenshotUITests.swift; sourceTree = "<group>"; };
+		CB2DFB794A121A580C822446 /* SSActionButtonStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSActionButtonStyle.swift; sourceTree = "<group>"; };
+		CD4A0C62BCB2978437A296A2 /* FiveRootCalendarToolbar239VisualUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootCalendarToolbar239VisualUITests.swift; sourceTree = "<group>"; };
 		CD6E43D6350D929117151777 /* HomeScheduleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeScheduleTests.swift; sourceTree = "<group>"; };
 		CDB10D0772B9B7A53A6AB6FA /* SideSeatTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SideSeatTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		CE5ED6A12BCFE19FCCC15803 /* PlanCreationPresentationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanCreationPresentationUITests.swift; sourceTree = "<group>"; };
+		CE65FB6A3FE35422B3B69089 /* SideSeat.storekit */ = {isa = PBXFileReference; path = SideSeat.storekit; sourceTree = "<group>"; };
 		CEC905827C24F6CC783D7D4C /* DiscoverStores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverStores.swift; sourceTree = "<group>"; };
 		CF0D8FA9E2DF899C1CA0A97D /* CalendarChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarChrome.swift; sourceTree = "<group>"; };
 		CF3A0E7F015CCE6FC2772477 /* SSPlusBadge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSPlusBadge.swift; sourceTree = "<group>"; };
 		CF57114581BA83F81840755B /* NavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationTests.swift; sourceTree = "<group>"; };
+		D3E775EC36C9744FEB402D4A /* WeeklyPlanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeeklyPlanView.swift; sourceTree = "<group>"; };
+		D563884358C2D2E4BB6AA1B0 /* FiveRootMeCampusUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootMeCampusUITests.swift; sourceTree = "<group>"; };
 		D71471A16565A598085F1753 /* TimePoll.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimePoll.swift; sourceTree = "<group>"; };
 		D7BBE47B8C85A36913574BC0 /* SSFlowCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSFlowCard.swift; sourceTree = "<group>"; };
 		D85D3F2CE3E6DD2E1AA74289 /* CommunityChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommunityChatView.swift; sourceTree = "<group>"; };
+		D9A29279D1C58EC1EFA86F43 /* FeedbackVoteRequestContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackVoteRequestContractTests.swift; sourceTree = "<group>"; };
 		DB1DDE44E260D324CBA2E141 /* ContactsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsView.swift; sourceTree = "<group>"; };
 		DB7DFAE92C513B06169BF265 /* WeeklyIntentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeeklyIntentStore.swift; sourceTree = "<group>"; };
 		DC2D26B8BB7F50A255177051 /* Production.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Production.xcconfig; sourceTree = "<group>"; };
@@ -439,28 +548,35 @@
 		E073C688D902C02A99DC2B75 /* DiscoverImagePreprocessorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverImagePreprocessorTests.swift; sourceTree = "<group>"; };
 		E105066676F44745C8A89430 /* CalendarCategoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarCategoryStore.swift; sourceTree = "<group>"; };
 		E148EB3A71EA8CB00D298207 /* DiscoverPlanShareTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverPlanShareTests.swift; sourceTree = "<group>"; };
+		E2F0E11D5065E969EA96DC45 /* FiveRootTogetherDiscoveryEdgesLiveUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootTogetherDiscoveryEdgesLiveUITests.swift; sourceTree = "<group>"; };
 		E44BC1E89288E0B8796F7921 /* TimePollLiveUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimePollLiveUITests.swift; sourceTree = "<group>"; };
 		E4793DD95879802D1A232D2A /* CurrentUserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurrentUserTests.swift; sourceTree = "<group>"; };
 		E4ED838F558F56B6675F212F /* ExploreIntentStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExploreIntentStore.swift; sourceTree = "<group>"; };
 		E4F9ED145119860B00693A89 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		E5BAF9C02C65270C7A0DD488 /* DirectConnectionActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectConnectionActions.swift; sourceTree = "<group>"; };
+		E5D80CC80B4913AA88EEADC8 /* TimetableRenderingPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimetableRenderingPhoneUITests.swift; sourceTree = "<group>"; };
+		E7AAB411BD1DAFB166EB2B4D /* PlanHeadingCreatePhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanHeadingCreatePhoneUITests.swift; sourceTree = "<group>"; };
 		E7C8AD35571A76E6F5A402AA /* MeRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeRootView.swift; sourceTree = "<group>"; };
 		E8B42C9C3CA89ADE66162B0F /* ProfileAppearanceUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileAppearanceUITests.swift; sourceTree = "<group>"; };
 		EB010BD5F8DB63B711470EE8 /* AppContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppContainer.swift; sourceTree = "<group>"; };
 		EB30FD8D94239AB56B89B3E5 /* CourseScreenshotImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseScreenshotImportView.swift; sourceTree = "<group>"; };
+		EB57440CA77629C38CF4259D /* PlanOpenLinkCapacityPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanOpenLinkCapacityPhoneUITests.swift; sourceTree = "<group>"; };
 		EBCD065BA769FCE2746CFF5B /* PushRegistration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushRegistration.swift; sourceTree = "<group>"; };
 		ECA6BDFC8E1906BE22DF662D /* CredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialStore.swift; sourceTree = "<group>"; };
 		ECBBAFB0BF6B3C95630B9EC4 /* HomeScheduleStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeScheduleStore.swift; sourceTree = "<group>"; };
 		EFCCBF3A1A8C98CD370286B9 /* DiscoverRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverRootView.swift; sourceTree = "<group>"; };
 		EFD613F19B0F7C2268A1E184 /* InboxNotificationsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxNotificationsUITests.swift; sourceTree = "<group>"; };
 		F03F6B2D96D052258ABA1372 /* DirectChatInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectChatInfoView.swift; sourceTree = "<group>"; };
+		F046518E46814EC9EB809860 /* FiveRootTogetherPublicPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootTogetherPublicPhoneUITests.swift; sourceTree = "<group>"; };
 		F0E03559233B7049C88E32E1 /* SSScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSScreen.swift; sourceTree = "<group>"; };
 		F21B276F08D07BF4858A80A4 /* ChatReportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatReportSheet.swift; sourceTree = "<group>"; };
 		F2AA49A7E3080962FA0D89D1 /* PlanStatePresentationUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanStatePresentationUITests.swift; sourceTree = "<group>"; };
 		F2BDFC41299BFEAA585462ED /* CourseManualAddView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseManualAddView.swift; sourceTree = "<group>"; };
 		F2F9B1D8217108C54A294505 /* CalendarSmartAddStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarSmartAddStore.swift; sourceTree = "<group>"; };
 		F3DB966A27DF9A982A0FC8B1 /* DiscoverDetailViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverDetailViews.swift; sourceTree = "<group>"; };
+		F3F5DCBF86E94ECFA6FACAA3 /* FiveRootMessagesRemarkPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FiveRootMessagesRemarkPhoneUITests.swift; sourceTree = "<group>"; };
 		F4288FF3A5DE5DC6C4C42ED1 /* UnifiedPlanViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedPlanViews.swift; sourceTree = "<group>"; };
+		F4F7B95A68FB0AE1B6A25067 /* PlanNavigationRegressionPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanNavigationRegressionPhoneUITests.swift; sourceTree = "<group>"; };
 		F5A46F1F2197D9DE77EDA60F /* PlanDetailEditors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanDetailEditors.swift; sourceTree = "<group>"; };
 		F6AA9339D411DEEB3506342C /* InboxChatSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxChatSearch.swift; sourceTree = "<group>"; };
 		FA2946A8CE4ECDA9CBFE4A12 /* CalendarTimelineScrollAnchorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarTimelineScrollAnchorTests.swift; sourceTree = "<group>"; };
@@ -504,6 +620,7 @@
 				E073C688D902C02A99DC2B75 /* DiscoverImagePreprocessorTests.swift */,
 				E148EB3A71EA8CB00D298207 /* DiscoverPlanShareTests.swift */,
 				7DE982D5D5C77FDAB46E733F /* DiscoverStoreTests.swift */,
+				D9A29279D1C58EC1EFA86F43 /* FeedbackVoteRequestContractTests.swift */,
 				CD6E43D6350D929117151777 /* HomeScheduleTests.swift */,
 				784E9C59FFE992F378473968 /* HomeWeekWindowTests.swift */,
 				5F6F0514D8378C0483FC78BE /* InboxNotificationsTests.swift */,
@@ -542,6 +659,7 @@
 				05297190706209F0E28ED8E9 /* FeedbackRootView.swift */,
 				2C6045F7F931B6BBCE7736F0 /* MembershipStore.swift */,
 				41DA8E7180D77128923A93A4 /* MembershipView.swift */,
+				7CFF73349F90A5FA16490272 /* PlusSubscription.swift */,
 				9C468BD9DED03DE05528A642 /* SettingsRootView.swift */,
 				BD784401C3E398DA91867FFB /* StoreKitManager.swift */,
 				5989ECB14FAD6FA2713CB01F /* StoreKitModels.swift */,
@@ -641,20 +759,70 @@
 				9B28E7A928C47B3A2885B16D /* AccessibilityAuditUITests.swift */,
 				6432CCCAF6CC10DF7090C564 /* AuthenticationUITests.swift */,
 				1DCB595CA475FBE1636C29DD /* AvailabilityGestureUITests.swift */,
+				8F837F9DCDB6F4219239C2A5 /* ButtonOutlinePhoneUITests.swift */,
 				64B4F7AFF1F2EEF950896417 /* CalendarLiveUITests.swift */,
+				21421CD03F86BE1E6FCEBDFD /* ChatEntryButtonPhoneUITests.swift */,
+				581649B790BC39B0A74B8CA6 /* CombinedTogetherPhoneUITests.swift */,
 				2994C3E92F406A2707D7361E /* CoursesLiveUITests.swift */,
+				466104518E728FB17CBB3898 /* FiveRootCalendarAdvancedPhoneUITests.swift */,
+				89E4A80EFAD3600CB94A2994 /* FiveRootCalendarCompanionsPhoneUITests.swift */,
+				7E28CAB9DBBE8B8432014B9C /* FiveRootCalendarConnectionsPhoneUITests.swift */,
+				3A8F60EF685E0F206A456620 /* FiveRootCalendarPhoneUITests.swift */,
+				A77190A899D4E8DC3E2F1D39 /* FiveRootCalendarSharePhoneUITests.swift */,
+				2A44584470B78ABDA6540886 /* FiveRootCalendarSmartPhoneUITests.swift */,
+				CD4A0C62BCB2978437A296A2 /* FiveRootCalendarToolbar239VisualUITests.swift */,
+				B96A0F362DBA0AB5291F1572 /* FiveRootCalendarTransferUITests.swift */,
+				D563884358C2D2E4BB6AA1B0 /* FiveRootMeCampusUITests.swift */,
+				17EA02775313BF7A3B4112B5 /* FiveRootMePhoneUITests.swift */,
+				7D6A40F1DB0AF73393B0CF60 /* FiveRootMeSafetyUITests.swift */,
+				02DF0A65E92ECDD5ED93A923 /* FiveRootMeSettingsUITests.swift */,
+				ACCE9A8B629D34C9AB22AE1B /* FiveRootMessagesPhoneUITests.swift */,
+				F3F5DCBF86E94ECFA6FACAA3 /* FiveRootMessagesRemarkPhoneUITests.swift */,
+				63E336AA8EE9F6FF5F262FA7 /* FiveRootMessagesTerminalUITests.swift */,
+				973CAF54FBCAFA12AEC8908B /* FiveRootPlanActivityPhoneUITests.swift */,
+				6EB29E71E4004958216E52C9 /* FiveRootPlanInputPhoneUITests.swift */,
+				46B453D9282D8CF3A73885C7 /* FiveRootPlanLocalizedPushPhoneUITests.swift */,
+				3C52AC5B7F45E2663EDCA8FF /* FiveRootQAReadBarrier.swift */,
+				E2F0E11D5065E969EA96DC45 /* FiveRootTogetherDiscoveryEdgesLiveUITests.swift */,
+				8F7FC7B87703AE7707C10B83 /* FiveRootTogetherInputEdgesUITests.swift */,
+				6D2BA1B1AC50085CA31D24C3 /* FiveRootTogetherLiveUITests.swift */,
+				F046518E46814EC9EB809860 /* FiveRootTogetherPublicPhoneUITests.swift */,
 				EFD613F19B0F7C2268A1E184 /* InboxNotificationsUITests.swift */,
+				8C9B8CC45839414849C5F459 /* InlineInvitationRosterPhoneUITests.swift */,
+				481FE4402BE2956D46692389 /* IntentionCardActionsPhoneUITests.swift */,
+				6BAD3BB298349F229413919F /* IntentionHistoryPhoneUITests.swift */,
 				7301DBAEBCC79573895478FE /* LiveLoginSmokeUITests.swift */,
 				6D3D43D06D8F59ED1468DB84 /* MembershipBadgeUITests.swift */,
+				3ED4822F6A83E58F7D90FA68 /* OutlineStylePhoneUITests.swift */,
 				50815624BB3031A64ACBCAC5 /* PlanCancellationUITests.swift */,
 				CE5ED6A12BCFE19FCCC15803 /* PlanCreationPresentationUITests.swift */,
 				7BE5ECE4FEA8404AA27B6235 /* PlanDetailHierarchyUITests.swift */,
+				2E1B0079AB3F2B2C6F9841FC /* PlanDetailLoadingPhoneUITests.swift */,
+				500D0458A4DBAFA337B37EB9 /* PlanDirectInvitationPhoneUITests.swift */,
 				BA67DC1151C5EAB4163C2C68 /* PlanFirstUsePhoneUITests.swift */,
+				E7AAB411BD1DAFB166EB2B4D /* PlanHeadingCreatePhoneUITests.swift */,
+				C36FB102F6BA824437851F47 /* PlanHourMenuRegressionPhoneUITests.swift */,
+				3F42B3259D4C36E1B50DDB46 /* PlanInformationEditorPhoneUITests.swift */,
+				8731FCA2D62E90C8116C8313 /* PlanMixedWebPhoneUITests.swift */,
+				F4F7B95A68FB0AE1B6A25067 /* PlanNavigationRegressionPhoneUITests.swift */,
+				EB57440CA77629C38CF4259D /* PlanOpenLinkCapacityPhoneUITests.swift */,
+				35EC5E08566F091B27B6477D /* PlanPerformancePhoneUITests.swift */,
+				94D2FC7397E72BBE7CEC99FE /* PlanPhysicalPushPhoneUITests.swift */,
 				68C6B284045DA49A2C3BA9C3 /* PlanReliabilityUITests.swift */,
+				9D0E3479CC90CC6AFE777A5F /* PlanSixParticipantPhoneUITests.swift */,
 				F2AA49A7E3080962FA0D89D1 /* PlanStatePresentationUITests.swift */,
+				7B142E834EFF51046CF6D14F /* PopupAndConfirmedCardPhoneUITests.swift */,
 				E8B42C9C3CA89ADE66162B0F /* ProfileAppearanceUITests.swift */,
+				4C49EA5E398C23A292956407 /* RecommendationEmptyPhoneUITests.swift */,
+				4589DDF47F752FA901BED2C4 /* RootFoundationPhoneUITests.swift */,
+				8B252DFD99797FCA949BF509 /* SavedProfileHeaderPhoneUITests.swift */,
+				77FE77B2ABF343EDA375159E /* SectionNavigationStylePhoneUITests.swift */,
 				0E800CCAD079FFD96FA40E83 /* SmartTimeSchedulingUITests.swift */,
+				BE3DA88D9A20F708690CA1A8 /* StatusMetadataPhoneUITests.swift */,
+				33B7D939E685B8DEF0565576 /* SubmitSharePhoneUITests.swift */,
 				E44BC1E89288E0B8796F7921 /* TimePollLiveUITests.swift */,
+				E5D80CC80B4913AA88EEADC8 /* TimetableRenderingPhoneUITests.swift */,
+				A6CDA72ACF25D3DE16982D6C /* TypographyLayoutPhoneUITests.swift */,
 				82B7F0AEA42C1F86E5B3207C /* UnifiedPlanLiveUITests.swift */,
 				CAC02EF84D2731B1C13E4F1B /* VisualQAScreenshotUITests.swift */,
 			);
@@ -689,6 +857,7 @@
 		674F76BCD32D0507A1B7CBC6 /* Components */ = {
 			isa = PBXGroup;
 			children = (
+				CB2DFB794A121A580C822446 /* SSActionButtonStyle.swift */,
 				77D718DD32E95C9B343AA7F4 /* SSCard.swift */,
 				0ECC089BBB5641CAF4370E41 /* SSEmptyState.swift */,
 				D7BBE47B8C85A36913574BC0 /* SSFlowCard.swift */,
@@ -696,6 +865,7 @@
 				78FCAB137C746EE1FA54D76B /* SSLoadingState.swift */,
 				CF3A0E7F015CCE6FC2772477 /* SSPlusBadge.swift */,
 				CA1AB8EFDDB08C466B6D4199 /* SSPrimaryButton.swift */,
+				520CB457045400BD379B6FD0 /* SSRootTabs.swift */,
 				F0E03559233B7049C88E32E1 /* SSScreen.swift */,
 				776459AB6D5EF8706F887742 /* SSSecondaryButton.swift */,
 				0D97A39039117E9C225EC47C /* SSSectionHeader.swift */,
@@ -848,6 +1018,7 @@
 				0734BE3DC79B717B41D4F6A0 /* Development.xcconfig */,
 				FC9E8E0ADC80816792B3ED83 /* Preview.xcconfig */,
 				DC2D26B8BB7F50A255177051 /* Production.xcconfig */,
+				CE65FB6A3FE35422B3B69089 /* SideSeat.storekit */,
 				005C5F6C3F35E558E3362CFF /* Staging.xcconfig */,
 			);
 			path = Configuration;
@@ -874,6 +1045,7 @@
 				93D553AA379EE2BE32D3D719 /* DirectChatStore.swift */,
 				9FEBE4F2ACF6A60EF3E8737A /* DirectChatView.swift */,
 				E5BAF9C02C65270C7A0DD488 /* DirectConnectionActions.swift */,
+				A302EA1614F754BA2ADD1AA4 /* FinalTimeSelection.swift */,
 				2DCA9EDEBD8EB96EB222260F /* GroupChatManageModels.swift */,
 				FBB4CAFBBA78E438A185B8A0 /* GroupCreateSheet.swift */,
 				19A675FE957FB469D2AEDEFB /* GroupInfoView.swift */,
@@ -888,6 +1060,7 @@
 				C442B57FCEDC94450F983926 /* PlanFlowViews.swift */,
 				9ED1DFB6065BC33C0292BA2A /* PlanHomeArtwork.swift */,
 				0F81D54C02CFCBEB4751ABA8 /* PlanPresentation.swift */,
+				C445F3ED160D26F29F824DBC /* PlanSafetyMenu.swift */,
 				CA6EAEC43670BED2E9DC894C /* PlansRootView.swift */,
 				6C191A45032E16A760B9C346 /* PlansStore.swift */,
 				DD7104F613D511F0D719BA9D /* ScheduleShareCardView.swift */,
@@ -902,6 +1075,7 @@
 				9E8949EDFC00E4F92635CFCA /* TimePollStore.swift */,
 				B1902D449D76776DDF5990B3 /* UITestingChatFixtures.swift */,
 				F4288FF3A5DE5DC6C4C42ED1 /* UnifiedPlanViews.swift */,
+				D3E775EC36C9744FEB402D4A /* WeeklyPlanView.swift */,
 			);
 			path = Chat;
 			sourceTree = "<group>";
@@ -989,6 +1163,7 @@
 			buildConfigurationList = 7466BC43E87FE9A87685A1C0 /* Build configuration list for PBXNativeTarget "SideSeatTests" */;
 			buildPhases = (
 				370409440AF23FB7A2B24F2E /* Sources */,
+				F1EE26E205C00ADA40C2B6A1 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -1103,6 +1278,14 @@
 				0A2F26B54A0C6AE985BC285C /* InfoPlist.strings in Resources */,
 				76C7AB994F965F1115771AED /* Localizable.strings in Resources */,
 				D3F1A79AEA6DD5DCE3BB330F /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F1EE26E205C00ADA40C2B6A1 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				885CDEEC2D500F313FE87691 /* SideSeat.storekit in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1239,6 +1422,7 @@
 				5E1C6664F8A6497D386F9471 /* ExploreIntentModels.swift in Sources */,
 				145ADCC10075B97BBD3230EF /* ExploreIntentStore.swift in Sources */,
 				252F38EB1C429112CA5E42FB /* FeedbackRootView.swift in Sources */,
+				012C5659C7BF89B98FF83D59 /* FinalTimeSelection.swift in Sources */,
 				7B10B0D37AB3F45EEE7D61EF /* ForgotPasswordSheet.swift in Sources */,
 				B36F943E120850600DA9057B /* GroupChatManageModels.swift in Sources */,
 				D741CE49475A26343E019F63 /* GroupCreateSheet.swift in Sources */,
@@ -1269,8 +1453,10 @@
 				9CBFCC8F6AF6BA59FEF3B51E /* PlanFlowViews.swift in Sources */,
 				B44B3BB6A5D79326BEA03BEC /* PlanHomeArtwork.swift in Sources */,
 				4FE0DE4EE144BD5386F72EA5 /* PlanPresentation.swift in Sources */,
+				35D3775A9092C8ADD06DC6AE /* PlanSafetyMenu.swift in Sources */,
 				04972E19F7E6C5E3D96AD230 /* PlansRootView.swift in Sources */,
 				4E2D07BF1D5EC43C407546E3 /* PlansStore.swift in Sources */,
+				8B203DE6579B86EC49FC4348 /* PlusSubscription.swift in Sources */,
 				0DBF6E74E40C120EF3942418 /* ProductTutorialController.swift in Sources */,
 				B747F2B0B8E6E5FB8D74C5D5 /* ProductTutorialOverlay.swift in Sources */,
 				1664B7FCDC028C1562FFA4F4 /* ProfileAccountSheets.swift in Sources */,
@@ -1281,6 +1467,7 @@
 				0F1FAE755407EA1853941117 /* ProfileStores.swift in Sources */,
 				BD498C9F1E00261DD9B8A473 /* PublicProfileView.swift in Sources */,
 				1801F835EA046BB80FC779BC /* PushRegistration.swift in Sources */,
+				2B8D4C9571DA7AF3EF207F2F /* SSActionButtonStyle.swift in Sources */,
 				5CE226134F2A1AAE599D0C4F /* SSCard.swift in Sources */,
 				8F185009BFC56BD54F47D9D3 /* SSEmptyState.swift in Sources */,
 				2188BA3876536036C48F3B87 /* SSFlowCard.swift in Sources */,
@@ -1288,6 +1475,7 @@
 				C42A8EEB30F94B60696CB2B5 /* SSLoadingState.swift in Sources */,
 				D32D66E98FDB83D7E182442B /* SSPlusBadge.swift in Sources */,
 				7109014BCA8B249F11F47315 /* SSPrimaryButton.swift in Sources */,
+				9BC5E50A86B0CF27416BC61D /* SSRootTabs.swift in Sources */,
 				5EFD7FF90057F04A692D2E28 /* SSScreen.swift in Sources */,
 				839703F8E4F651F0196BD73A /* SSSecondaryButton.swift in Sources */,
 				6ECA3BEF8761D23C0B563C04 /* SSSectionHeader.swift in Sources */,
@@ -1323,6 +1511,7 @@
 				20C6299766AE502DCA6196FF /* UnifiedPlanViews.swift in Sources */,
 				899F59B62C3CB40579CFE803 /* WeeklyIntentModels.swift in Sources */,
 				615BA456C3DF225BE273A328 /* WeeklyIntentStore.swift in Sources */,
+				E8DBEFAFF732AB0087AE0F8E /* WeeklyPlanView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1344,6 +1533,7 @@
 				879B17FC38045E95B547F3CC /* DiscoverImagePreprocessorTests.swift in Sources */,
 				17AD008AA30A696415873C89 /* DiscoverPlanShareTests.swift in Sources */,
 				A4A2C426276F93D607709158 /* DiscoverStoreTests.swift in Sources */,
+				282BABEC2C4EF252B2DC382E /* FeedbackVoteRequestContractTests.swift in Sources */,
 				5DEBB822D48BDEF8C0060622 /* HomeScheduleTests.swift in Sources */,
 				8D7ABA25A762779EEB5ABFC9 /* HomeWeekWindowTests.swift in Sources */,
 				F7023DF7D44EA574E377F53E /* InboxNotificationsTests.swift in Sources */,
@@ -1369,20 +1559,70 @@
 				41FCBDB76E5ED049AD61B259 /* AccessibilityAuditUITests.swift in Sources */,
 				4BB80E77BDC66779A686C5E4 /* AuthenticationUITests.swift in Sources */,
 				3FB7B97B227A7F2B1B124BAA /* AvailabilityGestureUITests.swift in Sources */,
+				C89EE961FEDA1ED61D2D23EA /* ButtonOutlinePhoneUITests.swift in Sources */,
 				3CBFB62CAF5F49D250BCC3CA /* CalendarLiveUITests.swift in Sources */,
+				4D0F44D82269287A1E751401 /* ChatEntryButtonPhoneUITests.swift in Sources */,
+				4DFA8A6A4FBC78829F2EC71A /* CombinedTogetherPhoneUITests.swift in Sources */,
 				AC6F7D9A2E2AD631C9A90C7B /* CoursesLiveUITests.swift in Sources */,
+				E5C572B6E68E3778D8407B2E /* FiveRootCalendarAdvancedPhoneUITests.swift in Sources */,
+				17C6BE99400DD2C9AA9AA843 /* FiveRootCalendarCompanionsPhoneUITests.swift in Sources */,
+				79EA55C1680E8D406EC23B6B /* FiveRootCalendarConnectionsPhoneUITests.swift in Sources */,
+				E61F8420F6224101CEA6DCD5 /* FiveRootCalendarPhoneUITests.swift in Sources */,
+				F6B8EC106DF7051F85EC9CA8 /* FiveRootCalendarSharePhoneUITests.swift in Sources */,
+				99F7E0A7EA06FB4DF66CD4FC /* FiveRootCalendarSmartPhoneUITests.swift in Sources */,
+				1D4DEFDEB43927ECDC759D1B /* FiveRootCalendarToolbar239VisualUITests.swift in Sources */,
+				365478B07CBA7D5861EBE869 /* FiveRootCalendarTransferUITests.swift in Sources */,
+				E4C501B233C9C53E360B5090 /* FiveRootMeCampusUITests.swift in Sources */,
+				9ACF35E0608E93A25FB2DD8F /* FiveRootMePhoneUITests.swift in Sources */,
+				B8D268B6F42CBE9A5B5DA3B8 /* FiveRootMeSafetyUITests.swift in Sources */,
+				6FD9D6255F3E717EF540BE83 /* FiveRootMeSettingsUITests.swift in Sources */,
+				75DF885DC7F679B17C2705D2 /* FiveRootMessagesPhoneUITests.swift in Sources */,
+				6F973041109831D9ABB40532 /* FiveRootMessagesRemarkPhoneUITests.swift in Sources */,
+				AA01DCC188F12D5681C1F8B2 /* FiveRootMessagesTerminalUITests.swift in Sources */,
+				C6DAF669043ED5914E609B36 /* FiveRootPlanActivityPhoneUITests.swift in Sources */,
+				DA7BEB26FA2A779C0EB280B7 /* FiveRootPlanInputPhoneUITests.swift in Sources */,
+				6734E64345757F28C27FC1F5 /* FiveRootPlanLocalizedPushPhoneUITests.swift in Sources */,
+				B27525A27C7419F59FF47EF3 /* FiveRootQAReadBarrier.swift in Sources */,
+				085B32DECEF0FA54FF8284C4 /* FiveRootTogetherDiscoveryEdgesLiveUITests.swift in Sources */,
+				B5AA0ADAE3270D09CED44E50 /* FiveRootTogetherInputEdgesUITests.swift in Sources */,
+				3C57C4B2D731E64F82C25187 /* FiveRootTogetherLiveUITests.swift in Sources */,
+				CCB5282249CA77C7BEAF00DB /* FiveRootTogetherPublicPhoneUITests.swift in Sources */,
 				06BDA040FEDBE68BD43F6E86 /* InboxNotificationsUITests.swift in Sources */,
+				4380966655F21F328469B713 /* InlineInvitationRosterPhoneUITests.swift in Sources */,
+				BF37D28842FB9D0B1211DB0B /* IntentionCardActionsPhoneUITests.swift in Sources */,
+				5440C05F7845B6BDCFFBB21F /* IntentionHistoryPhoneUITests.swift in Sources */,
 				9210AB46B48F229A8BD52454 /* LiveLoginSmokeUITests.swift in Sources */,
 				0837487E783800A799143F1D /* MembershipBadgeUITests.swift in Sources */,
+				58690641BCF1E24CF477C91A /* OutlineStylePhoneUITests.swift in Sources */,
 				4F5F7BC65A341DF5A2679E75 /* PlanCancellationUITests.swift in Sources */,
 				5CDB8905DCC9731CE4806DFA /* PlanCreationPresentationUITests.swift in Sources */,
 				2187E8EED36F1D1928D9E958 /* PlanDetailHierarchyUITests.swift in Sources */,
+				5065B866C94367309F3885C8 /* PlanDetailLoadingPhoneUITests.swift in Sources */,
+				5D9F96904ED053305790A703 /* PlanDirectInvitationPhoneUITests.swift in Sources */,
 				380D79AFE0F10D75282FA25F /* PlanFirstUsePhoneUITests.swift in Sources */,
+				D73B45F6D7DE5537DDC07F52 /* PlanHeadingCreatePhoneUITests.swift in Sources */,
+				206CB7FFE91E251B9B948FE1 /* PlanHourMenuRegressionPhoneUITests.swift in Sources */,
+				337B23FA5B514F9F97E282CF /* PlanInformationEditorPhoneUITests.swift in Sources */,
+				BF412047C013BBAFEE8DCBD6 /* PlanMixedWebPhoneUITests.swift in Sources */,
+				4392DF723A444280A85C9349 /* PlanNavigationRegressionPhoneUITests.swift in Sources */,
+				ACF30D203297C16BA70332FF /* PlanOpenLinkCapacityPhoneUITests.swift in Sources */,
+				72B1B1E1FC296666CC4CC0C9 /* PlanPerformancePhoneUITests.swift in Sources */,
+				9005A38112D7520CE4B5F4B2 /* PlanPhysicalPushPhoneUITests.swift in Sources */,
 				B8F9C4290A08A7ED01FF5784 /* PlanReliabilityUITests.swift in Sources */,
+				A11EB5AC0E3DC9C9DC73BFE7 /* PlanSixParticipantPhoneUITests.swift in Sources */,
 				F5FEDDB5CD95DC3D74BE1775 /* PlanStatePresentationUITests.swift in Sources */,
+				CBC4808CEF0D872D703F0912 /* PopupAndConfirmedCardPhoneUITests.swift in Sources */,
 				9BC714AFF1549D31D7976ED6 /* ProfileAppearanceUITests.swift in Sources */,
+				E3888F6D578D172623E65ACE /* RecommendationEmptyPhoneUITests.swift in Sources */,
+				C29F2BC4667E107B511315D5 /* RootFoundationPhoneUITests.swift in Sources */,
+				F63CD7A586A56A3E890D404D /* SavedProfileHeaderPhoneUITests.swift in Sources */,
+				731D34EE0585C8B4644B1D41 /* SectionNavigationStylePhoneUITests.swift in Sources */,
 				80F89555CBB966F96DB9BBDF /* SmartTimeSchedulingUITests.swift in Sources */,
+				70C11EB5E16F6EF1E186EA20 /* StatusMetadataPhoneUITests.swift in Sources */,
+				E5A4257CD78E7F354D4CCF38 /* SubmitSharePhoneUITests.swift in Sources */,
 				CC138832AECB7E02E9FE6DAF /* TimePollLiveUITests.swift in Sources */,
+				5F463802AA225E83B514C6F8 /* TimetableRenderingPhoneUITests.swift in Sources */,
+				2E56A349CBA3FDF95512F845 /* TypographyLayoutPhoneUITests.swift in Sources */,
 				239D2A57E0CA358D00F90250 /* UnifiedPlanLiveUITests.swift in Sources */,
 				90ADB3D2C81172F69F3259A8 /* VisualQAScreenshotUITests.swift in Sources */,
 			);

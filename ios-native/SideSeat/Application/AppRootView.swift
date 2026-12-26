@@ -1,3 +1,5 @@
+import Foundation
+import SafariServices
 import SwiftUI
 
 struct AppRootView: View {
@@ -53,7 +55,12 @@ struct AppRootView: View {
         if session.canPresentAppShell {
             signedInContent
         } else if session.phase == .signedOut {
-            LoginView()
+            if let url = SignedOutPlanLink.url(for: deepLinkRouter.pendingRoute) {
+                SignedOutPlanInvitation(url: url)
+                    .id(deepLinkRouter.navigationEpoch)
+            } else {
+                LoginView()
+            }
         } else {
             StartupTransitionView()
         }
@@ -129,6 +136,97 @@ struct AppRootView: View {
             await session.retryConnection()
         }
         await synchronizeReadiness()
+    }
+}
+
+enum SignedOutPlanLink {
+    // Rebuild the public URL so incoming hosts, query strings and fragments are never forwarded.
+    static func url(for route: AppRoute?) -> URL? {
+        guard case .timePoll(let token)? = route, token.utf8.count == 32 else { return nil }
+        let address = "https://www.sideseat.de/time-polls/\(token)"
+        guard TimePollLink.token(from: address) == token else { return nil }
+        return URL(string: address)
+    }
+}
+
+private struct SignedOutPlanInvitation: View {
+    @Environment(DeepLinkRouter.self) private var router
+    @State private var showBrowser = false
+    @State private var showLogin = false
+    let url: URL
+
+    var body: some View {
+        invitationContent.fullScreenCover(isPresented: $showBrowser) {
+            GuestPlanBrowser(url: url).ignoresSafeArea()
+        }
+    }
+
+    @ViewBuilder
+    private var invitationContent: some View {
+        if showLogin {
+            // Only the signed-in shell consumes the route, after authentication succeeds.
+            LoginView()
+                .safeAreaInset(edge: .top) {
+                    SSSecondaryButton(title: AppLocalization.string("Continue as a guest"),
+                                      accessibilityID: "plan-login-guest") {
+                        showBrowser = true
+                    }
+                }
+        } else {
+            NavigationStack {
+                SSScreen(surface: .brand) {
+                    ScrollView {
+                        VStack(spacing: SideSeatTheme.spaceXL) {
+                            SideSeatBrandMark(size: 88)
+                            Text("You’re invited to a plan")
+                                .font(.title2.bold())
+                                .accessibilityAddTraits(.isHeader)
+                            Text("Reply in your browser without an account, or log in to continue in SideSeat.")
+                                .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                            SSPrimaryButton(title: AppLocalization.string("Continue as a guest"),
+                                            accessibilityID: "plan-continue-guest") {
+                                showBrowser = true
+                            }
+                            SSSecondaryButton(title: AppLocalization.string("Log in"), accessibilityID: "plan-login") {
+                                showLogin = true
+                            }
+                        }
+                        .multilineTextAlignment(.center)
+                        .padding(SideSeatTheme.spaceXL)
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close", systemImage: "xmark") { router.reset() }
+                            .accessibilityIdentifier("plan-invitation-close")
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct GuestPlanBrowser: UIViewControllerRepresentable {
+    @Environment(\.dismiss) private var dismiss
+    let url: URL
+
+    func makeCoordinator() -> Coordinator { Coordinator(dismiss: dismiss) }
+
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let browser = SFSafariViewController(url: url)
+        browser.delegate = context.coordinator
+        return browser
+    }
+
+    func updateUIViewController(_ browser: SFSafariViewController, context: Context) {}
+
+    @MainActor
+    final class Coordinator: NSObject, SFSafariViewControllerDelegate {
+        private let dismiss: DismissAction
+        init(dismiss: DismissAction) { self.dismiss = dismiss }
+        nonisolated func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+            Task { @MainActor in self.dismiss() }
+        }
     }
 }
 

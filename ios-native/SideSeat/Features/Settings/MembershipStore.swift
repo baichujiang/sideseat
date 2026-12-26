@@ -5,6 +5,7 @@ struct NativeMembership: Decodable, Sendable {
     let tier: String
     let plusExpiresAt: String?
     let alreadyRedeemed: Bool?
+    var storeKit: PlusOffer? = nil
 
     var expirationDate: Date? {
         guard let plusExpiresAt else { return nil }
@@ -24,6 +25,14 @@ struct NativeMembership: Decodable, Sendable {
 @Observable
 final class MembershipStore {
     private(set) var membership: NativeMembership?
+    private var revision: UInt64 = 0
+
+    // A GET that started before Apple delivery must not overwrite its newer projection.
+    func applyVerifiedMembership(_ updated: NativeMembership) {
+        revision &+= 1
+        membership = updated
+        issue = nil
+    }
     private(set) var isLoading = false
     private(set) var isRedeeming = false
     private(set) var issue: String?
@@ -31,11 +40,14 @@ final class MembershipStore {
 
     func load(using session: SessionStore) async {
         guard !isLoading, !isRedeeming else { return }
+        let epoch = session.authorizationGeneration
+        let baseline = revision
         isLoading = true
         defer { isLoading = false }
         #if DEBUG
         // The simulated login has no API credentials, like the other UI fixtures.
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated"),
+           !ProcessInfo.processInfo.arguments.contains("--ui-testing-time-poll-live") {
             let plus = ProcessInfo.processInfo.arguments.contains("--ui-testing-plus-member")
             let expired = ProcessInfo.processInfo.arguments.contains("--ui-testing-plus-expired")
             membership = NativeMembership(tier: plus || expired ? "PLUS" : "FREE",
@@ -46,9 +58,13 @@ final class MembershipStore {
         #endif
         do {
             let response: APIEnvelope<NativeMembership> = try await session.sendAuthorized("api/v1/me/membership")
+            guard epoch == session.authorizationGeneration, revision == baseline else { return }
             membership = response.data
             issue = nil
-        } catch { issue = AppLocalization.string(String.LocalizationValue(error.localizedDescription)) }
+        } catch {
+            guard epoch == session.authorizationGeneration, revision == baseline else { return }
+            issue = AppLocalization.string(String.LocalizationValue(error.localizedDescription))
+        }
     }
 
     func redeem(_ code: String, using session: SessionStore) async -> Bool {
