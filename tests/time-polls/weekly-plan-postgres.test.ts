@@ -177,3 +177,66 @@ test("fixed previews, reminders and the new empty poll all use 13:00–14:00 Ber
   assert.equal(await prepareDueWeeklyPlan(source.id, localTime(moveDate(day, 14), "13:00")), null);
   assert.equal((await db.weeklyPlan.findUniqueOrThrow({ where: { sourceId: source.id } })).status, "STOPPED");
 });
+
+test("a confirmed follow-up can restart the same stopped series after the first participant withdraws", { skip: !local }, async t => {
+  const db = new PrismaClient();
+  const { getWeeklyPlan, changeWeeklyPlan, listWeeklyPlans } = await import("../../lib/api/v1/weekly-plan-service");
+  const key = randomUUID().slice(0, 8);
+  const usernames = ["owner", "peer"].map(role => "restart_" + key + "_" + role);
+  t.after(async () => {
+    await db.user.deleteMany({ where: { username: { in: usernames } } });
+    await db.$disconnect();
+  });
+  const [owner, peer] = await Promise.all(usernames.map(username => db.user.create({
+    data: { username, hashedPassword: "isolated-test-only", onboardingComplete: true },
+  })));
+  const day = moveDate(new Date().toISOString().slice(0, 10), 2);
+  const source = await db.timePoll.create({ data: {
+    creatorId: owner.id, token: randomUUID(), title: "Study", timeZone: "Europe/Berlin",
+    dates: [day], startMinute: 600, endMinute: 660, slots: [],
+    phase: "CONFIRMED", confirmedAt: new Date(), invitationVersion: 1,
+    invitations: { create: { displayName: "Peer", userId: peer.id, version: 1, status: "ACCEPTED" } },
+  } });
+  const plus = new Date(Date.now() + 60 * 86400000);
+  await db.userMembership.create({ data: { userId: owner.id, plusExpiresAt: plus } });
+  const date = moveDate(day, 7);
+  const change = (token: string, action: WeeklyPlanChange["action"], occurrenceDate: string) =>
+    changeWeeklyPlan(owner.id, token, { action, occurrenceDate });
+  await change(source.token, "ENABLE", date);
+  const created = await change(source.token, "CONFIRM", date);
+  const token = created.createdPollToken;
+  assert(token);
+  const second = await db.timePoll.update({ where: { token }, data: {
+    phase: "CONFIRMED", confirmedAt: new Date(), invitationVersion: 2,
+    invitations: { create: [
+      { displayName: "Owner", userId: owner.id, version: 2, status: "ACCEPTED" },
+      { displayName: "Peer", userId: peer.id, version: 2, status: "ACCEPTED" },
+    ] },
+  } });
+  const next = moveDate(date, 7);
+  await db.timePollInvitation.updateMany({ where: { pollId: source.id, userId: peer.id }, data: { status: "DECLINED" } });
+  await change(source.token, "STOP", next);
+  await db.userMembership.update({ where: { userId: owner.id }, data: { plusExpiresAt: new Date(0) } });
+  const preview = await getWeeklyPlan(owner.id, token);
+  assert.deepEqual([preview.sourceToken, preview.status, preview.isPlus], [source.token, "STOPPED", false]);
+  await assert.rejects(change(token, "ENABLE", next), { status: 403 });
+  await db.userMembership.update({ where: { userId: owner.id }, data: { plusExpiresAt: plus } });
+
+  // iOS uses the selected poll, web posts the canonical source from the preview.
+  for (const entry of [token, preview.sourceToken]) {
+    const restarted = await change(entry, "ENABLE", next);
+    assert.deepEqual([restarted.plan.sourceId, restarted.plan.status, restarted.plan.occurrenceDate], [source.id, "ACTIVE", next]);
+    assert.deepEqual((await listWeeklyPlans(owner.id)).plans.map(plan => plan.sourceId), [source.id]);
+    await change(entry, "STOP", next);
+  }
+  await db.timePollInvitation.updateMany({ where: { pollId: second.id, userId: peer.id }, data: { version: 1 } });
+  await assert.rejects(getWeeklyPlan(owner.id, token), { status: 404 });
+  await assert.rejects(change(source.token, "ENABLE", next), { status: 404 });
+  await db.timePollInvitation.updateMany({ where: { pollId: second.id, userId: peer.id }, data: { version: 2, selected: false } });
+  await assert.rejects(change(token, "ENABLE", next), { status: 404 });
+  await db.timePollInvitation.updateMany({ where: { pollId: second.id, userId: peer.id }, data: { selected: true } });
+  await db.timePoll.update({ where: { id: second.id }, data: { phase: "CANCELLED" } });
+  await assert.rejects(change(source.token, "ENABLE", next), { status: 404 });
+  assert.equal(await db.timePoll.count({ where: { creatorId: owner.id } }), 2);
+  assert.equal(await db.weeklyPlanOccurrence.count({ where: { sourceId: source.id } }), 1);
+});

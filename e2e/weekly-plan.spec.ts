@@ -156,6 +156,41 @@ test("organizer previews a real plan and confirms a separate private Plus draft 
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect((await (await page.request.get("/api/v1/me/weekly-plans", { headers })).json()).data.plans).toHaveLength(0);
     expect(await db.timePoll.count({ where: { creatorId: ownerId, phase: "CONFIRMED" } })).toBe(2);
+
+    // Both invitees withdraw from week one only. The second invitation and
+    // calendar entries must still qualify this organizer on both API paths.
+    await guest.goto("/time-polls/" + source);
+    await button(guest, "取消参加").click();
+    await expect(button(guest, "已婉拒")).toBeDisabled();
+    await peer.goto("/web/plans/" + source);
+    const [withdrawal] = await Promise.all([
+      peer.waitForResponse(r => r.url().endsWith("/invitation-response") && r.request().method() === "PUT"),
+      button(peer, "这次不参加").click(),
+    ]);
+    expect(withdrawal.status()).toBe(200);
+    expect(await db.calendarEntry.count({ where: { timePollId: id } })).toBe(1);
+    expect(await db.calendarEntry.count({ where: { timePollId: poll.id } })).toBe(2);
+
+    await page.reload();
+    await button(page, "下周再办").click();
+    const [restart] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith(endpoint) && r.request().method() === "POST"),
+      button(page, "开启每周草稿").click(),
+    ]);
+    expect(restart.status()).toBe(200);
+    await expect(button(page, "暂停")).toBeVisible();
+    const reloaded = await page.request.get("/api/v1/me/weekly-plans", { headers });
+    expect((await reloaded.json()).data.plans).toMatchObject([{ sourceId: id, status: "ACTIVE" }]);
+    // Repeat with the child token used by the native sheet, including a retry.
+    const childEndpoint = "/api/v1/time-polls/" + second + "/weekly-plan";
+    const next = (await restart.json()).data.plan.occurrenceDate;
+    for (const action of ["STOP", "ENABLE", "ENABLE"]) {
+      const result = await page.request.post(childEndpoint, { headers, data: { action, occurrenceDate: next } });
+      expect(result.status()).toBe(200);
+      expect((await result.json()).data.plan).toMatchObject({ sourceId: id, status: action === "STOP" ? "STOPPED" : "ACTIVE" });
+    }
+    expect(await db.timePoll.count({ where: { creatorId: ownerId } })).toBe(2);
+    expect(await db.weeklyPlan.count({ where: { source: { creatorId: ownerId } } })).toBe(1);
   } finally {
     await Promise.all([peer.close(), guest.close()]);
     await db.user.deleteMany({ where: { id: { in: accounts }, username: { startsWith: "weeklyqa_" } } });

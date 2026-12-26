@@ -42,17 +42,36 @@ function qualified(source: Source) {
     (person.guestId !== null || (person.userId !== null && person.userId !== source.creatorId)));
 }
 
+// The last attendee of the first poll can withdraw after a later week has
+// already succeeded. Check the same series without loading anyone's replies.
+async function hasConfirmedFollowUp(db: DB, source: Source) {
+  const match = await db.$queryRaw<{ found: number }[]>`
+    SELECT 1 AS found FROM "WeeklyPlanOccurrence" o
+    JOIN "TimePoll" p ON p.id = o."createdPollId"
+    JOIN "TimePollInvitation" i ON i."pollId" = p.id AND i.version = p."invitationVersion"
+    WHERE o."sourceId" = ${source.id} AND o.action = 'CONFIRM'
+      AND p."creatorId" = ${source.creatorId} AND p.phase = 'CONFIRMED'
+      AND i.selected AND i.status = 'ACCEPTED'
+      AND (i."guestId" IS NOT NULL OR i."userId" <> p."creatorId")
+    LIMIT 1`;
+  return match.length > 0;
+}
+
 // Resolve a published follow-up back to the original schedule to prevent
 // accidental nesting of two automations for the same weekly activity.
-async function resolveSource(db: DB, userId: string, token: string, lock: boolean) {
+async function resolveSource(db: DB, userId: string, token: string, action?: WeeklyPlanChange["action"]) {
   const poll = await db.timePoll.findFirst({ where: { token, creatorId: userId, phase: "CONFIRMED" },
     select: { id: true, weeklyOrigin: { select: { series: { select: { source: { select: { id: true, phase: true } } } } } } } });
   if (!poll) throw unavailable();
   const original = poll.weeklyOrigin?.series.source;
   const id = original?.phase === "CONFIRMED" ? original.id : poll.id;
-  if (lock) await db.$queryRaw`SELECT "id" FROM "TimePoll" WHERE "id" = ${id} AND "creatorId" = ${userId} FOR UPDATE`;
+  if (action) await db.$queryRaw`SELECT "id" FROM "TimePoll" WHERE "id" = ${id} AND "creatorId" = ${userId} FOR UPDATE`;
   const source = await db.timePoll.findFirst({ where: { id, creatorId: userId, phase: "CONFIRMED" }, select: sourceFields });
   if (!source || (!source.weeklyPlan && !qualified(source))) throw unavailable();
+  // Apply the same rule to the preview and purchase return. Existing series
+  // controls and retries of prior confirmations must remain available.
+  if ((!action || action === "ENABLE") && source.weeklyPlan?.status === "STOPPED" &&
+      !qualified(source) && !await hasConfirmedFollowUp(db, source)) throw unavailable();
   return source;
 }
 
@@ -75,7 +94,7 @@ function present(source: Source, isPlus: boolean, now: Date): WeeklyPlan {
 }
 
 export async function getWeeklyPlan(userId: string, token: string) {
-  const source = await resolveSource(prisma, userId, token, false);
+  const source = await resolveSource(prisma, userId, token);
   const result = present(source, (await getMembership(userId)).tier === "PLUS", new Date());
   // Only an explicit preview is counted. Background list refreshes never reach here.
   await prisma.$executeRaw`UPDATE "TimePoll" SET "firstWeeklyPreviewAt" = CURRENT_TIMESTAMP
@@ -118,7 +137,7 @@ async function confirmDraft(tx: DB, userId: string, plan: WeeklyPlan, source: So
 
 export async function changeWeeklyPlan(userId: string, token: string, input: WeeklyPlanChange): Promise<WeeklyPlanResult> {
   return prisma.$transaction(async tx => {
-    const source = await resolveSource(tx, userId, token, true);
+    const source = await resolveSource(tx, userId, token, input.action);
     const isPlus = (await getMembership(userId, tx)).tier === "PLUS";
     const now = new Date();
     const current = present(source, isPlus, now);
@@ -141,7 +160,6 @@ export async function changeWeeklyPlan(userId: string, token: string, input: Wee
       case "RESUME": {
         if (current.status === "ACTIVE") return { plan: current, createdPollToken };
         if ((action === "RESUME") !== (current.status === "PAUSED")) throw conflict();
-        if (action === "ENABLE" && !qualified(source)) throw unavailable();
         // A pause/resume must not bypass a skip by preparing a future week early.
         const firstWeek = weeklyWindow(source, null, now).occurrenceDate;
         source.weeklyPlan = await saveSeries(tx, source, "ACTIVE", occurrenceDate, now, occurrenceDate === firstWeek);
