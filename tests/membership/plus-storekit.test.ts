@@ -1,6 +1,6 @@
 import { ephemeralAppleCredentials } from "./apple-key-fixture";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import Module from "node:module";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -47,6 +47,46 @@ test("No development fallback grants access from a fabricated JWS, including a f
     const data = { ...purchase, environment };
     await assert.rejects(verifyDevicePurchase(unsigned(data), token), { status: 422 });
     await assert.rejects(verifyStoreNotification(unsigned({ notificationType: "TEST", data })), { status: 422 });
+  }
+});
+
+test("Only a verified V2 TEST for this app can log a digest, never an ID, token or payment", async t => {
+  const { verifyStoreNotification } = await import("../../lib/membership/plus-storekit");
+  process.env.STOREKIT_APPLE_APP_ID = "123456789";
+  const uuid = randomUUID().toUpperCase();
+  const verified = {
+    notificationType: "TEST", notificationUUID: uuid, signedDate: now, version: "2.0",
+    data: { environment: "Production", bundleId: purchase.bundleId, appAppleId: 123456789 },
+  };
+  const event = unsigned(verified);
+  const lines: unknown[][] = [];
+  t.mock.method(console, "info", (...args: unknown[]) => { lines.push(args); });
+  await assert.rejects(verifyStoreNotification(event), { status: 422 });
+  let decoded: object = verified;
+  t.mock.method(SignedDataVerifier.prototype, "verifyAndDecodeNotification", async () => decoded);
+  for (const patch of [
+    { version: "1.0" }, { notificationUUID: undefined }, { notificationUUID: "malformed" }, { signedDate: -1 },
+    { data: undefined }, { data: { ...verified.data, environment: "Sandbox" } },
+    { data: { ...verified.data, bundleId: "another.app" } },
+    { data: { ...verified.data, appAppleId: undefined } }, { data: { ...verified.data, appAppleId: 1 } },
+    { data: { ...verified.data, signedTransactionInfo: event } },
+    { data: { ...verified.data, signedRenewalInfo: event } },
+  ]) {
+    decoded = { ...verified, ...patch };
+    await assert.rejects(verifyStoreNotification(event), { status: 422 });
+  }
+  decoded = { ...verified, notificationType: "DID_RENEW", data: { ...verified.data, signedTransactionInfo: "private" } };
+  t.mock.method(SignedDataVerifier.prototype, "verifyAndDecodeTransaction", async () => purchase);
+  assert.deepEqual(await verifyStoreNotification(event), purchase);
+  assert.deepEqual(lines, []);
+  for (const environment of ["Production", "Sandbox"]) {
+    const data = { ...verified.data, environment, appAppleId: environment === "Sandbox" ? undefined : 123456789 };
+    decoded = { ...verified, data };
+    assert.equal(await verifyStoreNotification(unsigned(decoded)), null);
+    assert.deepEqual(lines.splice(0), [[JSON.stringify({
+      event: "plus.notification.test", environment,
+      notificationSha256: createHash("sha256").update(uuid).digest("hex"),
+    })]]);
   }
 });
 

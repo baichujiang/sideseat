@@ -1,5 +1,6 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import {
   AppStoreServerAPIClient, AutoRenewStatus, Environment, NotificationTypeV2, SignedDataVerifier, Status, Type,
   VerificationException, VerificationStatus, type JWSTransactionDecodedPayload,
@@ -68,7 +69,7 @@ function verificationContext(jws: string, kind: "transaction" | "notification") 
     verifier = new SignedDataVerifier(trustRoots, true, environment, STOREKIT_BUNDLE_ID, id);
     verifiers.set(key, verifier);
   }
-  return { environment, verifier };
+  return { environment, verifier, appId: id };
 }
 
 async function verify<T>(operation: () => Promise<T>) {
@@ -177,10 +178,23 @@ export async function confirmExpiredSubscription(history: PlusCharge) {
 }
 
 export async function verifyStoreNotification(signedPayload: string): Promise<PlusCharge | null> {
-  const { verifier } = verificationContext(signedPayload, "notification");
+  const { verifier, environment, appId } = verificationContext(signedPayload, "notification");
   const notification = await verify(() => verifier.verifyAndDecodeNotification(signedPayload));
+  if (notification.notificationType === NotificationTypeV2.TEST) {
+    const { data, notificationUUID } = notification;
+    if (notification.version !== "2.0" || data?.environment !== environment ||
+      data.bundleId !== STOREKIT_BUNDLE_ID || !millis.safeParse(notification.signedDate).success ||
+      ((environment === Environment.PRODUCTION || data.appAppleId !== undefined) && data.appAppleId !== appId) ||
+      data.signedTransactionInfo !== undefined || data.signedRenewalInfo !== undefined ||
+      !notificationUUID || !z.string().uuid().safeParse(notificationUUID).success) throw new PlusPurchaseError(422);
+    // Match the operator's signed TEST receipt without logging JWS, account or transaction details.
+    console.info(JSON.stringify({
+      event: "plus.notification.test", environment,
+      notificationSha256: createHash("sha256").update(notificationUUID).digest("hex"),
+    }));
+    return null;
+  }
   const signed = notification.data?.signedTransactionInfo;
-  if (notification.notificationType === NotificationTypeV2.TEST) return null;
   if (!signed) {
     // A verified payment event without the inner transaction cannot be
     // acknowledged as delivered. Ask Apple to retry and page the operator.
