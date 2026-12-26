@@ -43,6 +43,7 @@ import {
   PageHeading,
 } from "./ui";
 import { useWebUser } from "./web-shell";
+import { SafetyActions } from "./safety-actions";
 export const topics: Record<
   string,
   {
@@ -414,6 +415,7 @@ export function GreetingModal({
             {opportunity.activityText || topics[opportunity.topic]?.name}
           </p>
         </div>
+        <SafetyActions target={{ kind: "opportunity", id: opportunity.id }} onBlocked={close} />
       </div>
       {incoming ? (
         <blockquote className="sw-quote">
@@ -631,7 +633,7 @@ export function TogetherPage() {
                         <span className={`sw-activity-icon ${row.topic}`}>
                           <Icon size={23} strokeWidth={1.5} />
                         </span>
-                        <div>
+                        <div className="sw-grow">
                           <h3>
                             {row.activityText ||
                               row.studyGoal ||
@@ -646,6 +648,7 @@ export function TogetherPage() {
                                 : "校园同学"}
                           </p>
                         </div>
+                        {!row.isExample ? <SafetyActions target={{ kind: "explore", id: row.id }} /> : null}
                       </div>
                       <span className="sw-label">
                         <Clock3 size={11} />
@@ -697,6 +700,7 @@ export function TogetherPage() {
                             .join(" · ")}
                         </p>
                       </div>
+                      <SafetyActions target={{ kind: "opportunity", id: row.id }} />
                       <button
                         className="sw-icon-button"
                         aria-label={row.isBookmarked ? "取消收藏" : "收藏"}

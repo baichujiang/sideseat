@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { z } from "zod";
 
@@ -7,21 +8,21 @@ const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
 }, "Choose a valid date.");
 export const pollCollaborationInputSchema = z.object({
   activity: z.boolean(), location: z.boolean(), time: z.boolean(),
-  activityType: z.string().trim().max(120).optional(),
-  activityOptions: z.array(z.string().trim().min(1).max(120)).max(20),
-  locationOptions: z.array(z.string().trim().min(1).max(120)).max(20),
+  activityType: z.string().trim().max(120).superRefine(checkPublishedText).optional(),
+  activityOptions: z.array(z.string().trim().min(1).max(120).superRefine(checkPublishedText)).max(20),
+  locationOptions: z.array(z.string().trim().min(1).max(120).superRefine(checkPublishedText)).max(20),
 }).strict();
 export const createTimePollSchema = z.object({
-  title: z.string().trim().min(1).max(120),
+  title: z.string().trim().min(1).max(120).superRefine(checkPublishedText),
   timeZone: z.string().max(80).refine((value) => {
     try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; } catch { return false; }
   }, "Choose a valid time zone."),
   dates: z.array(dateKey).min(1).max(31),
   startMinute: z.number().int().min(0).max(1425).multipleOf(15),
   endMinute: z.number().int().min(15).max(1440).multipleOf(15),
-  location: z.string().trim().max(200).optional(),
+  location: z.string().trim().max(200).superRefine(checkPublishedText).optional(),
   durationMinutes: z.number().int().min(30).max(480).multipleOf(15).optional(),
-  expectedCount: z.number().int().min(2).max(2147483647).optional(),
+  expectedCount: z.number().int().min(2).max(20).optional(),
   planningMode: z.enum(["COLLECT", "FIXED"]).optional(),
   fixedStart: z.string().datetime().optional(),
   chooseActivityTogether: z.boolean().optional(),
@@ -29,22 +30,22 @@ export const createTimePollSchema = z.object({
 }).strict().refine((value) => value.endMinute > value.startMinute, { path: ["endMinute"], message: "End time must follow start time." });
 
 export const suggestPollActivitySchema = z.object({
-  title: z.string().trim().min(1).max(120),
-  location: z.string().trim().max(200).optional(),
+  title: z.string().trim().min(1).max(120).superRefine(checkPublishedText),
+  location: z.string().trim().max(200).superRefine(checkPublishedText).optional(),
 }).strict();
 export const updateTimePollDetailsSchema = suggestPollActivitySchema;
 export const pollActivityInterestSchema = z.object({
   ideaId: z.string().cuid(), interested: z.boolean(),
 }).strict();
 export const choosePollActivitySchema = z.object({ ideaId: z.string().cuid() }).strict();
-export const suggestPollOptionSchema = z.object({ kind: z.enum(["ACTIVITY", "LOCATION"]), value: z.string().trim().min(1).max(120) }).strict();
+export const suggestPollOptionSchema = z.object({ kind: z.enum(["ACTIVITY", "LOCATION"]), value: z.string().trim().min(1).max(120).superRefine(checkPublishedText) }).strict();
 export const pollOptionInterestSchema = z.object({ optionId: z.string().cuid(), interested: z.boolean() }).strict();
 export const pollPreferencesSchema = z.object({
   optionIds: z.array(z.string().cuid()).max(40),
   slotIds: z.array(z.number().int().min(0)).max(3100).optional(),
 }).strict();
 export const saveTimePollResponseSchema = z.object({
-  displayName: z.string().trim().min(1).max(60),
+  displayName: z.string().trim().min(1).max(60).superRefine(checkPublishedText),
   slotIds: z.array(z.number().int().min(0)).max(3100),
 }).strict();
 export const timePollDisplayNameSchema = z.object({ displayName: saveTimePollResponseSchema.shape.displayName }).strict();
@@ -61,14 +62,14 @@ export type PollWindow = { start: string; end: string; attendeeIds: string[]; co
 export const sendPollInvitationsSchema = z.object({
   start: z.string().datetime(),
   end: z.string().datetime().optional(),
-  attendeeIds: z.array(z.string().min(1).max(100)),
+  attendeeIds: z.array(z.string().min(1).max(100)).max(20),
   version: z.number().int().min(0),
-  // Omitted keeps the existing closed-roster contract; null opens the link without a cap.
-  linkParticipantCount: z.number().int().min(2).max(2147483647).nullable().optional(),
+  // Omitted keeps a closed roster. Older clients need an explicit limit for open links.
+  linkParticipantCount: z.number().int().min(2).max(20).optional(),
   arrangement: z.object({
-    title: z.string().trim().min(1).max(120),
-    activityType: z.string().trim().min(1).max(120),
-    location: z.string().trim().max(200),
+    title: z.string().trim().min(1).max(120).superRefine(checkPublishedText),
+    activityType: z.string().trim().min(1).max(120).superRefine(checkPublishedText),
+    location: z.string().trim().max(200).superRefine(checkPublishedText),
   }).strict().optional(),
 }).strict().refine((value) => value.attendeeIds.length > 0 || value.linkParticipantCount !== undefined, { path: ["attendeeIds"], message: "Choose invitees or a participant count for the invitation link." })
   .refine((value) => !value.end || new Date(value.end) > new Date(value.start), { path: ["end"], message: "End time must follow start time." });

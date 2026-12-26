@@ -20,7 +20,7 @@ function ensureConfigured() {
 
 export async function sendWebPushNotification(
   subscription: { endpoint: string; p256dh: string; auth: string },
-  payload: { title: string; body: string; url?: string },
+  payload: { title: string; body: string; url?: string; collapseId?: string },
 ): Promise<void> {
   ensureConfigured();
   const body = JSON.stringify({
@@ -34,6 +34,6 @@ export async function sendWebPushNotification(
       keys: { p256dh: subscription.p256dh, auth: subscription.auth },
     },
     body,
-    { TTL: 60 * 60 },
+    { TTL: 60 * 60, ...(payload.collapseId && { topic: payload.collapseId, timeout: 10_000 }) },
   );
 }

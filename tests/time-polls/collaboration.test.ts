@@ -17,7 +17,7 @@ function fixture() {
   const poll = {
     id: "poll", token: "token", creatorId: "owner", title: "周末见面", timeZone: "Europe/Berlin", dates: ["2099-11-01"],
     startMinute: 540, endMinute: 720, slots: domain.buildPollSlots({ dates: ["2099-11-01"], timeZone: "Europe/Berlin", startMinute: 540, endMinute: 720 }),
-    createdAt: new Date(), updatedAt: new Date(), collaboration: { ...config }, expectedCount: 20, durationMinutes: null as number | null,
+    createdAt: new Date(), updatedAt: new Date(), firstSharedAt: null as Date | null, collaboration: { ...config }, expectedCount: 20, durationMinutes: null as number | null,
     planningMode: "COLLECT", phase: "COLLECTING", invitationVersion: 0, chosenStart: null as Date | null, chosenEnd: null as Date | null,
     activityTopic: "周末见面" as string | null, activitySelectedId: null, activityChosenAt: null as Date | null,
     location: null as string | null, invitations: [] as Invitation[], responses: [] as Response[], activityIdeas: [] as Idea[],
@@ -86,6 +86,11 @@ function fixture() {
       },
     },
     calendarEntry: { upsert: async () => { calendarWrites++; }, deleteMany: async () => {} },
+    $executeRaw: async (sql: TemplateStringsArray, id: string) => {
+      assert.match(sql.join(""), /"firstSharedAt" IS NULL/);
+      assert.equal(id, poll.id);
+      poll.firstSharedAt ??= new Date();
+    },
     $transaction: async (work: (tx: unknown) => Promise<void>) => { transaction = true; try { await work(prisma); } finally { transaction = false; } },
   };
   type Service = {
@@ -136,6 +141,7 @@ test("preferences without time slots create an inviteable participant without in
 
 test("organizer invitees retain selection by participant identity when response and invitation IDs differ", async () => {
   const f = fixture(), origin = "https://example.test";
+  f.poll.invitationVersion = 1;
   f.poll.responses.push(
     { id: "account-response", userId: "peer", guestId: null, displayName: "Peer", slotIds: [0] },
     { id: "guest-response", userId: null, guestId: "guest", displayName: "小林", slotIds: [0] },

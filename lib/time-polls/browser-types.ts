@@ -1,4 +1,5 @@
 import type { PollSlot, PollWindow } from "@/lib/time-polls/domain";
+import type { PollLanguage } from "./poll-language";
 import type { StoredPollCollaboration, PollOptionKind } from "@/lib/time-polls/collaboration";
 export type PollCollaboration = StoredPollCollaboration & {
   options: { id: string; kind: PollOptionKind; value: string; authorName: string; isMine: boolean;
@@ -11,6 +12,8 @@ export type PollActivitySelection = {
     interestedBy: { displayName: string; isMe: boolean }[] }[];
 };
 export type SharedTimePoll = {
+  supportReference?: string;
+  canReportOrganizer?: boolean;
   token: string; title: string; timeZone: string; dates: string[]; slots: PollSlot[];
   participants: { id: string; displayName: string; slotIds: number[]; isMe: boolean; isGuest: boolean }[];
   invitations: { id: string; displayName: string; status: string; selected: boolean; isMe: boolean; isGuest: boolean }[];
@@ -48,7 +51,10 @@ export function selectedRanges(poll: SharedTimePoll, selected: number[]) {
   return ranges;
 }
 export function pollClock(instant: string, zone: string) { return new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(instant)); }
-export function pollDate(date: string, zh: boolean) { return new Intl.DateTimeFormat(zh ? "zh-CN" : "en-GB", { timeZone: "UTC", month: "short", day: "numeric", weekday: "short" }).format(new Date(date + "T12:00:00Z")); }
+export function pollDate(date: string, language: PollLanguage) {
+  const locale = language === "en" ? "en-GB" : language;
+  return new Intl.DateTimeFormat(locale, { timeZone: "UTC", month: "short", day: "numeric", weekday: "short" }).format(new Date(date + "T12:00:00Z"));
+}
 
 
 export type InvitationTimetableRow = { start: string; end: string; date: string; label: string; from: number; through: number };

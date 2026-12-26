@@ -17,10 +17,14 @@ import {
 } from "lucide-react";
 import { AvailabilityEditor } from "@/components/time-polls/availability-editor";
 import { ActivityIdeas } from "@/components/time-polls/activity-ideas";
+import { PlanSafety } from "@/components/time-polls/plan-safety";
+import { SafetyActions } from "./safety-actions";
 import { CollaborationOptions, ownCollaborationChoices } from "@/components/time-polls/collaboration-options";
 import { ActivityCreateEditor } from "./activity-create-editor";
+import { WeeklyPlanList, WeeklyPlanEntry } from "./weekly-plan";
 import { CollaborativeFinalFields } from "./collaboration-final-fields";
 import workspaceStyles from "./collaboration-workspace.module.css";
+import type { WeeklyPlan } from "@/lib/time-polls/weekly-plan";
 import type { SharedTimePoll } from "@/lib/time-polls/browser-types";
 import {
   clock,
@@ -127,6 +131,7 @@ export function PlansPage() {
   const polls = useWebResource<{
       polls: PollSummary[];
     }>("/api/v1/time-polls"),
+    weekly = useWebResource<{ plans: WeeklyPlan[] }>("/api/v1/me/weekly-plans", 60_000),
     directs = useWebResource<{
       plans: DirectPlan[];
     }>("/api/v1/plans");
@@ -147,7 +152,11 @@ export function PlansPage() {
   );
   if (create) return <ActivityCreateEditor onCancel={() => {
     setCreate(false);
-    if (search.has("create")) { const params = new URLSearchParams(search.toString()); params.delete("create"); router.replace(`/web/plans${params.size ? "?" + params : ""}`, { scroll: false }); }
+    if (search.has("create")) {
+      const params = new URLSearchParams(search.toString());
+      params.delete("create");
+      router.replace(params.size ? `/web/plans?${params}` : "/web/plans", { scroll: false });
+    }
   }} onCreated={token => { refreshWebData(); router.push(`/web/plans/${encodeURIComponent(token)}?share=1`); }} />;
   return (
     <>
@@ -164,6 +173,12 @@ export function PlansPage() {
           发起计划
         </button>
       </PageHeading>
+      {tab === "planning" && (
+        <>
+          {weekly.error && <ErrorNotice message="每周计划暂时无法刷新。" retry={weekly.reload} />}
+          <WeeklyPlanList plans={weekly.data?.plans} sourceId={search.get("sourceId")} onManual={() => setCreate(true)} />
+        </>
+      )}
       <div className="sw-tabs">
         {[
           ["planning", "筹划中"],
@@ -265,7 +280,7 @@ export function PlansPage() {
               </button>
             ))}
           </div>
-          {!items.length && !pairs.length ? (
+          {!items.length && !pairs.length && !(tab === "planning" && weekly.data?.plans.length) ? (
             <section className="sw-panel">
               <Empty
                 icon={CalendarCheck2}
@@ -613,7 +628,7 @@ function PollWorkspace({
       version: poll.invitationVersion,
       ...(isCollaboration ? { arrangement: { title: String(form.get("title") ?? "").trim(), activityType: String(form.get("activityType") ?? "").trim(), location: String(form.get("location") ?? "").trim() } } : {}),
       ...(openInviteLink
-        ? { linkParticipantCount: limitAttendees ? Number(form.get("capacity")) : isCollaboration ? 20 : null }
+        ? { linkParticipantCount: limitAttendees ? Number(form.get("capacity")) : 20 }
         : {}),
     });
     if (result) setShowFinal(false);
@@ -639,10 +654,14 @@ function PollWorkspace({
         title={poll.title}
         description={isCollaboration ? undefined : [poll.location, poll.timeZone].filter(Boolean).join(" · ")}
       >
+        {poll.isOwner && poll.phase === "CONFIRMED" && poll.invitations.some(person =>
+          !person.isMe && person.selected && person.status === "ACCEPTED"
+        ) && <WeeklyPlanEntry token={poll.token} />}
         <button className="sw-button" onClick={() => setShowShare(true)}>
           <Copy size={15} />
           分享计划
         </button>
+        {!poll.isOwner && poll.canReportOrganizer ? <SafetyActions target={{ kind: "plan", token: poll.token }} /> : null}
         {poll.isOwner && !closed ? (
           <button
             className={isCollaboration && poll.phase !== "COLLECTING" ? "sw-text-button" : "sw-icon-button"}
@@ -698,7 +717,7 @@ function PollWorkspace({
               {notice}
             </p>
           ) : null}
-          {isCollaboration && poll.phase === "COLLECTING" ? <CollaborationOptions poll={poll} selected={choiceIds} onChange={chooseOptions} disabled={busy} zh onSuggest={async (kind, value) => {
+          {isCollaboration && poll.phase === "COLLECTING" ? <CollaborationOptions poll={poll} selected={choiceIds} onChange={chooseOptions} disabled={busy} language="zh-CN" onSuggest={async (kind, value) => {
             const result = await action("/options", "POST", { kind, value });
             const added = result?.collaboration?.options.find(option => option.kind === kind && option.value === value && option.isMine);
             if (added) chooseOptions([...choiceIds, added.id]);
@@ -710,7 +729,7 @@ function PollWorkspace({
                 activity={poll.activitySelection}
                 canEdit={!closed}
                 busy={busy}
-                zh
+                language="zh-CN"
                 initiallyExpanded
                 onSuggest={async (title, location) => {
                   return !!(await action("/activities", "POST", {
@@ -754,7 +773,7 @@ function PollWorkspace({
                 onChange={choose}
                 onEditingChange={() => undefined}
                 disabled={busy || closed}
-                zh
+                language="zh-CN"
               />
               <div className="sw-poll-submit">
                 <p>
@@ -872,7 +891,7 @@ function PollWorkspace({
                       .map((person) => person.id),
                   );
                   setOpenInviteLink(poll.phase === "COLLECTING" || poll.planningMode === "FIXED");
-                  setLimitAttendees(poll.planningMode === "FIXED" && poll.expectedCount !== null && (!isCollaboration || poll.expectedCount < 20));
+                  setLimitAttendees(poll.planningMode === "FIXED" && poll.expectedCount !== null && poll.expectedCount < 20);
                   setShowFinal(true);
                 }}
               >
@@ -905,6 +924,7 @@ function PollWorkspace({
             <span>查看日历</span>
             <ArrowRight size={15} />
           </Link>
+          {poll.isOwner && poll.supportReference ? <PlanSafety language="zh-CN" reference={poll.supportReference} owner /> : null}
         </aside>
       </div>
       {showShare ? (
@@ -1087,7 +1107,7 @@ function PollWorkspace({
             </label>
             {openInviteLink ? (
               <>
-                <p className="sw-muted">{isCollaboration ? "系统最多 20 人，可按需设置更小的上限。" : "不设人数上限"}</p>
+                <p className="sw-muted">系统最多 20 人，可按需设置更小的上限。</p>
                 <label className="sw-check">
                   <input
                     type="checkbox"
@@ -1105,14 +1125,15 @@ function PollWorkspace({
                       name="capacity"
                       type="number"
                       min={minimumAttendees}
-                      max={isCollaboration ? 20 : undefined}
-                      defaultValue={Math.max(poll.expectedCount ?? minimumAttendees, minimumAttendees)}
+                      max={20}
+                      defaultValue={Math.min(20, Math.max(poll.expectedCount ?? minimumAttendees, minimumAttendees))}
                       required
                     />
                   </Field>
                 ) : null}
               </>
             ) : null}
+            {minimumAttendees > 20 && <ErrorNotice message="最多 20 人（含你）。请先减少邀请名单中的人数。" />}
             <ErrorNotice message={error} />
             <div className="sw-form-actions">
               <button
@@ -1122,7 +1143,7 @@ function PollWorkspace({
               >
                 取消
               </button>
-              <button className="sw-button sw-primary" disabled={busy}>
+              <button className="sw-button sw-primary" disabled={busy || minimumAttendees > 20}>
                 {busy ? "发送中…" : isCollaboration ? poll.phase === "INVITING" ? "更新安排，重新确认" : "确认内容并发送邀请" : poll.phase === "INVITING" ? "重新发送邀请" : "发送邀请"}
                 <Send size={15} />
               </button>

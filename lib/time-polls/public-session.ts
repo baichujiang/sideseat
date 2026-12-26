@@ -4,7 +4,8 @@ import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { getTimePoll, TimePollError, type TimePollActor } from "@/lib/api/v1/time-poll-service";
 import { consumeV1RateLimit, getV1ClientIp, rateLimitSubject } from "@/lib/api/v1/rate-limit";
-import { lockPollPlan } from "@/lib/time-polls/planning";
+import { getSessionUser } from "@/lib/auth/session";
+import { hasPlanningBlock, lockPollPlan } from "@/lib/time-polls/planning";
 import { timePollPhase } from "@/lib/time-polls/lifecycle";
 import { guestDigest, guestSecret, securedGuestHash, parseGuestCredential, matchesGuestSecret, guestRecoveryUrl } from "@/lib/time-polls/guest-credentials";
 
@@ -22,6 +23,15 @@ export async function publicPollGuard(request: Request, token: string, write = f
   }
   const limit = await consumeV1RateLimit({ scope: joining ? "poll-guest-join" : write ? "poll-guest-write" : "poll-guest-read", subject: rateLimitSubject(`${token}:${getV1ClientIp(request)}`), limit: joining ? 40 : write ? 120 : 240, windowMs: joining ? 3600000 : 60000 });
   if (!limit.allowed) throw new TimePollError(429, "Too many requests. Please try again shortly.");
+  // Opening the guest UI in a signed-in browser must not bypass a block.
+  // Never attach that account to the guest identity or its attendance.
+  const viewer = await getSessionUser();
+  if (viewer && !viewer.isGuest) {
+    const poll = await prisma.timePoll.findUnique({ where: { token }, select: { creatorId: true } });
+    if (!poll || await hasPlanningBlock(prisma, [viewer.id, poll.creatorId])) {
+      throw new TimePollError(404, "Plan unavailable.");
+    }
+  }
 }
 
 async function rememberGuest(token: string, id: string, secret: string) {

@@ -7644,6 +7644,49 @@
         }
       }
     },
+    "/api/v1/storekit/notifications": {
+      "post": {
+        "operationId": "receiveStoreKitNotification",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "App Store Server Notifications V2 signed payload received. Authentication is by Apple signature, not a user session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreKitNotificationEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreKitNotificationRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/blocks": {
       "get": {
         "operationId": "listBlockedUsers",
@@ -8506,6 +8549,82 @@
             "$ref": "#/components/responses/Error"
           }
         }
+      }
+    },
+    "/api/v1/me/mutual-opportunities/{opportunityId}/safety": {
+      "parameters": [
+        {
+          "name": "opportunityId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "CUID."
+          }
+        },
+        {
+          "name": "Idempotency-Key",
+          "in": "header",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._:-]{8,128}$"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "performOpportunitySafetyAction",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Peer blocked or report created. The peer identifier is resolved on the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpportunitySafetyEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpportunitySafetyRequest"
+              }
+            }
+          }
+        },
+        "x-sideseat-contract": "mutual-opportunity-v1"
       }
     },
     "/api/v1/discover/posts/{postId}/interest": {
@@ -10461,15 +10580,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "data"
-                  ],
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/MembershipStatus"
-                    }
-                  }
+                  "$ref": "#/components/schemas/SubscriptionMembershipEnvelope"
                 }
               }
             }
@@ -10482,6 +10593,62 @@
           },
           "500": {
             "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/me/membership/transactions": {
+      "post": {
+        "operationId": "verifyPlusTransaction",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated membership after verifying an Apple-signed transaction against the signed-in account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionMembershipEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyPlusTransactionRequest"
+              }
+            }
           }
         }
       }
@@ -11284,6 +11451,69 @@
         }
       }
     },
+    "/api/v1/time-polls/{token}/guest-recovery": {
+      "parameters": [
+        {
+          "name": "token",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "issueLegacyGuestRecovery",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recovery link for the organizer to share privately with the unclaimed guest. Issuing another invalidates the previous link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestRecoveryEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuestRecoveryRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/time-polls/{token}/activities": {
       "parameters": [
         {
@@ -11465,6 +11695,195 @@
           }
         },
         "description": "Organizer explicitly sets an activity and keeps the same timetable and responses. Closed after invitations."
+      }
+    },
+    "/api/v1/time-polls/{token}/options": {
+      "parameters": [
+        {
+          "name": "token",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "suggestTimePollOption",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Suggest an activity or location while a collaborative plan is collecting preferences.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimePollEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestTimePollOptionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/time-polls/{token}/options/interest": {
+      "parameters": [
+        {
+          "name": "token",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "setTimePollOptionInterest",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Set the current participant’s preference for an open option.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimePollEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTimePollOptionInterestRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/time-polls/{token}/preferences": {
+      "parameters": [
+        {
+          "name": "token",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "saveTimePollPreferences",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replace open preferences and, when provided, the submitted availability together.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimePollEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveTimePollPreferencesRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/time-polls/{token}/contacts": {
@@ -11657,6 +12076,211 @@
                 "$ref": "#/components/schemas/UpdateTimePollDetailsRequest"
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/me/weekly-plans": {
+      "get": {
+        "operationId": "listWeeklyPlans",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Weekly plans owned by the account, including paused series.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeklyPlanListEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/v1/time-polls/{token}/weekly-plan": {
+      "parameters": [
+        {
+          "name": "token",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getWeeklyPlan",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preview the next private draft for a published plan owned by this account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeklyPlanEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "post": {
+        "operationId": "changeWeeklyPlan",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Manage a weekly schedule or explicitly create a new poll for the displayed occurrence.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeklyPlanChangeEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WeeklyPlanChangeRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/time-polls/{token}/safety": {
+      "parameters": [
+        {
+          "name": "token",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "submitPlanSafetyAction",
+        "summary": "Report or block the organizer without exposing a private user identifier.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanSafetyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Safety action recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanSafetyEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
           }
         }
       }
@@ -15456,6 +16080,97 @@
           "data"
         ]
       },
+      "OpportunitySafetyRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "BLOCK"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "reason"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "REPORT"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "HARASSMENT",
+                  "REPEATED_UNWANTED_CONTACT",
+                  "OFFENSIVE_LANGUAGE",
+                  "SPAM",
+                  "FAKE_IDENTITY",
+                  "OTHER"
+                ]
+              },
+              "details": {
+                "type": "string",
+                "maxLength": 500
+              }
+            }
+          }
+        ]
+      },
+      "OpportunitySafetyEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "blocked"
+                ],
+                "properties": {
+                  "blocked": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "CUID."
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
       "OpportunityMessageRequest": {
         "type": [
           "object",
@@ -17165,6 +17880,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000
+          },
+          "allowDashScope": {
+            "type": "boolean",
+            "description": "Set only after explicit consent for this request. Otherwise use basic parsing without a third-party call."
           },
           "locale": {
             "type": "string",
@@ -22661,6 +23380,153 @@
           }
         }
       },
+      "SubscriptionMembershipStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tier",
+          "plusExpiresAt",
+          "storeKit"
+        ],
+        "properties": {
+          "tier": {
+            "type": "string",
+            "enum": [
+              "FREE",
+              "PLUS"
+            ]
+          },
+          "plusExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "storeKit": {
+            "$ref": "#/components/schemas/PlusStoreKitStatus"
+          }
+        }
+      },
+      "PlusStoreKitStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "productId",
+          "appAccountToken",
+          "purchasingEnabled",
+          "subscriptionExpiresAt",
+          "environment",
+          "purchaseEnvironment"
+        ],
+        "properties": {
+          "productId": {
+            "type": "string",
+            "enum": [
+              "app.sideseat.plus.monthly"
+            ]
+          },
+          "appAccountToken": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Account binding for StoreKit purchases. Private to the authenticated user."
+          },
+          "purchasingEnabled": {
+            "type": "boolean"
+          },
+          "subscriptionExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "environment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "Production",
+              "Sandbox",
+              null
+            ]
+          },
+          "purchaseEnvironment": {
+            "type": "string",
+            "enum": [
+              "Sandbox",
+              "Production"
+            ]
+          }
+        }
+      },
+      "SubscriptionMembershipEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SubscriptionMembershipStatus"
+          }
+        }
+      },
+      "VerifyPlusTransactionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "signedTransaction"
+        ],
+        "properties": {
+          "signedTransaction": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536,
+            "description": "StoreKit signed transaction JWS."
+          }
+        }
+      },
+      "StoreKitNotificationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "signedPayload"
+        ],
+        "properties": {
+          "signedPayload": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 131072,
+            "description": "App Store Server Notifications V2 JWS."
+          }
+        }
+      },
+      "StoreKitNotificationEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "received"
+            ],
+            "properties": {
+              "received": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            }
+          }
+        }
+      },
       "MembershipRedemptionRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -22931,6 +23797,14 @@
           "didRespond": {
             "type": "boolean",
             "description": "False for an App invitee who has not submitted availability."
+          },
+          "needsGuestRecovery": {
+            "type": "boolean",
+            "description": "Visible only to the organizer for guest records. True while the guest has not secured legacy access."
+          },
+          "selected": {
+            "type": "boolean",
+            "description": "Included for the organizer’s invitee list."
           }
         }
       },
@@ -22993,6 +23867,90 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/TimePollWindow"
+            }
+          }
+        }
+      },
+      "TimePollOption": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "authorName",
+          "isMine",
+          "interestedBy"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "CUID."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ACTIVITY",
+              "LOCATION"
+            ]
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "authorName": {
+            "type": "string"
+          },
+          "isMine": {
+            "type": "boolean"
+          },
+          "interestedBy": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimePollActivitySupporter"
+            }
+          }
+        }
+      },
+      "TimePollCollaboration": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "activity",
+          "location",
+          "time",
+          "activityType",
+          "finalized",
+          "options"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer"
+          },
+          "activity": {
+            "type": "boolean"
+          },
+          "location": {
+            "type": "boolean"
+          },
+          "time": {
+            "type": "boolean"
+          },
+          "activityType": {
+            "type": "string"
+          },
+          "finalized": {
+            "type": "boolean"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimePollOption"
             }
           }
         }
@@ -23101,8 +24059,7 @@
             "type": [
               "integer",
               "null"
-            ],
-            "description": "For FIXED plans, null means an open link without a participant limit; an integer is the participant limit including the organizer."
+            ]
           },
           "planningMode": {
             "type": "string",
@@ -23167,6 +24124,20 @@
               "type": "string"
             },
             "description": "Owner-only contact delivery membership; does not imply attendance or a response."
+          },
+          "preferenceSubmitted": {
+            "type": "boolean"
+          },
+          "collaboration": {
+            "$ref": "#/components/schemas/TimePollCollaboration"
+          },
+          "supportReference": {
+            "type": "string",
+            "description": "Non-secret plan reference for support. Does not grant access."
+          },
+          "canReportOrganizer": {
+            "type": "boolean",
+            "description": "True only for a signed-in viewer other than the organizer."
           }
         }
       },
@@ -23253,8 +24224,7 @@
             "type": [
               "integer",
               "null"
-            ],
-            "description": "For FIXED plans, null means an open link without a participant limit; an integer is the participant limit including the organizer."
+            ]
           },
           "respondedCount": {
             "type": "integer"
@@ -23419,7 +24389,7 @@
           "expectedCount": {
             "type": "integer",
             "minimum": 2,
-            "maximum": 2147483647
+            "maximum": 20
           },
           "planningMode": {
             "type": "string",
@@ -23435,6 +24405,50 @@
           "chooseActivityTogether": {
             "type": "boolean",
             "description": "Optional activity suggestions with either flexible or fixed time. With FIXED, the chosen time is retained in COLLECTING at version zero until the activity is chosen and invitations are explicitly sent. Existing plans omit it."
+          },
+          "collaboration": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "activity",
+              "location",
+              "time",
+              "activityOptions",
+              "locationOptions"
+            ],
+            "properties": {
+              "activity": {
+                "type": "boolean"
+              },
+              "location": {
+                "type": "boolean"
+              },
+              "time": {
+                "type": "boolean"
+              },
+              "activityType": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "activityOptions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "maxItems": 20
+              },
+              "locationOptions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "maxItems": 20
+              }
+            }
           }
         }
       },
@@ -23516,6 +24530,10 @@
           "isGuest": {
             "type": "boolean",
             "description": "True for a poll-scoped guest participating through the share page."
+          },
+          "needsGuestRecovery": {
+            "type": "boolean",
+            "description": "Visible only to the organizer for guest records. True while the guest has not secured legacy access."
           }
         }
       },
@@ -23535,6 +24553,7 @@
           "attendeeIds": {
             "type": "array",
             "minItems": 0,
+            "maxItems": 20,
             "items": {
               "type": "string"
             }
@@ -23549,13 +24568,35 @@
             "description": "Explicit end chosen by the creator; supports half-day/full-day ranges. If omitted, older clients keep the stored duration or 60-minute fallback."
           },
           "linkParticipantCount": {
-            "type": [
-              "integer",
-              "null"
-            ],
+            "type": "integer",
             "minimum": 2,
-            "maximum": 2147483647,
-            "description": "Number: open link with a participant limit including the organizer. Null: open link with no participant limit. Omitted: closed roster with at least one other person."
+            "maximum": 20,
+            "description": "Optional total including the organizer. Generates an open fixed-time invitation on the same plan/link so friends can confirm without an availability response. When omitted, attendeeIds remains a closed roster with at least one other person."
+          },
+          "arrangement": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "title",
+              "activityType",
+              "location"
+            ],
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "activityType": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "location": {
+                "type": "string",
+                "maxLength": 200
+              }
+            }
           }
         }
       },
@@ -23604,6 +24645,107 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 60
+          }
+        }
+      },
+      "GuestRecoveryRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "participantId"
+        ],
+        "properties": {
+          "participantId": {
+            "type": "string",
+            "description": "CUID of the guest response or invitation in this plan."
+          }
+        }
+      },
+      "GuestRecoveryEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "recoveryUrl"
+            ],
+            "properties": {
+              "recoveryUrl": {
+                "type": "string",
+                "format": "uri",
+                "description": "Contains a private credential in the URL fragment. Never log or redistribute it."
+              }
+            }
+          }
+        }
+      },
+      "SuggestTimePollOptionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "value"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ACTIVITY",
+              "LOCATION"
+            ]
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        }
+      },
+      "SetTimePollOptionInterestRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "optionId",
+          "interested"
+        ],
+        "properties": {
+          "optionId": {
+            "type": "string",
+            "description": "CUID."
+          },
+          "interested": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SaveTimePollPreferencesRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "optionIds"
+        ],
+        "properties": {
+          "optionIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "CUID."
+            },
+            "maxItems": 40
+          },
+          "slotIds": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxItems": 3100,
+            "description": "Omit to preserve availability. Send an empty array to report no availability."
           }
         }
       },
@@ -23860,6 +25002,256 @@
           "location": {
             "type": "string",
             "maxLength": 200
+          }
+        }
+      },
+      "WeeklyPlan": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceToken",
+          "title",
+          "location",
+          "timeZone",
+          "dates",
+          "startMinute",
+          "endMinute",
+          "occurrenceDate",
+          "status",
+          "isPlus",
+          "draftReady",
+          "sourceId"
+        ],
+        "properties": {
+          "sourceToken": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "dates": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Local calendar date in the organizer’s plan time zone."
+            },
+            "minItems": 1
+          },
+          "startMinute": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1425
+          },
+          "endMinute": {
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 1440
+          },
+          "occurrenceDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Local calendar date in the organizer’s plan time zone."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PREVIEW",
+              "ACTIVE",
+              "PAUSED",
+              "STOPPED"
+            ]
+          },
+          "isPlus": {
+            "type": "boolean"
+          },
+          "draftReady": {
+            "type": "boolean"
+          },
+          "sourceId": {
+            "type": "string",
+            "description": "Non-secret plan reference. Always resolve within the signed-in organizer's weekly list."
+          }
+        }
+      },
+      "WeeklyPlanEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WeeklyPlan"
+          }
+        }
+      },
+      "WeeklyPlanListEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "plans"
+            ],
+            "properties": {
+              "plans": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WeeklyPlan"
+                }
+              }
+            }
+          }
+        }
+      },
+      "WeeklyPlanChangeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "occurrenceDate"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "ENABLE",
+              "PAUSE",
+              "RESUME",
+              "SKIP",
+              "STOP",
+              "CONFIRM"
+            ]
+          },
+          "occurrenceDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Local calendar date in the organizer’s plan time zone."
+          }
+        }
+      },
+      "WeeklyPlanChangeEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "plan",
+              "createdPollToken"
+            ],
+            "properties": {
+              "plan": {
+                "$ref": "#/components/schemas/WeeklyPlan"
+              },
+              "createdPollToken": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Only CONFIRM returns a fresh poll token. Replaying a confirmed occurrence returns the same token."
+              }
+            }
+          }
+        }
+      },
+      "PlanOrganizerReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "reason"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "REPORT"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "HARASSMENT",
+              "REPEATED_UNWANTED_CONTACT",
+              "OFFENSIVE_LANGUAGE",
+              "SPAM",
+              "FAKE_IDENTITY",
+              "OTHER"
+            ]
+          },
+          "details": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "PlanOrganizerBlock": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "BLOCK"
+            ]
+          }
+        }
+      },
+      "PlanSafetyRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PlanOrganizerReport"
+          },
+          {
+            "$ref": "#/components/schemas/PlanOrganizerBlock"
+          }
+        ]
+      },
+      "PlanSafetyEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "REPORT",
+                  "BLOCK"
+                ]
+              }
+            }
           }
         }
       }

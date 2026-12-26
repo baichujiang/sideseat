@@ -119,6 +119,7 @@ async function sendToApnsTopic(
       ":path": `/3/device/${deviceToken}`,
       authorization: `bearer ${token}`,
       "apns-topic": topic,
+      ...(payload.collapseId && { "apns-collapse-id": payload.collapseId }),
       "apns-push-type": "alert",
       "apns-priority": "10",
       "content-type": "application/json",
@@ -162,6 +163,12 @@ async function sendToApnsTopic(
         invalidateToken: false,
       });
     });
+    if (payload.collapseId) {
+      req.setTimeout(10_000, () => {
+        client.destroy();
+        resolve({ ok: false, status: 0, reason: "APNs timeout", invalidateToken: false });
+      });
+    }
     req.end(body);
   });
 }

@@ -1,6 +1,7 @@
 "use client";
 import Image from "next/image";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { resolveAvatarImageSrc } from "@/lib/constants/avatars";
 import {
   AlertCircle,
   ArrowUpRight,
@@ -24,7 +25,7 @@ export function Avatar({
       {url && !failed ? (
         <Image
           unoptimized
-          src={url}
+          src={resolveAvatarImageSrc(url)}
           width={65}
           height={65}
           alt=""

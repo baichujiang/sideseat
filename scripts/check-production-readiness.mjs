@@ -1,3 +1,5 @@
+import { storeKitKey } from "../lib/membership/apple-credentials.mjs";
+import { plusAlertUrl } from "../lib/membership/plus-alert-url.mjs";
 import { readFileSync } from "node:fs";
 
 const required = [
@@ -98,6 +100,40 @@ if (storeKitEnabled === "1") {
   }
 }
 
+const plusSales = process.env.STOREKIT_PLUS_SALES_ENABLED ?? "0";
+const requireSales = process.argv.includes("--plus");
+if (!["0", "1"].includes(plusSales) || (requireSales && plusSales !== "1")) {
+  failures.push("STOREKIT_PLUS_SALES_ENABLED must be 1 for the commercial release.");
+}
+const verifyDelivery = plusSales === "1" || requireSales || process.argv.includes("--plus-delivery");
+if (verifyDelivery) {
+  if (!storeKitKey()) {
+    failures.push("Check STOREKIT_APPLE_ISSUER_ID, STOREKIT_APPLE_KEY_ID and the ES256 STOREKIT_APPLE_PRIVATE_KEY.");
+  }
+  for (const field of ["SIDESEAT_PUBLIC_OPERATOR_NAME", "SIDESEAT_PUBLIC_OPERATOR_ADDRESS"]) {
+    if (!process.env[field]?.trim() || /replace-with|placeholder|your-production/i.test(process.env[field])) {
+      failures.push(field + " must contain the verified public business details.");
+    }
+  }
+  if (!["ADMIN_USER_IDS", "ADMIN_EMAILS", "ADMIN_USERNAMES"].some(name =>
+    process.env[name]?.split(",").some(entry => entry.trim()))) {
+    failures.push("Configure an administrator in ADMIN_USER_IDS, ADMIN_EMAILS or ADMIN_USERNAMES to review transactions.");
+  }
+  if (!plusAlertUrl(process.env.STOREKIT_PLUS_ALERT_URL)) {
+    failures.push("STOREKIT_PLUS_ALERT_URL must be a dedicated public HTTPS payment alert endpoint.");
+  }
+  const numericId = process.env.STOREKIT_APPLE_APP_ID?.trim() ?? "";
+  if (!/^[1-9]\d*$/.test(numericId) || !Number.isSafeInteger(Number(numericId))) {
+    failures.push("STOREKIT_APPLE_APP_ID must be the numeric App Store app ID.");
+  }
+  for (const key of ["STOREKIT_APPLE_ISSUER_ID", "STOREKIT_APPLE_KEY_ID", "STOREKIT_APPLE_PRIVATE_KEY"]) {
+    if (!process.env[key]?.trim()) failures.push(`${key} is required for Plus verification.`);
+  }
+  if (requireSales && !process.env.STOREKIT_PLUS_SANDBOX_USER_IDS?.split(",").some(id => id.trim())) {
+    failures.push("Register a dedicated App Review account in STOREKIT_PLUS_SANDBOX_USER_IDS.");
+  }
+}
+
 if (/onboarding@resend\.dev/i.test(process.env.EMAIL_FROM ?? "")) {
   failures.push("EMAIL_FROM must use a verified production sending domain.");
 }
@@ -112,38 +148,30 @@ const scheduledCronJobs = JSON.parse(readFileSync(new URL("../vercel.json", impo
 const cronMonitorUrlsRaw = process.env.CRON_MONITOR_URLS?.trim() ?? "";
 try {
   const cronMonitorUrls = JSON.parse(cronMonitorUrlsRaw);
-  const successUrls = new Set();
-  for (const job of scheduledCronJobs) {
-    const endpoint = cronMonitorUrls?.[job];
+  if (!cronMonitorUrls || typeof cronMonitorUrls !== "object" || Array.isArray(cronMonitorUrls)) throw new Error();
+  const used = new Set();
+  const alert = verifyDelivery ? plusAlertUrl(process.env.STOREKIT_PLUS_ALERT_URL) : null;
+  for (const job of new Set([...scheduledCronJobs, ...Object.keys(cronMonitorUrls)])) {
+    const endpoint = cronMonitorUrls[job];
+    const label = scheduledCronJobs.includes(job) ? job : "extra";
     for (const field of ["successUrl", "failureUrl"]) {
       const value = endpoint?.[field];
-      let valid = false;
-      try {
-        const url = new URL(value);
-        valid = url.protocol === "https:" && !/^(localhost|127\.0\.0\.1)$/i.test(url.hostname);
-      } catch {
-        // Report the configuration error below.
+      const url = typeof value === "string" && plusAlertUrl(value);
+      if (!url) {
+        failures.push(`CRON_MONITOR_URLS.${label}.${field} must be a public HTTPS URL.`);
+        continue;
       }
-      if (!valid) {
-        failures.push(`CRON_MONITOR_URLS.${job}.${field} must be a public HTTPS URL.`);
-      }
-    }
-    if (typeof endpoint?.successUrl === "string") {
-      if (successUrls.has(endpoint.successUrl)) {
-        failures.push(`CRON_MONITOR_URLS must use a distinct successUrl for ${job}.`);
-      }
-      successUrls.add(endpoint.successUrl);
+      if (used.has(url)) failures.push(`CRON_MONITOR_URLS must use a distinct ${field} for ${label}.`);
+      if (url === alert) failures.push("STOREKIT_PLUS_ALERT_URL must be separate from CRON_MONITOR_URLS.");
+      used.add(url);
     }
   }
 } catch {
   failures.push("CRON_MONITOR_URLS must be valid JSON with one entry per scheduled job.");
 }
 
-const backupRetentionDays = Number.parseInt(
-  process.env.DATABASE_BACKUP_RETENTION_DAYS?.trim() ?? "",
-  10,
-);
-if (!Number.isFinite(backupRetentionDays) || backupRetentionDays < 7) {
+const backupRetentionDays = Number(process.env.DATABASE_BACKUP_RETENTION_DAYS?.trim());
+if (!Number.isSafeInteger(backupRetentionDays) || backupRetentionDays < 7) {
   failures.push("DATABASE_BACKUP_RETENTION_DAYS must be at least 7.");
 }
 

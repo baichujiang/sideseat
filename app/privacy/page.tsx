@@ -1,244 +1,188 @@
-import type { Metadata } from "next";
-import Link from "next/link";
+import { pageLanguage, PublicPage, type PublicPageProps, type PublicCopy, type Language } from "../support/public-page";
 
-import { getPublicSupportEmail, getSupportMailto } from "@/lib/constants/support";
-import { getMessages } from "@/lib/i18n/messages";
-import { getServerAppLocale } from "@/lib/i18n/server-locale";
+const copy: Record<Language, PublicCopy> = {
+  en: {
+    title: "SideSeat privacy policy",
+    updated: "Updated 26 December 2026",
+    summary: "SideSeat helps students meet and organize activities. This policy covers the iPhone app, website and guest invitation pages. We do not sell personal data or track you across other companies’ apps or sites for advertising.",
+    sections: [
+      {
+        title: "Your account, contacts and recommendations",
+        paragraphs: [
+          "We use your username, optional email or phone number and session credentials for access, verification and recovery. You choose which profile details to add, including photos, school, subjects, languages, city and contact details. If school email verification is unavailable, you may submit a redacted student or graduation document for review.",
+          "We use activity intentions, timing, shared context, previous connections and your choices to suggest relevant activities and people. A recommendation is not an invitation. We store in-app contacts, messages, attachments, calendar items and reports to provide these features and respond to abuse. We process precise or approximate location when you share it in chat. We do not continuously track location.",
+        ],
+      },
+      {
+        title: "Plans, guests and private drafts",
+        paragraphs: [
+          "People with the invitation link can see the shared plan, including names and availability in time polls, suggestions, preferences and confirmation status. Share links only with intended participants. A response about availability does not confirm attendance.",
+          "Guests can reply without an account. A plan-specific browser cookie identifies the guest and the server stores a digest of its credential. Your personal recovery link gives access to edit your reply. Keep it private. To request deletion of a guest response, contact us without forwarding that link.",
+          "If you enable weekly drafts, we reuse the activity, place, time zone and times. The schedule and draft are private to the organizer. We do not copy previous participants, answers or invitations. Only a new plan you choose to share is visible to others.",
+        ],
+      },
+      {
+        title: "Plus purchases",
+        paragraphs: [
+          "Apple handles billing. We use a random identifier linked to your SideSeat account to verify purchases and process renewals, refunds and restores. We keep transaction and product identifiers, purchase and expiry dates, verification and revocation records, and available price, currency and storefront information. We do not receive your card number.",
+          "Deleting your SideSeat account removes the associated Plus records in our active database. Apple maintains its own purchase records. Cancel renewal separately in your Apple Account before deleting your account.",
+        ],
+      },
+      {
+        title: "Smart calendar input",
+        paragraphs: [
+          "Voice transcription and text recognition from images run on the device when available. They do not upload recordings or images for recognition. To preview events using AI, you can authorize sending the text you review, including transcribed or recognized text, to Alibaba Cloud DashScope (Qwen). Remove private information first. Basic preview sends the text to SideSeat without forwarding it to DashScope. You can also enter events manually.",
+        ],
+      },
+      {
+        title: "Operating and improving SideSeat",
+        paragraphs: [
+          "We use account IDs and activity records such as sharing, confirming, using weekly drafts and purchasing to understand which features work and how often subscriptions renew. We use event data rather than chat contents for these measurements.",
+          "Vercel and Neon provide hosting, file storage and database services. Resend delivers account email. If phone verification is enabled, an SMS provider such as Twilio delivers the code. Apple uses device tokens to deliver notifications you allow. When enabled, Sentry processes crash and performance diagnostics with default personal information disabled.",
+          "We process data to provide the service you request, meet applicable obligations and pursue legitimate interests in safety, reliability and product improvement. Where we ask for consent, you can decline or withdraw it for future processing. Providers may process data outside your country. Contact us for the applicable locations and transfer safeguards.",
+        ],
+      },
+      {
+        title: "Storage and retention",
+        paragraphs: [
+          "Cookies and local storage keep you signed in, remember settings and retain unsent drafts. iPhone credentials use the Keychain. We do not use advertising cookies.",
+          "We keep your account and its records while active. Shared plans remain until the organizer deletes them or their account. School documents are queued for removal after review, replacement or account deletion. Unreviewed documents enter cleanup after 30 days. We retain the verification result, school, method and timestamps. Separate product analytics events enter cleanup after 180 days.",
+          "Deleting an account removes linked personal records from active systems and queues media for removal. Limited copies may remain temporarily in backups or where required for legal or security reasons.",
+        ],
+      },
+      {
+        title: "Your choices and rights",
+        paragraphs: [
+          "Edit your profile, manage notifications in iPhone Settings, or use Report and Block. To delete your account, go to Me → Settings → Delete account. Contact us to request access, correction, erasure, restriction or portability, or to object to processing. Where applicable, you may complain to a data protection authority.",
+          "SideSeat is intended for university students. We do not knowingly collect information from children under 13. Contact us if a child has provided information.",
+        ],
+      },
+    ],
+  },
+  de: {
+    title: "Datenschutzerklärung für SideSeat",
+    updated: "Stand 26. Dezember 2026",
+    summary: "Mit SideSeat lernen Studierende einander kennen und planen Aktivitäten. Diese Hinweise gelten für die iPhone-App, die Website und Einladungsseiten für Gäste. Wir verkaufen keine personenbezogenen Daten und verfolgen dein Verhalten nicht zu Werbezwecken über fremde Apps oder Websites hinweg.",
+    sections: [
+      {
+        title: "Konto, Kontakte und Empfehlungen",
+        paragraphs: [
+          "Für Anmeldung, Verifizierung und Kontowiederherstellung verwenden wir deinen Benutzernamen, gegebenenfalls deine E-Mail-Adresse oder Telefonnummer sowie Sitzungsdaten. Du bestimmst, welche Profilangaben du ergänzt, etwa Fotos, Hochschule, Studienfach, Sprachen, Stadt oder Kontaktdaten. Ist eine Bestätigung per Hochschul-E-Mail nicht möglich, kannst du eine geschwärzte Studien- oder Abschlussbescheinigung zur Prüfung einreichen.",
+          "Deine Vorhaben, Zeitangaben, Gemeinsamkeiten, bisherigen Verbindungen und Entscheidungen helfen uns, passende Aktivitäten und Personen vorzuschlagen. Wir verarbeiten Kontakte innerhalb von SideSeat, Nachrichten, Anhänge, Kalendereinträge und Meldungen, um die Funktionen anzubieten und gegen Missbrauch vorzugehen. Deinen genauen oder ungefähren Standort verarbeiten wir, wenn du ihn im Chat teilst. Wir verfolgen deinen Standort nicht laufend.",
+        ],
+      },
+      {
+        title: "Einladungen, Gäste und private Entwürfe",
+        paragraphs: [
+          "Wer den Einladungslink hat, kann den geteilten Plan mit Anzeigenamen, Verfügbarkeiten, Vorschlägen, Präferenzen und Zusagen sehen. Gib den Link nur an die vorgesehenen Personen weiter. Eine Zeitangabe ist noch keine Zusage.",
+          "Gäste können ohne Konto antworten. Ein Cookie im Browser gilt für diesen Plan. Der Server speichert einen Prüfwert für den Zugang. Mit deinem persönlichen Wiederherstellungslink lässt sich deine Antwort bearbeiten. Gib ihn nicht weiter. Wenn du eine Gastantwort löschen lassen möchtest, kontaktiere uns ohne diesen Link.",
+          "Für aktivierte Wochenentwürfe übernehmen wir Aktivität, Ort, Zeitzone und Zeitfenster. Nur die organisierende Person sieht die Vorlage und den Entwurf. Frühere Teilnehmer, Antworten und Einladungen werden nicht übernommen. Ein neuer Plan wird erst durch das Teilen für andere sichtbar.",
+        ],
+      },
+      {
+        title: "Käufe von SideSeat Plus",
+        paragraphs: [
+          "Apple rechnet dein Abo ab. Eine zufällige Kennung ordnet den Kauf deinem SideSeat-Konto zu. Wir verwenden sie zur Prüfung von Käufen, Verlängerungen, Erstattungen und Wiederherstellungen. Dazu speichern wir Transaktions- und Produktkennungen, Kauf-, Ablauf-, Prüf- und Widerrufsdaten sowie verfügbare Angaben zu Preis, Währung und Store-Region. Deine Kartennummer erhalten wir nicht.",
+          "Beim Löschen des SideSeat-Kontos löschen wir die zugehörigen Plus-Daten aus der aktiven Datenbank. Apple verwaltet eigene Kaufdaten. Kündige das Abo vor dem Löschen separat über deinen Apple Account.",
+        ],
+      },
+      {
+        title: "Intelligente Kalendereingabe",
+        paragraphs: [
+          "Sprach- und Texterkennung aus Bildern laufen auf dem Gerät, sofern verfügbar. Für die Erkennung werden keine Audioaufnahmen oder Bilder hochgeladen. Für eine KI-Terminvorschau kannst du den geprüften Text einschließlich erkannter oder diktierter Inhalte an Alibaba Cloud DashScope (Qwen) senden lassen. Entferne vorher private Angaben. Bei der einfachen Vorschau verarbeitet SideSeat den Text ohne Weitergabe an DashScope. Du kannst Termine auch von Hand eintragen.",
+        ],
+      },
+      {
+        title: "Betrieb und Verbesserung",
+        paragraphs: [
+          "Anhand von Kontokennungen und Vorgängen wie Teilen, Zusagen, Nutzung der Wochenentwürfe und Käufen prüfen wir, welche Funktionen genutzt werden und wie oft Abos verlängert werden. Für diese Auswertung nutzen wir Ereignisdaten und keine Chatinhalte.",
+          "Vercel und Neon stellen Hosting, Dateispeicher und Datenbanken bereit. Resend versendet E-Mails zum Konto. Bei aktivierter Telefonverifizierung sendet ein SMS-Anbieter wie Twilio den Code. Apple nutzt Gerätetoken für erlaubte Mitteilungen. Sofern aktiviert, verarbeitet Sentry Absturz- und Leistungsdaten. Die standardmäßige Übermittlung persönlicher Angaben ist deaktiviert.",
+          "Wir verarbeiten Daten zur Vertragserfüllung, zur Erfüllung rechtlicher Pflichten sowie im berechtigten Interesse an Sicherheit, Zuverlässigkeit und Produktverbesserung. Wenn wir um Einwilligung bitten, kannst du ablehnen oder sie für die Zukunft widerrufen. Anbieter können Daten außerhalb deines Landes verarbeiten. Informationen zu Verarbeitungsorten und Schutzmaßnahmen erhältst du über den Kontakt oben.",
+        ],
+      },
+      {
+        title: "Speicherung und Löschung",
+        paragraphs: [
+          "Cookies und lokaler Speicher sichern die Anmeldung, Einstellungen und noch nicht gesendete Entwürfe. Auf dem iPhone liegen Zugangsdaten im Schlüsselbund. Wir setzen keine Werbe-Cookies ein.",
+          "Kontodaten speichern wir während der Kontonutzung. Geteilte Pläne bleiben erhalten, bis die organisierende Person den Plan oder ihr Konto löscht. Hochschulnachweise werden nach Prüfung, Ersatz oder Kontolöschung zur Löschung vorgemerkt. Ungeprüfte Nachweise werden nach 30 Tagen zur Löschung erfasst. Ergebnis, Hochschule, Methode und Zeitpunkt der Prüfung bleiben gespeichert. Separate Ereignisse der Produktanalyse werden nach 180 Tagen zur Löschung erfasst.",
+          "Beim Löschen des Kontos entfernen wir zugeordnete persönliche Daten aus aktiven Systemen und veranlassen die Löschung der Medien. Begrenzte Kopien können vorübergehend in Sicherungen oder aus rechtlichen Gründen und zum Schutz vor Missbrauch erhalten bleiben.",
+        ],
+      },
+      {
+        title: "Deine Rechte",
+        paragraphs: [
+          "Du kannst dein Profil bearbeiten, Mitteilungen auf dem iPhone verwalten und Personen melden oder blockieren. Unter Ich → Einstellungen → Konto löschen entfernst du dein Konto. Für Auskunft, Berichtigung, Löschung, Einschränkung, Datenübertragbarkeit oder Widerspruch erreichst du uns über den Kontakt oben. Du kannst dich bei einer zuständigen Datenschutzaufsichtsbehörde beschweren.",
+          "SideSeat richtet sich an Studierende. Wir erheben nicht wissentlich Daten von Kindern unter 13 Jahren. Bitte melde dich, wenn ein Kind Daten übermittelt hat.",
+        ],
+      },
+    ],
+  },
+  "zh-CN": {
+    title: "SideSeat 隐私政策",
+    updated: "更新于 2026 年 12 月 26 日",
+    summary: "SideSeat 帮助大学生认识同行伙伴、安排活动。本政策适用于 iPhone 应用、网站和游客邀请页面。我们不会出售个人数据，也不会为了广告目的跨其他公司的应用或网站追踪你。",
+    sections: [
+      {
+        title: "账号、联系人和推荐",
+        paragraphs: [
+          "我们使用用户名、选填的邮箱或手机号和会话凭证来完成登录、认证和账号找回。你可以选择填写照片、学校、专业、语言、城市和联系方式等资料。无法通过学校邮箱认证时，你可以自愿提交已遮挡无关信息的在读或毕业证明供审核。",
+          "我们根据活动意愿、时间、共同背景、此前的互动关系和你的选择推荐合适的活动与伙伴。为了提供相关功能和处理滥用行为，我们会保存应用内联系人、消息、附件、日程和举报记录。你在聊天中主动分享位置时，我们会处理你发送的精确或大致位置。我们不会持续追踪位置。",
+        ],
+      },
+      {
+        title: "共享计划、游客和私人草稿",
+        paragraphs: [
+          "持有邀请链接的人可以查看共享计划中的昵称、空闲时间、提议、偏好和确认状态。请只把链接发给你想邀请的人。填写空闲时间不代表确认参加。",
+          "游客无需注册即可回复。浏览器使用仅适用于该计划的 Cookie 识别身份，服务器保存凭证摘要。个人恢复链接可以用来修改回复，请勿转发。如需删除游客回复，请联系我们，不要附上恢复链接。",
+          "开启每周草稿后，我们沿用活动、地点、时区和候选时间。只有发起人能看到每周设置和草稿。不会沿用上一场的名单、回复或邀请。新计划需要你主动分享，其他人才能看到。",
+        ],
+      },
+      {
+        title: "Plus 订阅与付款",
+        paragraphs: [
+          "Apple 负责收款。我们用与 SideSeat 账号关联的随机标识核验购买、处理续订、退款和恢复购买。我们保存交易与商品标识、购买和到期日期、验证和撤销记录，以及 Apple 提供的价格、币种和商店地区信息。我们不会收到银行卡号。",
+          "删除 SideSeat 账号后，活跃数据库中的关联 Plus 记录将一并删除。Apple 单独管理购买记录。删除账号前，请先在 Apple 账户中取消续订。",
+        ],
+      },
+      {
+        title: "智能日历输入",
+        paragraphs: [
+          "在支持的设备上，语音转写和图片文字识别在本机完成。识别过程不会上传音频或图片。使用 AI 预览日程时，你可以授权将核对过的文字，包括语音转写或图片识别得到的文字，发送给阿里云 DashScope（通义千问）。请先移除隐私信息。选择基础预览时，文字只提交给 SideSeat 处理，不转发给 DashScope。你也可以手动添加日程。",
+        ],
+      },
+      {
+        title: "服务运行和改进",
+        paragraphs: [
+          "我们使用账号标识和分享、确认、使用每周草稿、购买等记录，了解各项功能的使用情况及订阅续费情况。统计使用事件数据，不读取聊天正文。",
+          "Vercel 和 Neon 提供托管、文件存储和数据库服务。Resend 发送账号相关邮件。启用手机验证时，Twilio 等短信服务商负责发送验证码。Apple 使用设备令牌投递你允许的通知。启用 Sentry 时，我们会使用其崩溃和性能诊断服务，并关闭默认个人身份信息上传。",
+          "我们处理数据是为了提供你请求的服务、履行适用义务，以及维护安全、可靠性和改进产品的正当利益。需要你同意的处理可以拒绝，也可以撤回同意以停止后续处理。服务商可能在你所在国家或地区以外处理数据。如需了解处理地点和跨境保护措施，请联系我们。",
+        ],
+      },
+      {
+        title: "存储与保留时间",
+        paragraphs: [
+          "网页使用 Cookie 和本地存储保持登录、记住偏好并保存未发送的草稿。iPhone 通过钥匙串保存登录凭证。我们不使用广告 Cookie。",
+          "账号有效期间，我们会保留相关记录。共享计划会保留到发起人删除计划或其账号。学校认证材料在审核、替换或删除账号后进入清理流程，未审核的材料在上传 30 天后进入清理流程。我们保留认证结果、学校、方式和时间。单独记录的产品分析事件在 180 天后进入清理流程。",
+          "账号删除后，我们会从活跃系统中移除关联个人记录并安排清理媒体文件。部分副本可能因备份、适用法律或安全需要临时保留。",
+        ],
+      },
+      {
+        title: "你的选择和权利",
+        paragraphs: [
+          "你可以修改资料、管理 iPhone 通知权限、举报或拉黑他人。打开「我 → 设置 → 删除账号」可删除账号。你可以联系我们申请访问、更正、删除、限制处理、转移数据或反对处理。适用时，你也可以向数据保护监管机构投诉。",
+          "SideSeat 面向大学生。我们不会故意收集未满 13 岁儿童的个人信息。如果你认为儿童提交了个人信息，请联系我们。",
+        ],
+      },
+    ],
+  },
+};
 
-export async function generateMetadata(): Promise<Metadata> {
-  const locale = await getServerAppLocale();
-  const legal = getMessages(locale).legal;
-  return {
-    title: `${legal.privacyTitle} · SideSeat`,
-    description: legal.privacyMetaDescription,
-  };
+export async function generateMetadata(props: PublicPageProps) {
+  const { title, summary } = copy[await pageLanguage(props)];
+  return { title, description: summary };
 }
 
-export default async function PrivacyPage() {
-  const locale = await getServerAppLocale();
-  const legal = getMessages(locale).legal;
-  const zh = locale === "zh-CN";
-  const supportEmail = getPublicSupportEmail();
-  const supportMailto = getSupportMailto();
-
-  return (
-    <main className="mx-auto min-h-dvh w-full max-w-2xl px-5 py-10 text-foreground">
-      <p className="text-[13px] font-medium text-muted-foreground">
-        <Link href="/" className="underline-offset-2 hover:underline">
-          SideSeat
-        </Link>
-      </p>
-      <h1 className="mt-3 text-2xl font-semibold tracking-tight">{legal.privacyTitle}</h1>
-      <p className="mt-3 text-[15px] leading-relaxed text-muted-foreground">
-        {zh
-          ? "SideSeat 帮助同学围绕真实课表协作。在你主动交换之前，我们会保护联系方式隐私，也不会出售个人数据。"
-          : "SideSeat helps classmates coordinate around real schedules. We keep contact details private until you choose to exchange them, and we do not sell personal data."}
-      </p>
-
-      <section className="mt-8 space-y-6 text-[14px] leading-relaxed text-foreground/90">
-        <div className="space-y-2">
-          <h2 className="text-[16px] font-semibold">{zh ? "我们收集哪些信息" : "What we collect"}</h2>
-          <ul className="list-disc space-y-1.5 pl-5 text-foreground/90">
-            <li>
-              <span className="font-medium">{zh ? "联系信息" : "Contact info"}</span>
-              {zh
-                ? " — 用户名；用于登录与账户找回的可选邮箱和/或手机号。"
-                : " — username; optional email and/or phone used for sign-in and account recovery."}
-            </li>
-            <li>
-              <span className="font-medium">{zh ? "资料与学业信息" : "Profile & academics"}</span>
-              {zh
-                ? " — 昵称、简介、头像、生活照，以及你选择分享的学校相关字段（如专业、学期、语言、城市）。学校认证优先使用学校邮箱；无法使用学校邮箱时，你可以自愿提交经过遮挡的在读或毕业材料。"
-                : " — nickname, bio, avatar, life photos, and school-related fields you choose to share (for example major, semester, languages, city). School verification uses a school email first; if that is unavailable, you may voluntarily submit a redacted enrollment or graduation document."}
-            </li>
-            <li>
-              <span className="font-medium">{zh ? "用户内容" : "User content"}</span>
-              {zh
-                ? " — 消息、计划、日程分享、时间征集中的名字和空余时间、发现页帖子与活动、你创建或导入的日历日程，以及你提交的举报。时间征集由 Sideseat 保存，持有征集链接的人可以查看昵称、可用时间和结果。游客可直接在网页填写和确认；仅保存在本次计划中的昵称和浏览器参与身份，不创建账号。"
-                : " — messages, plans, schedule shares, names and availability in time polls, Discover posts and activities, calendar events you create or import, and reports you submit. Sideseat stores time polls; invite-link holders can view names, availability and results. Guests can fill and confirm on the web using a poll-specific nickname and browser credential without creating an account."}
-            </li>
-            <li>
-              <span className="font-medium">{zh ? "标识符" : "Identifiers"}</span>
-              {zh
-                ? " — 账户 ID；你允许通知时的设备推送令牌；用于保持登录的会话令牌。"
-                : " — account ID; device push token when you allow notifications; session tokens to keep you signed in."}
-            </li>
-            <li>
-              <span className="font-medium">{zh ? "位置" : "Location"}</span>
-              {zh
-                ? " — 仅当你在聊天中主动分享位置时（大致或精确，取决于你发送的内容）。我们不会在后台持续追踪位置。"
-                : " — only when you explicitly share a location in chat (approximate or precise, depending on what you send). We do not continuously track your location in the background."}
-            </li>
-            <li>
-              <span className="font-medium">{zh ? "诊断信息" : "Diagnostics"}</span>
-              {zh
-                ? " — 若生产构建配置了 Sentry，可能包含崩溃与性能诊断。默认个人身份信息上传已关闭；我们不使用第三方广告追踪器。"
-                : " — crash and performance diagnostics when Sentry is configured for a production build. Default PII transmission is disabled, and we do not use third-party advertising trackers."}
-            </li>
-          </ul>
-        </div>
-
-        <div className="space-y-2">
-          <h2 className="text-[16px] font-semibold">{zh ? "我们如何使用" : "How we use it"}</h2>
-          <p>
-            {zh
-              ? "用于运营 SideSeat：身份验证、校内同学发现、聊天、日历协作、可选推送通知、学生认证、应用内反馈，以及（如启用）通过 Apple 或 Stripe 的可选打赏。我们使用这些数据提供你请求的功能，并维护社区安全（屏蔽、举报、防滥用）。"
-              : "To operate SideSeat: authentication, classmate discovery within your school, chat, calendar coordination, optional push notifications, student verification, in-app feedback, and (if enabled) optional tips via Apple or Stripe. We use the data to provide the features you request and to keep the community safe (blocks, reports, abuse prevention)."}
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          <h2 className="text-[16px] font-semibold">
-            {zh ? "处理方与子处理方" : "Processors & subprocessors"}
-          </h2>
-          <p>
-            {zh
-              ? "根据服务器启用的功能，我们可能使用："
-              : "Depending on which features are enabled on the server, we may use:"}
-          </p>
-          <ul className="list-disc space-y-1.5 pl-5">
-            <li>
-              <span className="font-medium">{zh ? "托管与数据库" : "Hosting & database"}</span>
-              {zh
-                ? " — 应用托管、私有文件存储与托管 Postgres（例如 Vercel 与 Neon）以运行服务。"
-                : " — application hosting, private object storage, and managed Postgres (for example Vercel and Neon) to run the service."}
-            </li>
-            <li>
-              <span className="font-medium">{zh ? "邮件" : "Email"}</span>
-              {zh
-                ? " — Resend，用于验证与账户找回验证码。"
-                : " — Resend for verification and account-recovery codes."}
-            </li>
-            <li>
-              <span className="font-medium">SMS</span>
-              {zh
-                ? " — 启用手机 OTP 时使用 Twilio（或同等服务商）。"
-                : " — Twilio (or an equivalent provider) when phone OTP is enabled."}
-            </li>
-            <li>
-              <span className="font-medium">
-                {zh ? "AI 日程解析" : "AI schedule parsing"}
-              </span>
-              {zh
-                ? " — 当你使用自然语言日历建议时，会调用阿里云 DashScope / 通义千问；你为此功能提交的提示文本会发送给服务商以生成日程草稿。"
-                : " — Alibaba DashScope / 通义千问 when you use natural-language calendar suggestions; prompt text you submit for that feature is sent to the provider to generate event drafts."}
-            </li>
-            <li>
-              <span className="font-medium">{zh ? "端侧识别" : "On-device recognition"}</span>
-              {zh
-                ? " — 语音日程转写仅在设备支持端侧识别时运行；课表截图文字识别使用 Apple Vision 在设备上完成。音频与用于识别的截图不会为这些识别步骤上传到我们的服务器。"
-                : " — calendar voice transcription runs only when on-device recognition is available, and timetable screenshot text recognition uses Apple Vision on device. Audio and recognition screenshots are not uploaded to our servers for those recognition steps."}
-            </li>
-            <li>
-              <span className="font-medium">Sentry</span>
-              {zh
-                ? " — 在生产构建启用时，用于处理不与账户关联的崩溃和性能诊断。"
-                : " — when enabled for production builds, processes crash and performance diagnostics that are not linked to an account."}
-            </li>
-            <li>
-              <span className="font-medium">{zh ? "支付" : "Payments"}</span>
-              {zh
-                ? " — 网页可选打赏使用 Stripe；启用应用内打赏时使用 Apple StoreKit。"
-                : " — Stripe for optional web tips; Apple for optional in-app StoreKit tips when that feature is enabled."}
-            </li>
-            <li>
-              <span className="font-medium">{zh ? "推送送达" : "Push delivery"}</span>
-              {zh
-                ? " — Apple Push Notification service（APNs），用于投递你在 iOS 上选择接收的通知。"
-                : " — Apple Push Notification service (APNs) to deliver notifications you opt into on iOS."}
-            </li>
-          </ul>
-          <p>
-            {zh
-              ? "上述服务商仅按我们的指示、为提供对应功能而处理数据。"
-              : "These providers process data only to deliver the corresponding feature under our instructions."}
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          <h2 className="text-[16px] font-semibold">{zh ? "保留期限" : "Retention"}</h2>
-          <p>
-            {zh
-              ? "账户与资料数据在账户有效期间保留。学校认证材料会在审核完成、你重新提交或删除账户时删除；未完成审核的材料最迟在上传 30 天后删除。我们只保留认证结果、学校、认证方式与时间。聊天实时变更事件会在送达后按较短滚动窗口清理；消息历史遵循你参与会话的产品保留策略。删除账户后，我们会从活跃系统中移除个人资料数据，但在法律、安全或备份要求下可能有限保留。"
-              : "Account and profile data are kept while your account is active. School verification documents are deleted after review, when replaced, or when you delete your account; unreviewed documents are deleted no later than 30 days after upload. We retain only the verification result, school, method, and timestamps. Chat realtime change events are pruned on a short rolling window after delivery; message history follows product retention for conversations you participate in. After you delete your account, we remove personal profile data from active systems, subject to limited legal, security, or backup retention where required."}
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          <h2 className="text-[16px] font-semibold">
-            {zh ? "Cookie 与本地存储" : "Cookies & local storage"}
-          </h2>
-          <p>
-            {zh
-              ? "网页端使用会话 Cookie（及类似存储）保持登录并记住偏好。iOS 应用会在设备上安全存储会话凭证（例如钥匙串），并可能保存本地偏好（如发现页城市）。我们不使用广告 Cookie。"
-              : "The web app uses session cookies (and similar storage) to keep you signed in and to remember preferences. The iOS app stores session credentials securely on device (for example Keychain) and may store local preferences such as Discover city. We do not use advertising cookies."}
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          <h2 className="text-[16px] font-semibold">{zh ? "儿童" : "Children"}</h2>
-          <p>
-            {zh
-              ? "SideSeat 面向大学生同学，不以 13 岁以下儿童为目标用户。我们不会故意收集 13 岁以下儿童的个人信息。若你认为儿童提供了数据，请联系我们，我们会予以删除。"
-              : "SideSeat is intended for university classmates and is not directed at children under 13. We do not knowingly collect personal information from children under 13. If you believe a child has provided data, contact us and we will delete it."}
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          <h2 className="text-[16px] font-semibold">{zh ? "你的控制权" : "Your controls"}</h2>
-          <p>
-            {zh ? (
-              <>
-                你可以编辑资料与隐私设置、屏蔽用户、举报内容、在 iOS 设置中管理通知权限，并从{" "}
-                <span className="font-medium">我的 → 设置</span>
-                （或对应网页账户页）删除账户。删除账户会按上文所述从活跃系统中移除个人资料数据。
-              </>
-            ) : (
-              <>
-                You can edit profile and privacy settings, block users, report content, manage
-                notification permission in iOS Settings, and delete your account from{" "}
-                <span className="font-medium">Me → Settings</span> (or the equivalent web account
-                page). Deleting an account removes your personal profile data from active systems as
-                described above.
-              </>
-            )}
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          <h2 className="text-[16px] font-semibold">
-            {zh ? "App Store 隐私标签" : "App Store privacy labels"}
-          </h2>
-          <p>
-            {zh
-              ? "在 App Store 产品页，我们声明与你关联、且与上述类别一致的数据（联系信息、用户内容、标识符，以及你分享时的位置）。我们不会为广告目的跨其他公司的应用与网站追踪你。"
-              : "On the App Store product page we declare data linked to you that matches the categories above (contact info, user content, identifiers, and location when you share it). We do not track you across apps and websites owned by other companies for advertising."}
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          <h2 className="text-[16px] font-semibold">{zh ? "联系我们" : "Contact"}</h2>
-          <p>
-            {supportEmail && supportMailto ? (
-              <>
-                {zh ? "隐私相关问题：" : "Privacy questions:"}{" "}
-                <a className="underline underline-offset-2" href={supportMailto}>
-                  {supportEmail}
-                </a>
-                {zh ? "。" : ". "}
-              </>
-            ) : null}
-            {zh ? "支持页面：" : "Support page:"}{" "}
-            <Link href="/support" className="underline underline-offset-2">
-              /support
-            </Link>
-            .
-          </p>
-        </div>
-      </section>
-      <p className="mt-10 text-[12px] text-muted-foreground">
-        {zh ? "最近更新：2026 年 8 月" : "Last updated: August 2026"}
-      </p>
-    </main>
-  );
+export default async function PrivacyPage(props: PublicPageProps) {
+  const lang = await pageLanguage(props);
+  return <PublicPage path="/privacy" lang={lang} copy={copy[lang]} />;
 }

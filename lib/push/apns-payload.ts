@@ -14,6 +14,8 @@ export type UserPushPayload = {
   title: string;
   body: string;
   apnsTitleLocalizationKey?: string;
+  /** Opaque per-occurrence provider metadata. Never included in the alert. */
+  collapseId?: string;
   url?: string;
   badge?: number;
   threadId?: string;

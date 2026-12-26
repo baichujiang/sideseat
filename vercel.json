@@ -25,6 +25,14 @@
     {
       "path": "/api/cron/lmu-course-catalog",
       "schedule": "30 3 * * 0"
+    },
+    {
+      "path": "/api/cron/plus-reconcile",
+      "schedule": "45 5 * * *"
+    },
+    {
+      "path": "/api/cron/weekly-plans",
+      "schedule": "15 6 * * *"
     }
   ]
 }

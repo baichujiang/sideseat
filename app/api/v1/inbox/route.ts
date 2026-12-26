@@ -1,3 +1,4 @@
+import { hasPlusAccess, membershipSelect } from "@/lib/membership/projection";
 import { prisma } from "@/lib/db/prisma";
 import { requireV1User } from "@/lib/api/v1/auth";
 import { inboxConversationV1 } from "@/lib/api/v1/inbox-dto";
@@ -33,9 +34,9 @@ export async function GET(request: Request) {
 
     const peerIds = conversations.flatMap(row => row.peer ? [row.peer.id] : []);
     const plusMembers = peerIds.length ? await prisma.userMembership.findMany({
-      where: { userId: { in: peerIds }, plusExpiresAt: { gt: new Date() } }, select: { userId: true },
+      where: { userId: { in: peerIds }, plusExpiresAt: { gt: new Date() } }, select: membershipSelect,
     }) : [];
-    const plusIds = new Set(plusMembers.map(row => row.userId));
+    const plusIds = new Set(plusMembers.filter(row => hasPlusAccess(row)).map(row => row.userId));
 
     return v1Success(
       {

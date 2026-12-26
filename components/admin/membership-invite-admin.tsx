@@ -95,7 +95,7 @@ export function MembershipInviteAdmin({ username }: { username: string }) {
       <div className="mx-auto max-w-6xl space-y-6">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div><p className="text-xs font-semibold tracking-widest text-teal-700">SIDESEAT · 管理后台</p><h1 className="mt-2 text-3xl font-semibold">邀请码管理</h1><p className="mt-2 text-sm text-slate-500">创建会员邀请，查看领取情况，控制发放范围。</p></div>
-          <div className="text-sm"><p>管理员 @{username}</p><Link className="mt-2 inline-block text-teal-700 underline" href="/admin/users">用户管理</Link></div>
+          <div className="text-sm"><p>管理员 @{username}</p><Link className="mt-2 inline-block text-teal-700 underline" href="/admin/users">用户管理</Link><Link href="/admin/subscriptions" className="ml-4 inline-block text-teal-700 underline">Plus 订阅与转化</Link></div>
         </header>
 
         {issue && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{issue}<button className="ml-4 underline" onClick={() => { setIssue(""); refresh(); }}>重新加载</button></div>}

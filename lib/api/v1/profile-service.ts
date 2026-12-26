@@ -1,4 +1,4 @@
-import { isPlusMember } from "@/lib/membership/status";
+import { hasPlusAccess, membershipSelect, type MembershipProjection } from "@/lib/membership/projection";
 import "server-only";
 import {
   profileAppearanceSchema,
@@ -100,7 +100,7 @@ function courseDto(course: { id: string; name: string; code: string | null }) {
 }
 
 function profileUserDto(user: {
-  membership?: { plusExpiresAt: Date } | null;
+  membership?: MembershipProjection | null;
   profileAppearance?: unknown;
   id: string;
   username: string;
@@ -122,8 +122,8 @@ function profileUserDto(user: {
     id: user.id,
     username: user.username,
     displayName: user.nickname?.trim() || user.username,
-    isPlus: isPlusMember(user.membership?.plusExpiresAt),
-    appearance: effectiveProfileAppearance(user.profileAppearance, isPlusMember(user.membership?.plusExpiresAt)),
+    isPlus: hasPlusAccess(user.membership),
+    appearance: effectiveProfileAppearance(user.profileAppearance, hasPlusAccess(user.membership)),
     nickname: user.nickname,
     gender: user.gender,
     avatarUrl: user.avatarUrl,
@@ -237,7 +237,7 @@ export async function updateNativeCurrentProfile(options: {
   const data: Prisma.UserUpdateInput = {};
   if (values.appearance !== undefined) {
     const membership = await db.userMembership.findUnique({ where: { userId: options.user.id } });
-    if (requiresPlus(values.appearance) && !isPlusMember(membership?.plusExpiresAt)) {
+    if (requiresPlus(values.appearance) && !hasPlusAccess(membership)) {
       throw new NativeProfileUpdateError("PLUS_REQUIRED");
     }
     data.profileAppearance = values.appearance;
@@ -349,7 +349,7 @@ export async function loadNativePublicProfile(options: {
       nickname: true,
       gender: true,
       avatarUrl: true,
-      membership: { select: { plusExpiresAt: true } },
+      membership: { select: membershipSelect },
       profileAppearance: true,
       bio: true,
       school: true,

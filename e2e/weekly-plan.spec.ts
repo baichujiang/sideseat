@@ -1,0 +1,164 @@
+import { randomUUID } from "node:crypto";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { PrismaClient } from "@prisma/client";
+import { weeklyPlanReminder } from "../lib/push/weekly-plan";
+
+test.use({ locale: "zh-CN" });
+
+test("organizer previews a real plan and confirms a separate private Plus draft across two weeks", async ({ baseURL, page, browser }, testInfo) => {
+  const localDB = process.env.DATABASE_URL;
+  test.skip(!localDB || !["127.0.0.1", "localhost"].includes(new URL(localDB).hostname), "Requires a local PostgreSQL test database.");
+  expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
+  test.setTimeout(360_000);
+  const db = new PrismaClient();
+  const accounts: string[] = [];
+  const peer = await browser.newPage({ baseURL, locale: "zh-CN", viewport: { width: 1440, height: 900 } });
+  const guest = await browser.newPage({ baseURL, locale: "zh-CN", viewport: { width: 390, height: 844 } });
+  const button = (p: Page, name: string) => p.getByRole("button", { name, exact: true });
+  async function signup(api: APIRequestContext) {
+    const suffix = randomUUID().replaceAll("-", "").slice(0, 10);
+    const username = "weeklyqa_" + suffix;
+    const response = await api.post("/api/auth/signup", { data: {
+      username, password: `QA-${randomUUID()}!`, displayName: "同学" + suffix.slice(0, 4),
+      school: "TUM", studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+    } });
+    expect(response.status()).toBe(201);
+    const { userId, accessToken }: { userId: string; accessToken: string } = (await response.json()).data;
+    accounts.push(userId);
+    expect(await db.user.count({ where: { id: userId, username } })).toBe(1);
+    // Browser pages use their own Secure cookies. The API client on local HTTP needs its bearer.
+    return { userId, headers: { Authorization: "Bearer " + accessToken } };
+  }
+  async function accepted(token: string, late: boolean) {
+    const prefix = "/api/v1/time-polls/" + token;
+    const location = "/web/plans/" + token;
+    await guest.goto("/time-polls/" + token);
+    await guest.locator("#poll-nickname").fill("阿羽");
+    await guest.getByTestId("time-poll-cell-0").click();
+    await guest.getByTestId("availability-submit").click();
+    await expect(guest.getByText("已提交空闲", { exact: true })).toBeVisible();
+    await peer.goto(location);
+    await peer.getByTestId("time-poll-cell-0").click();
+    await Promise.all([
+      peer.waitForResponse(r => r.url().endsWith(prefix + "/response") && r.status() === 200),
+      button(peer, "提交我的空闲").click(),
+    ]);
+    await page.goto(location);
+    await button(page, "设置时间与邀请").click();
+    await expect(page.getByText("系统最多 20 人，可按需设置更小的上限。")).toBeVisible();
+    await page.getByLabel("自定人数上限").check();
+    const capacity = page.locator('input[name="capacity"]');
+    await expect(capacity).toHaveAttribute("min", "3");
+    await expect(capacity).toHaveAttribute("max", "20");
+    await capacity.fill("21");
+    expect(await capacity.evaluate(el => (el as HTMLInputElement).validity.rangeOverflow)).toBe(true);
+    await page.getByLabel("自定人数上限").uncheck();
+    const [sent] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith(prefix + "/invitations")),
+      button(page, "发送邀请").click(),
+    ]);
+    expect(sent.status()).toBe(200);
+    expect((await sent.json()).data.expectedCount).toBe(20);
+    const publish = async () => {
+      const [published] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith(prefix + "/publish")),
+        button(page, "发布最终计划").click(),
+      ]);
+      expect(published.status()).toBe(200);
+    };
+    if (late) await publish();
+    await guest.reload();
+    await button(guest, "确认参加").click();
+    await expect(guest.getByRole("status").filter({ hasText: "已确认参加" })).toBeVisible();
+    await peer.reload();
+    await button(peer, "确认参加").click();
+    await expect(button(peer, "已确认参加")).toBeDisabled();
+    if (!late) await publish();
+    await page.reload();
+    await expect(button(page, "下周再办")).toBeVisible();
+    const poll = await db.timePoll.findUniqueOrThrow({ where: { token }, include: { calendarEntries: true, invitations: true } });
+    expect(poll.firstSharedAt).toBeTruthy();
+    expect(poll.phase).toBe("CONFIRMED");
+    expect(poll.invitations.filter(i => i.status === "ACCEPTED")).toHaveLength(3);
+    expect(poll.calendarEntries.map(e => e.userId).sort()).toEqual([...accounts].sort());
+  }
+  try {
+    const { userId: ownerId, headers } = await signup(page.request);
+    const other = await signup(peer.request);
+    const saturday = new Date(Date.now() + 2 * 86_400_000);
+    saturday.setUTCDate(saturday.getUTCDate() + 6 - saturday.getUTCDay());
+    const date = saturday.toISOString().slice(0, 10);
+    const made = await page.request.post("/api/v1/time-polls", { headers: { ...headers, "Idempotency-Key": randomUUID() }, data: {
+      title: "周末羽毛球", location: "校内体育馆", dates: [date], timeZone: "Europe/Berlin", startMinute: 600, endMinute: 720,
+    } });
+    expect(made.status()).toBe(201);
+    const source: string = (await made.json()).data.token;
+    await accepted(source, false);
+    await button(page, "下周再办").click();
+    await expect(button(page, "免费手动发起")).toBeVisible();
+    await expect(button(page, "开启每周草稿")).toHaveCount(0);
+    const endpoint = "/api/v1/time-polls/" + source + "/weekly-plan";
+    expect((await peer.request.get(endpoint, { headers: other.headers })).status()).toBe(404);
+    expect((await guest.request.get(endpoint)).status()).toBe(401);
+    const preview = (await (await page.request.get(endpoint, { headers })).json()).data;
+    const denied = await page.request.post(endpoint, { headers, data: { action: "ENABLE", occurrenceDate: preview.occurrenceDate } });
+    expect(denied.status()).toBe(403);
+    expect((await denied.json()).error.code).toBe("PLUS_REQUIRED");
+    // Isolated fixture exercises entitlement consumption, not an Apple purchase.
+    await db.userMembership.create({ data: { userId: ownerId, plusExpiresAt: new Date(Date.now() + 30 * 86_400_000) } });
+    await page.reload();
+    await button(page, "下周再办").click();
+    await button(page, "开启每周草稿").click();
+    await expect(button(page, "确认创建新计划")).toBeVisible();
+    expect(await db.timePoll.count({ where: { creatorId: ownerId } })).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole("dialog").screenshot({ path: testInfo.outputPath("weekly-mobile.png") });
+    await button(page, "暂停").click();
+    await button(page, "恢复每周草稿").click();
+    await expect(button(page, "确认创建新计划")).toBeVisible();
+    await button(page, "关闭").click();
+    const { id } = await db.timePoll.findUniqueOrThrow({ where: { token: source }, select: { id: true } });
+    expect(preview.sourceId).toBe(id);
+    const notification = weeklyPlanReminder(id).url;
+    await guest.goto(notification);
+    await expect(guest).toHaveURL(url => url.pathname === "/web/login" && url.searchParams.get("returnTo") === notification);
+    await peer.goto(notification);
+    await expect(peer.getByRole("status").filter({ hasText: "每周计划不可用" })).toBeVisible();
+    await expect(peer.getByRole("dialog")).toHaveCount(0);
+    await page.goto(notification);
+    await expect(button(page, "确认创建新计划")).toBeVisible();
+    await expect(page).toHaveURL(baseURL + "/web/plans");
+    await button(page, "关闭").click();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("button", { name: /查看下周草稿/ }).click();
+    await expect(button(page, "确认创建新计划")).toBeVisible();
+    await page.getByRole("dialog").screenshot({ path: testInfo.outputPath("weekly-desktop.png") });
+    const [confirmed] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith(endpoint) && r.request().method() === "POST"),
+      button(page, "确认创建新计划").click(),
+    ]);
+    expect(confirmed.status()).toBe(200);
+    const second: string = (await confirmed.json()).data.createdPollToken;
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(source);
+    await expect(page).toHaveURL(baseURL + "/web/plans/" + second);
+    await expect(button(page, "分享计划")).toBeVisible();
+    const poll = await db.timePoll.findUniqueOrThrow({ where: { token: second }, include: { _count: true } });
+    expect(poll.firstSharedAt).toBeNull();
+    expect(poll._count.invitations + poll._count.responses + poll._count.guests + poll._count.calendarEntries).toBe(0);
+    await button(page, "分享计划").click();
+    await expect(page.getByRole("dialog").getByRole("textbox").first()).toHaveValue(new RegExp(second + "$"));
+    await button(page, "关闭").click();
+    await accepted(second, true);
+    await button(page, "下周再办").click();
+    await button(page, "停止").click();
+    await button(page, "确认停止").click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect((await (await page.request.get("/api/v1/me/weekly-plans", { headers })).json()).data.plans).toHaveLength(0);
+    expect(await db.timePoll.count({ where: { creatorId: ownerId, phase: "CONFIRMED" } })).toBe(2);
+  } finally {
+    await Promise.all([peer.close(), guest.close()]);
+    await db.user.deleteMany({ where: { id: { in: accounts }, username: { startsWith: "weeklyqa_" } } });
+    await db.$disconnect();
+  }
+});

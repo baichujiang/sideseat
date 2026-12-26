@@ -1,3 +1,4 @@
+import { ephemeralAppleCredentials } from "../membership/apple-key-fixture";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -21,29 +22,37 @@ function validProductionEnv(overrides: Partial<NodeJS.ProcessEnv> = {}): NodeJS.
     VERIFICATION_BLOB_READ_WRITE_TOKEN: "vercel_private_blob_release_token",
     CRON_SECRET: "release-cron-secret",
     CRON_MONITOR_URLS: JSON.stringify({
+      "plus-reconcile": {
+        successUrl: "https://monitor.sideseat.de/plus-reconcile",
+        failureUrl: "https://monitor.sideseat.de/plus-reconcile/fail",
+      },
+      "weekly-plans": {
+        successUrl: "https://monitor.sideseat.de/weekly-plans",
+        failureUrl: "https://monitor.sideseat.de/weekly-plans/fail",
+      },
       "chat-realtime-retention": {
-        successUrl: "https://monitor.sideseat.example/chat-retention",
-        failureUrl: "https://monitor.sideseat.example/chat-retention/fail",
+        successUrl: "https://monitor.sideseat.de/chat-retention",
+        failureUrl: "https://monitor.sideseat.de/chat-retention/fail",
       },
       "student-verification-retention": {
-        successUrl: "https://monitor.sideseat.example/verification-retention",
-        failureUrl: "https://monitor.sideseat.example/verification-retention/fail",
+        successUrl: "https://monitor.sideseat.de/verification-retention",
+        failureUrl: "https://monitor.sideseat.de/verification-retention/fail",
       },
       "product-funnel-retention": {
-        successUrl: "https://monitor.sideseat.example/product-funnel-retention",
-        failureUrl: "https://monitor.sideseat.example/product-funnel-retention/fail",
+        successUrl: "https://monitor.sideseat.de/product-funnel-retention",
+        failureUrl: "https://monitor.sideseat.de/product-funnel-retention/fail",
       },
       "social-group-expiration": {
-        successUrl: "https://monitor.sideseat.example/social-group-expiration",
-        failureUrl: "https://monitor.sideseat.example/social-group-expiration/fail",
+        successUrl: "https://monitor.sideseat.de/social-group-expiration",
+        failureUrl: "https://monitor.sideseat.de/social-group-expiration/fail",
       },
       "tum-course-catalog": {
-        successUrl: "https://monitor.sideseat.example/tum-catalog",
-        failureUrl: "https://monitor.sideseat.example/tum-catalog/fail",
+        successUrl: "https://monitor.sideseat.de/tum-catalog",
+        failureUrl: "https://monitor.sideseat.de/tum-catalog/fail",
       },
       "lmu-course-catalog": {
-        successUrl: "https://monitor.sideseat.example/lmu-catalog",
-        failureUrl: "https://monitor.sideseat.example/lmu-catalog/fail",
+        successUrl: "https://monitor.sideseat.de/lmu-catalog",
+        failureUrl: "https://monitor.sideseat.de/lmu-catalog/fail",
       },
     }),
     DATABASE_BACKUP_PROVIDER: "neon",
@@ -57,6 +66,7 @@ function validProductionEnv(overrides: Partial<NodeJS.ProcessEnv> = {}): NodeJS.
     APNS_USE_SANDBOX: "0",
     APPLE_TEAM_ID: "TEAM123456",
     STOREKIT_SUPPORT_ENABLED: "0",
+    STOREKIT_PLUS_SALES_ENABLED: "0",
     ALLOW_REMOTE_DATABASE_MIGRATIONS: "",
     V2_TESTFLIGHT_ALLOW_ALL: "",
     V2_SMALL_GROUP_ALLOW_ALL: "",
@@ -168,6 +178,50 @@ describe("production readiness guard", () => {
 
     assert.equal(result.status, 1);
     assert.match(result.stderr, /APNS_PRODUCTION_KEY_ID/);
+  });
+
+  it("gates the paid release separately from tips and supports a sales stop", () => {
+    const commercial = (overrides: Partial<NodeJS.ProcessEnv>) =>
+      spawnSync(process.execPath, ["scripts/check-production-readiness.mjs", "--plus"], {
+        cwd: repoRoot, env: validProductionEnv(overrides), encoding: "utf8",
+      });
+    const sales = {
+      STOREKIT_PLUS_SALES_ENABLED: "1",
+      STOREKIT_PLUS_ALERT_URL: "https://monitor.sideseat.de/alerts",
+      STOREKIT_APPLE_APP_ID: "1234567890",
+      ...ephemeralAppleCredentials(),
+      SIDESEAT_PUBLIC_OPERATOR_NAME: "Sample Operator",
+      SIDESEAT_PUBLIC_OPERATOR_ADDRESS: "Sample Street 1",
+      ADMIN_USER_IDS: "operator",
+      STOREKIT_PLUS_SANDBOX_USER_IDS: "app-review",
+    };
+    assert.equal(commercial(sales).status, 0);
+    const delivery = (overrides: NodeJS.ProcessEnv) => spawnSync(process.execPath, ["scripts/check-production-readiness.mjs", "--plus-delivery"], {
+      cwd: repoRoot, env: validProductionEnv({ ...sales, STOREKIT_PLUS_SALES_ENABLED: "0", ...overrides }), encoding: "utf8",
+    });
+    assert.equal(delivery({}).status, 0);
+    assert.equal(delivery({ STOREKIT_APPLE_PRIVATE_KEY: "test-only" }).status, 1);
+    assert.equal(commercial({ ...sales, STOREKIT_APPLE_PRIVATE_KEY: "test-only" }).status, 1);
+    const monitors = JSON.parse(validProductionEnv().CRON_MONITOR_URLS!);
+    assert.equal(commercial({ ...sales, STOREKIT_PLUS_ALERT_URL: monitors["weekly-plans"].failureUrl }).status, 1);
+    for (const entry of [
+      { successUrl: "https://monitor.example/test", failureUrl: "https://monitor.example/failure" },
+      { successUrl: "https://monitor.sideseat.de/extra", failureUrl: "https://MONITOR.sideseat.de:443/extra" },
+      { successUrl: "https://monitor.sideseat.de/extra" },
+    ]) {
+      assert.equal(runReadiness({ CRON_MONITOR_URLS: JSON.stringify({ ...monitors, extra: entry }) }).status, 1);
+    }
+    for (const key of Object.keys(sales)) {
+      const result = commercial({ ...sales, [key]: "" });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, new RegExp(key));
+    }
+    assert.equal(runReadiness({ ...sales, STOREKIT_PLUS_SALES_ENABLED: "0" }).status, 0);
+    assert.equal(commercial({ ...sales, STOREKIT_APPLE_APP_ID: "app.sideseat.mobile" }).status, 1);
+    const badAlert = commercial({ ...sales, STOREKIT_PLUS_ALERT_URL: "https://127.0.0.1/private-token" });
+    assert.equal(badAlert.status, 1);
+    assert.match(badAlert.stderr, /STOREKIT_PLUS_ALERT_URL/);
+    assert(!badAlert.stderr.includes("private-token"));
   });
 
   it("allows StoreKit to remain disabled for a release without purchases", () => {

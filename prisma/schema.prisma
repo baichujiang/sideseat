@@ -582,6 +582,7 @@ enum SessionRevocationReason {
 
 model User {
   membership                         UserMembership?
+  plusAccount                        StoreKitPlusAccount?
   membershipRedemptions              MembershipRedemption[]
   id                                 String                              @id @default(cuid())
   username                           String                              @unique
@@ -731,9 +732,57 @@ model User {
 /// Server-owned entitlement. Absence or expiry means Free.
 model UserMembership {
   userId        String   @id
-  plusExpiresAt DateTime
+  /// Effective expiration used by existing profile, chat, plan and discovery reads.
+  plusExpiresAt           DateTime
+  /// Legacy rows with no subscription keep plusExpiresAt as the gifted expiration.
+  giftExpiresAt           DateTime?
+  subscriptionExpiresAt   DateTime?
+  subscriptionEnvironment String?
   updatedAt     DateTime @updatedAt
   user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Random account binding used by StoreKit 2, separate from the public profile.
+model StoreKitPlusAccount {
+  userId          String   @id
+  appAccountToken String   @unique @default(uuid()) @db.Uuid
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscriptions   StoreKitPlusSubscription[]
+}
+
+/// Owns the entire renewal chain, not just the first reported transaction.
+model StoreKitPlusSubscription {
+  environment           String
+  originalTransactionId String
+  appAccountToken       String @db.Uuid
+  account               StoreKitPlusAccount @relation(fields: [appAccountToken], references: [appAccountToken], onDelete: Cascade)
+  transactions          StoreKitPlusTransaction[]
+
+  @@id([environment, originalTransactionId])
+  @@index([appAccountToken])
+}
+
+/// One verified purchase or renewal per environment. No JWS or personal receipt data.
+model StoreKitPlusTransaction {
+  environment           String
+  transactionId         String
+  originalTransactionId String
+  productId             String
+  purchaseDate          DateTime
+  expiresAt             DateTime
+  revokedAt             DateTime?
+  signedAt              DateTime
+  transactionReason     String?
+  priceMilliunits       Int?
+  currency              String?
+  storefront            String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  subscription          StoreKitPlusSubscription @relation(fields: [environment, originalTransactionId], references: [environment, originalTransactionId], onDelete: Cascade)
+
+  @@id([environment, transactionId])
+  @@index([environment, purchaseDate])
+  @@index([environment, originalTransactionId, expiresAt], map: "StoreKitPlusTransaction_environment_originalTransactionId_ex_id")
 }
 
 model MembershipInviteCode {
@@ -2781,6 +2830,8 @@ model TimePoll {
   chosenStart DateTime?
   chosenEnd DateTime?
   confirmedAt DateTime?
+  firstSharedAt DateTime?
+  firstWeeklyPreviewAt DateTime?
   canceledAt DateTime?
   invitations TimePollInvitation[]
   calendarEntries CalendarEntry[]
@@ -2790,8 +2841,40 @@ model TimePoll {
   activityChosenAt DateTime?
   activityIdeas TimePollActivityIdea[]
   collaboration Json?
+  weeklyPlan WeeklyPlan? @relation("WeeklyPlanSource")
+  weeklyOrigin WeeklyPlanOccurrence? @relation("WeeklyPlanCreatedPoll")
 
   @@index([creatorId, updatedAt])
+  @@index([firstSharedAt])
+}
+
+// Private recurrence state belongs to the organizer of its original poll.
+// A draft has no public token, invitations, calendar entries or guest records.
+model WeeklyPlan {
+  sourceId       String   @id
+  status         String
+  occurrenceDate String
+  readyAt        DateTime?
+  nextRunAt      DateTime?
+  pendingPushIds String[] @default([])
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  source         TimePoll @relation("WeeklyPlanSource", fields: [sourceId], references: [id], onDelete: Cascade)
+  occurrences    WeeklyPlanOccurrence[]
+
+  @@index([status, nextRunAt])
+}
+
+model WeeklyPlanOccurrence {
+  sourceId       String
+  occurrenceDate String
+  action         String
+  createdPollId  String? @unique
+  createdAt      DateTime @default(now())
+  series         WeeklyPlan @relation(fields: [sourceId], references: [sourceId], onDelete: Cascade)
+  createdPoll    TimePoll? @relation("WeeklyPlanCreatedPoll", fields: [createdPollId], references: [id], onDelete: SetNull)
+
+  @@id([sourceId, occurrenceDate])
 }
 
 model TimePollInvitation {

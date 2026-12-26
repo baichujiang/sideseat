@@ -48,10 +48,17 @@ jobs:
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
+      - run: npx next typegen
       - run: npx tsc --noEmit --incremental false
       - run: npm run test:release:config
+      - name: Check localized support, privacy and store materials
+        run: node --import tsx docs/releases/2026-12-26-store-review/verify.mjs
       - name: Apply database migrations before PostgreSQL-backed contract tests
         run: npx prisma migrate deploy
+      - name: Verify subscriptions, weekly reminders, and invitation behavior
+        run: >-
+          npx tsx --test --test-concurrency=1 tests/time-polls/*.test.ts
+          tests/membership/*.test.ts
       - name: Run V2 contract tests
         run: npm run test:v2
       - run: npm run check:openapi:v1
@@ -73,8 +80,31 @@ jobs:
           e2e/api-v1-courses.spec.ts
           e2e/user-standard-flow.spec.ts
           e2e/chat-regression.spec.ts
+      - name: Test invitation capacity, weekly drafts and safety controls
+        env:
+          NEXT_PUBLIC_SUPPORT_EMAIL: support@example.test
+          V2_EXPLORE_INTENTS_ENABLED: "1"
+          V2_WEEKLY_INTENT_ENABLED: "1"
+          V2_MUTUAL_OPPORTUNITY_ENABLED: "1"
+          V2_ACTIVITY_FIT_ENABLED: "1"
+          V2_FLEXIBLE_TIMING_ENABLED: "1"
+          V2_DISCOVERY_MATCHING_ENABLED: "1"
+          ADMIN_USERNAMES: test_001,weeklymoddemo
+          SIDESEAT_LOCAL_PLUS_OPS: "1"
+          SIDESEAT_TEST_REVIEWER: "1"
+          PLAYWRIGHT_HTML_OUTPUT_DIR: launch-evidence/report
+        run: >-
+          npx playwright test --output=launch-evidence/results
+          e2e/api-v1-unified-plans.spec.ts
+          e2e/plus-operations.spec.ts
+          e2e/api-v1-unlimited-time-poll.spec.ts
+          e2e/weekly-plan.spec.ts
+          e2e/web-safety.spec.ts
+          e2e/web-membership.spec.ts
       - run: npm run build
       - name: Production runtime API regression
+        env:
+          V2_MEET_AGAIN_ENABLED: "1"
         run: |
           npx next start --port 3000 > /tmp/sideseat-next-production.log 2>&1 &
           server_pid=$!
@@ -93,6 +123,8 @@ jobs:
             exit 1
           fi
 
+          MEMBERSHIP_TEST_API_URL="$PLAYWRIGHT_BASE_URL" LAYER3_LOCAL_HTTP_URL="$PLAYWRIGHT_BASE_URL" \
+            npx tsx --test --test-concurrency=1 tests/membership/*http.test.ts tests/v2/meet-again-repeat-postgres.test.ts
           PLAYWRIGHT_SKIP_WEBSERVER=1 npm run test:api:v1
       - name: Upload Playwright evidence
         if: always()
@@ -102,6 +134,7 @@ jobs:
           path: |
             playwright-report
             test-results
+            launch-evidence
           if-no-files-found: ignore
           retention-days: 14
 

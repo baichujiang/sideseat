@@ -46,49 +46,53 @@ async function sendNativePushWithRetry(
 async function notifyNativeDevices(
   userId: string,
   payload: UserPushPayload,
-): Promise<void> {
-  if (!isApnsConfigured()) return;
+  ids?: string[],
+): Promise<string[]> {
+  if (!ids && !isApnsConfigured()) return [];
 
   const devices = await prisma.nativePushDevice.findMany({
-    where: { userId, platform: "ios" },
+    where: { userId, platform: "ios", ...(ids && { id: { in: ids } }) },
     select: { id: true, token: true, environment: true },
   });
-  if (devices.length === 0) return;
 
-  await Promise.all(
+  const results = await Promise.allSettled(
     devices.map(async (device) => {
       const environment = normalizeApnsEnvironment(device.environment);
-      if (!isApnsConfigured(environment)) return;
+      if (!isApnsConfigured(environment)) return false;
       const result = await sendNativePushWithRetry(
         device.token,
         payload,
         environment,
       );
-      if (!result.ok && result.invalidateToken) {
+      if (result.ok) return true;
+      if (result.invalidateToken) {
         await prisma.nativePushDevice
-          .deleteMany({ where: { id: device.id } })
+          .deleteMany({ where: { id: device.id, userId, token: device.token } })
           .catch(() => {});
-      } else if (!result.ok) {
-        console.error(
-          "APNs push failed",
-          device.token.slice(0, 12),
-          result.reason,
-        );
+        return true;
       }
+      return false;
     }),
   );
+  // Ordinary notifications still reject on transport exceptions. A tracked
+  // reminder records just the affected device for its next attempt.
+  if (!ids && results.some(result => result.status === "rejected")) throw new Error("APNs delivery failed.");
+  const failed = results.flatMap((result, i) => result.status === "fulfilled" && result.value ? [] : [devices[i].id]);
+  if (failed.length) console.error("APNs push failed", failed.length);
+  return failed;
 }
 
 async function notifyWebDevices(
   userId: string,
-  payload: { title: string; body: string; url?: string },
-): Promise<void> {
-  if (!isWebPushConfigured()) return;
+  payload: UserPushPayload,
+  ids?: string[],
+): Promise<string[]> {
+  if (!ids && !isWebPushConfigured()) return [];
 
-  const subs = await prisma.pushSubscription.findMany({ where: { userId } });
-  if (subs.length === 0) return;
+  const subs = await prisma.pushSubscription.findMany({ where: { userId, ...(ids && { id: { in: ids } }) } });
+  if (!isWebPushConfigured()) return subs.map(sub => sub.id);
 
-  await Promise.all(
+  const failed = await Promise.all(
     subs.map(async (sub) => {
       try {
         await sendWebPushNotification(
@@ -101,14 +105,30 @@ async function notifyWebDevices(
           (err.statusCode === 410 || err.statusCode === 404)
         ) {
           await prisma.pushSubscription
-            .deleteMany({ where: { endpoint: sub.endpoint } })
+            .deleteMany({ where: { id: sub.id, userId, endpoint: sub.endpoint } })
             .catch(() => {});
         } else {
-          console.error("Web push failed", sub.endpoint.slice(0, 48), err);
+          return sub.id;
         }
       }
+      return null;
     }),
   );
+  const pending = failed.filter(id => id !== null);
+  if (pending.length) console.error("Web push failed", pending.length);
+  return pending;
+}
+
+/** Recheck device ownership on each attempt. Return only references still
+ * needing delivery, never endpoints, tokens or provider error messages. */
+export async function notifyPendingUserPush(userId: string, payload: UserPushPayload, pending: string[]) {
+  async function deliver(prefix: string, send: typeof notifyNativeDevices) {
+    const ids = pending.filter(id => id.startsWith(prefix)).map(id => id.slice(prefix.length));
+    if (!ids.length) return [];
+    const failed = await send(userId, payload, ids).catch(() => ids);
+    return failed.map(id => prefix + id);
+  }
+  return (await Promise.all([deliver("ios:", notifyNativeDevices), deliver("web:", notifyWebDevices)])).flat();
 }
 
 /** Sends a notification only to browser subscriptions. */

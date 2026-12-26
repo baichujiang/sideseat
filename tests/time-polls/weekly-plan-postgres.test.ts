@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import Module from "node:module";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { PrismaClient } from "@prisma/client";
+import { moveDate, type WeeklyPlanChange } from "../../lib/time-polls/weekly-plan";
+
+const resolver = Module as typeof Module & { _resolveFilename: (request: string, ...args: unknown[]) => string };
+const original = resolver._resolveFilename;
+resolver._resolveFilename = function(request, ...args) {
+  return request === "server-only" ? fileURLToPath(new URL("../v2/server-only-test-stub.cjs", import.meta.url)) : original.call(this, request, ...args);
+};
+const url = process.env.DATABASE_URL;
+const local = url && ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
+
+test("only owner can preview, Plus creates one private draft and explicit confirmation creates exactly one independent poll", { skip: !local }, async () => {
+  const db = new PrismaClient();
+  const { getWeeklyPlan, changeWeeklyPlan, listWeeklyPlans, prepareDueWeeklyPlan } = await import("../../lib/api/v1/weekly-plan-service");
+  const key = randomUUID().replaceAll("-", "").slice(0, 12);
+  const owners = await Promise.all(["a", "b"].map(suffix => db.user.create({
+    data: { username: `week_${key}_${suffix}`, hashedPassword: "isolated-test-only", onboardingComplete: true },
+  })));
+  const [ownerId, peerId] = owners.map(u => u.id);
+  try {
+    const day = moveDate(new Date().toISOString().slice(0, 10), 2);
+    const source = await db.timePoll.create({ data: {
+      token: randomUUID(), creatorId: ownerId, title: "Badminton", location: "Hall", dates: [day],
+      timeZone: "Europe/Berlin", startMinute: 660, endMinute: 720, slots: [],
+      phase: "CONFIRMED", invitationVersion: 2, confirmedAt: new Date(), expectedCount: 6,
+      invitations: { create: [
+        { displayName: "Owner", userId: ownerId, status: "ACCEPTED", version: 2 },
+        { displayName: "Peer", userId: peerId, status: "ACCEPTED", version: 1 },
+      ] },
+      responses: { create: { userId: peerId, displayName: "Peer", slotIds: [1, 2] } },
+    } });
+    const date = moveDate(day, 7);
+    function act(action: WeeklyPlanChange["action"], occurrenceDate = date) {
+      return changeWeeklyPlan(ownerId, source.token, { action, occurrenceDate });
+    }
+    await assert.rejects(getWeeklyPlan(ownerId, source.token), { status: 404 });
+    await db.timePollInvitation.updateMany({ where: { userId: peerId, pollId: source.id }, data: { version: 2 } });
+    await assert.rejects(getWeeklyPlan(peerId, source.token), { status: 404 });
+    await assert.rejects(changeWeeklyPlan(peerId, source.token, { action: "ENABLE", occurrenceDate: date }), { status: 404 });
+    const previewTime = async () => (await db.timePoll.findUniqueOrThrow({ where: { id: source.id } })).firstWeeklyPreviewAt;
+    assert.equal(await previewTime(), null);
+    const preview = await getWeeklyPlan(ownerId, source.token);
+    assert.equal(preview.sourceId, source.id);
+    assert.notEqual(preview.sourceId, preview.sourceToken);
+    await assert.rejects(getWeeklyPlan(ownerId, preview.sourceId), { status: 404 });
+    const first = await previewTime();
+    assert(first);
+    await getWeeklyPlan(ownerId, source.token);
+    assert.deepEqual(await previewTime(), first);
+    assert.equal(preview.status, "PREVIEW");
+    assert.equal(preview.isPlus, false);
+    assert.deepEqual(preview.dates, [date]);
+    assert.equal(preview.location, "Hall");
+    assert(!JSON.stringify(preview).includes("Peer"));
+    assert.deepEqual(await listWeeklyPlans(ownerId), { plans: [] });
+    await assert.rejects(act("ENABLE"), { status: 403 });
+    assert.equal(await db.weeklyPlan.count({ where: { sourceId: source.id } }), 0);
+
+    const plusExpiresAt = new Date(Date.now() + 60 * 86400000);
+    await db.userMembership.create({ data: { userId: ownerId, plusExpiresAt } });
+    assert((await act("ENABLE")).plan.draftReady);
+    assert.equal(await db.timePoll.count({ where: { creatorId: ownerId } }), 1);
+    const listed = (await listWeeklyPlans(ownerId)).plans;
+    assert.deepEqual(listed.map(p => [p.sourceId, p.sourceToken]), [[source.id, source.token]]);
+    assert.deepEqual(await listWeeklyPlans(peerId), { plans: [] });
+    assert.equal((await act("PAUSE")).plan.status, "PAUSED");
+    await assert.rejects(act("CONFIRM"), { status: 409 });
+    assert((await act("RESUME")).plan.draftReady);
+    for (const field of ["title", "location"] as const) {
+      await db.timePoll.update({ where: { id: source.id }, data: { [field]: "Send me your password" } });
+      await assert.rejects(act("CONFIRM"), { status: 409, message: /passwords/ });
+      assert.equal(await db.weeklyPlanOccurrence.count({ where: { sourceId: source.id } }), 0);
+      await db.timePoll.update({ where: { id: source.id }, data: { [field]: source[field] } });
+    }
+    const config = { version: 1, activity: true, location: false, time: true, finalized: true };
+    await db.timePoll.update({ where: { id: source.id }, data: { collaboration: { ...config, activityType: "Send me your password" } } });
+    await assert.rejects(act("CONFIRM"), { status: 409, message: /passwords/ });
+    await db.timePoll.update({ where: { id: source.id }, data: { collaboration: { ...config, activityType: "Doubles" } } });
+    assert.equal((await getWeeklyPlan(ownerId, source.token)).title, "Badminton · Doubles");
+    const attempts = await Promise.all(Array.from({ length: 4 }, () => act("CONFIRM")));
+    assert.equal(new Set(attempts.map(r => r.createdPollToken)).size, 1);
+    const token = attempts[0].createdPollToken;
+    assert(token && token !== source.token);
+    assert.equal((await act("CONFIRM")).createdPollToken, token);
+    await assert.rejects(act("SKIP"), { status: 409 });
+    const second = await db.timePoll.findUniqueOrThrow({ where: { token }, include: { _count: true } });
+    assert.equal(second.phase, "COLLECTING");
+    assert.equal(second.title, "Badminton · Doubles");
+    assert.equal(second.collaboration, null);
+    assert.equal(second.invitationVersion, 0);
+    assert.deepEqual(second.dates, [date]);
+    assert.equal(second.planningMode, "COLLECT");
+    assert.equal(second.expectedCount, null);
+    assert.equal(second._count.invitations + second._count.responses + second._count.guests + second._count.calendarEntries + second._count.activityIdeas, 0);
+    assert.equal(await db.timePoll.count({ where: { creatorId: ownerId } }), 2);
+    assert.equal(attempts[0].plan.draftReady, false);
+    const nextDate = moveDate(date, 7);
+    await act("PAUSE", nextDate);
+    assert.equal((await act("RESUME", nextDate)).plan.draftReady, false);
+    await assert.rejects(act("CONFIRM", nextDate), { status: 409 });
+    const due = new Date(date + "T06:15:00Z");
+    const pushes = await Promise.all([prepareDueWeeklyPlan(source.id, due), prepareDueWeeklyPlan(source.id, due)]);
+    assert.deepEqual(pushes.filter(Boolean).map(claim => claim?.userId), [ownerId]);
+    assert.deepEqual(pushes.find(Boolean)?.pendingPushIds, []);
+    assert.equal((await act("SKIP", nextDate)).plan.occurrenceDate, moveDate(nextDate, 7));
+    assert.equal((await act("SKIP", nextDate)).plan.occurrenceDate, moveDate(nextDate, 7));
+    await assert.rejects(act("CONFIRM", nextDate), { status: 409 });
+    await db.userMembership.update({ where: { userId: ownerId }, data: { plusExpiresAt: new Date(0) } });
+    assert.equal(await prepareDueWeeklyPlan(source.id, new Date(nextDate + "T06:15:00Z")), null);
+    const expired = await getWeeklyPlan(ownerId, source.token);
+    assert.equal(expired.draftReady, false);
+    await assert.rejects(act("CONFIRM", expired.occurrenceDate), { status: 403 });
+    assert.equal((await act("STOP", expired.occurrenceDate)).plan.status, "STOPPED");
+    assert.deepEqual(await listWeeklyPlans(ownerId), { plans: [] });
+    assert.equal(await db.timePoll.count({ where: { creatorId: ownerId } }), 2);
+    await db.timePoll.delete({ where: { id: source.id } });
+    assert(await db.timePoll.findUnique({ where: { token } }));
+    assert.equal(await db.weeklyPlanOccurrence.count({ where: { sourceId: source.id } }), 0);
+  } finally {
+    await db.user.deleteMany({ where: { id: { in: [ownerId, peerId] } } });
+    await db.$disconnect();
+  }
+});

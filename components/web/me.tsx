@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import type { StudentVerificationStatus } from "@prisma/client";
@@ -507,16 +508,65 @@ function Privacy({ profile, saved }: { profile: Profile; saved: () => void }) {
     </>
   );
 }
+function AccountMembership() {
+  const { data, loading, error, reload } = useWebResource<{
+    tier: "FREE" | "PLUS";
+    plusExpiresAt: string | null;
+    storeKit?: { subscriptionExpiresAt: string | null };
+  }>("/api/v1/me/membership", 60_000);
+  const isPlus = data?.tier === "PLUS";
+  const subscriptionExpiry = data?.storeKit?.subscriptionExpiresAt;
+  const expiry = data?.plusExpiresAt;
+  const includesGift = isPlus && expiry && (!subscriptionExpiry || Date.parse(expiry) > Date.parse(subscriptionExpiry));
+  return (
+    <section aria-label="SideSeat 会员">
+      <h2 className="sw-section-title">SideSeat 会员</h2>
+      {error ? (
+        <ErrorNotice message="暂时无法刷新会员状态。" retry={reload} />
+      ) : loading ? (
+        <Loading />
+      ) : data ? (
+        <div style={{ display: "grid", justifyItems: "start", gap: 10 }}>
+          <div className="sw-row" style={{ flexWrap: "wrap" }} role="status">
+            <span className={isPlus ? "sw-label" : "sw-label gray"}>
+              {isPlus ? "SideSeat Plus" : "免费版"}
+            </span>
+            {expiry && (
+              <span>
+                {isPlus ? "有效至 " : "Plus 已于 "}
+                <time dateTime={expiry}>
+                  {new Date(expiry).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })}
+                </time>
+                {!isPlus && " 到期"}
+              </span>
+            )}
+          </div>
+          {includesGift && <p>有效期已包含赠送权益。</p>}
+          <p>
+            {isPlus
+              ? "在「计划」中打开你已发布且有人确认参加的活动，选择「下周再办」。每周草稿只有你能看到，创建后再分享新链接。"
+              : "手动发起计划和回复邀请始终免费。活动发布且有人确认参加后，Plus 可以每周为你准备一份私密草稿。"}
+          </p>
+          <p className="sw-muted">
+            同一个 SideSeat 账号在网页和 iPhone 上共用权益。请在 iPhone 的「我 → 会员」查看 Plus、恢复购买或管理订阅。
+          </p>
+          <Link className="sw-button sw-soft" href="/web/plans">
+            我的计划 <ArrowRight size={14} aria-hidden />
+          </Link>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function Account() {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [success, setSuccess] = useState(false);
-  const membership = useWebResource<{
-    tier: string;
-    plusExpiresAt: string | null;
-  }>("/api/v1/me/membership", 0);
   return (
     <>
+      <AccountMembership />
+      <div className="sw-line" />
       <h2 className="sw-section-title">账号与安全</h2>
       <form
         onSubmit={async (event) => {
@@ -569,45 +619,6 @@ function Account() {
       </form>
       <ErrorNotice message={error} />
       {success ? <p className="sw-save-status">密码已更新。</p> : null}
-      <div className="sw-line" />
-      <h3 className="sw-section-title">
-        SideSeat {membership.data?.tier === "PLUS" ? "Plus" : "会员"}
-      </h3>
-      <p className="sw-muted">
-        {membership.data?.tier === "PLUS"
-          ? `Plus 有效期至 ${new Date(membership.data.plusExpiresAt!).toLocaleDateString("zh-CN")}`
-          : "如果你有邀请码，可以在这里兑换，权益与手机端共用。"}
-      </p>
-      <form
-        className="sw-course-search"
-        style={{ marginTop: 15 }}
-        onSubmit={async (event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          setBusy(true);
-          try {
-            await webRequest("/api/v1/me/membership/redeem", "POST", {
-              code: form.get("code"),
-            });
-            membership.reload();
-          } catch (cause) {
-            setError(messageOf(cause));
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <input
-          className="sw-search"
-          name="code"
-          aria-label="会员邀请码"
-          required
-          placeholder="输入邀请码"
-        />
-        <button className="sw-button sw-soft" disabled={busy}>
-          兑换
-        </button>
-      </form>
     </>
   );
 }

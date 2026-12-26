@@ -53,10 +53,11 @@ test("an invitation link needs no availability respondents; closed rosters keep 
   const draft = { start: slots[0].start, end: slots[3].end, version: 0, attendeeIds: [] };
   assert.equal(sendPollInvitationsSchema.safeParse(draft).success, false);
   assert.deepEqual(sendPollInvitationsSchema.parse({ ...draft, linkParticipantCount: 2 }).attendeeIds, []);
+  assert.equal(sendPollInvitationsSchema.safeParse({ ...draft, linkParticipantCount: 20 }).success, true);
   assert.equal(sendPollInvitationsSchema.safeParse({ ...draft, linkParticipantCount: 1 }).success, false);
-  assert.equal(sendPollInvitationsSchema.safeParse({ ...draft, linkParticipantCount: null }).success, true);
-  assert.equal(sendPollInvitationsSchema.safeParse({ ...draft, linkParticipantCount: 21 }).success, true);
-  assert.equal(sendPollInvitationsSchema.safeParse({ ...draft, attendeeIds: Array.from({ length: 25 }, (_, i) => `person-${i}`) }).success, true);
+  assert.equal(sendPollInvitationsSchema.safeParse({ ...draft, linkParticipantCount: null }).success, false);
+  assert.equal(sendPollInvitationsSchema.safeParse({ ...draft, linkParticipantCount: 21 }).success, false);
+  assert.equal(sendPollInvitationsSchema.safeParse({ ...draft, attendeeIds: Array.from({ length: 25 }, (_, i) => `person-${i}`) }).success, false);
   assert.equal(sendPollInvitationsSchema.safeParse({ ...draft, attendeeIds: ["existing-response"] }).success, true);
 });
 

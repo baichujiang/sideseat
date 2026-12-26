@@ -1,4 +1,4 @@
-import { isPlusMember } from "@/lib/membership/status";
+import { hasPlusAccess, membershipSelect } from "@/lib/membership/projection";
 import { Prisma } from "@prisma/client";
 
 import { requireV1User } from "@/lib/api/v1/auth";
@@ -81,8 +81,8 @@ export async function GET(
           replyLimitUnlockedAt: true,
           contactRemarkByA: true,
           contactRemarkByB: true,
-          userA: { select: { id: true, username: true, nickname: true, avatarUrl: true, membership: { select: { plusExpiresAt: true } } } },
-          userB: { select: { id: true, username: true, nickname: true, avatarUrl: true, membership: { select: { plusExpiresAt: true } } } },
+          userA: { select: { id: true, username: true, nickname: true, avatarUrl: true, membership: { select: membershipSelect } } },
+          userB: { select: { id: true, username: true, nickname: true, avatarUrl: true, membership: { select: membershipSelect } } },
         },
       }),
       // Capture before history so concurrent writes appear in history, the stream, or both.
@@ -119,7 +119,7 @@ export async function GET(
           replyLimitUnlocked: connection.replyLimitUnlockedAt !== null,
           displayName: viewerRemark?.trim() || peer.nickname?.trim() || peer.username,
           peer: { id: peer.id, username: peer.username, nickname: peer.nickname, avatarUrl: peer.avatarUrl,
-            isPlus: isPlusMember(peer.membership?.plusExpiresAt) },
+            isPlus: hasPlusAccess(peer.membership) },
         },
         messages: pageRows.reverse().map((message) =>
           directMessageV1(message, auth.user.id),

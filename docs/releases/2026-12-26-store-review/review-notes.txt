@@ -1,0 +1,19 @@
+SideSeat helps university students plan real activities. Use the SideSeat sign-in supplied in App Review Information. This account has completed onboarding and includes a published plan with a participant who accepted. University email verification, access to a campus network and location access are not required for this review.
+
+Testing the free flow
+
+Open Plans and choose Start a plan. Add a title and future dates. Mark your availability and choose Submit & share. Open the link in a separate browser to participate as a guest. Enter a name, select times and submit. In the app, choose the final time and send invitations. In the browser, accept. As the organizer, publish the plan. The organizer sees it in Calendar. A guest sees the result on the shared page. Providing availability never counts as accepting an invitation.
+
+Testing SideSeat Plus
+
+Open Plans → Confirmed → the supplied plan → Plan again next week → Explore Plus membership. The offer appears only from an eligible weekly preview. Purchase SideSeat Plus Monthly using the App Store review environment. The subscription identifier is app.sideseat.plus.monthly. The price comes from the App Store. Restore purchases and Manage subscription are on the Membership screen.
+
+After subscribing, open the weekly preview and choose Prepare a draft every week. The first draft is available immediately. Choose Create plan from draft to make a separate plan with a new link. Past participants are not invited and their answers are not copied. The organizer decides when to share. In Plans you can also pause, resume, skip a week or stop preparing drafts. These controls do not cancel the Apple subscription. Free users can continue to create plans manually.
+
+Account controls
+
+In Messages, open a conversation and press and hold an incoming message to report it. Open conversation details to block the other account. Blocked users, Send feedback and Delete account are in Me → Settings. Please test account deletion last as it permanently removes the review account.
+
+Optional calendar assistance
+
+In Calendar, previewing text for event creation asks whether to share that text with Alibaba Cloud DashScope. Use basic preview to avoid sending it to the external provider. Camera, microphone and notification permissions are optional for the main plan and subscription flow.

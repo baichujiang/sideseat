@@ -1,0 +1,70 @@
+import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { z } from "zod";
+
+export const weeklyPlanChange = z.object({
+  action: z.enum(["ENABLE", "PAUSE", "RESUME", "SKIP", "STOP", "CONFIRM"]),
+  occurrenceDate: z.string().date(),
+}).strict();
+
+export type WeeklyPlanChange = z.infer<typeof weeklyPlanChange>;
+export type WeeklyPlan = {
+  /** Non-authorizing reference for matching a reminder to the owner's list. */
+  sourceId: string;
+  sourceToken: string;
+  title: string;
+  location: string | null;
+  timeZone: string;
+  dates: string[];
+  startMinute: number;
+  endMinute: number;
+  occurrenceDate: string;
+  status: "PREVIEW" | "ACTIVE" | "PAUSED" | "STOPPED";
+  isPlus: boolean;
+  draftReady: boolean;
+};
+export type WeeklyPlanResult = { plan: WeeklyPlan; createdPollToken: string | null };
+
+type Schedule = Pick<WeeklyPlan, "timeZone" | "startMinute" | "endMinute" | "dates"> & { chosenStart?: Date | null };
+
+const dayMs = 86_400_000;
+// Arithmetic on local date keys only. Never offset a UTC meeting instant by 168h.
+export function moveDate(date: string, days: number) {
+  return new Date(Date.parse(date) + days * dayMs).toISOString().slice(0, 10);
+}
+
+export function minuteLabel(minute: number) {
+  return [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, "0")).join(":");
+}
+
+function endpoint(date: string, minute: number, zone: string) {
+  const local = minute === 1440 ? moveDate(date, 1) + "T00:00" : date + "T" + minuteLabel(minute);
+  const instant = fromZonedTime(local, zone);
+  return formatInTimeZone(instant, zone, "yyyy-MM-dd'T'HH:mm") === local ? instant : null;
+}
+
+/** One weekly timetable per distinct weekday. Skip an impossible spring-forward
+ * boundary instead of quietly moving a 02:30 activity to a different time. */
+export function weeklyWindow(schedule: Schedule, firstAllowed: string | null, now: Date) {
+  const { timeZone, startMinute, endMinute } = schedule;
+  const first = [...schedule.dates].sort()[0];
+  const offsets = [...new Set(schedule.dates.map(date =>
+    ((Date.parse(date) - Date.parse(first)) / dayMs) % 7
+  ))].sort((a, b) => a - b);
+  const today = formatInTimeZone(now, timeZone, "yyyy-MM-dd");
+  // A poll can cover a whole month. Keep its weekdays, but make the first
+  // follow-up later than the date actually chosen for the original activity.
+  const chosen = schedule.chosenStart ? formatInTimeZone(schedule.chosenStart, timeZone, "yyyy-MM-dd") : first;
+  const sourceWeek = Math.max(0, Math.floor((Date.parse(chosen) - Date.parse(first)) / (7 * dayMs)));
+  const requested = firstAllowed ?? moveDate(first, 7 * (sourceWeek + 1));
+  const weeksMissed = Math.max(0, Math.ceil((Date.parse(today) - Date.parse(requested)) / (7 * dayMs)));
+  let occurrenceDate = moveDate(requested, weeksMissed * 7);
+  for (let week = 0; week < 3; week++, occurrenceDate = moveDate(occurrenceDate, 7)) {
+    const dates = offsets.map(day => moveDate(occurrenceDate, day));
+    const startsAt = endpoint(occurrenceDate, startMinute, timeZone);
+    if (!startsAt || startsAt <= now) continue;
+    if (dates.some(date => !endpoint(date, startMinute, timeZone) || !endpoint(date, endMinute, timeZone))) continue;
+    const prepareAt = fromZonedTime(moveDate(occurrenceDate, -7) + "T00:00", timeZone);
+    return { occurrenceDate, dates, startsAt, prepareAt };
+  }
+  throw new Error("Unable to find valid local dates in the next three weeks.");
+}

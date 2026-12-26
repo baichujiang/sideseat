@@ -1,4 +1,4 @@
-import { isPlusMember } from "@/lib/membership/status";
+import { hasPlusAccess, membershipSelect } from "@/lib/membership/projection";
 import "server-only";
 
 import {
@@ -74,7 +74,7 @@ const opportunityInclude = {
       semester: true,
       verifiedStudent: true,
       school: true,
-      membership: { select: { plusExpiresAt: true } },
+      membership: { select: membershipSelect },
       userLanguages: { select: { tag: true } },
     },
   },
@@ -88,7 +88,7 @@ const opportunityInclude = {
       semester: true,
       verifiedStudent: true,
       school: true,
-      membership: { select: { plusExpiresAt: true } },
+      membership: { select: membershipSelect },
       userLanguages: { select: { tag: true } },
     },
   },
@@ -266,7 +266,7 @@ function viewerProjection(row: OpportunityRow, viewerId: string) {
       displayName: hideExploreIdentity ? "Student" : displayName(peer),
       avatarUrl: hideExploreIdentity ? null : peer.avatarUrl,
       verifiedStudent: peer.verifiedStudent,
-      isPlus: isPlusMember(peer.membership?.plusExpiresAt),
+      isPlus: hasPlusAccess(peer.membership),
       major: hideExploreIdentity ? null : peer.major,
       semester: hideExploreIdentity ? null : peer.semester,
       sharedLanguages: sharedLanguages(viewer, peer),

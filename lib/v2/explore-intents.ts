@@ -1,4 +1,4 @@
-import { isPlusMember } from "@/lib/membership/status";
+import { hasPlusAccess, membershipSelect } from "@/lib/membership/projection";
 import "server-only";
 import { type Prisma } from "@prisma/client";
 
@@ -15,7 +15,7 @@ const exploreIntentSelect = {
       sportTag: true, sportOtherNote: true, timeWindows: true, timePreference: true,
       timeZone: true, note: true, expiresAt: true, createdAt: true,
       course: { select: { code: true, name: true } },
-      user: { select: { id: true, school: true, verifiedStudent: true, membership: { select: { plusExpiresAt: true } }, userLanguages: { select: { tag: true }, orderBy: { tag: "asc" } } } },
+      user: { select: { id: true, school: true, verifiedStudent: true, membership: { select: membershipSelect }, userLanguages: { select: { tag: true }, orderBy: { tag: "asc" } } } },
     } as const;
 
 type RawWindow = { startAt?: unknown; endAt?: unknown };
@@ -143,7 +143,7 @@ export async function listExploreIntents(userId: string, requestedLimit = 3) {
     intents: selected.map(row => ({
       id: row.id,
       isExample: exampleIds.has(row.id),
-      isPlus: !exampleIds.has(row.id) && isPlusMember(row.user.membership?.plusExpiresAt, now),
+      isPlus: !exampleIds.has(row.id) && hasPlusAccess(row.user.membership, now),
       interest: exampleIds.has(row.id) ? null : interestFor(row.id),
       topic: row.topic,
       togetherMode: row.togetherMode,

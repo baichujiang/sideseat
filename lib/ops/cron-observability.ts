@@ -4,6 +4,8 @@ import { cronMonitorUrlFor } from "@/lib/ops/cron-monitor-config";
 
 export type ObservedCronJob =
   | "calendar-reminders"
+  | "weekly-plans"
+  | "plus-reconcile"
   | "chat-realtime-retention"
   | "student-verification-retention"
   | "product-funnel-retention"
@@ -16,15 +18,10 @@ type CronMonitorPayload = {
   status: "succeeded" | "failed";
   durationMs: number;
   occurredAt: string;
-  error?: string;
+  error?: "CRON_FAILED";
 };
 
 const MONITOR_TIMEOUT_MS = 5_000;
-const ERROR_MAX_LENGTH = 1_500;
-
-function cronErrorMessage(cause: unknown) {
-  return (cause instanceof Error ? cause.message : String(cause)).slice(0, ERROR_MAX_LENGTH);
-}
 
 async function reportCronResult(payload: CronMonitorPayload) {
   try {
@@ -38,13 +35,14 @@ async function reportCronResult(payload: CronMonitorPayload) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(MONITOR_TIMEOUT_MS),
     });
     if (!response.ok) {
       console.error(`[cron-monitor] ${payload.job} report returned ${response.status}.`);
     }
-  } catch (cause) {
-    console.error(`[cron-monitor] ${payload.job} report failed.`, cause);
+  } catch {
+    console.error(`[cron-monitor] ${payload.job} report failed.`);
   }
 }
 
@@ -68,7 +66,7 @@ export async function runObservedCron<T>(
       status: "failed",
       durationMs: Date.now() - startedAt,
       occurredAt: new Date().toISOString(),
-      error: cronErrorMessage(cause),
+      error: "CRON_FAILED",
     });
     throw cause;
   }

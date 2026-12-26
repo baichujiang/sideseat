@@ -1,12 +1,12 @@
 # SideSeat Privacy
 
-**Status:** Current internal App Store disclosure source; per-build audit required
+**Status** Candidate disclosures for the Plus release. Verify against the signed archive and enabled production providers before submitting.
 
-**Last updated:** 2026-10-15
+**Last updated** 2026-12-26
 
-**Governing release procedure:** [Release](./RELEASE.md)
+**Governing release procedure** [Release](./RELEASE.md)
 
-**Scope:** Production iPhone data categories, enabled providers and disclosure consistency
+**Scope** Production iPhone data categories, enabled providers and disclosure consistency
 
 All categories below are currently marked as not used for cross-company tracking.
 
@@ -19,12 +19,14 @@ All categories below are currently marked as not used for cross-company tracking
 | Precise Location | Yes | App Functionality | Location explicitly shared in a chat |
 | Coarse Location | Yes | App Functionality | Approximate location explicitly shared in a chat |
 | Photos or Videos | Yes | App Functionality | Avatar, life photos, legacy posts and chat attachments |
-| Other User Content | Yes | App Functionality | Messages, Plans, calendar data, Weekly Intents, declared availability, legacy posts/activities and optional verification documents |
+| Contacts | Yes | App Functionality, Product Personalization | SideSeat connections used to coordinate and check repeat eligibility. No phone address book import. |
+| Emails or Text Messages | Yes | App Functionality | In-app text messages, the sender and recipient |
+| Other User Content | Yes | App Functionality, Product Personalization | Plans, calendar data, Weekly Intents, declared availability, private weekly templates, activity preferences and optional verification documents |
 | Customer Support | Yes | App Functionality | Feedback and reports submitted by the user |
-| User ID | Yes | App Functionality, Analytics | Identity, ownership and first-party funnel attribution/deduplication |
+| User ID | Yes | App Functionality, Analytics, Product Personalization | Identity, ownership, the random StoreKit purchase binding, account-specific activity suggestions and first-party deduplication |
 | Device ID | Yes | App Functionality | APNs token and device registration |
-| Purchase History | Yes | App Functionality | Verified optional StoreKit support purchase |
-| Product Interaction | Yes | Analytics, App Functionality | Body-free impression/open/Intent/session/Opportunity/Plan lifecycle events |
+| Purchase History | Yes | App Functionality, Analytics | Verified subscription purchases, renewals, restores, refunds, expiry, sales review, and historical optional tips |
+| Product Interaction | Yes | App Functionality, Analytics, Product Personalization | Actions such as expressing interest, replying, confirming, planning again and repeat eligibility |
 | Crash Data | No | Analytics | Sentry diagnostics when enabled |
 | Performance Data | No | Analytics | Sentry performance diagnostics when enabled |
 
@@ -36,9 +38,11 @@ All categories below are currently marked as not used for cross-company tracking
   only if the user separately uploads/publishes it through an enabled flow.
 - Smart calendar image input also uses Apple Vision on device. A selected image
   and its preview remain in memory for the current sheet and are not uploaded or
-  stored by SideSeat. Recognized text is appended to editable input; only when
-  the user taps Preview events is that text sent through the existing calendar
-  parser to DashScope. Saving calendar events requires a separate confirmation.
+  stored by SideSeat. Recognized text is appended to an editable field. Preview
+  prompts for a choice each time. **Allow once** permits forwarding that text
+  through SideSeat to DashScope. **Use basic preview** sends text to SideSeat
+  only. Missing or false `allowDashScope` has the same limit. **Cancel** sends
+  nothing. Saving calendar events requires a separate confirmation.
 - Keychain credentials and local preferences remain on device except when an auth
   credential is presented to the API.
 
@@ -51,10 +55,32 @@ All categories below are currently marked as not used for cross-company tracking
 | Vercel Blob | Private uploaded-object storage | Access and cleanup policy |
 | Resend | Verification/recovery email | Domain and retention terms |
 | Twilio or replacement | Phone OTP when enabled | Disclose only when production-enabled |
-| Alibaba DashScope | Explicit smart-add prompt processing | Send only after user action; no private Calendar corpus |
+| Alibaba DashScope | Optional calendar extraction | Require per-request consent and verify provider region and retention. Never send the calendar corpus. |
 | Apple APNs | Device token and notification delivery | Minimize lock-screen payload |
-| Apple StoreKit | Optional transaction identity | Strict verification when enabled |
+| Apple StoreKit | Subscription payment and verified transaction updates | Separate sandbox and production. Confirm the account binding, restore, renewal and revocation tests. |
 | Sentry | Unlinked crash/performance diagnostics | `sendDefaultPii=false`; no identity tags |
+
+## Weekly plans, payments and deletion
+
+- Enable a weekly schedule only for its organizer. The private preparation uses
+  the source activity, location and local time options. An explicit confirmation
+  creates a distinct poll. Guest identities, links, past responses, invitations
+  and attendance are excluded. Pausing drafts and cancelling the subscription
+  are separate actions.
+- The StoreKit ledger holds the random account token, transaction and original
+  transaction IDs, product, environment, dates and available price, currency
+  and storefront. No payment card number is received. Never include a JWS,
+  account token, private share URL, recovery credential or Apple key in logs,
+  screenshots, support requests or release evidence.
+- Account removal cascades to the linked Plus and weekly records. Apple billing
+  remains separate. Verify cancellation instructions before deletion and test
+  how late notifications behave after the binding disappears.
+- Retention of account records differs from the rolling window for
+  `ProductFunnelEvent`. Confirm actual provider and backup retention, support
+  mailbox handling and recurring cleanup with the operator before publication.
+- Compare [the candidate submission checklist](releases/2026-12-26-store-review/README.md)
+  with the signed archive, privacy report and actual App Store Connect responses.
+  The manifest alone does not establish approval or legal compliance.
 
 ## First-party event rules
 
@@ -107,7 +133,7 @@ calendar and does not send anything when opened, browsed or dismissed. Only the
 chosen interval and user-confirmed Plan details are sent when **Send plan** is
 pressed. The peer still needs to accept the Plan.
 
-No model provider receives calendar information. Calendar data that has not
+No model provider receives calendar information through this free-window shortcut. Calendar data that has not
 synchronized, including an external feed that failed to refresh, may be absent;
 the UI labels the suggestions as based on synchronized data. System-calendar read
 permissions are not added. Historical schedule-share cards retain their existing,

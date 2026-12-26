@@ -47,6 +47,13 @@ const STRICT_OPERATION_MANIFEST = new Map([
     },
   ],
   [
+    "post /api/v1/me/mutual-opportunities/{opportunityId}/safety",
+    {
+      operationId: "performOpportunitySafetyAction",
+      statuses: ["201", "400", "401", "403", "404", "409", "422", "500"],
+    },
+  ],
+  [
     "post /api/v1/me/mutual-opportunities/{opportunityId}/decision",
     {
       operationId: "decideMutualOpportunity",

@@ -40,6 +40,7 @@ import {
 } from "./ui";
 import { useWebUser } from "./web-shell";
 import { GreetingModal, type Opportunity } from "./together";
+import { blockNotice, SafetyActions } from "./safety-actions";
 import { DirectPlanModal, type DirectPlan } from "./plans";
 type Conversation = {
   id: string;
@@ -612,9 +613,12 @@ function ChatThread({
                           <ChatText body={message.body} type={message.type} />
                         )}
                       </div>
-                      <small className="sw-message-time">
-                        {clock(message.createdAt)}
-                      </small>
+                      <div className="sw-row">
+                        <small className="sw-message-time" style={{ flex: 1 }}>{clock(message.createdAt)}</small>
+                        {!own && !message.deletedAt && message.type !== "SYSTEM" ? (
+                          <SafetyActions target={{ kind: "message", messageId: message.id, connectionId, reportedUserId: message.sender.id }} />
+                        ) : null}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -736,7 +740,7 @@ function ChatThread({
       {blocking ? (
         <Modal title="屏蔽这位同学？" onClose={() => setBlocking(false)}>
           <p className="sw-muted">
-            屏蔽后，双方将无法继续互动。你可以在隐私设置中管理屏蔽名单。
+            {blockNotice}
           </p>
           <ErrorNotice message={error} />
           <div className="sw-form-actions">
