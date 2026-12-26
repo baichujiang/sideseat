@@ -196,7 +196,7 @@ describe("production readiness guard", () => {
       STOREKIT_PLUS_SANDBOX_USER_IDS: "app-review",
     };
     assert.equal(commercial(sales).status, 0);
-    const delivery = (overrides: NodeJS.ProcessEnv) => spawnSync(process.execPath, ["scripts/check-production-readiness.mjs", "--plus-delivery"], {
+    const delivery = (overrides: Partial<NodeJS.ProcessEnv>) => spawnSync(process.execPath, ["scripts/check-production-readiness.mjs", "--plus-delivery"], {
       cwd: repoRoot, env: validProductionEnv({ ...sales, STOREKIT_PLUS_SALES_ENABLED: "0", ...overrides }), encoding: "utf8",
     });
     assert.equal(delivery({}).status, 0);

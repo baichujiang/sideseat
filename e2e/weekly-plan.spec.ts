@@ -119,7 +119,7 @@ test("organizer previews a real plan and confirms a separate private Plus draft 
     await button(page, "关闭").click();
     const { id } = await db.timePoll.findUniqueOrThrow({ where: { token: source }, select: { id: true } });
     expect(preview.sourceId).toBe(id);
-    const notification = weeklyPlanReminder(id).url;
+    const notification = weeklyPlanReminder(id, preview.occurrenceDate).url;
     await guest.goto(notification);
     await expect(guest).toHaveURL(url => url.pathname === "/web/login" && url.searchParams.get("returnTo") === notification);
     await peer.goto(notification);

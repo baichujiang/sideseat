@@ -89,6 +89,7 @@ jobs:
           V2_ACTIVITY_FIT_ENABLED: "1"
           V2_FLEXIBLE_TIMING_ENABLED: "1"
           V2_DISCOVERY_MATCHING_ENABLED: "1"
+          V2_AUTOMATIC_MATCHING_ENABLED: "1"
           ADMIN_USERNAMES: test_001,weeklymoddemo
           SIDESEAT_LOCAL_PLUS_OPS: "1"
           SIDESEAT_TEST_REVIEWER: "1"
@@ -97,6 +98,7 @@ jobs:
           npx playwright test --output=launch-evidence/results
           e2e/api-v1-unified-plans.spec.ts
           e2e/plus-operations.spec.ts
+          e2e/launch-together.spec.ts
           e2e/api-v1-unlimited-time-poll.spec.ts
           e2e/weekly-plan.spec.ts
           e2e/web-safety.spec.ts
