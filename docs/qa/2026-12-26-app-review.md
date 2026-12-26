@@ -14,6 +14,8 @@
 
 另测非回环地址被拒绝，退出码为 2。故意指向无服务的回环端口时首次登录失败，退出码为 1，预先创建的同伴账号已清理。脚本不清空数据库或重置共享限流计数器。
 
+01:54 UTC 在候选构建 `z7k3FibDVhOo6iyVanYv1` 上重跑同一脚本通过。一次性账号及关联数据已清理。该轮使用隔离库，正式审核账号仍待建立。
+
 ## 核对审核说明
 
 - [审核说明](../releases/2026-12-26-store-review/review-notes.txt)中的 `Plans → Confirmed → 示例计划 → Plan again next week → Explore Plus membership` 与[计划详情](../../ios-native/SideSeat/Features/Chat/UnifiedPlanViews.swift)及[每周预览](../../ios-native/SideSeat/Features/Chat/WeeklyPlanView.swift)的展示条件一致。上述登录与预览没有使用短信、学校邮箱、校园网或定位。[应用导航](../../ios-native/SideSeat/Features/Shell/AppShellView.swift)对 Together 另有资格检查。
@@ -28,7 +30,7 @@
 
 ## 复现
 
-使用已完成迁移、关闭新销售及外发服务的独立本机测试环境。在仓库根目录先检查监听进程及工作目录。初始 3767 指向候选副本 `sideseat-candidate-03m1ll6l`，固定时段复测时切到 `sideseat-candidate-ycwqgksa`。15526 指向隔离 PostgreSQL。脚本不会启动服务。
+使用已完成迁移、关闭新销售及外发服务的独立本机测试环境。在仓库根目录先检查监听进程及工作目录。初始 3767 指向候选副本 `sideseat-candidate-03m1ll6l`，固定时段复测时切到 `sideseat-candidate-ycwqgksa`，最后一轮使用 `sideseat-candidate-5nd90f_w`。15526 指向隔离 PostgreSQL。脚本不会启动服务。
 
 ```sh
 lsof -nP -iTCP:3767 -sTCP:LISTEN

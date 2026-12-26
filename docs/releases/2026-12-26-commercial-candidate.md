@@ -6,7 +6,7 @@
 
 | 项目 | 2026-12-26 UTC 记录 |
 | --- | --- |
-| 活跃分支 | `codex/ios-uxui-20260922`，起点 `59d7fa5d`。依赖、内容安全和 AI 同意 `51f6560b`，网页、后端和服务契约 `5125ad50`，整体验收与演示 `cc581126`。归档离线校验 `c255643e`，审核演练 `cfc3d78f`，重购预检与候选差异表 `ec8a9674`，Apple 测试通知核对 `ebf1b882`，固定场次时段 `9f2a3435`，本地导出 `743d88d7`，设备选择 `20d73311`，商业预检 `44f6f65e`，发布测试类型校正 `b011b199`，[符号验证工具](2026-12-26-sentry.md) `cb9c1e4f`，WebKit 截图 `73259f01`，iOS 导航与补单 `f831bde6`，日历与资料界面测试 `795821cb`，系统间主题与日期验证 `cda68ae6`。以上提交已推送。原有本地 TS 配置改动未纳入。 |
+| 活跃分支 | `codex/ios-uxui-20260922`，起点 `59d7fa5d`。依赖、内容安全和 AI 同意 `51f6560b`，网页、后端和服务契约 `5125ad50`，整体验收与演示 `cc581126`。归档离线校验 `c255643e`，审核演练 `cfc3d78f`，重购预检与候选差异表 `ec8a9674`，Apple 测试通知核对 `ebf1b882`，固定场次时段 `9f2a3435`，本地导出 `743d88d7`，设备选择 `20d73311`，商业预检 `44f6f65e`，发布测试类型校正 `b011b199`，[符号验证工具](2026-12-26-sentry.md) `cb9c1e4f`，WebKit 截图 `73259f01`，iOS 导航与补单 `f831bde6`，日历与资料界面测试 `795821cb`，系统间主题与日期验证 `cda68ae6`，审核证据 `5f6b15f2`，会员徽标与大字号 `93866e5f`，五个主入口及计划历史 `d476fc34`。以上提交已推送。原有本地 TS 配置改动未纳入。 |
 | 生产与候选 | 线上核对的 Vercel 部署 `dpl_Bo5cBswyo7cxv6LGqfwA1MwQbGY3`。按[来源说明](2026-12-26-source/README.md)重建 1,382 份源文件。保留 6 项线上差异，排除 81 项本地工具，替换 71 份，新增 63 份。离线导出 1,445 份，不含 58 份历史部署来源文件。候选表 SHA-256 为 `8076b0f3aefdeb4c87a1184dfad5a0f48cc53002afd2f3517f7f5ab5444455fb`。禁止用整个工作树覆盖线上。 |
 | 本地生产模式 | Next.js 15.5.31，构建标识 `z7k3FibDVhOo6iyVanYv1`，131 个页面。隔离 PostgreSQL、独立测试账号、测试管理员和模拟客服地址。新购与打赏均关闭。API 域名使用回环地址。开启的同行与再次见面开关对照线上公开配置检查。 |
 | iOS | 原生提交 `4f4624f7` 与 `f831bde6` 均已推送。计划版本 1.0.0 (261)，待 App Store Connect 核验唯一性。上次记录的 Preview 260、分发包 97 均非本次验证。未在手机安装、启动或验证此次候选。 |
@@ -41,12 +41,14 @@
 | 02:06–02:10 | iOS 26.5 (23F77)，Build 261，`Full26warm.xcresult` 为 529 项中 528 通过、1 失败、0 跳过。31 项 XCTest 单元通过，494 项 Swift Testing 中 493 通过。深色主题和英国日期已通过。唯一失败项为 Xcode 本地 StoreKit，报 SKInternalErrorDomain 3 后未取到商品。4 项界面测试均通过，涵盖模拟账号取消及确认删除、资料修改重开、日历主要操作与模拟语音启停。未用真实麦克风、相册或手机。 |
 | 02:12–02:16 | iOS 17.0 (21A328) 的模拟器启动工具曾报告 Data Migration Failed。重试后实际进入应用并完成测试。Build 261，`Last17unit.xcresult` 显示 526/526，0 跳过。包含 31 项 XCTest、494 项 Swift Testing 和 1 项界面流程。主题、日期和 Xcode 本地 StoreKit 均通过。界面用时 23.668 秒，核对[两人确认](../qa/evidence/2026-12-26-candidate/ios17-confirmed.png)、[下周同一时段](../qa/evidence/2026-12-26-candidate/ios17-private-preview.png)及[停卖时可恢复和管理](../qa/evidence/2026-12-26-candidate/ios17-sales-disabled.png)。 |
 | 02:10–02:18 | 全新 26.5 模拟器首次启动卡在系统迁移，关闭后用本次创建的另一台 iPhone 14 Plus 模拟器重装应用。Build 261，`Warm26ui.xcresult` 初次 9/11，0 跳过。包括消息提醒、会员徽标、个性化、内置头像保存与取消。在系统弹窗点“不允许”，确认[通知关闭](../qa/evidence/2026-12-26-candidate/ios26-notifications-off.png)，仍能从[计划](../qa/evidence/2026-12-26-candidate/ios26-confirmed.png)打开[草稿](../qa/evidence/2026-12-26-candidate/ios26-private-preview.png)和[会员](../qa/evidence/2026-12-26-candidate/ios26-sales-disabled.png)，44.797 秒。两处界面测试失败，一处假定消息双入口间隔 4 pt，已改为检查共用卡片内两个独立的 44 pt 目标不重叠、分别可按并跳转。另一处历史按钮高度实测 43.99999999999999 pt，已按一个浮点数步长处理。 |
+| 02:18–02:26 | iOS 26.5 的 iPhone 14 Plus 模拟器重跑 3/3，0 跳过。德语最大字号的[会员徽标](../qa/evidence/2026-12-26-candidate/ios26-de-large-text-badge.png)用时 16.386 秒，五个主入口 368.656 秒，计划历史 25.276 秒。五入口覆盖中文常规字号、德语最大字号，各跑浅色和深色，分别操作消息、通知、搜索、[创建计划和取消](../qa/evidence/2026-12-26-candidate/offline-creation-top-de-dark-largest.png)。[中文浅色](../qa/evidence/2026-12-26-candidate/offline-tab-0-zh-Hans-light-normal.png)与[德语深色](../qa/evidence/2026-12-26-candidate/offline-tab-1-de-dark-largest.png)为断网测试样本，部分页面刻意显示连接失败，不能作为联网成功或送审截图。 |
+| 02:28 | 逐项核对上述三轮 26.5 结果。单元测试 524/525，本地 StoreKit 仍失败。界面用例去重后 15 项均有通过记录，其中两项修正断言后重跑通过。重复验证的徽标只计一次。这些记录不代表同一轮全绿或实体手机通过。 |
 
 ## 设备与服务
 
-- 01:53 UTC 复核线上部署仍为上述版本，状态 Ready。公开 client-config、AASA、隐私与支持链接均为 HTTP 200。`apnsSandboxDelivery`、`apnsProductionDelivery` 均为 true，只证明客户端看到开关。旧版打赏开关关闭，不能据此判断新订阅是否可买。新后台没有上线。
+- 02:27 UTC 复核线上部署仍为上述版本，状态 Ready。公开 client-config、AASA、隐私与支持链接均为 HTTP 200。`apnsSandboxDelivery`、`apnsProductionDelivery` 均为 true，只证明客户端看到开关。旧版打赏开关关闭，不能据此判断新订阅是否可买。新后台没有上线。
 - iOS Development 模拟器构建核对包名 `app.sideseat.mobile`、Build 261，最低版本 17.0，隐私清单与三份语言资源通过 plutil。iOS 17.0 最初启动时 launchd 超时，后续已进入测试。iOS 26.5 早期运行 53 项单元测试中 52 项通过，SKTestSession 报 SKInternalErrorDomain 3。旧轮 UI 流程在账号清理时返回 422，已修正清理时使用的用户名大小写。最后重试的逐项结果见上表，26.5 仍有 StoreKit 测试失败。不得将模拟器与真机证据合并。
-- 02:04 UTC 核对指定 iPhone 14 Plus 不可用，没有改用另一台手机。需在同一签名候选验证 APNs、实机购买与恢复、账号切换和界面。签名归档还要核验二进制和 dSYM UUID，与 Sentry 的无个人信息事件对应。
+- 02:27 UTC 核对指定 iPhone 14 Plus 不可用，没有改用另一台手机。本机钥匙串的有效签名身份中有 1 个 Apple Development，未找到分发身份。此结果未核验云端签名能力。需在同一签名候选验证 APNs、实机购买与恢复、账号切换和界面。签名归档还要核验二进制和 dSYM UUID，与 Sentry 的无个人信息事件对应。
 
 ## 逐项放行
 
