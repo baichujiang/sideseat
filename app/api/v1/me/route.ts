@@ -53,7 +53,8 @@ export async function DELETE(request: Request) {
       request,
       actorId: auth.user.id,
       scope: "native-account-delete",
-      requestBody: parsed.data,
+      // The success receipt survives erasure. Never keep a username fingerprint.
+      requestBody: { confirmed: parsed.data.confirmUsername === auth.user.username },
       execute: async () => ({
         status: 200,
         body: await deleteAccount({

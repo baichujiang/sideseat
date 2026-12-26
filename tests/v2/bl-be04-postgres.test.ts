@@ -577,8 +577,13 @@ async function createFixtureTables(
   client: InstanceType<typeof Client>,
 ): Promise<void> {
   await client.query(`
+    CREATE TABLE "ApiIdempotencyOwner" (
+      "key" TEXT PRIMARY KEY,
+      "userId" TEXT NOT NULL UNIQUE
+    );
     CREATE TABLE "ApiIdempotencyRecord" (
       "id" TEXT NOT NULL,
+      "ownerKey" TEXT REFERENCES "ApiIdempotencyOwner"("key") ON DELETE CASCADE,
       "scope" TEXT NOT NULL,
       "requestHash" TEXT NOT NULL,
       "responseStatus" INTEGER,

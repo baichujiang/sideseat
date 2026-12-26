@@ -255,16 +255,24 @@ type ReceiptClaim =
 async function claimReceipt(
   tx: Prisma.TransactionClient,
   identity: ActionCoordinationCommandIdentity,
+  actorId: string,
+  ownerKey: string,
   now: Date,
   ttlMs: number,
 ): Promise<ReceiptClaim> {
   const expiresAt = new Date(now.getTime() + ttlMs);
   const inserted = await tx.$queryRaw<StoredReceipt[]>(Prisma.sql`
+    WITH owner AS (
+      INSERT INTO "ApiIdempotencyOwner" ("key", "userId")
+      VALUES (${ownerKey}, ${actorId})
+      ON CONFLICT DO NOTHING
+    )
     INSERT INTO "ApiIdempotencyRecord"
-      ("id", "scope", "requestHash", "expiresAt", "createdAt", "updatedAt")
+      ("id", "ownerKey", "scope", "requestHash", "expiresAt", "createdAt", "updatedAt")
     VALUES
-      (${identity.recordId}, ${identity.scope}, ${identity.requestHash}, ${expiresAt}, ${now}, ${now})
+      (${identity.recordId}, ${ownerKey}, ${identity.scope}, ${identity.requestHash}, ${expiresAt}, ${now}, ${now})
     ON CONFLICT ("id") DO UPDATE SET
+      "ownerKey" = EXCLUDED."ownerKey",
       "scope" = EXCLUDED."scope",
       "requestHash" = EXCLUDED."requestHash",
       "responseStatus" = NULL,
@@ -312,6 +320,7 @@ function assertCacheableStatus(status: number): void {
 async function completeReceipt<TBody extends ActionCoordinationJsonObject>(
   tx: Prisma.TransactionClient,
   identity: ActionCoordinationCommandIdentity,
+  ownerKey: string,
   response: { status: number; body: TBody },
 ): Promise<void> {
   assertCacheableStatus(response.status);
@@ -321,6 +330,8 @@ async function completeReceipt<TBody extends ActionCoordinationJsonObject>(
   await tx.apiIdempotencyRecord.update({
     where: { id: identity.recordId },
     data: {
+      // refreshReplay may replace the body of a still-valid legacy receipt.
+      ownerKey,
       responseStatus: response.status,
       responseBody: response.body as Prisma.InputJsonObject,
     },
@@ -521,7 +532,9 @@ export async function runAtomicActionCoordinationCommand<
       throw new Error("Action coordination clock returned an invalid timestamp.");
     }
     const now = new Date(timestamp.getTime());
-    const claim = await claimReceipt(tx, identity, now, ttlMs);
+    const actorId = options.request.actorId;
+    const ownerKey = sha256("receipt-owner\0" + actorId);
+    const claim = await claimReceipt(tx, identity, actorId, ownerKey, now, ttlMs);
 
     if (claim.kind === "conflict") {
       return {
@@ -554,7 +567,7 @@ export async function runAtomicActionCoordinationCommand<
             body: claim.body as TBody | ActionCoordinationExpectedFailurePayload,
           };
       if (options.refreshReplay) {
-        await completeReceipt(tx, identity, replay);
+        await completeReceipt(tx, identity, ownerKey, replay);
       }
       return {
         kind: "replayed",
@@ -583,7 +596,7 @@ export async function runAtomicActionCoordinationCommand<
         throw cause;
       }
     }
-    await completeReceipt(tx, identity, response);
+    await completeReceipt(tx, identity, ownerKey, response);
     return { kind: "executed", ...response, identity } as const;
   }, transactionOptions);
 }

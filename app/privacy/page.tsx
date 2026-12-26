@@ -47,6 +47,8 @@ const copy: Record<Language, PublicCopy> = {
         paragraphs: [
           "Cookies and local storage keep you signed in, remember settings and retain unsent drafts. iPhone credentials use the Keychain. We do not use advertising cookies.",
           "We keep your account and its records while active. Shared plans remain until the organizer deletes them or their account. School documents are queued for removal after review, replacement or account deletion. Unreviewed documents enter cleanup after 30 days. We retain the verification result, school, method and timestamps. Separate product analytics events enter cleanup after 180 days.",
+          "To avoid duplicate changes when you retry, we temporarily store some request results. They can include profile details, messages or a location shared in chat. The retry window lasts 24 hours. We remove expired copies during later requests and in a daily cleanup.",
+          "Deleting your account also removes retry results linked to your account. A deletion confirmation, older results without an account link and other people’s own request results expire on the regular schedule.",
           "Deleting an account removes linked personal records from active systems and queues media for removal. Limited copies may remain temporarily in backups or where required for legal or security reasons.",
         ],
       },
@@ -105,6 +107,8 @@ const copy: Record<Language, PublicCopy> = {
         paragraphs: [
           "Cookies und lokaler Speicher sichern die Anmeldung, Einstellungen und noch nicht gesendete Entwürfe. Auf dem iPhone liegen Zugangsdaten im Schlüsselbund. Wir setzen keine Werbe-Cookies ein.",
           "Kontodaten speichern wir während der Kontonutzung. Geteilte Pläne bleiben erhalten, bis die organisierende Person den Plan oder ihr Konto löscht. Hochschulnachweise werden nach Prüfung, Ersatz oder Kontolöschung zur Löschung vorgemerkt. Ungeprüfte Nachweise werden nach 30 Tagen zur Löschung erfasst. Ergebnis, Hochschule, Methode und Zeitpunkt der Prüfung bleiben gespeichert. Separate Ereignisse der Produktanalyse werden nach 180 Tagen zur Löschung erfasst.",
+          "Damit eine wiederholte Anfrage keine Änderung doppelt auslöst, speichern wir manche Ergebnisse vorübergehend. Sie können Profildaten, Nachrichten oder einen im Chat geteilten Standort enthalten. Anfragen lassen sich 24 Stunden lang wiederholen. Abgelaufene Kopien entfernen wir bei weiteren Anfragen und bei der täglichen Bereinigung.",
+          "Wenn du dein Konto löschst, entfernen wir auch die ihm zugeordneten Anfrageergebnisse. Die Löschbestätigung, ältere Ergebnisse ohne Kontozuordnung und die Ergebnisse der Anfragen anderer Personen unterliegen der regulären Löschfrist.",
           "Beim Löschen des Kontos entfernen wir zugeordnete persönliche Daten aus aktiven Systemen und veranlassen die Löschung der Medien. Begrenzte Kopien können vorübergehend in Sicherungen oder aus rechtlichen Gründen und zum Schutz vor Missbrauch erhalten bleiben.",
         ],
       },
@@ -163,6 +167,8 @@ const copy: Record<Language, PublicCopy> = {
         paragraphs: [
           "网页使用 Cookie 和本地存储保持登录、记住偏好并保存未发送的草稿。iPhone 通过钥匙串保存登录凭证。我们不使用广告 Cookie。",
           "账号有效期间，我们会保留相关记录。共享计划会保留到发起人删除计划或其账号。学校认证材料在审核、替换或删除账号后进入清理流程，未审核的材料在上传 30 天后进入清理流程。我们保留认证结果、学校、方式和时间。单独记录的产品分析事件在 180 天后进入清理流程。",
+          "为避免重试导致重复操作，我们会临时保存部分请求的结果，其中可能包含个人资料、消息或在聊天中分享的位置。重试期限为 24 小时。结果到期后，我们会在后续请求和每日清理时移除这些副本。",
+          "删除账号时，我们也会删除与该账号关联的请求结果。删号确认、没有账号关联的旧版请求结果，以及其他人自己发起请求的结果，仍按上述期限清理。",
           "账号删除后，我们会从活跃系统中移除关联个人记录并安排清理媒体文件。部分副本可能因备份、适用法律或安全需要临时保留。",
         ],
       },

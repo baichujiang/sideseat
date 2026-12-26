@@ -18,6 +18,7 @@ import {
   rateLimitHeaders,
   rateLimitSubject,
 } from "@/lib/api/v1/rate-limit";
+import { userConnectionSafetyLocks } from "@/lib/v2/action-coordination/db-locks";
 import { prisma } from "@/lib/db/prisma";
 import { contactAddSchema } from "@/lib/validators/chat-directory";
 
@@ -65,6 +66,8 @@ export async function POST(request: Request) {
     }
 
     const result = await prisma.$transaction(async (tx) => {
+      // Match the order used by account deletion before taking receipt FK locks.
+      await userConnectionSafetyLocks(tx, [auth.user.id, parsed.data.peerId]);
       await tx.apiIdempotencyRecord.deleteMany({ where: { expiresAt: { lt: new Date() } } });
       const claim = await claimIdempotency(tx, {
         scope: "native-contacts-add",

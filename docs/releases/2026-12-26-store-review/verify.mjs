@@ -59,6 +59,8 @@ for (const [region, lang] of Object.entries({ "de-DE": "de", "en-US": "en", "zh-
     assert.equal(url, `https://www.sideseat.de/${path}?lang=${lang}`);
     if (path === "privacy") {
       assert.ok(markup.includes("DashScope") && markup.includes("180") && markup.includes("Plus"));
+      const retryWindow = { de: "24 Stunden", en: "24 hours", "zh-CN": "24 小时" };
+      assert.ok(markup.includes(retryWindow[lang]), "Missing retry retention for " + lang);
       if (lang === "en") assert.ok(markup.includes("names and availability in time polls"));
     } else {
       assert.ok(markup.includes("reportaproblem.apple.com") && markup.includes("118428"));

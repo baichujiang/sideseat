@@ -58,7 +58,7 @@ All categories below are currently marked as not used for cross-company tracking
 | Alibaba DashScope | Optional calendar extraction | Require per-request consent and verify provider region and retention. Never send the calendar corpus. |
 | Apple APNs | Device token and notification delivery | Minimize lock-screen payload |
 | Apple StoreKit | Subscription payment and verified transaction updates | Separate sandbox and production. Confirm the account binding, restore, renewal and revocation tests. |
-| Sentry | Unlinked crash/performance diagnostics | `sendDefaultPii=false`; no identity tags |
+| Sentry | Unlinked crash/performance diagnostics | Disable automatic HTTP and interaction capture, accessibility identifiers and installation sessions, logs and metrics. Strip user, request, breadcrumbs, extra context and the device-specific app hash before sending. Verify using synthetic events. |
 
 ## Weekly plans, payments and deletion
 
@@ -75,6 +75,11 @@ All categories below are currently marked as not used for cross-company tracking
 - Account removal cascades to the linked Plus and weekly records. Apple billing
   remains separate. Verify cancellation instructions before deletion and test
   how late notifications behave after the binding disappears.
+- Mutation retries can store the original response, including profile fields,
+  chat content or shared location. The retry window lasts 24 hours. Remove
+  owner-linked results on deletion. Check cleanup of expired receipts from
+  before the owner migration and the deletion confirmation via the daily job.
+  Another person's request is subject to its own retention window.
 - Retention of account records differs from the rolling window for
   `ProductFunnelEvent`. Confirm actual provider and backup retention, support
   mailbox handling and recurring cleanup with the operator before publication.

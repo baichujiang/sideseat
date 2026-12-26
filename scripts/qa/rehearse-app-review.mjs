@@ -171,12 +171,22 @@ async function rehearse() {
     (await get(path)).phase === "CONFIRMED" && await db.calendarEntry.count({ where: { timePollId: pollId } }) === 2,
     "weekly plan intact after blocking sender");
 
+  const receipts = userId => db.apiIdempotencyRecord.count({ where: { id: { in: records }, owner: { userId } } });
+  requireFact(await receipts(reviewer.id) === 2 && await receipts(messenger.id) === 2,
+    "plan and block receipts belong to the reviewer, contact and message to the sender");
   const deleted = await call("delete reviewer last", "/api/v1/me", { actor: reviewer, method: "DELETE",
     scope: "native-account-delete", body: { confirmUsername: reviewer.username } });
   requireFact(deleted.deleted && !await db.user.findUnique({ where: { id: reviewer.id } }), "deletion persisted");
   await call("revoked reviewer", "/api/v1/me", { actor: reviewer, status: 401 });
-  requireFact(await db.apiIdempotencyRecord.count({ where: { id: { in: records } } }) === records.length,
-    "all mutation receipts tracked for cleanup");
+  const acknowledgement = await db.apiIdempotencyRecord.findUnique({ where: { id: records.at(-1) } });
+  requireFact(acknowledgement?.ownerKey === null && acknowledgement.scope === "native-account-delete" &&
+    acknowledgement.responseStatus === 200 && JSON.stringify(acknowledgement.responseBody) === '{"deleted":true}',
+    "only a minimal acknowledgement survives account deletion");
+  requireFact(await receipts(messenger.id) === 2 &&
+    await db.apiIdempotencyRecord.count({ where: { id: { in: records } } }) === 3 &&
+    !await db.apiIdempotencyOwner.findUnique({ where: { userId: reviewer.id } }),
+    "reviewer receipts erased and sender receipts preserved before fixture cleanup");
+  console.log("PASS account erasure removed private receipts while retaining the other account's receipts");
   console.log("PASS fresh app login without verification, confirmed plan, calendars, incoming text, block, weekly preview, free access and account deletion");
   console.log("Sales disabled. No StoreKit purchase, Apple sandbox, physical device or production approval tested.");
 }
@@ -190,7 +200,8 @@ async function cleanup() {
     db.user.count({ where: { id: { in: ids } } }), db.session.count({ where: users }),
     db.block.count({ where: { blockerId: { in: ids } } }), db.storeKitPlusAccount.count({ where: users }),
     db.timePoll.count({ where: { creatorId: { in: ids } } }),
-    db.calendarEntry.count({ where: users }), db.apiIdempotencyRecord.count({ where: { id: { in: records } } }),
+    db.calendarEntry.count({ where: users }), db.apiIdempotencyOwner.count({ where: users }),
+    db.apiIdempotencyRecord.count({ where: { id: { in: records } } }),
     ...(conversation ? [db.connection.count({ where: { id: conversation } }),
       db.message.count({ where: { connectionId: conversation } }),
       db.chatRealtimeEvent.count({ where: { conversationId: conversation } })] : []),

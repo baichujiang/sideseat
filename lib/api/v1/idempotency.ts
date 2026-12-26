@@ -55,13 +55,22 @@ export async function claimIdempotency(
   const now = options.now ?? new Date();
   const expiresAt = new Date(now.getTime() + (options.ttlMs ?? 24 * 60 * 60_000));
   const recordId = sha256(`${options.scope}\0${options.actorId}\0${options.key}`);
+  // The account-delete acknowledgement contains only {deleted:true} and
+  // completes after the account has been removed. Keep it independent.
+  const ownerKey = options.scope === "native-account-delete" ? null : sha256("receipt-owner\0" + options.actorId);
 
   const inserted = await db.$queryRaw<StoredIdempotencyRecord[]>(Prisma.sql`
+    WITH owner AS (
+      INSERT INTO "ApiIdempotencyOwner" ("key", "userId")
+      SELECT ${ownerKey}::text, ${options.actorId} WHERE ${ownerKey}::text IS NOT NULL
+      ON CONFLICT DO NOTHING
+    )
     INSERT INTO "ApiIdempotencyRecord"
-      ("id", "scope", "requestHash", "expiresAt", "createdAt", "updatedAt")
+      ("id", "ownerKey", "scope", "requestHash", "expiresAt", "createdAt", "updatedAt")
     VALUES
-      (${recordId}, ${options.scope}, ${options.requestHash}, ${expiresAt}, ${now}, ${now})
+      (${recordId}, ${ownerKey}, ${options.scope}, ${options.requestHash}, ${expiresAt}, ${now}, ${now})
     ON CONFLICT ("id") DO UPDATE SET
+      "ownerKey" = EXCLUDED."ownerKey",
       "scope" = EXCLUDED."scope",
       "requestHash" = EXCLUDED."requestHash",
       "responseStatus" = NULL,

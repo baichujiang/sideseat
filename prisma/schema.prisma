@@ -581,6 +581,7 @@ enum SessionRevocationReason {
 }
 
 model User {
+  idempotencyOwner                   ApiIdempotencyOwner?
   membership                         UserMembership?
   plusAccount                        StoreKitPlusAccount?
   membershipRedemptions              MembershipRedemption[]
@@ -1273,8 +1274,19 @@ model MediaSweepState {
   updatedAt DateTime @updatedAt
 }
 
+/// Receipts carry an opaque key instead of a raw account ID. Both foreign keys
+/// cascade so erasure and concurrent writes cannot leave a detached response.
+model ApiIdempotencyOwner {
+  key      String @id
+  userId   String @unique
+  user     User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  records  ApiIdempotencyRecord[]
+}
+
 model ApiIdempotencyRecord {
   id             String   @id
+  ownerKey       String?
+  owner          ApiIdempotencyOwner? @relation(fields: [ownerKey], references: [key], onDelete: Cascade)
   scope          String
   requestHash    String
   responseStatus Int?
@@ -1285,6 +1297,7 @@ model ApiIdempotencyRecord {
 
   @@index([expiresAt])
   @@index([scope, createdAt])
+  @@index([ownerKey])
 }
 
 /// Durable, body-free change log for resumable native chat SSE streams.

@@ -40,6 +40,16 @@ test("BL-DB-04 production pair writers use the canonical Connection scope", () =
   assert.match(start, /withSelfNotesConnectionScope/);
 });
 
+test("native pair writers lock both accounts before claiming a receipt that references the actor", () => {
+  for (const route of ["contacts", "connections/open"]) {
+    const source = readFileSync(`app/api/v1/${route}/route.ts`, "utf8");
+    assert.match(
+      source,
+      /\$transaction\(async \(tx\) => \{\s*(?:\/\/[^\n]*\n\s*)?await userConnectionSafetyLocks\(tx, \[auth\.user\.id, parsed\.data\.peerId\]\);[\s\S]*await claimIdempotency\(tx,/,
+    );
+  }
+});
+
 test("canonical helper is the only app/lib Connection create authority", () => {
   const helper = readFileSync("lib/connections/canonical-connection.ts", "utf8");
   assert.match(helper, /pairSafetyLock/);

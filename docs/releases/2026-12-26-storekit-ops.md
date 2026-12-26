@@ -13,7 +13,7 @@
 
 **首版限定个人购买。** 在 App Store Connect 保持[家人共享](https://developer.apple.com/help/app-store-connect/configure-in-app-purchase-settings/turn-on-family-sharing-for-in-app-purchases/)和[账单宽限期](https://developer.apple.com/help/app-store-connect/manage-subscriptions/enable-billing-grace-period-for-auto-renewable-subscriptions)关闭。服务端只接收 `PURCHASED`，家人共享通知不发放权益。权益依据已验签的 `expiresDate` 到期，未实现延长至 `gracePeriodExpiresDate`。若商品已启用这些功能，暂停放行并核实商品与实现的相容性。
 
-1. 核对 `20261226010000_weekly_plans`、`20261226011000_storekit_plus`、`20261226012000_plan_milestones`、`20261226013000_storekit_transaction_reason`、`20261226014000_weekly_reminder_retry`。核对更早的协作迁移 `20261030220000_time_poll_collaboration` 是否已执行。旧赠期在首次购入或兑换时保留，赠期与订阅各自计时，取较晚者为有效期。
+1. 核对 `20261226010000_weekly_plans`、`20261226011000_storekit_plus`、`20261226012000_plan_milestones`、`20261226013000_storekit_transaction_reason`、`20261226014000_weekly_reminder_retry`、`20261226015000_idempotency_owner`。核对更早的协作迁移 `20261030220000_time_poll_collaboration` 是否已执行。旧赠期在首次购入或兑换时保留，赠期与订阅各自计时，取较晚者为有效期。先完成回执归属迁移，再切换后端。若服务回退，保留新增的表、可空字段和索引。旧版本写入的回执仅按到期时间清理。核对 `/api/cron/chat-realtime-retention` 每日运行并清理过期回执，避免回退后停止清理。
 2. 通过受控环境配置 `STOREKIT_APPLE_APP_ID`、`STOREKIT_APPLE_ISSUER_ID`、`STOREKIT_APPLE_KEY_ID`、`STOREKIT_APPLE_PRIVATE_KEY`。核对 Apple 服务器 API 权限和外网证书状态检查能力。禁止将私钥、令牌、签名交易、告警地址或生产日志贴入文档。
 3. `STOREKIT_PLUS_SANDBOX_USER_IDS` 仅填专用测试与审核的 SideSeat 用户 ID，以逗号分隔。沙盒只支持这些账号。移除后读权益立即忽略沙盒订阅，独立赠期仍有效。已产生正式订单的账号不能转作沙盒账号。
 4. 将 Apple 生产和沙盒 [V2 通知](https://developer.apple.com/documentation/appstoreservernotifications/responding-to-app-store-server-notifications)指向核实后的 `https://api.sideseat.de/api/v1/storekit/notifications`。完成 Apple 测试通知和真实沙盒生命周期测试，分别核对环境与查单结果。未签名、本地 StoreKit 配置、Xcode 和 LocalTesting 不能激活服务端 Plus。
