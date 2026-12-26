@@ -6,13 +6,13 @@ import { getMembership } from "@/lib/membership/service";
 import { buildPollSlots } from "@/lib/time-polls/domain";
 import { readPollCollaboration } from "@/lib/time-polls/collaboration";
 import { publishedTextIssue } from "@/lib/validators/published-text";
-import { moveDate, weeklyWindow, type WeeklyPlan, type WeeklyPlanChange, type WeeklyPlanResult } from "@/lib/time-polls/weekly-plan";
+import { moveDate, UnsupportedWeeklyTime, weeklySchedule, weeklyWindow, type WeeklyPlan, type WeeklyPlanChange, type WeeklyPlanResult } from "@/lib/time-polls/weekly-plan";
 import { v1Error } from "./http";
 
 const sourceFields = {
   id: true, token: true, title: true, location: true, creatorId: true, phase: true,
   timeZone: true, dates: true, startMinute: true, endMinute: true,
-  invitationVersion: true, chosenStart: true, weeklyPlan: true, collaboration: true,
+  invitationVersion: true, planningMode: true, chosenStart: true, chosenEnd: true, weeklyPlan: true, collaboration: true,
   invitations: { where: { selected: true, status: "ACCEPTED" }, select: { version: true, userId: true, guestId: true } },
 } satisfies Prisma.TimePollSelect;
 type Source = Prisma.TimePollGetPayload<{ select: typeof sourceFields }>;
@@ -25,6 +25,9 @@ const unavailable = () => new WeeklyPlanError(404, "This weekly plan is unavaila
 const conflict = () => new WeeklyPlanError(409, "The weekly draft changed. Refresh to see the next date.");
 
 export function weeklyFailure(request: Request, cause: unknown) {
+  if (cause instanceof UnsupportedWeeklyTime) {
+    return v1Error(request, { status: 409, code: "STATE_CONFLICT", message: cause.message });
+  }
   if (cause instanceof WeeklyPlanError) {
     return v1Error(request, { status: cause.status, code: cause.status === 403 ? "PLUS_REQUIRED"
       : cause.status === 404 ? "NOT_FOUND" : "STATE_CONFLICT", message: cause.message });
@@ -65,7 +68,7 @@ function present(source: Source, isPlus: boolean, now: Date): WeeklyPlan {
   const ready = (row?.occurrenceDate === window.occurrenceDate && row.readyAt !== null) || window.prepareAt <= now;
   return {
     sourceId: source.id, sourceToken: source.token, title, location: source.location, timeZone: source.timeZone,
-    dates: window.dates, startMinute: source.startMinute, endMinute: source.endMinute,
+    dates: window.dates, startMinute: window.startMinute, endMinute: window.endMinute,
     occurrenceDate: window.occurrenceDate, status: (row?.status ?? "PREVIEW") as WeeklyPlan["status"],
     isPlus, draftReady: isPlus && row?.status === "ACTIVE" && ready,
   };
@@ -87,7 +90,7 @@ export async function listWeeklyPlans(userId: string) {
   });
   const isPlus = sources.length > 0 && (await getMembership(userId)).tier === "PLUS";
   const now = new Date();
-  return { plans: sources.map(source => present(source, isPlus, now)) };
+  return { plans: sources.filter(weeklySchedule).map(source => present(source, isPlus, now)) };
 }
 
 async function saveSeries(tx: DB, source: Source, status: "ACTIVE" | "PAUSED" | "STOPPED", occurrenceDate: string, now: Date, immediate: boolean) {
@@ -172,7 +175,7 @@ export async function prepareDueWeeklyPlan(sourceId: string, now: Date) {
     const source = await tx.timePoll.findUnique({ where: { id: sourceId }, select: sourceFields });
     const row = source?.weeklyPlan;
     if (!source || row?.status !== "ACTIVE" || !row.nextRunAt || row.nextRunAt > now) return null;
-    if (source.phase !== "CONFIRMED") {
+    if (source.phase !== "CONFIRMED" || !weeklySchedule(source)) {
       await tx.weeklyPlan.update({ where: { sourceId }, data: { status: "STOPPED", readyAt: null, nextRunAt: null, pendingPushIds: [] } });
       return null;
     }

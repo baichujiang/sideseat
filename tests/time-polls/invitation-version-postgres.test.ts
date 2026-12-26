@@ -33,7 +33,10 @@ test("Current invitations alone reserve seats, join Calendar and qualify a repea
   }
   const [creatorId, peerId] = ids;
   const token = randomUUID();
+  // Use a single-day, quarter-hour aligned slot. The wall clock may include
+  // milliseconds or cross midnight, which cannot be repeated as a poll.
   const chosenStart = new Date(Date.now() + 2 * 86_400_000);
+  chosenStart.setUTCHours(9, 0, 0, 0);
   const poll = await db.timePoll.create({ data: {
     creatorId, token, title: "Coffee", timeZone: "Europe/Berlin", dates: [chosenStart.toISOString().slice(0, 10)],
     startMinute: 600, endMinute: 720, slots: [], phase: "INVITING", planningMode: "FIXED", expectedCount: 2,
@@ -68,7 +71,9 @@ test("Current invitations alone reserve seats, join Calendar and qualify a repea
   await renameTimePollParticipant(token, { guestId }, "Renamed", origin);
   assert.deepEqual((await db.timePollInvitation.findUniqueOrThrow({ where: { id: currentGuest.id } })).updatedAt, currentGuest.updatedAt);
   await assert.rejects(accept(peerId), { status: 409 });
-  assert.equal((await getWeeklyPlan(creatorId, token)).status, "PREVIEW");
+  const preview = await getWeeklyPlan(creatorId, token);
+  assert.equal(preview.status, "PREVIEW");
+  assert.equal(preview.endMinute - preview.startMinute, 60);
   await respondPollInvitation(token, { guestId }, { status: "DECLINED", version: 2 }, origin);
   await Promise.all([accept(peerId), accept(peerId)]);
   assert.deepEqual(await calendars(), [creatorId, peerId].sort());

@@ -139,9 +139,12 @@ async function rehearse() {
 
   const preview = await get(path + "/weekly-plan");
   const next = new Date(Date.parse(date) + 7 * 86400_000).toISOString().slice(0, 10);
+  // A fixed invitation has one agreed time. Its earlier availability grid is not a new offer.
+  const fixedStart = Number(formatInTimeZone(new Date(date + "T12:00:00Z"), timeZone, "H")) * 60;
   requireFact(preview.sourceId === pollId && preview.status === "PREVIEW" && !preview.isPlus &&
     !preview.draftReady && preview.occurrenceDate === next && preview.location === plan.location &&
-    preview.timeZone === timeZone && preview.startMinute === 540 && preview.endMinute === 1020, "next week preview");
+    preview.timeZone === timeZone && preview.startMinute === fixedStart && preview.endMinute === fixedStart + 60,
+    "next week preview preserves the fixed local time");
   const membership = await get("/api/v1/me/membership");
   requireFact(membership.tier === "FREE" && !membership.plusExpiresAt && !membership.storeKit.subscriptionExpiresAt &&
     membership.storeKit.productId === "app.sideseat.plus.monthly" && membership.storeKit.appAccountToken &&

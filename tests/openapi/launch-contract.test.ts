@@ -64,6 +64,10 @@ test("weekly drafts are account-scoped and expose no prior participants or answe
     assert.deepEqual(operation.security, signedIn);
     assert.ok(operation.responses[403]);
   }
+  for (const operation of [entry.get, entry.post]) {
+    assert.equal(operation.responses[409].$ref, "#/components/responses/Error",
+      "A fixed activity outside one local poll day requires manual planning.");
+  }
   assert.deepEqual(schemas.WeeklyPlanChangeRequest.required, ["action", "occurrenceDate"]);
   assert.deepEqual(schemas.WeeklyPlanChangeRequest.properties.action.enum, weeklyPlanChange.shape.action.options);
   assert.equal(schemas.WeeklyPlan.additionalProperties, false);

@@ -24,7 +24,31 @@ export type WeeklyPlan = {
 };
 export type WeeklyPlanResult = { plan: WeeklyPlan; createdPollToken: string | null };
 
-type Schedule = Pick<WeeklyPlan, "timeZone" | "startMinute" | "endMinute" | "dates"> & { chosenStart?: Date | null };
+type Schedule = Pick<WeeklyPlan, "timeZone" | "startMinute" | "endMinute" | "dates"> & {
+  planningMode?: string;
+  chosenStart?: Date | null;
+  chosenEnd?: Date | null;
+};
+
+// A fixed plan's original survey window may be much wider than its invitation.
+// A new poll can encode one quarter-hour-aligned interval per local date.
+export function weeklySchedule(source: Schedule) {
+  if (source.planningMode !== "FIXED") return source;
+  const { chosenStart, chosenEnd, timeZone } = source;
+  if (!chosenStart || !chosenEnd || !(chosenEnd > chosenStart)) return null;
+  const start = formatInTimeZone(chosenStart, timeZone, "yyyy-MM-dd'T'HH:mm:ss.SSS");
+  const end = formatInTimeZone(chosenEnd, timeZone, "yyyy-MM-dd'T'HH:mm:ss.SSS");
+  const date = start.slice(0, 10);
+  const minutes = (value: string) => Number(value.slice(11, 13)) * 60 + Number(value.slice(14, 16));
+  const startMinute = minutes(start);
+  const endMinute = end.slice(0, 10) === date ? minutes(end)
+    : end === moveDate(date, 1) + "T00:00:00.000" ? 1440 : -1;
+  if (!start.endsWith(":00.000") || !end.endsWith(":00.000") ||
+    endMinute <= startMinute || startMinute % 15 || endMinute % 15) return null;
+  return { ...source, dates: [date], startMinute, endMinute };
+}
+
+export class UnsupportedWeeklyTime extends Error {}
 
 const dayMs = 86_400_000;
 // Arithmetic on local date keys only. Never offset a UTC meeting instant by 168h.
@@ -44,7 +68,9 @@ function endpoint(date: string, minute: number, zone: string) {
 
 /** One weekly timetable per distinct weekday. Skip an impossible spring-forward
  * boundary instead of quietly moving a 02:30 activity to a different time. */
-export function weeklyWindow(schedule: Schedule, firstAllowed: string | null, now: Date) {
+export function weeklyWindow(source: Schedule, firstAllowed: string | null, now: Date) {
+  const schedule = weeklySchedule(source);
+  if (!schedule) throw new UnsupportedWeeklyTime("This time cannot be repeated as a weekly poll. Please create the next plan manually.");
   const { timeZone, startMinute, endMinute } = schedule;
   const first = [...schedule.dates].sort()[0];
   const offsets = [...new Set(schedule.dates.map(date =>
@@ -55,7 +81,11 @@ export function weeklyWindow(schedule: Schedule, firstAllowed: string | null, no
   // follow-up later than the date actually chosen for the original activity.
   const chosen = schedule.chosenStart ? formatInTimeZone(schedule.chosenStart, timeZone, "yyyy-MM-dd") : first;
   const sourceWeek = Math.max(0, Math.floor((Date.parse(chosen) - Date.parse(first)) / (7 * dayMs)));
-  const requested = firstAllowed ?? moveDate(first, 7 * (sourceWeek + 1));
+  // An existing series may have saved a survey weekday before the fixed time was selected.
+  const earliest = moveDate(first, 7 * (sourceWeek + 1));
+  const requested = firstAllowed && schedule.planningMode === "FIXED"
+    ? moveDate(earliest, Math.max(0, Math.ceil((Date.parse(firstAllowed) - Date.parse(earliest)) / (7 * dayMs))) * 7)
+    : firstAllowed ?? earliest;
   const weeksMissed = Math.max(0, Math.ceil((Date.parse(today) - Date.parse(requested)) / (7 * dayMs)));
   let occurrenceDate = moveDate(requested, weeksMissed * 7);
   for (let week = 0; week < 3; week++, occurrenceDate = moveDate(occurrenceDate, 7)) {
@@ -64,7 +94,7 @@ export function weeklyWindow(schedule: Schedule, firstAllowed: string | null, no
     if (!startsAt || startsAt <= now) continue;
     if (dates.some(date => !endpoint(date, startMinute, timeZone) || !endpoint(date, endMinute, timeZone))) continue;
     const prepareAt = fromZonedTime(moveDate(occurrenceDate, -7) + "T00:00", timeZone);
-    return { occurrenceDate, dates, startsAt, prepareAt };
+    return { occurrenceDate, dates, startsAt, prepareAt, startMinute, endMinute };
   }
   throw new Error("Unable to find valid local dates in the next three weeks.");
 }

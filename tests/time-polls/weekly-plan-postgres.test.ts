@@ -4,6 +4,7 @@ import Module from "node:module";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { PrismaClient } from "@prisma/client";
+import { fromZonedTime } from "date-fns-tz";
 import { moveDate, type WeeklyPlanChange } from "../../lib/time-polls/weekly-plan";
 
 const resolver = Module as typeof Module & { _resolveFilename: (request: string, ...args: unknown[]) => string };
@@ -125,4 +126,54 @@ test("only owner can preview, Plus creates one private draft and explicit confir
     await db.user.deleteMany({ where: { id: { in: [ownerId, peerId] } } });
     await db.$disconnect();
   }
+});
+
+test("fixed previews, reminders and the new empty poll all use 13:00–14:00 Berlin time", { skip: !local }, async t => {
+  const db = new PrismaClient();
+  const { getWeeklyPlan, changeWeeklyPlan, listWeeklyPlans, prepareDueWeeklyPlan, weeklyFailure } =
+    await import("../../lib/api/v1/weekly-plan-service");
+  const key = randomUUID().slice(0, 8);
+  const usernames = ["owner", "peer"].map(role => "fixed_" + key + "_" + role);
+  t.after(async () => {
+    await db.user.deleteMany({ where: { username: { in: usernames } } });
+    await db.$disconnect();
+  });
+  const [owner, peer] = await Promise.all(usernames.map(username => db.user.create({
+    data: { username, hashedPassword: "isolated-test-only", onboardingComplete: true },
+  })));
+  const day = moveDate(new Date().toISOString().slice(0, 10), 3);
+  const timeZone = "Europe/Berlin";
+  const localTime = (date: string, value: string) => fromZonedTime(date + "T" + value + ":00", timeZone);
+  const source = await db.timePoll.create({ data: {
+    creatorId: owner.id, token: randomUUID(), title: "Badminton", location: "Olympiapark", timeZone,
+    dates: [moveDate(day, -1), day], startMinute: 540, endMinute: 1020, slots: [],
+    planningMode: "FIXED", chosenStart: localTime(day, "13:00"), chosenEnd: localTime(day, "14:00"),
+    phase: "CONFIRMED", invitationVersion: 1, confirmedAt: new Date(),
+    invitations: { create: [{ displayName: "Peer", userId: peer.id, version: 1, status: "ACCEPTED" }] },
+  } });
+  const preview = await getWeeklyPlan(owner.id, source.token);
+  const occurrenceDate = moveDate(day, 7);
+  assert.deepEqual(preview.dates, [occurrenceDate]);
+  assert.deepEqual([preview.startMinute, preview.endMinute, preview.isPlus], [780, 840, false]);
+  await db.userMembership.create({ data: { userId: owner.id, plusExpiresAt: new Date(Date.now() + 60 * 86400000) } });
+  await changeWeeklyPlan(owner.id, source.token, { action: "ENABLE", occurrenceDate });
+  const [listed] = (await listWeeklyPlans(owner.id)).plans;
+  assert.deepEqual([listed.startMinute, listed.endMinute], [780, 840]);
+  const first = await db.weeklyPlan.findUniqueOrThrow({ where: { sourceId: source.id } });
+  assert.deepEqual(first.nextRunAt, localTime(occurrenceDate, "13:00"));
+  const created = await changeWeeklyPlan(owner.id, source.token, { action: "CONFIRM", occurrenceDate });
+  assert(created.createdPollToken);
+  const poll = await db.timePoll.findUniqueOrThrow({ where: { token: created.createdPollToken }, include: { _count: true } });
+  assert.deepEqual([poll.startMinute, poll.endMinute, poll.dates], [780, 840, [occurrenceDate]]);
+  assert.deepEqual([poll.planningMode, poll.phase, poll.chosenStart, poll.chosenEnd], ["COLLECT", "COLLECTING", null, null]);
+  assert.equal(poll._count.invitations + poll._count.responses + poll._count.guests + poll._count.calendarEntries, 0);
+  assert.deepEqual((poll.slots as { label: string }[]).map(slot => slot.label), ["13:00", "13:15", "13:30", "13:45"]);
+  const claim = await prepareDueWeeklyPlan(source.id, localTime(occurrenceDate, "11:00"));
+  assert.deepEqual(claim?.startsAt, localTime(moveDate(day, 14), "13:00"));
+  await db.timePoll.update({ where: { id: source.id }, data: { chosenEnd: localTime(moveDate(day, 1), "00:15") } });
+  await assert.rejects(getWeeklyPlan(owner.id, source.token), error =>
+    weeklyFailure(new Request("http://127.0.0.1/"), error).status === 409);
+  assert.deepEqual(await listWeeklyPlans(owner.id), { plans: [] });
+  assert.equal(await prepareDueWeeklyPlan(source.id, localTime(moveDate(day, 14), "13:00")), null);
+  assert.equal((await db.weeklyPlan.findUniqueOrThrow({ where: { sourceId: source.id } })).status, "STOPPED");
 });

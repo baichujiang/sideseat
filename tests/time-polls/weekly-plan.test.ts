@@ -3,7 +3,7 @@ import test from "node:test";
 import { buildApnsPayload } from "../../lib/push/apns-payload";
 import { weeklyPlanReminder } from "../../lib/push/weekly-plan";
 import { buildPollSlots } from "../../lib/time-polls/domain";
-import { minuteLabel, weeklyPlanChange, weeklyWindow } from "../../lib/time-polls/weekly-plan";
+import { minuteLabel, moveDate, UnsupportedWeeklyTime, weeklyPlanChange, weeklyWindow } from "../../lib/time-polls/weekly-plan";
 
 const schedule = { timeZone: "Europe/Berlin", dates: ["2027-03-21"], startMinute: 600, endMinute: 660 };
 
@@ -66,4 +66,44 @@ test("a poll covering multiple weeks starts after its chosen event", () => {
   const next = weeklyWindow({ ...schedule, dates: ["2027-03-21", "2027-03-22", "2027-04-04"],
     chosenStart: new Date("2027-04-04T08:00:00Z") }, null, new Date("2027-03-19T00:00:00Z"));
   assert.deepEqual(next.dates, ["2027-04-11", "2027-04-12"]);
+});
+
+test("fixed plans keep the confirmed weekday and local slot across Berlin DST, not the survey hours", () => {
+  for (const [source, start, end, expected, iso] of [
+    ["2027-03-21", "12:00", "13:00", "2027-03-28", "2027-03-28T11:00:00.000Z"],
+    ["2027-10-24", "11:00", "12:00", "2027-10-31", "2027-10-31T12:00:00.000Z"],
+  ]) {
+    const fixed = { ...schedule, planningMode: "FIXED", startMinute: 540, endMinute: 1020,
+      dates: [moveDate(source, -1), source], chosenStart: new Date(source + "T" + start + ":00Z"),
+      chosenEnd: new Date(source + "T" + end + ":00Z") };
+    const next = weeklyWindow(fixed, null, new Date(source));
+    assert.deepEqual(next.dates, [expected]);
+    assert.deepEqual([next.startMinute, next.endMinute], [780, 840]);
+    assert.equal(next.startsAt.toISOString(), iso);
+    const slots = buildPollSlots({ ...next, timeZone: fixed.timeZone });
+    assert.equal(slots.length, 4);
+    assert.equal(slots[0].label, "13:00");
+    assert.equal(slots[0].start, iso);
+    assert.equal(weeklyWindow(fixed, moveDate(expected, -1), new Date(source)).occurrenceDate, expected);
+    assert.equal(weeklyWindow(fixed, null, next.startsAt).occurrenceDate, moveDate(expected, 7));
+    const collect = weeklyWindow({ ...fixed, planningMode: "COLLECT" }, null, new Date(source));
+    assert.deepEqual(collect.dates, [moveDate(expected, -1), expected]);
+    assert.deepEqual([collect.startMinute, collect.endMinute], [540, 1020]);
+  }
+});
+
+test("fixed plans permit midnight exactly, reject unrepresentable ranges and skip nonexistent times", () => {
+  const now = new Date("2027-03-21T00:00:00Z");
+  const fixed = { ...schedule, planningMode: "FIXED",
+    chosenStart: new Date("2027-03-21T22:00:00Z"), chosenEnd: new Date("2027-03-21T23:00:00Z") };
+  const last = weeklyWindow(fixed, null, now);
+  assert.deepEqual([last.startMinute, last.endMinute], [1380, 1440]);
+  assert.equal(buildPollSlots({ ...last, timeZone: fixed.timeZone }).at(-1)?.end, "2027-03-28T22:00:00.000Z");
+  for (const override of [
+    { chosenStart: null }, { chosenEnd: null }, { chosenStart: fixed.chosenEnd },
+    { chosenStart: new Date("2027-03-21T22:01:00Z") }, { chosenStart: new Date("2027-03-21T22:00:00.001Z") },
+    { chosenEnd: new Date("2027-03-21T23:15:00Z") }, { chosenEnd: new Date("2027-03-22T23:00:00Z") },
+  ]) assert.throws(() => weeklyWindow({ ...fixed, ...override }, null, now), UnsupportedWeeklyTime);
+  assert.equal(weeklyWindow({ ...fixed, chosenStart: new Date("2027-03-21T01:30:00Z"),
+    chosenEnd: new Date("2027-03-21T02:30:00Z") }, null, now).occurrenceDate, "2027-04-04");
 });
