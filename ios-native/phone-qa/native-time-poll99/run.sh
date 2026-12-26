@@ -8,7 +8,7 @@ export SIDESEAT_TIME_POLL_QA_ACCOUNTS_JSON
 ss_qa_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ss_ios_dir=$(CDPATH= cd -- "$ss_qa_dir/../.." && pwd)
 ss_project_dir="$ss_ios_dir/DerivedData-NativePoll-Phone99Project"
-ss_device_udid=${DEVICE_UDID:-$("$ss_ios_dir/scripts/resolve-physical-iphone-udid.sh")}
+ss_device_udid="$("$ss_ios_dir/scripts/resolve-physical-iphone-udid.sh")"
 ss_result=${RESULT_BUNDLE_PATH:-/tmp/sideseat-native-poll-phone99.xcresult}
 "$ss_ios_dir/scripts/bootstrap-xcodegen.sh" >/dev/null
 mkdir -p "$ss_project_dir"

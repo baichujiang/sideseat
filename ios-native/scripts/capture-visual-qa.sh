@@ -16,8 +16,7 @@ usage() {
 Usage: capture-visual-qa.sh [--device [UDID]] [--simulator [UDID]]
 
   --device [UDID]      Run on a paired physical iPhone (required for 真机 §8).
-                       If UDID omitted, picks the first available iPhone from
-                       `xcrun xctrace list devices`.
+                       Omit UDID to require the connected default iPhone 14 Plus.
   --simulator [UDID]   Run on Simulator (default iPhone 17 Pro).
   DEVICE_UDID=...      Same as --device (env).
   SIM_DEVICE_ID=...    Same as --simulator (env).
@@ -59,7 +58,7 @@ cd "$IOS"
 run_appearance() {
   local appearance="$1"
   local destination="$2"
-  echo "==> Appearance: $appearance  destination: $destination"
+  echo "==> Appearance: $appearance  mode: $MODE"
   printf '%s\n' "$appearance" > "$OUT/.appearance"
   # Give SpringBoard / trait collection a beat (simulator simctl already applied).
   sleep 1
@@ -71,12 +70,7 @@ run_appearance() {
 }
 
 if [[ "$MODE" == "device" ]]; then
-  UDID="$(resolve_physical_udid)" || {
-    echo "error: no physical iPhone found. Plug in an iPhone, Trust this computer, enable Developer Mode, then re-run:" >&2
-    echo "  ios-native/scripts/capture-visual-qa.sh --device" >&2
-    exit 1
-  }
-  echo "==> Physical device UDID: $UDID"
+  UDID="$(resolve_physical_udid)"
   DEST="platform=iOS,id=$UDID"
   # No simctl on hardware — app forces scheme via --ui-testing-appearance=.
   run_appearance light "$DEST"

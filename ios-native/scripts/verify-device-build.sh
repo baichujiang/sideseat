@@ -4,7 +4,7 @@ set -eu
 
 root_dir="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
 ios_dir="$root_dir/ios-native"
-device_udid="${DEVICE_UDID:-$($ios_dir/scripts/resolve-physical-iphone-udid.sh)}"
+device_udid="$("$ios_dir/scripts/resolve-physical-iphone-udid.sh")"
 derived_data="${DERIVED_DATA_PATH:-/tmp/SideseatDeviceBuild}"
 app_path="$derived_data/Build/Products/Development-iphoneos/SideSeat.app"
 
@@ -21,7 +21,7 @@ expect_equal() {
   printf 'passed: %s = %s\n' "$label" "$actual"
 }
 
-echo "Building SideSeat-Development for physical iPhone $device_udid"
+echo "Building SideSeat-Development for the selected physical iPhone"
 build_log="$(mktemp -t sideseat-device-build.XXXXXX)"
 trap 'rm -f "$build_log"' EXIT
 if ! xcodebuild build \
