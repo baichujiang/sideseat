@@ -18,6 +18,8 @@
 
 02:36 UTC 在修正每周计划重启逻辑的 `HpNnOCPt54DZBXzPQ6wBH` 上再次运行。三名一次性账号的登录、已确认计划、日历、来信、屏蔽、每周预览、免费权限和删除流程通过。清理成功。未登记新 Apple 审核账号。
 
+02:58 UTC 在 `WkVO-FMoIzJ1N7k-0BXA2` 与 159 项迁移的隔离库运行加强版演练。删除前，审核员和发信人各有两份请求回执。删除审核员后，先检查其账号、回执归属与两份私人结果均已移除，访问凭据返回 401，删除确认只含 `{"deleted":true}`，发信人的两份结果仍可重试。随后清理所有临时账号和关联数据，通过复核。新购关闭，没有使用 Apple 账号。
+
 ## 核对审核说明
 
 - [审核说明](../releases/2026-12-26-store-review/review-notes.txt)中的 `Plans → Confirmed → 示例计划 → Plan again next week → Explore Plus membership` 与[计划详情](../../ios-native/SideSeat/Features/Chat/UnifiedPlanViews.swift)及[每周预览](../../ios-native/SideSeat/Features/Chat/WeeklyPlanView.swift)的展示条件一致。上述登录与预览没有使用短信、学校邮箱、校园网或定位。[应用导航](../../ios-native/SideSeat/Features/Shell/AppShellView.swift)对 Together 另有资格检查。
@@ -32,7 +34,7 @@
 
 ## 复现
 
-使用已完成迁移、关闭新销售及外发服务的独立本机测试环境。在仓库根目录先检查监听进程及工作目录。初始 3767 指向候选副本 `sideseat-candidate-03m1ll6l`，固定时段复测时切到 `sideseat-candidate-ycwqgksa`，01:54 使用 `sideseat-candidate-5nd90f_w`，02:36 使用 `sideseat-candidate-qniqaeyq`。15526 指向隔离 PostgreSQL。脚本不会启动服务。
+使用已完成迁移、关闭新销售及外发服务的独立本机测试环境。在仓库根目录先检查监听进程及工作目录。初始 3767 指向候选副本 `sideseat-candidate-03m1ll6l`，固定时段复测时切到 `sideseat-candidate-ycwqgksa`，01:54 使用 `sideseat-candidate-5nd90f_w`，02:36 使用 `sideseat-candidate-qniqaeyq`，02:58 使用 `sideseat-candidate-d10h48gl`。15526 指向隔离 PostgreSQL。脚本不会启动服务。
 
 ```sh
 lsof -nP -iTCP:3767 -sTCP:LISTEN
