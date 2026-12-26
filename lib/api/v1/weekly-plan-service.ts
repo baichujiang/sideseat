@@ -96,9 +96,10 @@ function present(source: Source, isPlus: boolean, now: Date): WeeklyPlan {
 export async function getWeeklyPlan(userId: string, token: string) {
   const source = await resolveSource(prisma, userId, token);
   const result = present(source, (await getMembership(userId)).tier === "PLUS", new Date());
-  // Only an explicit preview is counted. Background list refreshes never reach here.
+  // A follow-up controls the original series but its preview belongs to the
+  // published poll the organizer opened. List refreshes never reach here.
   await prisma.$executeRaw`UPDATE "TimePoll" SET "firstWeeklyPreviewAt" = CURRENT_TIMESTAMP
-    WHERE "id" = ${source.id} AND "firstWeeklyPreviewAt" IS NULL`;
+    WHERE token = ${token} AND "creatorId" = ${userId} AND phase = 'CONFIRMED' AND "firstWeeklyPreviewAt" IS NULL`;
   return result;
 }
 

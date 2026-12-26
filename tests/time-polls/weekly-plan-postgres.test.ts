@@ -217,8 +217,18 @@ test("a confirmed follow-up can restart the same stopped series after the first 
   await db.timePollInvitation.updateMany({ where: { pollId: source.id, userId: peer.id }, data: { status: "DECLINED" } });
   await change(source.token, "STOP", next);
   await db.userMembership.update({ where: { userId: owner.id }, data: { plusExpiresAt: new Date(0) } });
+  const previewAt = async (id: string) => (await db.timePoll.findUniqueOrThrow({
+    where: { id }, select: { firstWeeklyPreviewAt: true },
+  })).firstWeeklyPreviewAt;
+  await assert.rejects(getWeeklyPlan(peer.id, token), { status: 404 });
+  assert.equal(await previewAt(second.id), null);
   const preview = await getWeeklyPlan(owner.id, token);
   assert.deepEqual([preview.sourceToken, preview.status, preview.isPlus], [source.token, "STOPPED", false]);
+  const viewedAt = await previewAt(second.id);
+  assert(viewedAt);
+  await getWeeklyPlan(owner.id, token);
+  assert.deepEqual(await previewAt(second.id), viewedAt);
+  assert.equal(await previewAt(source.id), null);
   await assert.rejects(change(token, "ENABLE", next), { status: 403 });
   await db.userMembership.update({ where: { userId: owner.id }, data: { plusExpiresAt: plus } });
 

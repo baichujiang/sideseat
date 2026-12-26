@@ -107,7 +107,21 @@ test("Cohort follows confirmed, current-version acceptances and separates real c
   assert.deepEqual(current.ledger, { charged: 3, revoked: 1, euroMilliunits: 5980, otherCurrency: 0, unknownPrice: 0, sandbox: 1, mismatches: 1 });
   assert.equal(current.gifted, 1);
   assert.equal((await subscriptionReport(admin, 30, now)).cohort.shared, 1);
-  await plan(free, 15);
+  // A migration cannot backfill when an invitation was first shared.
+  // Reopening two old bookings adds an observable share, not two bookings.
+  const returning = await person("returning");
+  for (const days of [49, 41]) {
+    const old = await plan(returning, days);
+    await db.timePoll.update({ where: { id: old.id }, data: { firstSharedAt: ago(19), firstWeeklyPreviewAt: ago(18) } });
+  }
+  // This booking follows the organizer's cohort date but predates its own share.
+  const delayed = await plan(free, 18);
+  await db.timePoll.update({ where: { id: delayed.id }, data: { firstSharedAt: ago(16) } });
+  const reopened = await subscriptionReport(admin, 90, now);
+  assert.deepEqual(reopened.cohort, { ...current.cohort, shared: 3, eligible14: 3 });
+  const repeat = await plan(free, 15);
+  // Millisecond ties are valid, including publishing and accepting together.
+  await db.timePoll.update({ where: { id: repeat.id }, data: { firstSharedAt: repeat.confirmedAt } });
   await db.userMembership.create({ data: { userId: main, plusExpiresAt: ago(-17), subscriptionExpiresAt: ago(-17), subscriptionEnvironment: "Production" } });
   const updated = await subscriptionReport(admin, 90, now);
   assert.equal(updated.ledger.mismatches, 0);

@@ -30,7 +30,8 @@ export async function subscriptionReport(viewer: Viewer, days: 30 | 90, now = ne
 
   // The cohort follows each organizer's first observable share, even if the
   // invitation was accepted after publication. Canceled and superseded responses
-  // do not qualify. Only aggregates leave the database.
+  // do not qualify. Old polls can first be observed when reopened long after
+  // booking, so enforce the share boundary on each poll, not just the cohort.
   const [cohortRows, ledgerRows, gifted] = await prisma.$transaction([
     prisma.$queryRaw<Cohort[]>`
       WITH eligible_users AS (
@@ -55,6 +56,7 @@ export async function subscriptionReport(viewer: Viewer, days: 30 | 90, now = ne
           AND p."firstSharedAt" <= ${now} AND i.selected AND i.status = 'ACCEPTED'
           AND (i."guestId" IS NOT NULL OR (i."userId" <> c.uid AND i."userId" IN (SELECT id FROM eligible_users)))
         GROUP BY c.uid, p.id
+        HAVING GREATEST(p."confirmedAt", MIN(i."updatedAt")) >= p."firstSharedAt"
       ), paid AS (
         SELECT a."userId" AS uid, t."purchaseDate" AS purchased, t."transactionReason" AS reason
         FROM "StoreKitPlusTransaction" t
