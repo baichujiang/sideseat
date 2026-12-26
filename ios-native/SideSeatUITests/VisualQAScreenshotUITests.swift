@@ -250,12 +250,18 @@ final class VisualQAScreenshotUITests: XCTestCase {
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         tabButton(in: app, labels: ["Pläne"]).tap()
         for raw in ["waitingResponse", "upcoming", "ended"] {
-            let selector = app.buttons["plans-tab-\(raw)"].firstMatch
+            // Past plans have a dedicated navigation destination, separate from the two live tabs.
+            let selector = app.buttons[raw == "ended" ? "plans-history" : "plans-tab-\(raw)"].firstMatch
             XCTAssertTrue(selector.waitForExistence(timeout: 5))
             XCTAssertTrue(selector.isHittable)
+            // A 44 pt history button can arrive one floating-point step below 44.
+            XCTAssertGreaterThanOrEqual(selector.frame.height.nextUp, 44)
             selector.tap()
-            XCTAssertTrue(selector.isSelected)
-            XCTAssertGreaterThanOrEqual(selector.frame.height, 44)
+            if raw == "ended" {
+                XCTAssertTrue(app.descendants(matching: .any)["plans-history-root"].firstMatch.waitForExistence(timeout: 8))
+            } else {
+                XCTAssertTrue(selector.isSelected)
+            }
             let scroll = app.scrollViews["plans-scroll-\(raw)"].firstMatch
             XCTAssertTrue(scroll.waitForExistence(timeout: 5))
             let card = scroll.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "plans-row-")).firstMatch
@@ -643,6 +649,8 @@ final class VisualQAScreenshotUITests: XCTestCase {
                 "--ui-testing-language=\(language)", "--ui-testing-appearance=\(appearance)",
             ]
             if largeType { app.launchArguments.append("--ui-testing-dynamic-type-accessibility") }
+            app.launchArguments += ["--ui-testing-ephemeral-credentials", "--ui-testing-local-api"]
+            app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
             app.launch()
             let me = tabButton(in: app, labels: ["Me", "我", "Ich"])
             XCTAssertTrue(me.waitForExistence(timeout: 8))

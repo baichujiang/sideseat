@@ -13,9 +13,11 @@ import XCTest
     override func tearDown() { app?.terminate() }
 
     func testFixtureFiveTabsMessagesAndCreation() {
+        #if DEBUG && DEVELOPMENT
         for (language, appearance, large) in variants {
             let tag = "\(language)-\(appearance)-\(large ? "largest" : "normal")"
             launchFixture(language: language, appearance: appearance, large: large)
+            XCTAssertEqual(app.tabBars.firstMatch.buttons.count, 5)
             for index in 0..<5 {
                 let tab = app.tabBars.buttons.element(boundBy: index)
                 XCTAssertTrue(tab.isHittable); tab.tap(); XCTAssertTrue(tab.isSelected)
@@ -25,7 +27,20 @@ import XCTest
                 switch index {
                 case 0:
                     XCTAssertTrue(app.descendants(matching: .any)["together-segmented-control"].firstMatch.waitForExistence(timeout: 10))
+                    let menu = app.buttons["together-section-menu"]
+                    if large || menu.exists {
+                        assertTarget(menu); menu.tap()
+                        let option = app.buttons["together-tab-recommendations"]
+                        assertTarget(option); option.tap()
+                        XCTAssertTrue(option.waitForNonExistence(timeout: 5))
+                    } else {
+                        let tab = app.buttons["together-tab-recommendations"]
+                        assertTarget(tab)
+                        XCTAssertTrue(tab.isSelected)
+                    }
+                    XCTAssertTrue(app.scrollViews["together-section-recommendations"].waitForExistence(timeout: 5))
                 case 1:
+                    XCTAssertTrue(app.buttons["plans-tab-waitingResponse"].isSelected)
                     assertTarget(planCreate)
                     assertTarget(app.buttons["plans-history"])
                 case 2:
@@ -41,8 +56,13 @@ import XCTest
             }
             app.tabBars.buttons.element(boundBy: 3).tap()
             let greetings = app.buttons["inbox-message-requests"], notifications = app.buttons["inbox-notifications"]
-            XCTAssertLessThanOrEqual(greetings.frame.maxX + 4, notifications.frame.minX)
+            // The current strip is a single card divided by one physical pixel.
+            // Check both tap targets, their alignment and their actual destinations.
+            assertTarget(greetings)
+            assertTarget(notifications)
+            XCTAssertLessThan(greetings.frame.maxX, notifications.frame.minX)
             XCTAssertEqual(greetings.frame.minY, notifications.frame.minY, accuracy: 1)
+            XCTAssertEqual(greetings.frame.height, notifications.frame.height, accuracy: 1)
             let unread = notifications.value as? String
             tap(notifications)
             XCTAssertTrue(app.descendants(matching: .any)["notifications-list"].firstMatch.waitForExistence(timeout: 8))
@@ -78,6 +98,7 @@ import XCTest
             let title = app.descendants(matching: .any)["time-poll-title"].firstMatch
             XCTAssertTrue(title.waitForExistence(timeout: 8))
             let create = app.buttons["time-poll-create-confirm"]
+            XCTAssertTrue(create.waitForExistence(timeout: 5))
             XCTAssertFalse(create.isEnabled)
             let dates = app.buttons["plan-date-options"]
             reveal(dates, above: create)
@@ -94,6 +115,9 @@ import XCTest
             assertTarget(planCreate)
             app.terminate()
         }
+        #else
+        XCTFail("The offline fixture requires Development or Preview with local API and ephemeral credentials.")
+        #endif
     }
 
     /// The normal session is used only for a cropped Messages-shortcuts screenshot.
@@ -153,10 +177,15 @@ import XCTest
 
     private func launchFixture(language: String, appearance: String, large: Bool) {
         app?.terminate()
+        #if targetEnvironment(simulator)
+        // Use the scheme's target on the simulator. The phone keeps its explicit Preview selection.
+        app = XCUIApplication()
+        #else
         app = XCUIApplication(bundleIdentifier: bundleID)
+        #endif
         app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-ephemeral-credentials", "--ui-testing-skip-tutorial",
             "--ui-testing-language=\(language)", "--ui-testing-appearance=\(appearance)",
-            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
+            "-UIPreferredContentSizeCategoryName", large ? "UICTContentSizeCategoryAccessibilityXXXL" : "UICTContentSizeCategoryL"]
         if large { app.launchArguments.append("--ui-testing-dynamic-type-accessibility") }
         app.launchArguments += ["--ui-testing-local-api", "--ui-testing-chats", "--ui-testing-message-request",
                 "--ui-testing-notifications", "--ui-testing-notifications-reset", "--ui-testing-discover",
@@ -169,7 +198,7 @@ import XCTest
     }
 
     private var planCreate: XCUIElement {
-        app.buttons.matching(NSPredicate(format: "identifier IN %@", ["plans-create-primary", "plans-create-unified"])).firstMatch
+        app.scrollViews["plans-scroll-waitingResponse"].buttons["plans-create-unified"].firstMatch
     }
 
     private func toolbarButton(_ labels: [String]) -> XCUIElement {
