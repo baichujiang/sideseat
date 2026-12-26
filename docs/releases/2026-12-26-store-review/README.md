@@ -12,6 +12,17 @@
 | [隐私与年龄分级核查](privacy-and-rating.md) | 逐项对照签名包、生产配置和实际数据处理后填入。 |
 | [本地核对](verify.mjs) | 仓库根目录执行 `node --import tsx docs/releases/2026-12-26-store-review/verify.mjs`。覆盖文案长度、链接、三语页面渲染和隐私清单的关键项，结果仅证明本地文件一致。 |
 
+## 验证商店公开链接
+
+先核实本机服务的进程、目录和端口。用以 `.test` 结尾的测试客服邮箱构建本地候选。下方示例使用 3767，按实测端口替换。部署后再将地址改为 `https://www.sideseat.de`，仅运行指定文件。
+
+```sh
+PLAYWRIGHT_STORE_LISTING=1 PLAYWRIGHT_SKIP_WEBSERVER=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:3767 \
+  node_modules/.bin/playwright test e2e/store-listing.spec.ts --reporter=list
+```
+
+[六项匿名检查](../../../e2e/store-listing.spec.ts)按三语商店地址核实窄屏正文、恢复购买说明、退款和取消链接、隐私政策、条款及客服入口。正式域名另查经营者信息是否显示。测试不登录、不发送邮件、不点击外链。经营者名称和地址仍须对照已核验的公开资料逐字核实，实际收件另测。
+
 ## 发行与商品设置提案
 
 | 字段 | 候选值与核对方式 |
