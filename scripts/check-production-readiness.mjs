@@ -1,5 +1,6 @@
 import { storeKitKey } from "../lib/membership/apple-credentials.mjs";
 import { plusAlertUrl } from "../lib/membership/plus-alert-url.mjs";
+import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const required = [
@@ -105,8 +106,44 @@ const requireSales = process.argv.includes("--plus");
 if (!["0", "1"].includes(plusSales) || (requireSales && plusSales !== "1")) {
   failures.push("STOREKIT_PLUS_SALES_ENABLED must be 1 for the commercial release.");
 }
-const verifyDelivery = plusSales === "1" || requireSales || process.argv.includes("--plus-delivery");
+// Match the key formats accepted by lib/push/apns-send.ts. This only tests
+// local usability, not Apple's authorization of the key for a given device.
+function validPushKey(raw) {
+  const value = raw?.trim();
+  if (!value) return false;
+  const pem = value.includes("BEGIN PRIVATE KEY") ? value.replace(/\\n/g, "\n")
+    : ["-----BEGIN PRIVATE KEY-----", ...(value.replace(/\s+/g, "").match(/.{1,64}/g) ?? []), "-----END PRIVATE KEY-----"].join("\n");
+  if (!/^-----BEGIN PRIVATE KEY-----\s+[a-zA-Z0-9+/=\s]+-----END PRIVATE KEY-----$/.test(pem.trim())) return false;
+  try {
+    const key = createPrivateKey(pem);
+    return key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1";
+  } catch {
+    return false;
+  }
+}
+
+const deliveryOnly = process.argv.includes("--plus-delivery");
+if (deliveryOnly && process.env.STOREKIT_PLUS_SALES_ENABLED !== "0") {
+  failures.push("STOREKIT_PLUS_SALES_ENABLED must be explicitly 0 for --plus-delivery.");
+}
+const verifyDelivery = plusSales === "1" || requireSales || deliveryOnly;
 if (verifyDelivery) {
+  if (storeKitEnabled !== "0") {
+    failures.push("STOREKIT_SUPPORT_ENABLED must be 0 for the subscription-only launch.");
+  }
+  if (process.env.APPLE_TEAM_ID?.trim() !== process.env.APNS_TEAM_ID?.trim()) {
+    failures.push("APPLE_TEAM_ID and APNS_TEAM_ID must match for universal links and push.");
+  }
+  const linkBundle = process.env.APPLE_BUNDLE_ID?.trim() || "app.sideseat.mobile";
+  if (linkBundle !== process.env.APNS_BUNDLE_ID?.trim()) {
+    failures.push("APPLE_BUNDLE_ID and APNS_BUNDLE_ID must match.");
+  }
+  for (const prefix of ["APNS_SANDBOX", "APNS_PRODUCTION"]) {
+    if (!/^[A-Z0-9]{10}$/.test(process.env[prefix + "_KEY_ID"]?.trim() ?? "") ||
+        !validPushKey(process.env[prefix + "_KEY_P8"])) {
+      failures.push(prefix + "_KEY_ID and " + prefix + "_KEY_P8 must contain a valid key ID and an ES256 private key.");
+    }
+  }
   if (!storeKitKey()) {
     failures.push("Check STOREKIT_APPLE_ISSUER_ID, STOREKIT_APPLE_KEY_ID and the ES256 STOREKIT_APPLE_PRIVATE_KEY.");
   }

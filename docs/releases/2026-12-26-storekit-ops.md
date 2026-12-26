@@ -18,7 +18,7 @@
 3. `STOREKIT_PLUS_SANDBOX_USER_IDS` 仅填专用测试与审核的 SideSeat 用户 ID，以逗号分隔。沙盒只支持这些账号。移除后读权益立即忽略沙盒订阅，独立赠期仍有效。已产生正式订单的账号不能转作沙盒账号。
 4. 将 Apple 生产和沙盒 [V2 通知](https://developer.apple.com/documentation/appstoreservernotifications/responding-to-app-store-server-notifications)指向核实后的 `https://api.sideseat.de/api/v1/storekit/notifications`。完成 Apple 测试通知和真实沙盒生命周期测试，分别核对环境与查单结果。未签名、本地 StoreKit 配置、Xcode 和 LocalTesting 不能激活服务端 Plus。
 5. 配置 `CRON_SECRET`、`CRON_MONITOR_URLS` 及单独的 `STOREKIT_PLUS_ALERT_URL`。后者应为受控公网 HTTPS 告警接收器，支持 JSON POST，成功返回 2xx，不使用重定向。预检只核对配置格式。须另行在获授权环境验收值守人收到通知、失败通知和漏跑告警。
-6. 开新购使用 `STOREKIT_PLUS_SALES_ENABLED=1`。历史打赏开关 `STOREKIT_SUPPORT_ENABLED` 与月订阅独立。配置后运行 `npm run check:production -- --plus`，核对无占位配置并完成真机验证。停卖且保留订阅交付时执行 `npm run check:production -- --plus-delivery`。两种预检均要求管理员、已核实的公开经营者名称与地址，检查独立告警和密钥格式。服务器 API 实际访问还需单独验证。
+6. 开新购使用 `STOREKIT_PLUS_SALES_ENABLED=1`。首发打赏保持 `STOREKIT_SUPPORT_ENABLED=0`。配置后运行 `npm run check:production -- --plus`，核对无占位配置并完成真机验证。停卖且保留订阅交付时明确设置 `STOREKIT_PLUS_SALES_ENABLED=0`，执行 `npm run check:production -- --plus-delivery`。两种预检均要求管理员、已核实的公开经营者名称与地址，检查独立告警和密钥格式。还会分别解析 `APNS_SANDBOX` 与 `APNS_PRODUCTION` 的密钥，核对关联域与推送使用同一开发团队和包名。Apple 的授权、实际推送和服务器 API 访问还需单独验证。
 7. 用指定 iPhone 14 Plus 的签名候选和独立网页会话完成沙盒购买、续订、停续订、过期、退款、恢复、断网重试和换号隔离。核对同账号能生成私密草稿，并在确认前不产生公开计划。仅在商店、订阅和正式依赖全部通过后交由持有人手动发布。
 
 ## 每周草稿提醒

@@ -186,6 +186,10 @@ describe("production readiness guard", () => {
         cwd: repoRoot, env: validProductionEnv(overrides), encoding: "utf8",
       });
     const sales = {
+      APNS_PRODUCTION_KEY_ID: "PROD123456",
+      APNS_PRODUCTION_KEY_P8: ephemeralAppleCredentials().STOREKIT_APPLE_PRIVATE_KEY.replace(/\n/g, "\\n"),
+      APNS_SANDBOX_KEY_ID: "SAND123456",
+      APNS_SANDBOX_KEY_P8: ephemeralAppleCredentials().STOREKIT_APPLE_PRIVATE_KEY.split("\n").slice(1, -2).join(""),
       STOREKIT_PLUS_SALES_ENABLED: "1",
       STOREKIT_PLUS_ALERT_URL: "https://monitor.sideseat.de/alerts",
       STOREKIT_APPLE_APP_ID: "1234567890",
@@ -195,11 +199,31 @@ describe("production readiness guard", () => {
       ADMIN_USER_IDS: "operator",
       STOREKIT_PLUS_SANDBOX_USER_IDS: "app-review",
     };
-    assert.equal(commercial(sales).status, 0);
+    const enabled = commercial(sales);
+    assert.equal(enabled.status, 0, enabled.stderr);
     const delivery = (overrides: Partial<NodeJS.ProcessEnv>) => spawnSync(process.execPath, ["scripts/check-production-readiness.mjs", "--plus-delivery"], {
       cwd: repoRoot, env: validProductionEnv({ ...sales, STOREKIT_PLUS_SALES_ENABLED: "0", ...overrides }), encoding: "utf8",
     });
     assert.equal(delivery({}).status, 0);
+    for (const flag of ["1", "", undefined]) {
+      const wrongMode = delivery({ STOREKIT_PLUS_SALES_ENABLED: flag });
+      assert.equal(wrongMode.status, 1);
+      assert.match(wrongMode.stderr, /explicitly 0 for --plus-delivery/);
+    }
+    for (const [field, value] of Object.entries({
+      STOREKIT_SUPPORT_ENABLED: "1",
+      APPLE_TEAM_ID: "ANOTHER123",
+      APPLE_BUNDLE_ID: "app.sideseat.mobile.preview",
+      APNS_SANDBOX_KEY_P8: "do-not-log-this-key",
+      APNS_PRODUCTION_KEY_P8: "do-not-log-this-key",
+    })) {
+      const override = { [field]: value, STOREKIT_VERIFICATION_MODE: "strict" };
+      for (const result of [delivery(override), commercial({ ...sales, ...override })]) {
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, new RegExp(field));
+        assert(!result.stderr.includes("do-not-log-this-key"));
+      }
+    }
     assert.equal(delivery({ STOREKIT_APPLE_PRIVATE_KEY: "test-only" }).status, 1);
     assert.equal(commercial({ ...sales, STOREKIT_APPLE_PRIVATE_KEY: "test-only" }).status, 1);
     const monitors = JSON.parse(validProductionEnv().CRON_MONITOR_URLS!);
