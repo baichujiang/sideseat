@@ -94,6 +94,7 @@
 		4D0F44D82269287A1E751401 /* ChatEntryButtonPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21421CD03F86BE1E6FCEBDFD /* ChatEntryButtonPhoneUITests.swift */; };
 		4DFA8A6A4FBC78829F2EC71A /* CombinedTogetherPhoneUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 581649B790BC39B0A74B8CA6 /* CombinedTogetherPhoneUITests.swift */; };
 		4E2D07BF1D5EC43C407546E3 /* PlansStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C191A45032E16A760B9C346 /* PlansStore.swift */; };
+		4EEDB1949DF408B5A65B420F /* CrashReportingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20558B9017E4B7E528DF5A20 /* CrashReportingTests.swift */; };
 		4F5F7BC65A341DF5A2679E75 /* PlanCancellationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50815624BB3031A64ACBCAC5 /* PlanCancellationUITests.swift */; };
 		4FE0DE4EE144BD5386F72EA5 /* PlanPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F81D54C02CFCBEB4751ABA8 /* PlanPresentation.swift */; };
 		504A1CFABEDCD77FCD4B366E /* PlanCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 496182E114CE1ADDF9CBD1B2 /* PlanCardView.swift */; };
@@ -326,6 +327,7 @@
 		1DCB595CA475FBE1636C29DD /* AvailabilityGestureUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvailabilityGestureUITests.swift; sourceTree = "<group>"; };
 		1F214C2F712C9A6079E5D9B9 /* ContactsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsStore.swift; sourceTree = "<group>"; };
 		1F64CDB3CE97C3E2B027F55A /* CalendarImageInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarImageInput.swift; sourceTree = "<group>"; };
+		20558B9017E4B7E528DF5A20 /* CrashReportingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReportingTests.swift; sourceTree = "<group>"; };
 		21421CD03F86BE1E6FCEBDFD /* ChatEntryButtonPhoneUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatEntryButtonPhoneUITests.swift; sourceTree = "<group>"; };
 		22C8CE032ACEB321C2797799 /* ChatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatModels.swift; sourceTree = "<group>"; };
 		22F420D7045FA8264D98B094 /* DiscoverCityPreferenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverCityPreferenceTests.swift; sourceTree = "<group>"; };
@@ -615,6 +617,7 @@
 				552B30C2604314E5CB4F7EB5 /* ClientConfigurationTests.swift */,
 				C25FEA39CE720EBB74D7B997 /* ConversationPlansTests.swift */,
 				3841B46647A86508AB1446B1 /* CourseModelsTests.swift */,
+				20558B9017E4B7E528DF5A20 /* CrashReportingTests.swift */,
 				E4793DD95879802D1A232D2A /* CurrentUserTests.swift */,
 				22F420D7045FA8264D98B094 /* DiscoverCityPreferenceTests.swift */,
 				E073C688D902C02A99DC2B75 /* DiscoverImagePreprocessorTests.swift */,
@@ -1528,6 +1531,7 @@
 				3019843A92C48CAF427773F2 /* ClientConfigurationTests.swift in Sources */,
 				77001344FA523F4A5CE81366 /* ConversationPlansTests.swift in Sources */,
 				DA5AF475FC523F1855EE30BC /* CourseModelsTests.swift in Sources */,
+				4EEDB1949DF408B5A65B420F /* CrashReportingTests.swift in Sources */,
 				A690905FA0B0B8E52C5CE39B /* CurrentUserTests.swift in Sources */,
 				3F1B2DFD7BA2F4E51FEE91F2 /* DiscoverCityPreferenceTests.swift in Sources */,
 				879B17FC38045E95B547F3CC /* DiscoverImagePreprocessorTests.swift in Sources */,

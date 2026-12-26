@@ -13,12 +13,38 @@ enum CrashReporting {
         SentrySDK.start { options in
             options.dsn = dsn
             options.environment = environment ?? "unknown"
-            options.sendDefaultPii = false
-            options.enableAutoSessionTracking = true
-            options.tracesSampleRate = 0.05
+            configureDiagnostics(options)
 #if DEBUG
             options.debug = true
 #endif
+        }
+    }
+
+    static func configureDiagnostics(_ options: Options) {
+        options.sendDefaultPii = false
+        // Both HTTP paths and accessibility identifiers can contain invitation
+        // tokens. Never collect them, including on rejected requests.
+        options.enableNetworkTracking = false
+        options.enableNetworkBreadcrumbs = false
+        options.enableCaptureFailedRequests = false
+        options.enableAutoBreadcrumbTracking = false
+        options.reportAccessibilityIdentifier = false
+        options.enableUserInteractionTracing = false
+        options.enableFileIOTracing = false
+        options.attachScreenshot = false
+        options.attachViewHierarchy = false
+
+        // Session reports use a persistent installation ID outside beforeSend.
+        // Keep crash frames and sampled launch/rendering diagnostics.
+        options.enableAutoSessionTracking = false
+        options.tracesSampleRate = 0.05
+        options.beforeSend = { event in
+            event.user = nil
+            event.request = nil
+            event.breadcrumbs = nil
+            event.extra = nil
+            event.context?["user info"] = nil
+            return event
         }
     }
 }

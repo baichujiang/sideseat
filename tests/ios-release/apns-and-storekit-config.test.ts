@@ -391,7 +391,7 @@ describe("native iOS release assets", () => {
     const project = readRepoFile("ios-native/project.yml");
 
     assert.match(source, /import Sentry/);
-    assert.match(source, /SentrySDK\.start/);
+    assert.match(source, /SentrySDK\.start[\s\S]*configureDiagnostics\(options\)/);
     assert.match(source, /sendDefaultPii = false/);
     assert.match(
       appDelegate,
