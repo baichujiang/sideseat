@@ -37,6 +37,8 @@ enum CrashReporting {
         // Session reports use a persistent installation ID outside beforeSend.
         // Keep crash frames and sampled launch/rendering diagnostics.
         options.enableAutoSessionTracking = false
+        options.enableLogs = false
+        options.enableMetrics = false
         options.tracesSampleRate = 0.05
         options.beforeSend = { event in
             event.user = nil
@@ -44,6 +46,8 @@ enum CrashReporting {
             event.breadcrumbs = nil
             event.extra = nil
             event.context?["user info"] = nil
+            // The crash reporter also derives an application-specific device hash.
+            event.context?["app"]?["device_app_hash"] = nil
             return event
         }
     }

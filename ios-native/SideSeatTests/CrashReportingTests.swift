@@ -20,6 +20,8 @@ struct CrashReportingTests {
         #expect(!options.attachScreenshot)
         #expect(!options.attachViewHierarchy)
         #expect(!options.enableAutoSessionTracking)
+        #expect(!options.enableMetrics)
+        #expect(!options.enableLogs)
         #expect(options.enableCrashHandler)
         #expect(options.tracesSampleRate?.doubleValue == 0.05)
     }
@@ -38,7 +40,11 @@ struct CrashReportingTests {
         tap.message = "private-button-identifier"
         event.breadcrumbs = [tap]
         event.extra = ["response": "private-message"]
-        event.context = ["user info": ["detail": "private-message"], "os": ["name": "iOS"]]
+        event.context = [
+            "user info": ["detail": "private-message"],
+            "os": ["name": "iOS"],
+            "app": ["app_version": "1.0", "device_app_hash": "private-hash"]
+        ]
         event.releaseName = "local-test"
         let filter = try #require(options.beforeSend)
         let filtered = try #require(filter(event))
@@ -47,6 +53,8 @@ struct CrashReportingTests {
         #expect(filtered.breadcrumbs == nil)
         #expect(filtered.extra == nil)
         #expect(filtered.context?["user info"] == nil)
+        #expect(filtered.context?["app"]?["device_app_hash"] == nil)
+        #expect(filtered.context?["app"]?["app_version"] as? String == "1.0")
         #expect(filtered.context?["os"]?["name"] as? String == "iOS")
         #expect(filtered.releaseName == "local-test")
         #expect(filtered.level == .fatal)
