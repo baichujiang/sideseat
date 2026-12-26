@@ -79,8 +79,10 @@ struct MembershipView: View {
         .manageSubscriptionsSheet(isPresented: $showingManagement)
         .task { await refresh() }
         .refreshable { await refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: .sideSeatSubscriptionUpdated)) { _ in
-            if !subscription.working { Task { await refresh() } }
+        .onReceive(NotificationCenter.default.publisher(for: .sideSeatSubscriptionUpdated)) { notification in
+            if let event = store.receiveDelivery(notification, epoch: session.authorizationGeneration) {
+                subscription.receivedDelivery(event)
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && !subscription.working { Task { await refresh() } }
@@ -133,6 +135,7 @@ struct MembershipView: View {
         }
         .disabled(subscription.working || store.isLoading)
         Section {
+            Link("Subscription help", destination: URL(string: "https://www.sideseat.de/support")!)
             Link("Privacy policy", destination: URL(string: "https://www.sideseat.de/privacy")!)
             Link("Terms of use", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
         }

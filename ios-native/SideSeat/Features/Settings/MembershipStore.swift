@@ -33,6 +33,22 @@ final class MembershipStore {
         membership = updated
         issue = nil
     }
+
+    @discardableResult
+    func receiveDelivery(_ notification: Notification, epoch: UInt64) -> PlusDeliveryUpdate? {
+        guard let event = notification.object as? PlusDeliveryUpdate, event.epoch == epoch else { return nil }
+        // Unfinished purchases belong to the App Store account and may predate this login.
+        let current = membership?.storeKit?.appAccountToken
+        if let updated = event.membership {
+            guard updated.storeKit?.appAccountToken == event.appAccountToken else { return nil }
+            if let current, current != event.appAccountToken { return nil }
+            applyVerifiedMembership(updated)
+        } else if current != event.appAccountToken {
+            return nil
+        }
+        return event
+    }
+
     private(set) var isLoading = false
     private(set) var isRedeeming = false
     private(set) var issue: String?

@@ -39,8 +39,62 @@ struct PlusSubscriptionTests {
         #expect(!wrongProduct.acceptsNewPurchase)
         let account = try #require(value.storeKit)
         #expect(account.canUseHistory(account.appAccountToken))
-        #expect(!account.canUseHistory(UUID()), "Expired subscriptions cannot be repurchased on a different SideSeat account")
+        #expect(!account.canUseHistory(UUID()), "Another account's subscription cannot be restored directly")
         #expect(!account.canUseHistory(nil))
+    }
+
+    @Test("Recovery runs when active or reconnected without replaying duplicate path events")
+    func onlineRecovery() {
+        var path = PlusRecoveryPath()
+        let attempts = [false, true, true, false, true].map { path.shouldRetry(connected: $0) }
+        #expect(attempts == [false, true, false, false, true])
+        var foreground = PlusRecoveryPath()
+        let first = foreground.shouldRetry(connected: true)
+        #expect(first)
+    }
+
+    @MainActor
+    @Test("Delayed delivery cannot update a signed-out session or a different membership")
+    func deliveryEpoch() {
+        let store = MembershipStore()
+        let token = UUID()
+        func member(_ id: UUID, _ paid: Bool) -> NativeMembership {
+            NativeMembership(tier: paid ? "PLUS" : "FREE", plusExpiresAt: paid ? "2099-12-01T10:00:00Z" : nil,
+                             alreadyRedeemed: nil, storeKit: PlusOffer(productId: PlusOffer.monthlyID,
+                             appAccountToken: id, purchasingEnabled: true, subscriptionExpiresAt: nil, environment: nil))
+        }
+        func notify(_ id: UUID, _ generation: UInt64) -> Notification {
+            Notification(name: .sideSeatSubscriptionUpdated, object: PlusDeliveryUpdate(epoch: generation, appAccountToken: id, membership: member(id, true)))
+        }
+        store.applyVerifiedMembership(member(token, false))
+        let wrongAccount = store.receiveDelivery(notify(UUID(), 1), epoch: 1)
+        let stale = store.receiveDelivery(notify(token, 1), epoch: 2)
+        #expect(wrongAccount == nil && stale == nil)
+        #expect(store.membership?.isPlus == false)
+        func failure(_ id: UUID) -> Notification {
+            Notification(name: .sideSeatSubscriptionUpdated, object: PlusDeliveryUpdate(epoch: 2, appAccountToken: id, membership: nil))
+        }
+        let pending = failure(token)
+        let unrelated = store.receiveDelivery(failure(UUID()), epoch: 2)
+        let unknown = MembershipStore().receiveDelivery(pending, epoch: 2)
+        #expect(unrelated == nil && unknown == nil)
+        #expect(store.receiveDelivery(pending, epoch: 2) != nil)
+        #expect(store.membership?.isPlus == false)
+        store.receiveDelivery(notify(token, 2), epoch: 2)
+        #expect(store.membership?.isPlus == true)
+    }
+
+    @Test("Only an expired transaction for a different account may ask the server about a new purchase")
+    func expiredPurchase() {
+        let now = Date()
+        let token = UUID()
+        let offer = PlusOffer(productId: PlusOffer.monthlyID, appAccountToken: token, purchasingEnabled: true,
+                              subscriptionExpiresAt: nil, environment: nil)
+        #expect(!offer.requiresResubscriptionCheck(account: nil, expiresAt: now, now: now))
+        #expect(!offer.requiresResubscriptionCheck(account: token, expiresAt: now, now: now))
+        #expect(!offer.requiresResubscriptionCheck(account: UUID(), expiresAt: nil, now: now))
+        #expect(!offer.requiresResubscriptionCheck(account: UUID(), expiresAt: now.addingTimeInterval(1), now: now))
+        #expect(offer.requiresResubscriptionCheck(account: UUID(), expiresAt: now, now: now))
     }
 
     @Test("Weekly preview uses local dates, preserves a midnight boundary and opens the Plans tab")

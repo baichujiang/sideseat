@@ -149,7 +149,7 @@ struct PlansRootView: View {
             }
         }) { draft in
             NavigationStack {
-                WeeklyPlanSheet(token: draft.sourceToken) { token in
+                WeeklyPlanSheet(token: draft.sourceToken, dismiss: { linkedDraft = nil }) { token in
                     createdWeeklyToken = token
                     linkedDraft = nil
                 }

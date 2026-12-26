@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 import StoreKit
 
@@ -12,6 +13,11 @@ struct PlusOffer: Decodable, Sendable {
 
     func canUseHistory(_ previousAccount: UUID?) -> Bool {
         previousAccount == appAccountToken
+    }
+
+    func requiresResubscriptionCheck(account: UUID?, expiresAt: Date?, now: Date = Date()) -> Bool {
+        guard let account, !canUseHistory(account), let expiresAt else { return false }
+        return expiresAt <= now
     }
 
     static let monthlyID = "app.sideseat.plus.monthly"
@@ -31,18 +37,54 @@ extension Notification.Name {
     static let sideSeatSubscriptionUpdated = Notification.Name("SideSeat.subscription.updated")
 }
 
+/// Scoped to the signed-in session. A delayed response must never update a different account.
+struct PlusDeliveryUpdate: Sendable {
+    let epoch: UInt64
+    let appAccountToken: UUID
+    let membership: NativeMembership?
+}
+
+struct PlusRecoveryPath {
+    private var online = false
+
+    mutating func shouldRetry(connected: Bool) -> Bool {
+        defer { online = connected }
+        return connected && !online
+    }
+}
+
 /// A verified transaction remains unfinished until the API binds it to the correct account.
 @MainActor
 enum PlusTransactionDelivery {
     static func listen(using session: SessionStore) async {
         guard session.canMakeAuthenticatedRequests else { return }
         let epoch = session.authorizationGeneration
-        async let pending: Void = retryUnfinished(using: session, epoch: epoch)
         for await update in Transaction.updates {
             guard !Task.isCancelled, epoch == session.authorizationGeneration else { break }
             await recover(update, session: session)
         }
-        await pending
+    }
+
+    /// The first online event runs a sweep on foreground entry. Subsequent
+    /// sweeps require a real offline-to-online transition. Never poll StoreKit.
+    static func recoverWhileActive(using session: SessionStore) async {
+        guard session.canMakeAuthenticatedRequests else { return }
+        let epoch = session.authorizationGeneration
+        let monitor = NWPathMonitor()
+        let (paths, sender) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(2))
+        monitor.pathUpdateHandler = { path in sender.yield(path.status == .satisfied) }
+        monitor.start(queue: DispatchQueue(label: "app.sideseat.plus.network"))
+        defer {
+            monitor.cancel()
+            sender.finish()
+        }
+        var state = PlusRecoveryPath()
+        for await connected in paths {
+            guard !Task.isCancelled, epoch == session.authorizationGeneration else { break }
+            if state.shouldRetry(connected: connected) {
+                await retryUnfinished(using: session, epoch: epoch)
+            }
+        }
     }
 
     private static func retryUnfinished(using session: SessionStore, epoch: UInt64) async {
@@ -53,30 +95,36 @@ enum PlusTransactionDelivery {
     }
 
     private static func recover(_ result: VerificationResult<Transaction>, session: SessionStore) async {
-        guard case .verified(let transaction) = result, transaction.productID == PlusOffer.monthlyID else { return }
+        guard case .verified(let transaction) = result, transaction.productID == PlusOffer.monthlyID,
+              let token = transaction.appAccountToken else { return }
+        let epoch = session.authorizationGeneration
         do {
             _ = try await deliver(result, using: session)
         } catch {
             // Keep the transaction for the next recovery attempt. Never expose a signed payload in logs.
-            NotificationCenter.default.post(name: .sideSeatSubscriptionUpdated, object: nil,
-                userInfo: ["pendingDelivery": true])
+            guard !Task.isCancelled, epoch == session.authorizationGeneration else { return }
+            if let status = (error as? APIClientError)?.statusCode, (400..<500).contains(status), status != 429 { return }
+            NotificationCenter.default.post(name: .sideSeatSubscriptionUpdated,
+                object: PlusDeliveryUpdate(epoch: epoch, appAccountToken: token, membership: nil))
         }
     }
 
     @discardableResult
     static func deliver(_ result: VerificationResult<Transaction>, using session: SessionStore) async throws -> NativeMembership {
         guard case .verified(let transaction) = result, transaction.productID == PlusOffer.monthlyID,
-              transaction.appAccountToken != nil else { throw StoreKitError.notAvailableInStorefront }
+              let token = transaction.appAccountToken else { throw StoreKitError.notAvailableInStorefront }
         let epoch = session.authorizationGeneration
         let response: APIEnvelope<NativeMembership> = try await session.sendAuthorized(
             "api/v1/me/membership/transactions", method: .post,
             body: NativeStoreKitAcknowledgeRequest(signedTransaction: result.jwsRepresentation))
         guard epoch == session.authorizationGeneration,
-              response.data.storeKit?.appAccountToken == transaction.appAccountToken else {
+              response.data.storeKit?.appAccountToken == token else {
             throw SessionError.authenticationRequired
         }
         await transaction.finish()
-        NotificationCenter.default.post(name: .sideSeatSubscriptionUpdated, object: nil)
+        guard epoch == session.authorizationGeneration else { throw SessionError.authenticationRequired }
+        NotificationCenter.default.post(name: .sideSeatSubscriptionUpdated,
+            object: PlusDeliveryUpdate(epoch: epoch, appAccountToken: token, membership: response.data))
         return response.data
     }
 }
@@ -88,6 +136,14 @@ final class PlusSubscription {
     private(set) var working = false
     private(set) var message: String?
     private(set) var loadingProduct = false
+
+    func receivedDelivery(_ event: PlusDeliveryUpdate) {
+        if event.membership == nil {
+            message = AppLocalization.string("Purchase verification is incomplete. Check your connection and restore purchases.")
+        } else {
+            message = nil
+        }
+    }
 
     func refresh(_ offer: PlusOffer?) async {
         guard let offer, offer.acceptsNewPurchase else { product = nil; return }
@@ -115,11 +171,32 @@ final class PlusSubscription {
         do {
             // An expired chain can keep its original transaction identifier on resubscription.
             if let history = await Transaction.latest(for: product.id) {
-                guard case .verified(let prior) = history, offer.canUseHistory(prior.appAccountToken) else {
-                    message = AppLocalization.string("Sign in to the SideSeat account you used to subscribe.")
+                guard epoch == session.authorizationGeneration else { return }
+                guard case .verified(let prior) = history, prior.productID == product.id else {
+                    message = AppLocalization.string("Subscriptions are currently unavailable.")
                     return
                 }
-                if prior.revocationDate == nil, let end = prior.expirationDate, end > Date() {
+                if !offer.canUseHistory(prior.appAccountToken) {
+                    guard offer.requiresResubscriptionCheck(account: prior.appAccountToken, expiresAt: prior.expirationDate) else {
+                        message = AppLocalization.string("Sign in to the SideSeat account you used to subscribe.")
+                        return
+                    }
+                    // No old access is restored. Only the server can confirm Apple expiry and account deletion.
+                    struct Permission: Decodable, Sendable { let canResubscribe: Bool }
+                    do {
+                        guard epoch == session.authorizationGeneration else { return }
+                        let permission: APIEnvelope<Permission> = try await session.sendAuthorized(
+                            "api/v1/me/membership/resubscription", method: .post,
+                            body: NativeStoreKitAcknowledgeRequest(signedTransaction: history.jwsRepresentation))
+                        guard epoch == session.authorizationGeneration, permission.data.canResubscribe else { return }
+                    } catch {
+                        guard epoch == session.authorizationGeneration else { return }
+                        message = (error as? APIClientError)?.statusCode == 409
+                            ? AppLocalization.string("Sign in to the SideSeat account you used to subscribe.")
+                            : AppLocalization.string("Subscriptions are currently unavailable.")
+                        return
+                    }
+                } else if prior.revocationDate == nil, let end = prior.expirationDate, end > Date() {
                     let confirmed = try await PlusTransactionDelivery.deliver(history, using: session)
                     guard epoch == session.authorizationGeneration else { return }
                     store.applyVerifiedMembership(confirmed)

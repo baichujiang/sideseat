@@ -32,8 +32,8 @@ import XCTest
 
     /// Only disposable, locally registered accounts. No purchase is initiated.
     func testWeeklyFreePreviewAndRecoveryActions() throws {
-        try XCTSkipUnless(URL(string: api)?.host == "127.0.0.1" &&
-            ProcessInfo.processInfo.environment["SIDESEAT_TIME_POLL_QA"] == "weekly")
+        let mode = ProcessInfo.processInfo.environment["SIDESEAT_TIME_POLL_QA"] ?? ""
+        try XCTSkipUnless(URL(string: api)?.host == "127.0.0.1" && ["weekly", "weekly-deny"].contains(mode))
         let stamp = UUID().uuidString.lowercased().prefix(8)
         let password = "Local" + stamp + "Aa4"
         func signup(_ prefix: String) throws -> String {
@@ -70,6 +70,25 @@ import XCTest
             XCTAssertTrue(button.isHittable)
         }
         loginUI(0)
+        if mode == "weekly-deny" {
+            // Use an isolated simulator with a fresh install or an existing denial.
+            // Verify UNUserNotificationCenter's actual status before opening Plans.
+            let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let deny = system.alerts.buttons.matching(NSPredicate(format: "label IN %@",
+                ["不允许", "Don’t Allow", "Don't Allow", "Nicht erlauben"])).firstMatch
+            if deny.waitForExistence(timeout: 6) { deny.tap() }
+            tab("Me")
+            let settings = app.buttons["me-settings"]
+            XCTAssertTrue(settings.waitForExistence(timeout: 8))
+            reveal(settings)
+            settings.tap()
+            let notifications = app.buttons["settings-notifications"]
+            XCTAssertTrue(notifications.waitForExistence(timeout: 8))
+            let off = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Off"), object: notifications)
+            XCTAssertEqual(XCTWaiter.wait(for: [off], timeout: 8), .completed)
+            attach("weekly-notifications-off")
+            app.navigationBars.buttons.firstMatch.tap()
+        }
         tab("Plans")
         app.buttons["plans-tab-upcoming"].tap()
         let card = app.buttons["plans-coordinated-\(token)"]
@@ -83,6 +102,12 @@ import XCTest
         let offer = app.buttons["weekly-plan-offer"]
         XCTAssertTrue(offer.waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Olympiapark"].exists)
+        let agreed = try XCTUnwrap(ISO8601DateFormatter().date(from: date + "T12:00:00Z"))
+        var berlin = Calendar(identifier: .gregorian)
+        berlin.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Berlin"))
+        let hour = berlin.component(.hour, from: agreed)
+        let interval = String(format: "%02d:00 – %02d:00", hour, hour + 1)
+        XCTAssertTrue(app.staticTexts[interval].exists, "A fixed activity must keep its agreed local time.")
         XCTAssertFalse(app.buttons["weekly-plan-create"].exists)
         attach("weekly-private-preview")
         offer.tap()

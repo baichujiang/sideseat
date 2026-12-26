@@ -91,7 +91,7 @@ struct WeeklyPlanButton: View {
             }
         }) {
             NavigationStack {
-                WeeklyPlanSheet(token: token) { newToken in
+                WeeklyPlanSheet(token: token, dismiss: { presenting = false }) { newToken in
                     createdToken = newToken
                     presenting = false
                 }
@@ -102,16 +102,20 @@ struct WeeklyPlanButton: View {
 
 struct WeeklyPlanSheet: View {
     @Environment(SessionStore.self) private var session
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var membership = MembershipStore()
     @State private var draft: WeeklyPlanDraft?
     @State private var showingPlus = false
     @State private var busy = false
+    @State private var reloadAfterDelivery = false
+    @State private var waitingForPlan = false
     @State private var issue: String?
     @State private var confirmStop = false
     @State private var confirmSkip = false
     let token: String
+    // Keep dismissal with the presenting sheet. Reading the navigation dismiss
+    // action here can repeatedly invalidate the root when pushing Plus on iOS 17.
+    let dismiss: () -> Void
     let onCreate: (String) -> Void
 
     private struct Result: Decodable, Sendable {
@@ -137,7 +141,7 @@ struct WeeklyPlanSheet: View {
                 footer: {
                     Text("Each week starts with a new link. Nobody is invited and no replies are copied.")
                 }
-                actions(draft)
+                if !waitingForPlan { actions(draft) }
             }
             if busy { ProgressView() }
             if let issue {
@@ -163,8 +167,30 @@ struct WeeklyPlanSheet: View {
             }
         }
         .task { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .sideSeatSubscriptionUpdated)) { notification in
+            guard let event = membership.receiveDelivery(notification, epoch: session.authorizationGeneration) else { return }
+            if event.membership == nil {
+                issue = AppLocalization.string("Purchase verification is incomplete. Check your connection and restore purchases.")
+                return
+            }
+            // Stale free actions must disappear even if the plan refresh fails offline.
+            waitingForPlan = true
+            if showingPlus { showingPlus = false }
+            else if busy { reloadAfterDelivery = true }
+            else { Task { await load() } }
+        }
+        .onChange(of: busy) { _, working in
+            if !working && reloadAfterDelivery {
+                reloadAfterDelivery = false
+                Task { await load() }
+            }
+        }
         .onChange(of: showingPlus) { _, showing in
-            if !showing { Task { await load() } }
+            if !showing {
+                if membership.membership?.isPlus == true { waitingForPlan = true }
+                if busy { reloadAfterDelivery = true }
+                else { Task { await load() } }
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && !showingPlus { Task { await load() } }
@@ -212,6 +238,7 @@ struct WeeklyPlanSheet: View {
             let result: APIEnvelope<WeeklyPlanDraft> = try await session.sendAuthorized(path)
             guard epoch == session.authorizationGeneration else { return }
             draft = result.data
+            if !reloadAfterDelivery { waitingForPlan = false }
             issue = nil
         } catch { issue = error.localizedDescription }
     }

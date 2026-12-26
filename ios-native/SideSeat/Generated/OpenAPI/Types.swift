@@ -584,6 +584,9 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/v1/me/membership/transactions`.
     /// - Remark: Generated from `#/paths//api/v1/me/membership/transactions/post(verifyPlusTransaction)`.
     func verifyPlusTransaction(_ input: Operations.VerifyPlusTransaction.Input) async throws -> Operations.VerifyPlusTransaction.Output
+    /// - Remark: HTTP `POST /api/v1/me/membership/resubscription`.
+    /// - Remark: Generated from `#/paths//api/v1/me/membership/resubscription/post(checkPlusResubscription)`.
+    func checkPlusResubscription(_ input: Operations.CheckPlusResubscription.Input) async throws -> Operations.CheckPlusResubscription.Output
     /// Idempotent per authenticated account and code, including retries after expiry or capacity exhaustion. Membership days extend the later of now or current expiry.
     ///
     /// - Remark: HTTP `POST /api/v1/me/membership/redeem`.
@@ -2646,6 +2649,17 @@ extension APIProtocol {
         body: Operations.VerifyPlusTransaction.Input.Body
     ) async throws -> Operations.VerifyPlusTransaction.Output {
         try await verifyPlusTransaction(Operations.VerifyPlusTransaction.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// - Remark: HTTP `POST /api/v1/me/membership/resubscription`.
+    /// - Remark: Generated from `#/paths//api/v1/me/membership/resubscription/post(checkPlusResubscription)`.
+    internal func checkPlusResubscription(
+        headers: Operations.CheckPlusResubscription.Input.Headers = .init(),
+        body: Operations.CheckPlusResubscription.Input.Body
+    ) async throws -> Operations.CheckPlusResubscription.Output {
+        try await checkPlusResubscription(Operations.CheckPlusResubscription.Input(
             headers: headers,
             body: body
         ))
@@ -21489,6 +21503,56 @@ internal enum Components {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
                 self.data = try container.decode(
                     Components.Schemas.SubscriptionMembershipStatus.self,
+                    forKey: .data
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "data"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PlusResubscriptionEnvelope`.
+        internal struct PlusResubscriptionEnvelope: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PlusResubscriptionEnvelope/data`.
+            internal struct DataPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/PlusResubscriptionEnvelope/data/canResubscribe`.
+                internal var canResubscribe: Swift.Bool
+                /// Creates a new `DataPayload`.
+                ///
+                /// - Parameters:
+                ///   - canResubscribe:
+                internal init(canResubscribe: Swift.Bool) {
+                    self.canResubscribe = canResubscribe
+                }
+                internal enum CodingKeys: String, CodingKey {
+                    case canResubscribe
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.canResubscribe = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .canResubscribe
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "canResubscribe"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/PlusResubscriptionEnvelope/data`.
+            internal var data: Components.Schemas.PlusResubscriptionEnvelope.DataPayload
+            /// Creates a new `PlusResubscriptionEnvelope`.
+            ///
+            /// - Parameters:
+            ///   - data:
+            internal init(data: Components.Schemas.PlusResubscriptionEnvelope.DataPayload) {
+                self.data = data
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case data
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.data = try container.decode(
+                    Components.Schemas.PlusResubscriptionEnvelope.DataPayload.self,
                     forKey: .data
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
@@ -70349,6 +70413,309 @@ internal enum Operations {
             }
         }
     }
+    /// - Remark: HTTP `POST /api/v1/me/membership/resubscription`.
+    /// - Remark: Generated from `#/paths//api/v1/me/membership/resubscription/post(checkPlusResubscription)`.
+    internal enum CheckPlusResubscription {
+        internal static let id: Swift.String = "checkPlusResubscription"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/v1/me/membership/resubscription/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CheckPlusResubscription.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.CheckPlusResubscription.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.CheckPlusResubscription.Input.Headers
+            /// - Remark: Generated from `#/paths/api/v1/me/membership/resubscription/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/me/membership/resubscription/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.VerifyPlusTransactionRequest)
+            }
+            internal var body: Operations.CheckPlusResubscription.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                headers: Operations.CheckPlusResubscription.Input.Headers = .init(),
+                body: Operations.CheckPlusResubscription.Input.Body
+            ) {
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/me/membership/resubscription/POST/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/v1/me/membership/resubscription/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.PlusResubscriptionEnvelope)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.PlusResubscriptionEnvelope {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.CheckPlusResubscription.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.CheckPlusResubscription.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// The previous account is gone and Apple confirms expiration. No subscription has been purchased, restored or moved.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/resubscription/post(checkPlusResubscription)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.CheckPlusResubscription.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.CheckPlusResubscription.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/resubscription/post(checkPlusResubscription)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            internal var badRequest: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/resubscription/post(checkPlusResubscription)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            internal var unauthorized: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/resubscription/post(checkPlusResubscription)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            internal var forbidden: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/resubscription/post(checkPlusResubscription)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            internal var conflict: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/resubscription/post(checkPlusResubscription)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/resubscription/post(checkPlusResubscription)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            internal var tooManyRequests: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/resubscription/post(checkPlusResubscription)/responses/500`.
+            ///
+            /// HTTP response code: `500 internalServerError`.
+            case internalServerError(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.internalServerError`.
+            ///
+            /// - Throws: An error if `self` is not `.internalServerError`.
+            /// - SeeAlso: `.internalServerError`.
+            internal var internalServerError: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .internalServerError(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/me/membership/resubscription/post(checkPlusResubscription)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            internal var serviceUnavailable: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Idempotent per authenticated account and code, including retries after expiry or capacity exhaustion. Membership days extend the later of now or current expiry.
     ///
     /// - Remark: HTTP `POST /api/v1/me/membership/redeem`.
@@ -77330,6 +77697,29 @@ internal enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/time-polls/{token}/weekly-plan/get(getWeeklyPlan)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            internal var conflict: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
                             response: self
                         )
                     }

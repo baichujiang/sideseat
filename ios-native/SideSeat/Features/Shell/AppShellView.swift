@@ -131,6 +131,10 @@ struct AppShellView: View {
             canMakeAuthenticatedRequests: session.canMakeAuthenticatedRequests)) {
             await PlusTransactionDelivery.listen(using: session)
         }
+        .task(id: "\(session.authorizationGeneration):\(session.canMakeAuthenticatedRequests):\(scenePhase == .active)") {
+            guard scenePhase == .active else { return }
+            await PlusTransactionDelivery.recoverWhileActive(using: session)
+        }
         .task {
             routePendingDeepLink()
         }

@@ -32,6 +32,7 @@ struct DeleteAccountSheet: View {
 
                 Section {
                     Text("Deleting your account does not cancel an Apple subscription. Cancel it separately to stop future charges.")
+                    Text("Deleting this account removes its Plus access. You can’t restore that subscription on another SideSeat account.")
                     Button("Manage subscription") { managingSubscription = true }
                         .accessibilityIdentifier("delete-account-subscriptions")
                 }
