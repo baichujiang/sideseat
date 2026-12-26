@@ -23,7 +23,7 @@ export function ProfileBioEditor({ initialBio }: { initialBio: string }) {
     setError("");
     const parsed = homeProfileQuickSchema.shape.bio.safeParse(draft.trim() === "" ? "" : draft.trim());
     if (!parsed.success) {
-      setError(parsed.error.errors[0]?.message ?? t.errorInvalidBio);
+      setError(parsed.error.issues[0]?.message ?? t.errorInvalidBio);
       return;
     }
     startTransition(async () => {

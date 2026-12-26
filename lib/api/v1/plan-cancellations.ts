@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -9,7 +10,7 @@ import type { UserPushPayload } from "@/lib/push/apns-payload";
 
 export const planCancellationSchema = z.object({
   reasonCode: z.enum(["SCHEDULE_CHANGED", "UNWELL", "SAFETY", "OTHER"]).nullable().optional(),
-  note: z.string().trim().max(240).nullable().optional(),
+  note: z.string().trim().max(240).superRefine(checkPublishedText).nullable().optional(),
 }).strict();
 export type PlanCancellationInput = z.infer<typeof planCancellationSchema>;
 const visiblePlan = {

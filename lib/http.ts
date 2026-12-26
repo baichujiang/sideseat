@@ -13,7 +13,7 @@ export function parseBody<T>(
 ): { ok: true; data: T } | { ok: false; error: string } {
   const result = schema.safeParse(body);
   if (!result.success) {
-    const err = result.error.errors[0];
+    const err = result.error.issues[0];
     const path = err.path.length ? `${err.path.join(".")}: ` : "";
     return { ok: false, error: `${path}${err.message}` };
   }
@@ -32,7 +32,7 @@ export function error(message: string, status = 400, code?: string) {
 }
 
 export function formatZodError(cause: ZodError): string {
-  const first = cause.errors[0];
+  const first = cause.issues[0];
   if (!first) return "Invalid request.";
   const path = first.path.length ? `${first.path.join(".")}: ` : "";
   return `${path}${first.message}`;

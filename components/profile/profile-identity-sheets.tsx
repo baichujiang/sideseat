@@ -190,7 +190,7 @@ export function ProfileIdentitySheets({
     setError("");
     const parsed = homeProfileQuickSchema.shape.bio.safeParse(draftBio.trim() === "" ? "" : draftBio.trim());
     if (!parsed.success) {
-      setError(parsed.error.errors[0]?.message ?? t.errorInvalidBio);
+      setError(parsed.error.issues[0]?.message ?? t.errorInvalidBio);
       return;
     }
     startTransition(async () => {
@@ -209,7 +209,7 @@ export function ProfileIdentitySheets({
     setError("");
     const parsedBio = homeProfileQuickSchema.shape.bio.safeParse(draftBio.trim() === "" ? "" : draftBio.trim());
     if (!parsedBio.success) {
-      setError(parsedBio.error.errors[0]?.message ?? t.errorInvalidBio);
+      setError(parsedBio.error.issues[0]?.message ?? t.errorInvalidBio);
       return;
     }
     const nextAvatar = draftAvatarId ?? avatarId ?? AVATAR_IDS[0];

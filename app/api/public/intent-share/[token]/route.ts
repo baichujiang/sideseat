@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import { after } from "next/server";
 import { prisma } from "@/lib/db/prisma";
 import { z } from "zod";
@@ -14,7 +15,7 @@ export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ token: string }> };
 const input = z.discriminatedUnion("action", [
   z.object({ action: z.literal("START") }),
-  z.object({ action: z.literal("SEND"), body: z.string().trim().min(1).max(500), selectedTime: sharedTimeSelectionSchema.optional() }),
+  z.object({ action: z.literal("SEND"), body: z.string().trim().min(1).max(500).superRefine(checkPublishedText), selectedTime: sharedTimeSelectionSchema.optional() }),
   z.object({ action: z.literal("REGISTER"), username: loginUsernameField(LOGIN_USERNAME_MESSAGES_EN), password: z.string().min(8).max(72) }),
 ]);
 function failure(request: Request, cause: unknown) {

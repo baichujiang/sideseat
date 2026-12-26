@@ -160,22 +160,30 @@ test("SI-08: real parser boundary completes malformed JSON, provider outage and 
   const key = process.env.DASHSCOPE_API_KEY;
   t.after(() => { if (key === undefined) delete process.env.DASHSCOPE_API_KEY; else process.env.DASHSCOPE_API_KEY = key; });
   process.env.DASHSCOPE_API_KEY = "test-only";
+  let calls = 0;
   let body = "not JSON";
   let fail = false;
   t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    calls++;
     const request = JSON.parse(String(init?.body));
     assert.equal(request.messages[1].content, "明天上午10:00取充电线");
     assert.match(request.messages[0].content, /Do NOT fill missing/);
     if (fail) throw new Error("provider unavailable");
     return Response.json({ choices: [{ message: { content: body } }] });
   });
+  for (const allowDashScope of [false, undefined]) {
+    const basic = await parseNaturalLanguageSchedule({ text: "明天上午10:00取充电线", locale: "zh-CN", referenceTime: new Date(normal), categories: [], allowDashScope });
+    assert.ok(basic.data.events.length > 0);
+    assert.equal(calls, 0, "missing or declined consent never contacts the AI provider");
+  }
   for (const mode of ["bad-json", "bad-fields", "outage", "unconfigured"]) {
     body = JSON.stringify({ events: [{ title: "取充电线", endAt: "11:00" }] });
     if (mode === "bad-json") body = "not JSON";
     if (mode === "outage") fail = true;
     if (mode === "unconfigured") delete process.env.DASHSCOPE_API_KEY;
-    const result = await parseNaturalLanguageSchedule({ text: "明天上午10:00取充电线", locale: "zh-CN", referenceTime: new Date(normal), categories: [] });
+    const result = await parseNaturalLanguageSchedule({ allowDashScope: true, text: "明天上午10:00取充电线", locale: "zh-CN", referenceTime: new Date(normal), categories: [] });
     assert.equal(result.data.events[0].endAt, "2026-10-04T08:15:00.000Z", mode);
     assert.deepEqual(result.data.warnings, []);
   }
+  assert.equal(calls, 3);
 });

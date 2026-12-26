@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import { z } from "zod";
 
 import { schoolDirectory } from "@/lib/constants/schools";
@@ -28,7 +29,8 @@ export function loginUsernameField(messages: LoginUsernameMessages) {
     .max(32, messages.tooLong)
     .transform((s) => s.toLowerCase())
     .refine((s) => /^[a-z0-9_-]+$/.test(s), { message: messages.invalid })
-    .refine((s) => !s.startsWith("guest_"), { message: messages.reserved });
+    .refine((s) => !s.startsWith("guest_"), { message: messages.reserved })
+    .superRefine(checkPublishedText);
 }
 
 const usernameSchema = loginUsernameField(LOGIN_USERNAME_MESSAGES_EN);
@@ -68,7 +70,8 @@ export function signupDisplayNameField(messages: SignupDisplayNameMessages) {
     .trim()
     .min(2, messages.tooShort)
     .max(32, messages.tooLong)
-    .refine((s) => !emailAddressShape.test(s), { message: messages.notEmailLike });
+    .refine((s) => !emailAddressShape.test(s), { message: messages.notEmailLike })
+    .superRefine(checkPublishedText);
 }
 
 export function createSignupEmailSchema(

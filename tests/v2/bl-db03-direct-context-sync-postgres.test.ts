@@ -888,6 +888,18 @@ async function createFixtureTables(
       'SOURCE_REMOVED', 'SAFETY_UNAVAILABLE'
     );
 
+    -- Pair-wide blocking also locks current plans. The fixture has no shared
+    -- plans, but the absence check must run against real relations.
+    CREATE TABLE "TimePoll" (
+      "id" TEXT PRIMARY KEY,
+      "phase" TEXT NOT NULL
+    );
+    CREATE TABLE "TimePollInvitation" (
+      "id" TEXT PRIMARY KEY,
+      "pollId" TEXT NOT NULL REFERENCES "TimePoll"("id"),
+      "userId" TEXT,
+      "selected" BOOLEAN NOT NULL DEFAULT TRUE
+    );
     CREATE TABLE "Connection" (
       "id" TEXT PRIMARY KEY,
       "userAId" TEXT NOT NULL,

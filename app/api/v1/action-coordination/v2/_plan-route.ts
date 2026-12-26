@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -8,9 +9,9 @@ export const actionPlanIdentifierSchema = z.string().min(1).max(128);
 export const actionPlanInputSchema = z
   .object({
     planType: z.enum(["STUDY", "MEAL", "SPORTS", "LANGUAGE", "CUSTOM"]),
-    title: z.string().trim().min(1).max(120),
-    location: z.string().trim().max(120).nullable().optional(),
-    message: z.string().trim().max(500).nullable().optional(),
+    title: z.string().trim().min(1).max(120).superRefine(checkPublishedText),
+    location: z.string().trim().max(120).superRefine(checkPublishedText).nullable().optional(),
+    message: z.string().trim().max(500).superRefine(checkPublishedText).nullable().optional(),
     startTime: z.string().datetime({ offset: true }),
     endTime: z.string().datetime({ offset: true }),
   })

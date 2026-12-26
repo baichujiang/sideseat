@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import { z } from "zod";
 
 import {
@@ -64,9 +65,9 @@ export const createScheduleShareSchema = z
 
 export const createScheduleShareProposalSchema = z
   .object({
-    title: z.string().trim().min(1).max(SCHEDULE_SHARE_TITLE_MAX_LENGTH),
-    note: z.string().trim().max(SCHEDULE_SHARE_NOTE_MAX_LENGTH).optional().or(z.literal("")),
-    location: z.string().trim().max(SCHEDULE_SHARE_LOCATION_MAX_LENGTH).optional().or(z.literal("")),
+    title: z.string().trim().min(1).max(SCHEDULE_SHARE_TITLE_MAX_LENGTH).superRefine(checkPublishedText),
+    note: z.string().trim().max(SCHEDULE_SHARE_NOTE_MAX_LENGTH).superRefine(checkPublishedText).optional().or(z.literal("")),
+    location: z.string().trim().max(SCHEDULE_SHARE_LOCATION_MAX_LENGTH).superRefine(checkPublishedText).optional().or(z.literal("")),
     startTime: isoDate,
     endTime: isoDate,
   })

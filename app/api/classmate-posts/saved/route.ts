@@ -23,7 +23,7 @@ export async function GET(request: Request) {
       take: url.searchParams.get("take") ?? undefined,
     });
     if (!parsed.success) {
-      return error(parsed.error.errors[0]?.message ?? "Invalid query.");
+      return error(parsed.error.issues[0]?.message ?? "Invalid query.");
     }
     const { page, take } = parsed.data;
     const skip = (page - 1) * take;

@@ -62,15 +62,16 @@
     "ios:test-performance": "ios-native/scripts/run-performance-gates.sh"
   },
   "dependencies": {
+    "@apple/app-store-server-library": "^4.0.0",
     "@capacitor/app": "^8.1.0",
     "@capacitor/cli": "^8.3.4",
     "@capacitor/core": "^8.3.4",
-    "@capacitor/ios": "^8.3.4",
+    "@capacitor/ios": "^8.7.2",
     "@capacitor/keyboard": "^8.0.3",
     "@capacitor/push-notifications": "^8.1.1",
     "@capacitor/splash-screen": "^8.0.1",
     "@capacitor/status-bar": "^8.0.2",
-    "@hookform/resolvers": "^3.9.0",
+    "@hookform/resolvers": "^5.9.2",
     "@prisma/client": "^5.18.0",
     "@radix-ui/react-popover": "^1.1.15",
     "@vercel/blob": "^2.3.3",
@@ -81,7 +82,7 @@
     "date-fns-tz": "^3.2.0",
     "jose": "^5.6.3",
     "lucide-react": "^0.441.0",
-    "next": "^15.5.23",
+    "next": "^15.5.31",
     "node-ical": "^0.26.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
@@ -90,7 +91,7 @@
     "stripe": "^17.7.0",
     "tailwind-merge": "^2.5.2",
     "web-push": "^3.6.7",
-    "zod": "^3.23.8",
+    "zod": "^4.6.7",
     "zustand": "^4.5.5"
   },
   "devDependencies": {
@@ -117,7 +118,13 @@
   "overrides": {
     "next": {
       "postcss": "8.5.26",
-      "sharp": "0.35.3"
+      "sharp": "0.35.6"
+    },
+    "@capacitor/cli": {
+      "tar": "8.2.1"
+    },
+    "rimraf": {
+      "glob": "15.0.14"
     }
   }
 }

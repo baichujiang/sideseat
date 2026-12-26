@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
@@ -22,7 +23,7 @@ export const dynamic = "force-dynamic";
 
 const postIdSchema = z.string().cuid();
 const questionWriteSchema = z.object({
-  body: z.string().trim().min(1).max(500),
+  body: z.string().trim().min(1).max(500).superRefine(checkPublishedText),
   parentId: z.string().cuid().optional(),
 });
 

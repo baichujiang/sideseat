@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import {
   SocialIntentTopic,
   SportTag,
@@ -77,6 +78,7 @@ const sportOtherNoteSchema = z
   .trim()
   .min(1)
   .max(60)
+  .superRefine(checkPublishedText)
   .nullable()
   .optional();
 const studyGoalSchema = z
@@ -84,15 +86,21 @@ const studyGoalSchema = z
   .trim()
   .max(80)
   .nullable()
-  .optional()
-  .transform((value) => value === "" ? null : value);
+  .transform((value) => value === "" ? null : value)
+  .superRefine((value, ctx) => {
+    if (value) checkPublishedText(value, ctx);
+  })
+  .optional();
 const activityTextSchema = z
   .string()
   .trim()
   .max(80)
   .nullable()
-  .optional()
-  .transform((value) => value === "" ? null : value);
+  .transform((value) => value === "" ? null : value)
+  .superRefine((value, ctx) => {
+    if (value) checkPublishedText(value, ctx);
+  })
+  .optional();
 
 type ActivityTextSelection = Readonly<{
   topic?: SocialIntentTopic;
@@ -244,7 +252,7 @@ const intentFields = {
   automaticMatching: z.literal(true).optional(),
   exploreVisible: z.boolean().optional(),
   timeZone: timeZoneSchema,
-  note: z.string().trim().max(160).nullable().optional(),
+  note: z.string().trim().max(160).superRefine(checkPublishedText).nullable().optional(),
 } as const;
 
 export const weeklyIntentCreateSchema = z

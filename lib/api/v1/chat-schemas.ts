@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import { z } from "zod";
 
 export const directMessagePageQuerySchema = z.object({
@@ -8,7 +9,7 @@ export const directMessagePageQuerySchema = z.object({
 export const communityMessagePageQuerySchema = directMessagePageQuerySchema;
 
 export const communityTextMessageSchema = z.object({
-  body: z.string().trim().min(1).max(500),
+  body: z.string().trim().min(1).max(500).superRefine(checkPublishedText),
   replyToId: z.string().cuid().optional(),
 });
 

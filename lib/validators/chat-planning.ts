@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import { PlanType } from "@prisma/client";
 import { z } from "zod";
 
@@ -67,9 +68,9 @@ export const availabilityShareSchema = z
 export const planRequestCreateSchema = z
   .object({
     planType: z.nativeEnum(PlanType).optional().default(PlanType.CUSTOM),
-    title: z.string().trim().min(1).max(120),
-    location: z.string().trim().max(120).optional().or(z.literal("")),
-    message: z.string().trim().max(500).optional().or(z.literal("")),
+    title: z.string().trim().min(1).max(120).superRefine(checkPublishedText),
+    location: z.string().trim().max(120).superRefine(checkPublishedText).optional().or(z.literal("")),
+    message: z.string().trim().max(500).superRefine(checkPublishedText).optional().or(z.literal("")),
     startTime: isoDateString,
     endTime: isoDateString,
     receiverUserId: z.string().cuid().optional(),
@@ -116,9 +117,9 @@ export const planRequestActionSchema = z.object({
 export const counterProposeSchema = z
   .object({
     planType: z.nativeEnum(PlanType).optional().default(PlanType.CUSTOM),
-    title: z.string().trim().min(1).max(120),
-    location: z.string().trim().max(120).optional().or(z.literal("")),
-    message: z.string().trim().max(500).optional().or(z.literal("")),
+    title: z.string().trim().min(1).max(120).superRefine(checkPublishedText),
+    location: z.string().trim().max(120).superRefine(checkPublishedText).optional().or(z.literal("")),
+    message: z.string().trim().max(500).superRefine(checkPublishedText).optional().or(z.literal("")),
     startTime: isoDateString,
     endTime: isoDateString,
   })

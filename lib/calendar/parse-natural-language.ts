@@ -36,12 +36,13 @@ export async function parseNaturalLanguageSchedule(params: {
   text: string;
   locale: AppLocale;
   referenceTime?: Date;
+  allowDashScope?: boolean;
   categories: UserCategoryForMapping[];
 }): Promise<{ ok: true; data: ParseNaturalScheduleResult }> {
   // Freeze one clock before the network request, including any fallback (SI-05).
   const referenceTime = params.referenceTime ?? new Date();
   let extracted: unknown;
-  if (isDashScopeConfigured()) {
+  if (params.allowDashScope === true && isDashScopeConfigured()) {
     try {
       const content = await dashScopeChatCompletion({
         temperature: 0,

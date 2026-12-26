@@ -325,11 +325,13 @@ function SmartCalendar({
     setBusy(true);
     setError("");
     const form = new FormData(event.currentTarget);
+    const consent = event.currentTarget.elements.namedItem("allowDashScope");
+    if (consent instanceof HTMLInputElement) consent.checked = false;
     try {
       const data = await webRequest<ParseNaturalScheduleResult>(
         "/api/v1/calendar/parse-natural",
         "POST",
-        { text: form.get("text"), locale: "zh-CN" },
+        { text: form.get("text"), locale: "zh-CN", allowDashScope: form.has("allowDashScope") },
       );
       setResult(data.events);
     } catch (cause) {
@@ -346,9 +348,12 @@ function SmartCalendar({
             name="text"
             required
             placeholder="例如：明天下午三点在图书馆复习两小时"
-            maxLength={5000}
+            maxLength={2000}
           />
         </Field>
+        <label className="sw-muted">
+          <input type="checkbox" name="allowDashScope" disabled={busy} /> 允许本次将上方文字发送给阿里云百炼（DashScope）用于 AI 日程识别。不勾选时仅由 SideSeat 进行基础解析。
+        </label>
         <button className="sw-button sw-soft" disabled={busy}>
           <Sparkles size={15} />
           {busy ? "整理中…" : "整理为日程"}

@@ -4,6 +4,7 @@ import { calendarEventSchema } from "@/lib/validators/calendar";
 
 export const parseNaturalScheduleRequestSchema = z.object({
   text: z.string().trim().min(1, "Describe at least one event.").max(2000),
+  allowDashScope: z.boolean().optional(),
   locale: z.enum(["zh-CN", "en"]).optional(),
 });
 

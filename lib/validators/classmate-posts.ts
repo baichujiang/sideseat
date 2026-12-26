@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import { ClassmatePostInsightKind } from "@prisma/client";
 import { z } from "zod";
 
@@ -251,10 +252,10 @@ export const createClassmatePostSchema = z
       .max(CLASSMATE_POST_CITY_MAX_LEN)
       .default(DEFAULT_DISCOVER_SERVED_CITY),
     category: classmatePostCategorySchema.optional(),
-    title: z.string().trim().min(1, "Add a short title.").max(CLASSMATE_POST_TITLE_MAX_LEN),
+    title: z.string().trim().min(1, "Add a short title.").max(CLASSMATE_POST_TITLE_MAX_LEN).superRefine(checkPublishedText),
     body: z.preprocess(
       (v) => (v == null ? undefined : v),
-      z.string().trim().max(CLASSMATE_POST_BODY_MAX_LEN).optional(),
+      z.string().trim().max(CLASSMATE_POST_BODY_MAX_LEN).superRefine(checkPublishedText).optional(),
     ),
     tags: classmatePostTagsSchema,
     visibility: classmatePostVisibilitySchema.default("CITY_INTERNATIONALS"),
@@ -267,7 +268,7 @@ export const createClassmatePostSchema = z
       .string()
       .refine((s) => !Number.isNaN(Date.parse(s)), "Choose a valid end time.")
       .optional(),
-    location: z.string().trim().max(120).optional(),
+    location: z.string().trim().max(120).superRefine(checkPublishedText).optional(),
     capacity: z.number().int().min(2).max(500).optional(),
     /** ISO-8601 instant; accept any string `Date` can parse. */
     expiresAt: z
@@ -391,10 +392,10 @@ export type CreateClassmatePostInput = z.infer<typeof createClassmatePostSchema>
 export const updateClassmatePostSchema = z
   .object({
     city: z.string().trim().min(1).max(CLASSMATE_POST_CITY_MAX_LEN),
-    title: z.string().trim().min(1, "Add a short title.").max(CLASSMATE_POST_TITLE_MAX_LEN),
+    title: z.string().trim().min(1, "Add a short title.").max(CLASSMATE_POST_TITLE_MAX_LEN).superRefine(checkPublishedText),
     body: z.preprocess(
       (v) => (v == null ? undefined : v),
-      z.string().trim().max(CLASSMATE_POST_BODY_MAX_LEN).optional(),
+      z.string().trim().max(CLASSMATE_POST_BODY_MAX_LEN).superRefine(checkPublishedText).optional(),
     ),
     tags: classmatePostTagsSchema,
     visibility: classmatePostVisibilitySchema,
@@ -407,7 +408,7 @@ export const updateClassmatePostSchema = z
       .string()
       .refine((s) => !Number.isNaN(Date.parse(s)), "Choose a valid end time.")
       .optional(),
-    location: z.string().trim().max(120).optional(),
+    location: z.string().trim().max(120).superRefine(checkPublishedText).optional(),
     capacity: z.number().int().min(2).max(500).optional(),
     expiresAt: z
       .string()

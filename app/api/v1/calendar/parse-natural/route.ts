@@ -47,6 +47,7 @@ export async function POST(request: Request) {
     });
     const result = await parseNaturalLanguageSchedule({
       text: parsed.data.text,
+      allowDashScope: parsed.data.allowDashScope === true,
       locale: parsed.data.locale ?? "en",
       categories,
     });

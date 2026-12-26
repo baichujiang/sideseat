@@ -26,7 +26,7 @@ export function ProfileNicknameEditor({ initialNickname }: { initialNickname: st
     setError("");
     const parsed = homeProfileQuickSchema.shape.nickname.safeParse(draft.trim());
     if (!parsed.success) {
-      setError(parsed.error.errors[0]?.message ?? pf.unableToSave);
+      setError(parsed.error.issues[0]?.message ?? pf.unableToSave);
       return;
     }
     startTransition(async () => {

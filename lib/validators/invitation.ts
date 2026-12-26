@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import { ReportReason, ReportStatus } from "@prisma/client";
 import { z } from "zod";
 
@@ -7,7 +8,7 @@ import { z } from "zod";
 
 /** Plain text — used by course-room and group chat APIs. */
 export const chatTextMessageSchema = z.object({
-  body: z.string().min(1).max(500),
+  body: z.string().min(1).max(500).superRefine(checkPublishedText),
   /** Optional: if present, this message is a reply to the given message in the
    *  same chat. The API validates ownership/visibility before persisting. */
   replyToId: z.string().cuid().optional(),
@@ -19,14 +20,14 @@ export const messageSchema = chatTextMessageSchema;
 const directMessageDiscriminated = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("TEXT"),
-    body: z.string().trim().min(1).max(500),
+    body: z.string().trim().min(1).max(500).superRefine(checkPublishedText),
     replyToId: z.string().cuid().optional(),
     actionContextId: z.string().min(1).max(128).optional(),
   }),
   z.object({
     type: z.literal("IMAGE"),
     imageUrl: z.string().min(1).max(4_000_000),
-    body: z.string().max(500).optional(),
+    body: z.string().max(500).superRefine(checkPublishedText).optional(),
     replyToId: z.string().cuid().optional(),
     actionContextId: z.string().min(1).max(128).optional(),
   }),
@@ -34,8 +35,8 @@ const directMessageDiscriminated = z.discriminatedUnion("type", [
     type: z.literal("LOCATION"),
     locationLat: z.number().gte(-90).lte(90),
     locationLng: z.number().gte(-180).lte(180),
-    locationName: z.string().max(200).optional().or(z.literal("")),
-    body: z.string().max(500).optional(),
+    locationName: z.string().max(200).superRefine(checkPublishedText).optional().or(z.literal("")),
+    body: z.string().max(500).superRefine(checkPublishedText).optional(),
     replyToId: z.string().cuid().optional(),
     actionContextId: z.string().min(1).max(128).optional(),
   }),
@@ -63,7 +64,7 @@ export type DirectMessageInput = z.infer<typeof directMessageDiscriminated>;
  */
 export const startConversationSchema = z.object({
   peerId: z.string().cuid(),
-  body: z.string().min(1).max(500),
+  body: z.string().min(1).max(500).superRefine(checkPublishedText),
   courseId: z.string().cuid().optional(),
 });
 

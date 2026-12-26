@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import { LanguageProficiency, LanguageTag, StudentStatus, UserGender } from "@prisma/client";
 import { z } from "zod";
 
@@ -49,8 +50,8 @@ export const profileUsernameChangeSchema = z.object({
 });
 
 export const homeProfileQuickSchema = z.object({
-  nickname: z.string().min(2).max(32),
-  bio: z.string().max(120).optional().or(z.literal("")),
+  nickname: z.string().min(2).max(32).superRefine(checkPublishedText),
+  bio: z.string().max(120).superRefine(checkPublishedText).optional().or(z.literal("")),
 });
 
 /** PATCH /api/profile/privacy — visibility toggles only. */
@@ -70,8 +71,8 @@ export const profilePrivacyPatchSchema = z
 /** PATCH: update nickname and/or bio independently (at least one field required). */
 export const homeProfileQuickPatchSchema = z
   .object({
-    nickname: z.string().min(2).max(32).optional(),
-    bio: z.string().max(120).optional().or(z.literal("")),
+    nickname: z.string().min(2).max(32).superRefine(checkPublishedText).optional(),
+    bio: z.string().max(120).superRefine(checkPublishedText).optional().or(z.literal("")),
   })
   .strict()
   .refine((d) => d.nickname !== undefined || d.bio !== undefined, {
@@ -80,7 +81,7 @@ export const homeProfileQuickPatchSchema = z
 
 /** Profile fields saved via PUT /api/profile (avatar is POST /api/profile/avatar). */
 export const profileObjectSchema = z.object({
-  nickname: z.string().min(2).max(32),
+  nickname: z.string().min(2).max(32).superRefine(checkPublishedText),
   gender: z.nativeEnum(UserGender),
   school: z.enum(
     Object.keys(schoolDirectory) as [
@@ -90,12 +91,13 @@ export const profileObjectSchema = z.object({
   ),
   studentStatus: z.nativeEnum(StudentStatus),
   degreeLevel: z.enum(DEGREE_LEVELS, {
-    errorMap: () => ({ message: "Pick a degree level." }),
+    error: "Pick a degree level.",
   }),
   major: z
     .string()
     .trim()
     .max(160)
+    .superRefine(checkPublishedText)
     .refine((s) => s === "" || s.length >= 2, {
       message: "Pick a major or leave it as not specified.",
     }),
@@ -118,11 +120,11 @@ export const profileObjectSchema = z.object({
     .refine((rows) => new Set(rows.map((r) => r.tag)).size === rows.length, {
       message: "Each language can only appear once.",
     }),
-  bio: z.string().max(120).optional().or(z.literal("")),
-  wechatHandle: z.string().max(80).optional().or(z.literal("")),
-  whatsappHandle: z.string().max(80).optional().or(z.literal("")),
-  telegramHandle: z.string().max(80).optional().or(z.literal("")),
-  instagramHandle: z.string().max(80).optional().or(z.literal("")),
+  bio: z.string().max(120).superRefine(checkPublishedText).optional().or(z.literal("")),
+  wechatHandle: z.string().max(80).superRefine(checkPublishedText).optional().or(z.literal("")),
+  whatsappHandle: z.string().max(80).superRefine(checkPublishedText).optional().or(z.literal("")),
+  telegramHandle: z.string().max(80).superRefine(checkPublishedText).optional().or(z.literal("")),
+  instagramHandle: z.string().max(80).superRefine(checkPublishedText).optional().or(z.literal("")),
   discoverByCourse: z.boolean(),
   discoverByMajor: z.boolean(),
   discoverBySemester: z.boolean(),

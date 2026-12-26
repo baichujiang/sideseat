@@ -91,7 +91,7 @@ export function ProfileForm({
     setValue,
     reset,
     formState: { errors, isSubmitting, isDirty },
-  } = useForm<ProfileValues>({
+  } = useForm<z.input<typeof profileSchema>, unknown, ProfileValues>({
     resolver: zodResolver(profileSchema),
     defaultValues: initialValues,
   });

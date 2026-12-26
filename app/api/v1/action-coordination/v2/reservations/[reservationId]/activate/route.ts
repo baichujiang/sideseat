@@ -1,3 +1,4 @@
+import { checkPublishedText } from "@/lib/validators/published-text";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -20,7 +21,7 @@ const reservationIdSchema = z.string().uuid();
 const firstMessageSchema = z
   .object({
     type: z.literal("MESSAGE"),
-    body: z.string().trim().min(1).max(500),
+    body: z.string().trim().min(1).max(500).superRefine(checkPublishedText),
   })
   .strict();
 const firstPlanSchema = actionPlanInputSchema.extend({

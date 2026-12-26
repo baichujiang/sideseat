@@ -88,7 +88,7 @@ export function CourseForm({
     control,
     getValues,
     formState: { errors, isSubmitting },
-  } = useForm<CourseValues>({
+  } = useForm<z.input<typeof courseSchema>, unknown, CourseValues>({
     resolver: zodResolver(courseSchema),
     defaultValues: {
       name: "",
