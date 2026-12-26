@@ -124,17 +124,22 @@ struct AppShellView: View {
         }
     }
 
-    var body: some View {
-        notificationAwareSurface
+    private var recoverySurface: some View {
+        // Token refresh must not cancel the transaction that requested it.
+        let recoveryEpoch = PlusTransactionDelivery.recoveryEpoch(for: session)
+        return notificationAwareSurface
         .environment(routers)
-        .task(id: AppShellAuthenticatedLoadID(userID: session.currentUser?.id,
-            canMakeAuthenticatedRequests: session.canMakeAuthenticatedRequests)) {
+        .task(id: recoveryEpoch) {
             await PlusTransactionDelivery.listen(using: session)
         }
-        .task(id: "\(session.authorizationGeneration):\(session.canMakeAuthenticatedRequests):\(scenePhase == .active)") {
+        .task(id: scenePhase == .active ? recoveryEpoch : nil) {
             guard scenePhase == .active else { return }
             await PlusTransactionDelivery.recoverWhileActive(using: session)
         }
+    }
+
+    var body: some View {
+        recoverySurface
         .task {
             routePendingDeepLink()
         }

@@ -27,7 +27,7 @@ struct MembershipView: View {
                 } else if store.isLoading {
                     ProgressView("Loading membership")
                 } else {
-                    Button("Try again") { Task { await store.load(using: session) } }
+                    Button("Try again") { Task { await refresh() } }
                 }
             } header: { Text("Your membership") }
 

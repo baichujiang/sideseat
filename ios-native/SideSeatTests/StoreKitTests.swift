@@ -54,6 +54,37 @@ struct PlusSubscriptionTests {
     }
 
     @MainActor
+    @Test("An offline cached login starts recovery and keeps the same task through token refresh")
+    func offlineRecovery() async throws {
+        let transport = PlusReconnectTransport()
+        let credentials = EphemeralCredentialStore()
+        await credentials.save(refreshToken: "cached-refresh")
+        try await credentials.saveCachedUser(JSONDecoder().decode(CurrentUser.self, from: Data(PlusReconnectTransport.user.utf8)))
+        let session = SessionStore(
+            apiClient: APIClient(environment: .developmentFallback, transport: transport),
+            credentialStore: credentials, device: .current
+        )
+        #expect(PlusTransactionDelivery.recoveryEpoch(for: session) == nil)
+        await session.restoreSession()
+        #expect(session.isOffline && !session.canMakeAuthenticatedRequests)
+        let epoch = try #require(PlusTransactionDelivery.recoveryEpoch(for: session))
+        #expect(epoch == session.authorizationGeneration)
+
+        // A pending write can refresh its credentials without manual re-login.
+        let response: APIEnvelope<NativeMembership> = try await session.sendAuthorized(
+            "api/v1/me/membership/transactions", method: .post,
+            body: NativeStoreKitAcknowledgeRequest(signedTransaction: "local-test-only"))
+        #expect(response.data.isPlus)
+        #expect(await transport.refreshes == 2)
+        #expect(session.canMakeAuthenticatedRequests && !session.isOffline)
+        #expect(PlusTransactionDelivery.recoveryEpoch(for: session) == epoch)
+        session.installUITestingSignedOutState()
+        #expect(PlusTransactionDelivery.recoveryEpoch(for: session) == nil)
+        session.installUITestingSession()
+        #expect(PlusTransactionDelivery.recoveryEpoch(for: session) != epoch)
+    }
+
+    @MainActor
     @Test("Delayed delivery cannot update a signed-out session or a different membership")
     func deliveryEpoch() {
         let store = MembershipStore()
@@ -193,4 +224,28 @@ struct PlusSubscriptionTests {
         #expect(store.product == nil)
     }
     #endif
+}
+
+private actor PlusReconnectTransport: APITransport {
+    static let user = #"{"id":"cached","username":"test_cached","gender":"UNSPECIFIED","onboardingComplete":true,"isGuest":false,"verifiedStudent":true,"studentVerificationStatus":"VERIFIED","locale":"en"}"#
+    private(set) var refreshes = 0
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = try #require(request.url)
+        let body: String
+        switch url.path {
+        case "/api/v1/auth/refresh":
+            refreshes += 1
+            if refreshes == 1 { throw URLError(.notConnectedToInternet) }
+            body = #"{"data":{"user":\#(Self.user),"tokens":{"accessToken":"new","accessExpiresIn":900,"refreshToken":"rotated","refreshExpiresAt":"2099-01-01T00:00:00Z"}}}"#
+        case "/api/v1/me/membership/transactions":
+            #expect(request.httpMethod == "POST")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer new")
+            body = #"{"data":{"tier":"PLUS","plusExpiresAt":"2099-01-01T00:00:00Z"}}"#
+        default:
+            throw URLError(.unsupportedURL)
+        }
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        return (Data(body.utf8), response)
+    }
 }

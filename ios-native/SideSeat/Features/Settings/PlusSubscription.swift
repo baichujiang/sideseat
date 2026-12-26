@@ -56,11 +56,18 @@ struct PlusRecoveryPath {
 /// A verified transaction remains unfinished until the API binds it to the correct account.
 @MainActor
 enum PlusTransactionDelivery {
+    /// A cached account can start recovery before it has an access token.
+    /// Only a pending delivery invokes sendAuthorized's shared token refresh.
+    static func recoveryEpoch(for session: SessionStore) -> UInt64? {
+        guard session.phase == .signedIn, session.currentUser != nil,
+              session.canMakeAuthenticatedRequests || session.shouldAutomaticallyRetryConnection else { return nil }
+        return session.authorizationGeneration
+    }
+
     static func listen(using session: SessionStore) async {
-        guard session.canMakeAuthenticatedRequests else { return }
-        let epoch = session.authorizationGeneration
+        guard let epoch = recoveryEpoch(for: session) else { return }
         for await update in Transaction.updates {
-            guard !Task.isCancelled, epoch == session.authorizationGeneration else { break }
+            guard !Task.isCancelled, epoch == recoveryEpoch(for: session) else { break }
             await recover(update, session: session)
         }
     }
@@ -68,8 +75,7 @@ enum PlusTransactionDelivery {
     /// The first online event runs a sweep on foreground entry. Subsequent
     /// sweeps require a real offline-to-online transition. Never poll StoreKit.
     static func recoverWhileActive(using session: SessionStore) async {
-        guard session.canMakeAuthenticatedRequests else { return }
-        let epoch = session.authorizationGeneration
+        guard let epoch = recoveryEpoch(for: session) else { return }
         let monitor = NWPathMonitor()
         let (paths, sender) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(2))
         monitor.pathUpdateHandler = { path in sender.yield(path.status == .satisfied) }
@@ -80,7 +86,7 @@ enum PlusTransactionDelivery {
         }
         var state = PlusRecoveryPath()
         for await connected in paths {
-            guard !Task.isCancelled, epoch == session.authorizationGeneration else { break }
+            guard !Task.isCancelled, epoch == recoveryEpoch(for: session) else { break }
             if state.shouldRetry(connected: connected) {
                 await retryUnfinished(using: session, epoch: epoch)
             }
@@ -89,7 +95,7 @@ enum PlusTransactionDelivery {
 
     private static func retryUnfinished(using session: SessionStore, epoch: UInt64) async {
         for await update in Transaction.unfinished {
-            guard !Task.isCancelled, epoch == session.authorizationGeneration else { break }
+            guard !Task.isCancelled, epoch == recoveryEpoch(for: session) else { break }
             await recover(update, session: session)
         }
     }
