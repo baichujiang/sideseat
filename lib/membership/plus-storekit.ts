@@ -1,7 +1,7 @@
 import "server-only";
 
 import {
-  AppStoreServerAPIClient, Environment, NotificationTypeV2, SignedDataVerifier, Status, Type,
+  AppStoreServerAPIClient, AutoRenewStatus, Environment, NotificationTypeV2, SignedDataVerifier, Status, Type,
   VerificationException, VerificationStatus, type JWSTransactionDecodedPayload,
 } from "@apple/app-store-server-library";
 import { decodeJwt } from "jose";
@@ -106,11 +106,13 @@ export async function verifyDevicePurchase(signedTransaction: string, token: str
   return { ...current, canReinstate: true };
 }
 
+type SubscriptionIdentity = {
+  environment: Store; originalTransactionId: string; appAccountToken: string;
+};
+
 // The status endpoint returns all chains belonging to the Apple customer.
 // Only the exact chain, store, product and SideSeat account being checked may update.
-export async function verifyLatestSubscription(input: {
-  environment: Store; originalTransactionId: string; appAccountToken: string;
-}): Promise<PlusCharge> {
+async function latestSubscription(input: SubscriptionIdentity, expiredOnly = false) {
   const { originalTransactionId, appAccountToken } = input;
   const store = stores.safeParse(input.environment);
   if (!store.success || !/^\d{1,40}$/.test(originalTransactionId)) throw new PlusPurchaseError(422);
@@ -120,6 +122,14 @@ export async function verifyLatestSubscription(input: {
   const response = await verify(() => appleClient(environment).getAllSubscriptionStatuses(originalTransactionId));
   if (response.environment !== environment || response.bundleId !== STOREKIT_BUNDLE_ID ||
     (environment === Environment.PRODUCTION && response.appAppleId !== id)) throw new PlusPurchaseError(422);
+  // SideSeat has one monthly product. Never infer absence of active rights
+  // from a single expired match among other groups, products or unknown states.
+  if (expiredOnly && ((response.appAppleId !== undefined && response.appAppleId !== id) ||
+    response.data?.length !== 1 || response.data[0].lastTransactions?.length !== 1 ||
+    response.data[0].lastTransactions[0].status !== Status.EXPIRED ||
+    response.data[0].lastTransactions[0].originalTransactionId !== originalTransactionId)) {
+    throw new PlusPurchaseError(422);
+  }
   const last = response.data?.flatMap(group => group.lastTransactions ?? [])
     .find(item => item.originalTransactionId === originalTransactionId);
   const signed = last?.signedTransactionInfo;
@@ -130,7 +140,40 @@ export async function verifyLatestSubscription(input: {
   if (current.environment !== environment || current.originalTransactionId !== originalTransactionId ||
     (last?.status === Status.REVOKED && !current.revocationDate)) throw new PlusPurchaseError(422);
   if (current.appAccountToken !== appAccountToken) throw new PlusPurchaseError(409);
-  return { ...current, canReinstate: true };
+  if (expiredOnly && last?.signedRenewalInfo !== undefined) {
+    const renewal = await verify(() => context.verifier.verifyAndDecodeRenewalInfo(last.signedRenewalInfo!));
+    if (renewal.originalTransactionId !== originalTransactionId || renewal.environment !== environment ||
+      renewal.productId !== PLUS_PRODUCT_ID || renewal.isInBillingRetryPeriod ||
+      (renewal.gracePeriodExpiresDate ?? 0) > Date.now() ||
+      (renewal.autoRenewProductId !== undefined && renewal.autoRenewProductId !== PLUS_PRODUCT_ID) ||
+      (renewal.autoRenewStatus !== undefined && renewal.autoRenewStatus !== AutoRenewStatus.OFF) ||
+      (renewal.appAccountToken !== undefined && renewal.appAccountToken.toLowerCase() !== appAccountToken)) {
+      throw new PlusPurchaseError(422);
+    }
+  }
+  return current;
+}
+
+export async function verifyLatestSubscription(input: SubscriptionIdentity): Promise<PlusCharge> {
+  return { ...await latestSubscription(input), canReinstate: true };
+}
+
+export async function verifyExpiredHistory(signedTransaction: string, expectedEnvironment: Store) {
+  const { verifier, environment } = verificationContext(signedTransaction, "transaction");
+  if (environment !== expectedEnvironment) throw new PlusPurchaseError(422);
+  const history = validateVerifiedCharge(await verify(() => verifier.verifyAndDecodeTransaction(signedTransaction)));
+  if (history.environment !== expectedEnvironment || history.revocationDate || history.expiresDate > Date.now()) {
+    throw new PlusPurchaseError(422);
+  }
+  return history;
+}
+
+export async function confirmExpiredSubscription(history: PlusCharge) {
+  const current = await latestSubscription(history, true);
+  if (current.transactionId !== history.transactionId || current.purchaseDate !== history.purchaseDate ||
+    current.expiresDate !== history.expiresDate || current.expiresDate > Date.now() || current.revocationDate) {
+    throw new PlusPurchaseError(422);
+  }
 }
 
 export async function verifyStoreNotification(signedPayload: string): Promise<PlusCharge | null> {

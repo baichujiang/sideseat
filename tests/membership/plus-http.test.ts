@@ -23,6 +23,7 @@ test("Real HTTP: session requirements, stable account token, purchase validation
   });
   const account = base + "/api/v1/me/membership";
   const submit = account + "/transactions";
+  const resubscribe = account + "/resubscription";
   const notification = base + "/api/v1/storekit/notifications";
   const send = (target: string, input: object, bearer = "") => fetch(target, {
     method: "POST", headers: { "Content-Type": "application/json", ...(bearer ? { Authorization: "Bearer " + bearer } : {}) },
@@ -30,6 +31,7 @@ test("Real HTTP: session requirements, stable account token, purchase validation
   });
   assert.equal((await fetch(account)).status, 401);
   assert.equal((await send(submit, {})).status, 401);
+  assert.equal((await send(resubscribe, {})).status, 401);
   const login = await send(base + "/api/v1/auth/login", { identifier: user.username, password,
     device: { id: randomUUID(), name: "Plus tests", appVersion: "1.0", platformVersion: "26.5" } });
   assert.equal(login.status, 200);
@@ -48,6 +50,25 @@ test("Real HTTP: session requirements, stable account token, purchase validation
     return data.storeKit.appAccountToken;
   };
   const token = await read();
+  for (const body of [
+    { signedTransaction: "x", [token]: true }, { signedTransaction: "" }, { signedTransaction: "x".repeat(65_537) },
+  ]) {
+    const invalid = await send(resubscribe, body, bearer);
+    assert.equal(invalid.status, 422);
+    assert.match(invalid.headers.get("cache-control") ?? "", /no-store/);
+    assert.equal((await invalid.text()).includes(token), false);
+  }
+  // Invalid requests count too. Allow one fixed-window rollover.
+  for (let attempt = 0; attempt < 13; attempt++) {
+    const result = await send(resubscribe, {}, bearer);
+    if (result.status === 429) {
+      assert.equal(result.headers.get("ratelimit-limit"), "6");
+      assert(Number(result.headers.get("retry-after")) > 0);
+      break;
+    }
+    assert.equal(result.status, 422);
+    assert(attempt < 12, "resubscription checks must be rate limited");
+  }
   for (const body of [
     { tier: "PLUS" }, { signedTransaction: "x", userId: user.id }, { signedTransaction: "x".repeat(65_537) },
     { signedTransaction: "not-an-apple-receipt" },

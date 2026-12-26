@@ -10653,6 +10653,62 @@
         }
       }
     },
+    "/api/v1/me/membership/resubscription": {
+      "post": {
+        "operationId": "checkPlusResubscription",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The previous account is gone and Apple confirms expiration. No subscription has been purchased, restored or moved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlusResubscriptionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyPlusTransactionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/membership/redeem": {
       "post": {
         "operationId": "redeemMembershipInvite",
@@ -23470,6 +23526,30 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/SubscriptionMembershipStatus"
+          }
+        }
+      },
+      "PlusResubscriptionEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "canResubscribe"
+            ],
+            "properties": {
+              "canResubscribe": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            }
           }
         }
       },

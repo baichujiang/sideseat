@@ -19,6 +19,7 @@ replace	74c4c5f6db20fb00800686f2a3fb19f06dcff2ae	74c4c5f6db20fb00800686f2a3fb19f
 replace	9bf01177b1e7b303242a5ac0609f0fdfe2284d77	9bf01177b1e7b303242a5ac0609f0fdfe2284d77	1530204822d5e7f5ffd697248f695cee78e9e688	app/api/v1/discover/activities/[activityId]/messages/route.ts
 replace	78b5082c64dac13f0ecac4c49bfadc04f431b020	78b5082c64dac13f0ecac4c49bfadc04f431b020	649f8389754f743a49bdb6d2ab5f6a22a2f57ced	app/api/v1/discover/posts/[postId]/questions/route.ts
 replace	53b7fec1782fd4ac151b4c013a29f81b65765ec6	53b7fec1782fd4ac151b4c013a29f81b65765ec6	0c4c401d968121d285b8b68f69aee675e2fdffec	app/api/v1/inbox/route.ts
+add	-	-	9aa834490a30ee3f6fa5140aa84af271e4314abb	app/api/v1/me/membership/resubscription/route.ts
 replace	b1bb57c87b91267145b9971aa043e9f4c7d14ead	b1bb57c87b91267145b9971aa043e9f4c7d14ead	5d7f59f1c463521de5d8ff6db12e18f1156ae56b	app/api/v1/me/membership/route.ts
 add	-	-	2ad4c1ef3dc2884eed3103ed0f29c5e6ba6f1c0f	app/api/v1/me/membership/transactions/route.ts
 add	-	-	0d45ea686a14600db961226b32b6737b8613b063	app/api/v1/me/weekly-plans/route.ts
@@ -93,7 +94,8 @@ add	-	-	fd6877ed8070983c3b63b7e89757ea5cdd0ade12	lib/membership/plus-http.ts
 add	-	-	b3d861b20bd0ddf5286c575bee94aeee498150eb	lib/membership/plus-ledger.ts
 add	-	-	6d99af4f3fbdd9611dfbcdd1f0025b540b3077c9	lib/membership/plus-reconcile.ts
 add	-	-	4a825921b4ed12c5d911227d89d9e9748b1e5266	lib/membership/plus-report.ts
-add	-	-	33706d8da0fc3111834b95d36481a604a10f6954	lib/membership/plus-storekit.ts
+add	-	-	4239b5533eb824c1d71209d055958761b93c8a56	lib/membership/plus-resubscription.ts
+add	-	-	066f472282957bff404ecfa438bdb14c3d8a3070	lib/membership/plus-storekit.ts
 add	-	-	07b003cc37729403739ad7d5461b56759a11e8d6	lib/membership/profit.ts
 add	-	-	23986fefff4676d57299f158102417668f2a7f22	lib/membership/projection.ts
 replace	4934a32c724a734551b22bccef31047302c2d6a9	4934a32c724a734551b22bccef31047302c2d6a9	0a92a34845b3111dc5b9c5e8d3a3cfd5c33d7371	lib/membership/service.ts
@@ -123,7 +125,7 @@ replace	de73b7865edb8129ce0feeba78cb50d6b910249a	de73b7865edb8129ce0feeba78cb50d
 replace	12b542202655a96a7a991374b1a404446705d74c	12b542202655a96a7a991374b1a404446705d74c	73dc1c77bd1ee18a8ffd014fcb7671f2317e1fff	lib/validators/profile.ts
 add	-	-	0bd630c7660b6e3d13d6e4d2baad69e05aa653b6	lib/validators/published-text.ts
 replace	4cd0690542e231865a651a368edf0de56b61d238	4cd0690542e231865a651a368edf0de56b61d238	1694bd977fca4cdf26aae73549040963dbfd7948	lib/validators/weekly-intent.ts
-replace	97fce61ff8ed7e868a18a21cdbf29409771274e3	cbc7f92ea1df947d92c7b003c685577b39ef3c1a	9f5c68caa1ce40cbe6d4160554b5ba50346d3492	openapi/v1.json
+replace	97fce61ff8ed7e868a18a21cdbf29409771274e3	cbc7f92ea1df947d92c7b003c685577b39ef3c1a	e9a8d82a30f0aa809444bf36d8332cf9e03d31c9	openapi/v1.json
 replace	76d7540d07e8cbcf2b6b57ca0cddc85d2666f951	76d7540d07e8cbcf2b6b57ca0cddc85d2666f951	726b59dfe67d98f68da5f387962dd6af974f55bc	package-lock.json
 replace	5d5501c7ba266fcc4e2f6f60a5ea8e5fa33dc04c	5d5501c7ba266fcc4e2f6f60a5ea8e5fa33dc04c	49f7cd7476a349c08e68845357ef1ac11638e4e1	package.json
 add	-	668c06ebc89798f9570160910033b04a4d7a0f6f	668c06ebc89798f9570160910033b04a4d7a0f6f	prisma/migrations/20261030220000_time_poll_collaboration/migration.sql

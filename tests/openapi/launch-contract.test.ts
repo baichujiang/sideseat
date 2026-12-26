@@ -108,3 +108,16 @@ test("App Store server notifications require an Apple payload and do not depend 
   assert.equal(schemas.StoreKitNotificationRequest.properties.signedPayload.maxLength, 131_072);
   assert.equal(schemas.StoreKitNotificationRequest.additionalProperties, false);
 });
+
+test("expired-account resubscription preflight never returns a membership or the original owner", () => {
+  const operation = spec.paths["/api/v1/me/membership/resubscription"].post;
+  assert.deepEqual(operation.security, signedIn);
+  assert.equal(operation.requestBody.content["application/json"].schema.$ref, "#/components/schemas/VerifyPlusTransactionRequest");
+  assert.equal(operation.responses[200].content["application/json"].schema.$ref, "#/components/schemas/PlusResubscriptionEnvelope");
+  const result = schemas.PlusResubscriptionEnvelope.properties.data;
+  assert.deepEqual(result.required, ["canResubscribe"]);
+  assert.deepEqual(Object.keys(result.properties), result.required);
+  assert.equal(result.additionalProperties, false);
+  assert.deepEqual(result.properties.canResubscribe.enum, [true]);
+  for (const code of [401, 409, 422, 429, 503]) assert.ok(operation.responses[code]);
+});
