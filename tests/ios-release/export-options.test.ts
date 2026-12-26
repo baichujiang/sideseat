@@ -16,11 +16,11 @@ test("local IPA validation preserves TestFlight signing and build settings witho
   const upload = exportOptions("TestFlight");
   const local = exportOptions("LocalValidation");
   assert.equal(upload.destination, "upload");
-  assert.deepEqual(local, { ...upload, destination: "export" });
   assert.equal(local.method, "app-store-connect");
   assert.equal(local.manageAppVersionAndBuildNumber, false);
   assert.equal(local.signingStyle, "automatic");
   assert.equal(local.uploadSymbols, true);
   assert.equal(local.stripSwiftSymbols, true);
   assert.match(String(local.teamID), /^[A-Z0-9]{10}$/);
+  assert.deepEqual(local, { ...upload, destination: "export" });
 });

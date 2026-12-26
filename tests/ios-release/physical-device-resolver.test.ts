@@ -21,7 +21,7 @@ iPhone 14 Plus Simulator (26.5) (${simulator})`;
 function runResolver(devices: string, requested = "") {
   return spawnSync("/bin/sh", [resolve(resolver)], {
     encoding: "utf8",
-    env: { PATH: process.env.PATH, DEVICE_UDID: requested, XCTRACE_DEVICES_OUTPUT: devices },
+    env: { NODE_ENV: "test", PATH: process.env.PATH, DEVICE_UDID: requested, XCTRACE_DEVICES_OUTPUT: devices },
   });
 }
 
@@ -90,6 +90,7 @@ describe("physical iPhone destination resolver", () => {
             cwd: root,
             encoding: "utf8",
             env: {
+              NODE_ENV: "test",
               PATH: root,
               DEVICE_UDID: capture ? "" : other,
               XCTRACE_DEVICES_OUTPUT: `== Devices ==\niPhone (4) (26.5) (${preferred})`,
