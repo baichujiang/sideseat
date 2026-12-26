@@ -1513,16 +1513,36 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["sideseat-app-share-preview"].waitForNonExistence(timeout: 3))
     }
 
-    func testMeProfileEditSheetSavesInlineChanges() {
+    private func openLocalFixtureTab(
+        _ index: Int, title: String, language: String, arguments: [String] = []
+    ) throws -> XCUIApplication {
+        #if DEBUG && DEVELOPMENT
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-skip-tutorial",
-            "--ui-testing-language=zh-Hans", "--ui-testing-appearance=light",
-            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
+        app.launchArguments = [
+            "--ui-testing-authenticated", "--ui-testing-ephemeral-credentials",
+            "--ui-testing-local-api", "--ui-testing-skip-tutorial",
+            "--ui-testing-language=\(language)", "--ui-testing-appearance=light",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+        ] + arguments
+        app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
 
-        let meTab = app.tabBars.buttons["我"]
-        XCTAssertTrue(meTab.waitForExistence(timeout: 5))
-        meTab.tap()
+        let tabs = app.tabBars.firstMatch
+        XCTAssertTrue(tabs.waitForExistence(timeout: 8))
+        XCTAssertEqual(tabs.buttons.count, 5)
+        let tab = tabs.buttons.element(boundBy: index)
+        XCTAssertEqual(tab.label, title)
+        XCTAssertTrue(tab.isHittable)
+        tab.tap()
+        XCTAssertTrue(tab.isSelected)
+        return app
+        #else
+        throw XCTSkip("Local account fixtures require SideSeat-Development with loopback API overrides.")
+        #endif
+    }
+
+    func testMeProfileEditSheetSavesInlineChanges() throws {
+        let app = try openLocalFixtureTab(4, title: "我", language: "zh-Hans")
 
         let edit = app.buttons["me-hero-edit"]
         XCTAssertTrue(edit.waitForExistence(timeout: 3))
@@ -1530,14 +1550,15 @@ final class AuthenticationUITests: XCTestCase {
 
         let nickname = app.textFields["profile-edit-nickname"]
         XCTAssertTrue(nickname.waitForExistence(timeout: 3))
-        nickname.tap()
+        XCTAssertEqual(nickname.value as? String, "Test User")
+        nickname.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         nickname.typeText(" Native")
-
-        let scrollStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
-        let scrollEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.46))
-        scrollStart.press(forDuration: 0.1, thenDragTo: scrollEnd)
+        XCTAssertTrue(waitForValue(nickname, in: ["Test User Native"], timeout: 3))
+        let done = app.buttons["profile-edit-input-done"]
+        if done.isHittable { done.tap() }
         let wechat = app.textFields["profile-edit-wechat"]
-        XCTAssertTrue(wechat.waitForExistence(timeout: 3))
+        for _ in 0..<5 where !wechat.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(wechat.isHittable)
         wechat.tap()
         wechat.typeText("wx_ui_test")
 
@@ -1548,7 +1569,13 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertFalse(confirm.waitForExistence(timeout: 1))
 
         XCTAssertTrue(app.descendants(matching: .any)["profile-edit"].waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["Test User Native"].waitForExistence(timeout: 3))
+        XCTAssertTrue(waitForValue(edit, in: ["Test User Native, @test_001"], timeout: 3))
+        edit.tap()
+        XCTAssertTrue(nickname.waitForExistence(timeout: 3))
+        XCTAssertEqual(nickname.value as? String, "Test User Native")
+        for _ in 0..<5 where !wechat.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(wechat.isHittable)
+        XCTAssertEqual(wechat.value as? String, "wx_ui_test")
     }
 
     func testMeProfileInputRowsSupportTapAndKeyboardNavigation() {
@@ -3095,16 +3122,8 @@ final class AuthenticationUITests: XCTestCase {
         )
     }
 
-    func testCalendarPrimaryActionsAreClearAndReachable() {
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "--ui-testing-authenticated",
-            "--ui-testing-skip-tutorial",
-            "--ui-testing-language=zh-Hans",
-            "-UIPreferredContentSizeCategoryName",
-            "UICTContentSizeCategoryL",
-        ]
-        app.launch()
+    func testCalendarPrimaryActionsAreClearAndReachable() throws {
+        let app = try openLocalFixtureTab(2, title: "日历", language: "zh-Hans")
 
         let connections = app.buttons["calendar-connections"]
         let search = app.buttons["calendar-search"]
@@ -3169,10 +3188,10 @@ final class AuthenticationUITests: XCTestCase {
             XCTAssertTrue(windowFrame.contains(element.frame))
         }
 
-        let dayMode = app.buttons.matching(
-            NSPredicate(format: "label IN %@", ["Day", "日", "日视图"])
-        ).firstMatch
+        let dayMode = app.buttons["calendar-view-day"]
+        XCTAssertEqual(dayMode.label, "日")
         dayMode.tap()
+        XCTAssertTrue(dayMode.isSelected)
         XCTAssertTrue(
             app.descendants(matching: .any)["calendar-day-timeline"]
                 .waitForExistence(timeout: 3)
@@ -3186,10 +3205,10 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertLessThan(today.frame.maxY, tabBar.frame.minY)
         XCTAssertTrue(app.descendants(matching: .any)["calendar-bottom-actions"].frame.contains(today.frame))
 
-        let monthMode = app.buttons.matching(
-            NSPredicate(format: "label IN %@", ["Month", "月", "Monat"])
-        ).firstMatch
+        let monthMode = app.buttons["calendar-view-month"]
+        XCTAssertEqual(monthMode.label, "月")
         monthMode.tap()
+        XCTAssertTrue(monthMode.isSelected)
         XCTAssertTrue(
             app.descendants(matching: .any)["calendar-month-view"]
                 .waitForExistence(timeout: 3)
@@ -3526,18 +3545,13 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertTrue(app.textFields["event-title"].waitForNonExistence(timeout: 3))
     }
 
-    func testSmartScheduleVoiceStartsWithoutBlockingAndCanBeStopped() {
-        let app = XCUIApplication()
-        app.launchArguments = [
-            "--ui-testing-authenticated",
-            "--ui-testing-smart-schedule",
-            "--ui-testing-smart-voice",
-            "--ui-testing-expose-smart-detent",
-        ]
-        app.launch()
-
+    func testSmartScheduleVoiceStartsWithoutBlockingAndCanBeStopped() throws {
+        let app = try openLocalFixtureTab(2, title: "Calendar", language: "en", arguments: [
+            "--ui-testing-smart-schedule", "--ui-testing-smart-voice", "--ui-testing-expose-smart-detent",
+        ])
         let addEvent = app.buttons["new-event"]
         XCTAssertTrue(addEvent.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForEnabled(addEvent, equals: true, timeout: 5))
         addEvent.tap()
         let smartFill = app.buttons["event-smart-fill"]
         XCTAssertTrue(smartFill.waitForExistence(timeout: 3))
@@ -3559,18 +3573,20 @@ final class AuthenticationUITests: XCTestCase {
         inputScreenshot.lifetime = .keepAlways
         add(inputScreenshot)
 
+        XCTAssertEqual(voice.label, "Dictate event")
+        XCTAssertEqual(voice.value as? String, "Voice input")
         voice.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
 
         let cancel = app.buttons["smart-schedule-cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 1))
         XCTAssertTrue(cancel.isHittable)
 
-        let listening = app.staticTexts.matching(
-            NSPredicate(format: "label IN %@", ["Listening", "正在聆听"])
-        ).firstMatch
-        XCTAssertTrue(listening.waitForExistence(timeout: 3))
+        // The voice button exposes the recording state as its accessibility value.
+        XCTAssertTrue(waitForValue(voice, in: ["Listening"], timeout: 3))
+        XCTAssertEqual(voice.label, "Stop dictation")
         voice.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
-        XCTAssertTrue(listening.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(waitForValue(voice, in: ["Voice input"], timeout: 3))
+        XCTAssertEqual(voice.label, "Dictate event")
         XCTAssertTrue(app.descendants(matching: .any)["smart-schedule-view"].exists)
     }
 
@@ -5336,25 +5352,32 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["blocked-users-empty"].waitForExistence(timeout: 3))
     }
 
-    func testDeleteAccountRequiresConfirmationAndSignsOut() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing-authenticated"]
-        app.launch()
-
-        app.tabBars.buttons["我"].tap()
+    func testDeleteAccountRequiresConfirmationAndSignsOut() throws {
+        let app = try openLocalFixtureTab(4, title: "我", language: "zh-Hans")
+        XCTAssertTrue(app.buttons["me-hero-edit"].waitForExistence(timeout: 5))
         let settings = app.descendants(matching: .any)["me-settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        for _ in 0..<6 where !settings.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(settings.isHittable)
         settings.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["settings-root"].waitForExistence(timeout: 5))
         let deleteAccount = app.descendants(matching: .any)["settings-delete-account"]
-        for _ in 0..<5 where !deleteAccount.isHittable { app.swipeUp() }
+        for _ in 0..<6 where !deleteAccount.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(deleteAccount.isHittable)
         deleteAccount.tap()
 
         XCTAssertTrue(app.descendants(matching: .any)["delete-account-sheet"].waitForExistence(timeout: 3))
         let submit = app.buttons["delete-account-submit"]
+        XCTAssertTrue(submit.exists)
         XCTAssertFalse(submit.isEnabled)
+        XCTAssertTrue(app.buttons["delete-account-subscriptions"].exists)
         let understood = app.switches["delete-account-understood"]
+        for _ in 0..<4 where !understood.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(understood.isHittable)
         understood.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertFalse(submit.isEnabled)
         let confirmation = app.textFields["delete-account-confirm"]
+        for _ in 0..<4 where !confirmation.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(confirmation.isHittable)
         confirmation.tap()
         confirmation.typeText("test_001")
         XCTAssertTrue(
