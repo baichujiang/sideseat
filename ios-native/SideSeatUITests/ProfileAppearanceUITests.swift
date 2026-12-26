@@ -9,6 +9,8 @@ final class ProfileAppearanceUITests: XCTestCase {
         app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-skip-tutorial", large ? "--ui-testing-language=de" : "--ui-testing-language=zh-Hans"]
         if plus { app.launchArguments.append("--ui-testing-plus-member") }
         if large { app.launchArguments += ["--ui-testing-appearance=dark", "--ui-testing-dynamic-type-accessibility"] }
+        app.launchArguments += ["--ui-testing-ephemeral-credentials", "--ui-testing-local-api"]
+        app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
         let me = app.tabBars.buttons.element(boundBy: 4)
         XCTAssertTrue(me.waitForExistence(timeout: 8)); me.tap()
