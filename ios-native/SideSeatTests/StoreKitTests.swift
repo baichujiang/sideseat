@@ -191,7 +191,7 @@ struct PlusSubscriptionTests {
     }
 
     #if targetEnvironment(simulator)
-    @Test("Xcode StoreKit session sells a monthly subscription with the provided account token")
+    @Test("A monthly purchase stays unfinished until delivery succeeds for its StoreKit account token")
     @MainActor
     func localStoreKit() async throws {
         let url = try #require(Bundle(for: SideSeatStoreKitBundle.self).url(forResource: "SideSeat", withExtension: "storekit"))
@@ -208,7 +208,7 @@ struct PlusSubscriptionTests {
         let product = try #require(store.product)
         #expect(!product.displayPrice.isEmpty)
         let result = try await product.purchase(options: [.appAccountToken(token)])
-        guard case .success(.verified(let purchase)) = result else {
+        guard case .success(let verification) = result, case .verified(let purchase) = verification else {
             Issue.record("Expected a verified local StoreKit purchase")
             return
         }
@@ -216,7 +216,46 @@ struct PlusSubscriptionTests {
         #expect(purchase.environment == .xcode)
         #expect(purchase.appAccountToken == token)
         #expect(purchase.expirationDate != nil)
-        await purchase.finish()
+        let transport = PlusDeliveryTransport()
+        let session = SessionStore(
+            apiClient: APIClient(environment: .developmentFallback, transport: transport),
+            credentialStore: EphemeralCredentialStore(), device: .current
+        )
+        session.installUITestingSession()
+        func unfinishedPurchase() async -> VerificationResult<StoreKit.Transaction>? {
+            for await update in StoreKit.Transaction.unfinished {
+                if case .verified(let pending) = update, pending.id == purchase.id { return update }
+            }
+            return nil
+        }
+
+        await transport.prepare(signedTransaction: verification.jwsRepresentation, respondingFor: nil)
+        do {
+            try await PlusTransactionDelivery.deliver(verification, using: session)
+            Issue.record("Delivery must fail while offline")
+        } catch APIClientError.transport {}
+
+        guard let retry = await unfinishedPurchase() else {
+            Issue.record("An offline purchase must remain available for recovery")
+            return
+        }
+        await transport.prepare(signedTransaction: retry.jwsRepresentation, respondingFor: UUID())
+        do {
+            try await PlusTransactionDelivery.deliver(retry, using: session)
+            Issue.record("A different account's membership cannot confirm delivery")
+        } catch SessionError.authenticationRequired {}
+
+        guard let recovery = await unfinishedPurchase() else {
+            Issue.record("An account mismatch must leave the purchase unfinished")
+            return
+        }
+        await transport.prepare(signedTransaction: recovery.jwsRepresentation, respondingFor: token)
+        let membership = try await PlusTransactionDelivery.deliver(recovery, using: session)
+        #expect(membership.storeKit?.appAccountToken == token)
+        #expect(membership.storeKit?.hasActiveSubscription == true)
+        #expect(await transport.attempts == 3)
+        let finished = await unfinishedPurchase() == nil
+        #expect(finished)
         try test.forceRenewalOfSubscription(productIdentifier: PlusOffer.monthlyID)
         #expect(test.allTransactions().count >= 2)
         try test.expireSubscription(productIdentifier: PlusOffer.monthlyID)
@@ -225,6 +264,37 @@ struct PlusSubscriptionTests {
     }
     #endif
 }
+
+#if targetEnvironment(simulator)
+private actor PlusDeliveryTransport: APITransport {
+    private var expectedTransaction: String?
+    private var responseToken: UUID?
+    private(set) var attempts = 0
+
+    func prepare(signedTransaction: String, respondingFor token: UUID?) {
+        expectedTransaction = signedTransaction
+        responseToken = token
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = try #require(request.url)
+        let payload = try JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data())
+        guard url.path == "/api/v1/me/membership/transactions", request.httpMethod == "POST",
+              request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer ") == true,
+              let expectedTransaction, !expectedTransaction.isEmpty,
+              payload["signedTransaction"] == expectedTransaction else {
+            Issue.record("Expected an authorized POST containing the verified StoreKit transaction")
+            throw URLError(.badURL)
+        }
+        self.expectedTransaction = nil
+        attempts += 1
+        guard let responseToken else { throw URLError(.notConnectedToInternet) }
+        let body = #"{"data":{"tier":"PLUS","plusExpiresAt":"2099-01-01T00:00:00Z","storeKit":{"productId":"app.sideseat.plus.monthly","appAccountToken":"\#(responseToken.uuidString)","purchasingEnabled":false,"subscriptionExpiresAt":"2099-01-01T00:00:00Z","environment":"Xcode"}}}"#
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        return (Data(body.utf8), response)
+    }
+}
+#endif
 
 private actor PlusReconnectTransport: APITransport {
     static let user = #"{"id":"cached","username":"test_cached","gender":"UNSPECIFIED","onboardingComplete":true,"isGuest":false,"verifiedStudent":true,"studentVerificationStatus":"VERIFIED","locale":"en"}"#
