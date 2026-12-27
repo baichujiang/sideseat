@@ -1,7 +1,9 @@
 // Run with node --import tsx from the repository root. Uses Python 3's standard plist parser.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -21,19 +23,67 @@ assert.equal(product.recurringSubscriptionPeriod, "P1M");
 assert.equal(product.familyShareable, false);
 assert.equal(product.introductoryOffer, null);
 
-// Compare the entire App Privacy table, including unlinked diagnostics and all
-// purposes. A missing, duplicated or newly collected category needs review.
-const manifest = JSON.parse(execFileSync("python3", ["-I", "-B", "-c",
-  "import json, plistlib, sys; json.dump(plistlib.loads(sys.stdin.buffer.read()), sys.stdout)",
-], { input: readSource("ios-native/SideSeat/Resources/PrivacyInfo.xcprivacy"), encoding: "utf8" }));
-assert.equal(manifest.NSPrivacyTracking, false);
-assert.deepEqual(manifest.NSPrivacyTrackingDomains, []);
-const declared = manifest.NSPrivacyCollectedDataTypes;
+// Python's plistlib accepts both the source XML and binary plists in signed apps.
+function manifestData(path, sdk = false) {
+  const manifest = JSON.parse(execFileSync("python3", ["-I", "-B", "-c",
+    "import json, plistlib, sys; json.dump(plistlib.loads(sys.stdin.buffer.read()), sys.stdout)",
+  ], { input: readFileSync(path), encoding: "utf8" }));
+  // Sentry omits both optional top-level tracking fields.
+  if (!sdk || "NSPrivacyTracking" in manifest) assert.equal(manifest.NSPrivacyTracking, false);
+  if (!sdk || "NSPrivacyTrackingDomains" in manifest) {
+    const domains = manifest.NSPrivacyTrackingDomains;
+    assert.ok(Array.isArray(domains) && !domains.length, "Unexpected tracking domains");
+  }
+  const reasons = manifest.NSPrivacyAccessedAPITypes.map(entry =>
+    entry.NSPrivacyAccessedAPIType + ":" + entry.NSPrivacyAccessedAPITypeReasons.join(","));
+  assert.deepEqual(reasons.sort(), [
+    "NSPrivacyAccessedAPICategoryFileTimestamp:C617.1",
+    "NSPrivacyAccessedAPICategorySystemBootTime:35F9.1",
+    "NSPrivacyAccessedAPICategoryUserDefaults:CA92.1",
+  ], "Review required reason API changes");
+  const data = new Map();
+  for (const item of manifest.NSPrivacyCollectedDataTypes) {
+    const name = item.NSPrivacyCollectedDataType;
+    assert.ok(!data.has(name), "Duplicate manifest category");
+    assert.equal(item.NSPrivacyCollectedDataTypeTracking, false, "Unexpected tracking");
+    data.set(name, { linked: item.NSPrivacyCollectedDataTypeLinked, purposes: item.NSPrivacyCollectedDataTypePurposes.sort() });
+  }
+  return data;
+}
+
+const { values: { app } } = parseArgs({ options: { app: { type: "string" } } });
+const main = manifestData(new URL("../../../ios-native/SideSeat/Resources/PrivacyInfo.xcprivacy", import.meta.url));
+assert.equal(main.size, 17, "Main app category count");
+const diagnostics = ["CrashData", "PerformanceData", "OtherDiagnosticData"];
+const sentry = new Map(diagnostics.map(name => ["NSPrivacyCollectedDataType" + name, {
+  linked: false, purposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+}]));
+if (app !== undefined) {
+  assert.ok(app.endsWith(".app") || app.endsWith(".app/"), "--app must point to a signed .app directory");
+  const primary = "PrivacyInfo.xcprivacy";
+  const embedded = "Frameworks/Sentry.framework/PrivacyInfo.xcprivacy";
+  const files = readdirSync(app, { recursive: true }).filter(file => file.endsWith(".xcprivacy"));
+  assert.deepEqual(files.sort(), [embedded, primary], "Review the set of embedded privacy manifests");
+  assert.deepEqual(manifestData(join(app, primary)), main, "Archived app privacy declarations differ from source");
+  assert.deepEqual(manifestData(join(app, embedded), true), sentry, "Review Sentry privacy declarations");
+}
+
+// Keep the app's two Analytics-only entries distinct from the combined answers.
+const combined = new Map(main);
+for (const [name, sdk] of sentry) {
+  const item = main.get(name);
+  if (name.endsWith("OtherDiagnosticData")) {
+    assert.equal(item, undefined, "Other Diagnostic Data belongs to Sentry only");
+  } else {
+    assert.deepEqual(item, { linked: false, purposes: ["NSPrivacyCollectedDataTypePurposeAnalytics"] });
+  }
+  combined.set(name, { linked: false, purposes: [...sdk.purposes, ...(item?.purposes ?? [])].sort() });
+}
 const privacyTable = readSource("docs/PRIVACY.md").split("| Apple category | Linked to user | Purpose | SideSeat use |")[1];
 assert.ok(privacyTable, "Missing App Privacy table");
 const rows = privacyTable.trim().split(/\r?\n\s*\r?\n/)[0].split(/\r?\n/).slice(1);
-assert.equal(rows.length, 17, "Review changes to the App Privacy questionnaire");
-assert.equal(declared.length, rows.length, "Manifest category count");
+assert.equal(rows.length, 18, "Review changes to the App Privacy questionnaire");
+assert.equal(combined.size, rows.length, "Combined category count");
 const categories = new Set();
 for (const row of rows) {
   const [, label, linked, purpose] = row.split("|").map(cell => cell.trim());
@@ -42,15 +92,14 @@ for (const row of rows) {
   const name = "NSPrivacyCollectedDataType" + suffix;
   assert.ok(!categories.has(name), "Duplicate questionnaire row for " + label);
   categories.add(name);
-  const data = declared.find(item => item.NSPrivacyCollectedDataType === name);
+  const data = combined.get(name);
   assert.ok(data, "Missing manifest category for " + label);
   assert.match(linked, /^(Yes|No)$/);
-  assert.equal(data.NSPrivacyCollectedDataTypeLinked, linked === "Yes", label + " identity linkage");
-  assert.equal(data.NSPrivacyCollectedDataTypeTracking, false, label + " tracking");
+  assert.equal(data.linked, linked === "Yes", label + " identity linkage");
   const purposes = purpose.split(",").map(value => "NSPrivacyCollectedDataTypePurpose" + value.replaceAll(" ", ""));
-  assert.deepEqual([...data.NSPrivacyCollectedDataTypePurposes].sort(), purposes.sort(), label + " purposes");
+  assert.deepEqual(data.purposes, purposes.sort(), label + " purposes");
 }
-console.log(`Matched all ${rows.length} App Privacy categories, purposes, linkage and tracking flags.`);
+console.log(`${app ? "Archive manifests verified" : "Source with expected SDK declarations"} · ${main.size} app categories, ${sentry.size} Sentry categories, ${combined.size} combined. Purposes, linkage, tracking and required reasons passed.`);
 
 const review = readFileSync(new URL("./review-notes.txt", import.meta.url), "utf8");
 const subscription = readFileSync(new URL("./subscription-notes.txt", import.meta.url), "utf8");

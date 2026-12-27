@@ -1,6 +1,6 @@
 # SideSeat 1.0 德国区送审资料
 
-**当前范围为本地候选材料。** 本目录没有提交记录、苹果审核结论或真实付款凭证。以最终签名包、生产环境、App Store Connect 页面和实际操作重新核对后，再使用相应材料。
+**1.0.0（261）处于准备提交。** [2026-12-27 复核](../2026-12-27-production-recheck.md#apple-商店和归档复核)记录了已保存的 Apple 草稿、签名归档和未通过项。审核说明中的演示账号和付费场景尚未在正式环境准备好。
 
 ## 可提交的内容
 
@@ -10,7 +10,7 @@
 | [审核说明](review-notes.txt) | 仅在下方审核账号、样例计划与功能真实就绪后复制到 App Review Information 的 Notes。仅用 App Store Connect 专用凭据字段保存账号和密码。 |
 | [订阅审核说明](subscription-notes.txt) | 用于首个自动续订商品的 Review Notes。附上最终版本完整付费页的截图。 |
 | [隐私与年龄分级核查](privacy-and-rating.md) | 逐项对照签名包、生产配置和实际数据处理后填入。 |
-| [本地核对](verify.mjs) | 仓库根目录执行 `node --import tsx docs/releases/2026-12-26-store-review/verify.mjs`。覆盖文案长度、链接、三语页面渲染和隐私清单的关键项，结果仅证明本地文件一致。 |
+| [本地核对](verify.mjs) | 仓库根目录执行 `node --import tsx docs/releases/2026-12-26-store-review/verify.mjs`。加上 `--app "$APP"` 并指向正式归档内的 `Products/Applications/SideSeat.app`，一并核对主程序和 Sentry 的 18 类合并声明。该检查不会访问商店或发布内容。 |
 
 ## 验证商店公开链接
 
@@ -23,16 +23,16 @@ PLAYWRIGHT_STORE_LISTING=1 PLAYWRIGHT_SKIP_WEBSERVER=1 PLAYWRIGHT_BASE_URL=http:
 
 [六项匿名检查](../../../e2e/store-listing.spec.ts)按三语商店地址核实窄屏正文、恢复购买说明、退款和取消链接、隐私政策、条款及客服入口。正式域名另查经营者信息是否显示。测试不登录、不发送邮件、不点击外链。经营者名称和地址仍须对照已核验的公开资料逐字核实，实际收件另测。
 
-## 发行与商品设置提案
+## 发行与商品设置
 
 | 字段 | 候选值与核对方式 |
 | --- | --- |
 | 平台与版本 | iPhone，`app.sideseat.mobile`。版本号与构建号以选中的 Production 归档为准，排除 Preview 与旧包。 |
-| 地区与分类 | 首发德国。建议主分类 Social Networking、次分类 Productivity。App 免费下载。确认账号持有人认可地区、分类、名称权利和实际版权主体。 |
-| 购买项目 | 新建自动续订组 SideSeat Plus，组内一个月订阅。内部名称 Plus Monthly，商品 ID `app.sideseat.plus.monthly`。已有消耗型打赏商品不授予 Plus。 |
+| 地区与分类 | 持有人已确认且已保存仅德国供应、免费下载、主分类社交、次分类效率。持有人仍需核实名称及内容授权，填写版权主体。 |
+| 购买项目 | 复用已创建的 SideSeat Plus 群组 `22763817`。协议更新完成后创建首个月订阅。内部名称 Plus Monthly，商品 ID `app.sideseat.plus.monthly`。已有消耗型打赏商品不授予 Plus。 |
 | 价格与期限 | 每月续订。负责人已确认德国区 €2.99，仍须在商店核实价位。展示使用 StoreKit 返回的当地价格。首版不宣传试用，不开家庭共享或账单宽限期，账号绑定校验当前只接受直接购买。 |
 | 使用条款 | 当前客户端链接至 [Apple 标准许可协议](https://www.apple.com/legal/internet-services/itunes/dev/stdeula/)。确认 App Store Connect 选择和服务条款适用范围。 |
-| 审核与发布 | [首个订阅随新版与订阅组一起送审](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-in-app-purchase/)。选择[手动发布](https://developer.apple.com/help/app-store-connect/manage-your-apps-availability/select-an-app-store-version-release-option/)，审批结束后停在 Pending Developer Release。 |
+| 审核与发布 | [首个订阅随新版与订阅组一起送审](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-in-app-purchase/)。已选择[手动发布](https://developer.apple.com/help/app-store-connect/manage-your-apps-availability/select-an-app-store-version-release-option/)，审批结束后停在 Pending Developer Release。 |
 
 [应用元数据](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/)限制描述 4,000 字符、宣传语 170 字符、关键词 100 字节。[商品本地化](https://developer.apple.com/help/app-store-connect/reference/in-app-purchases-and-subscriptions/in-app-purchase-information/)的显示名与描述分别限 30 和 45 字符。德国区销售和本地化语言分开设置，商店选择哪些语言须与最终 App 可见内容一致。网页活动编辑器与访客页的语言范围要单独验证。
 

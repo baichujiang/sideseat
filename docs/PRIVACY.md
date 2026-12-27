@@ -1,14 +1,14 @@
 # SideSeat Privacy
 
-**Status** Candidate disclosures for the Plus release. Verify against the signed archive and enabled production providers before submitting.
+**Status** Candidate disclosures for SideSeat 1.0.0 (261). The signed archive includes the app and Sentry privacy manifests. Check the Xcode privacy report and actual production data flows before submitting.
 
-**Last updated** 2026-12-26
+**Last updated** 2026-12-27
 
 **Governing release procedure** [Release](./RELEASE.md)
 
 **Scope** Production iPhone data categories, enabled providers and disclosure consistency
 
-All categories below are currently marked as not used for cross-company tracking.
+The table combines the purposes declared by the app and Sentry. The app declares 17 categories. Sentry adds Other Diagnostic Data and an additional purpose for Crash Data and Performance Data. The resulting 18 categories have no declared tracking. The three diagnostics categories are unlinked.
 
 | Apple category | Linked to user | Purpose | SideSeat use |
 | --- | --- | --- | --- |
@@ -27,8 +27,19 @@ All categories below are currently marked as not used for cross-company tracking
 | Device ID | Yes | App Functionality | APNs token and device registration |
 | Purchase History | Yes | App Functionality, Analytics | Verified subscription purchases, renewals, restores, refunds, expiry, sales review, and historical optional tips |
 | Product Interaction | Yes | App Functionality, Analytics, Product Personalization | Actions such as expressing interest, replying, confirming, planning again and repeat eligibility |
-| Crash Data | No | Analytics | Sentry diagnostics when enabled |
-| Performance Data | No | Analytics | Sentry performance diagnostics when enabled |
+| Crash Data | No | App Functionality, Analytics | Sentry crash investigation and app stability analysis |
+| Performance Data | No | App Functionality, Analytics | Sentry performance troubleshooting and sampled performance analysis |
+| Other Diagnostic Data | No | App Functionality | Additional diagnostics declared by the embedded Sentry SDK |
+
+### Verifying a signed archive
+
+From the repository root, set `APP` to the archive's `Products/Applications/SideSeat.app` directory and run
+
+```sh
+node --import tsx docs/releases/2026-12-26-store-review/verify.mjs --app "$APP"
+```
+
+The check reads the app and embedded SDK manifests, compares the main bundle to source and checks the combined purposes against this table. It rejects unexpected manifests, categories, linkage, purposes, tracking or required reason declarations. Without `--app`, it checks source and the expected Sentry declarations only. Use a test event without personal information to verify the fields sent by the enabled SDK.
 
 ## On-device processing
 
@@ -58,7 +69,7 @@ All categories below are currently marked as not used for cross-company tracking
 | Alibaba DashScope | Optional calendar extraction | Require per-request consent and verify provider region and retention. Never send the calendar corpus. |
 | Apple APNs | Device token and notification delivery | Minimize lock-screen payload |
 | Apple StoreKit | Subscription payment and verified transaction updates | Separate sandbox and production. Confirm the account binding, restore, renewal and revocation tests. |
-| Sentry | Unlinked crash/performance diagnostics | Disable automatic HTTP and interaction capture, accessibility identifiers and installation sessions, logs and metrics. Strip user, request, breadcrumbs, extra context and the device-specific app hash before sending. Verify using synthetic events. |
+| Sentry | Unlinked crash, performance and other diagnostic data | Disable automatic HTTP and interaction capture, accessibility identifiers and installation sessions, logs and metrics. Strip user, request, breadcrumbs, extra context and the device-specific app hash before sending. Verify using synthetic events. |
 
 ## Weekly plans, payments and deletion
 
@@ -119,8 +130,8 @@ remain subject to that provider's deletion and retention rules.
 
 ## Consistency rules
 
-1. `PrivacyInfo.xcprivacy`, this document and App Store Connect must describe the
-   same production build.
+1. Compare the combined app and SDK manifests with this document and App Store Connect
+   for the same production build.
 2. If diagnostics become linked to identity, change both configuration and Store
    disclosure before release.
 3. If recognition moves server-side, disclose uploaded audio/image and provider.
