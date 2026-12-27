@@ -1,26 +1,73 @@
-// Run with node --import tsx from the repository root. No network or user session needed.
+// Run with node --import tsx from the repository root. Uses Python 3's standard plist parser.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const listing = JSON.parse(readFileSync(new URL("./storefront.json", import.meta.url), "utf8"));
 const readSource = path => readFileSync(new URL("../../../" + path, import.meta.url), "utf8");
-const manifest = readSource("ios-native/SideSeat/Resources/PrivacyInfo.xcprivacy");
-const product = JSON.parse(readSource("ios-native/Configuration/SideSeat.storekit"))
-  .subscriptionGroups.flatMap(group => group.subscriptions)
-  .find(item => item.productID === "app.sideseat.plus.monthly");
-assert.ok(product);
+const config = JSON.parse(readSource("ios-native/Configuration/SideSeat.storekit"));
+const productID = "app.sideseat.plus.monthly";
+assert.equal(config.subscriptionGroups.length, 1);
+const [group] = config.subscriptionGroups;
+assert.equal(group.subscriptions.length, 1);
+const [product] = group.subscriptions;
+assert.equal(product.productID, productID);
+assert.equal(product.subscriptionGroupID, group.id);
+assert.equal(product.type, "RecurringSubscription");
+assert.equal(product.displayPrice, "2.99");
 assert.equal(product.recurringSubscriptionPeriod, "P1M");
 assert.equal(product.familyShareable, false);
-assert.match(manifest, /<key>NSPrivacyTracking<\/key>\s*<false\/>/);
-for (const name of ["EmailsOrTextMessages", "Contacts", "ProductInteraction", "PurchaseHistory", "UserID"]) {
-  const block = manifest.split(`NSPrivacyCollectedDataType${name}</string>`)[1]?.split("</dict>")[0];
-  assert.ok(block, name);
-  assert.match(block, /NSPrivacyCollectedDataTypeLinked<\/key>\s*<true\/>/);
-  assert.match(block, /NSPrivacyCollectedDataTypeTracking<\/key>\s*<false\/>/);
-  if (["ProductInteraction", "PurchaseHistory", "UserID"].includes(name)) {
-    assert.match(block, /NSPrivacyCollectedDataTypePurposeAnalytics/);
+assert.equal(product.introductoryOffer, null);
+
+// Compare the entire App Privacy table, including unlinked diagnostics and all
+// purposes. A missing, duplicated or newly collected category needs review.
+const manifest = JSON.parse(execFileSync("python3", ["-I", "-B", "-c",
+  "import json, plistlib, sys; json.dump(plistlib.loads(sys.stdin.buffer.read()), sys.stdout)",
+], { input: readSource("ios-native/SideSeat/Resources/PrivacyInfo.xcprivacy"), encoding: "utf8" }));
+assert.equal(manifest.NSPrivacyTracking, false);
+assert.deepEqual(manifest.NSPrivacyTrackingDomains, []);
+const declared = manifest.NSPrivacyCollectedDataTypes;
+const privacyTable = readSource("docs/PRIVACY.md").split("| Apple category | Linked to user | Purpose | SideSeat use |")[1];
+assert.ok(privacyTable, "Missing App Privacy table");
+const rows = privacyTable.trim().split(/\r?\n\s*\r?\n/)[0].split(/\r?\n/).slice(1);
+assert.equal(rows.length, 17, "Review changes to the App Privacy questionnaire");
+assert.equal(declared.length, rows.length, "Manifest category count");
+const categories = new Set();
+for (const row of rows) {
+  const [, label, linked, purpose] = row.split("|").map(cell => cell.trim());
+  // Apple capitalizes "Or" in EmailsOrTextMessages but not in PhotosorVideos.
+  const suffix = label === "Emails or Text Messages" ? "EmailsOrTextMessages" : label.replaceAll(" ", "");
+  const name = "NSPrivacyCollectedDataType" + suffix;
+  assert.ok(!categories.has(name), "Duplicate questionnaire row for " + label);
+  categories.add(name);
+  const data = declared.find(item => item.NSPrivacyCollectedDataType === name);
+  assert.ok(data, "Missing manifest category for " + label);
+  assert.match(linked, /^(Yes|No)$/);
+  assert.equal(data.NSPrivacyCollectedDataTypeLinked, linked === "Yes", label + " identity linkage");
+  assert.equal(data.NSPrivacyCollectedDataTypeTracking, false, label + " tracking");
+  const purposes = purpose.split(",").map(value => "NSPrivacyCollectedDataTypePurpose" + value.replaceAll(" ", ""));
+  assert.deepEqual([...data.NSPrivacyCollectedDataTypePurposes].sort(), purposes.sort(), label + " purposes");
+}
+console.log(`Matched all ${rows.length} App Privacy categories, purposes, linkage and tracking flags.`);
+
+const review = readFileSync(new URL("./review-notes.txt", import.meta.url), "utf8");
+const subscription = readFileSync(new URL("./subscription-notes.txt", import.meta.url), "utf8");
+assert.ok(review.includes(productID));
+const en = readSource("ios-native/SideSeat/Resources/en.lproj/Localizable.strings");
+const labels = new Map(Array.from(en.matchAll(/^"([^"]+)" = "([^"]+)";/gm), ([, key, value]) => [key, value]));
+const paidPath = ["Plans", "Confirmed plans", "Plan history", "Plan again next week", "Explore Plus membership",
+  "Prepare a draft every week", "Create plan from draft", "Restore purchases", "Manage subscription", "Membership"];
+for (const [file, text, keys] of [
+  ["review-notes", review, [...paidPath, "App language", "Start a plan", "Next: fill my availability",
+    "Submit and share", "Choose final time", "Send invitations", "Send final plan", "View in Calendar",
+    "Report", "Blocked users", "Send feedback", "Delete account", "Use basic preview"]],
+  ["subscription-notes", subscription, paidPath],
+]) {
+  assert.ok(text.includes(listing["en-US"].subscriptionDisplayName), file + " product name");
+  for (const key of keys) {
+    assert.ok(labels.has(key) && text.includes(labels.get(key)), file + " missing iOS label for " + key);
   }
 }
 
@@ -37,9 +84,18 @@ for (const path of ["support", "privacy"]) {
 }
 
 const limits = { name: 30, subtitle: 30, promotionalText: 170, description: 4000, subscriptionDisplayName: 30, subscriptionDescription: 45 };
-for (const [region, lang] of Object.entries({ "de-DE": "de", "en-US": "en", "zh-Hans": "zh-CN" })) {
+const regions = [["de-DE", "de", "de_DE"], ["en-US", "en", "en_US"], ["zh-Hans", "zh-CN", "zh_CN"]];
+assert.equal(group.localizations.length, regions.length);
+assert.equal(product.localizations.length, regions.length);
+for (const [region, lang, locale] of regions) {
   const entry = listing[region];
   assert.ok(entry);
+  const groupName = group.localizations.find(item => item.locale === locale)?.displayName;
+  const localized = product.localizations.find(item => item.locale === locale);
+  assert.equal(group.name, entry.subscriptionGroup, region + " subscription group");
+  assert.equal(groupName, entry.subscriptionGroup, region + " localized group");
+  assert.equal(localized?.displayName, entry.subscriptionDisplayName, region + " StoreKit name");
+  assert.equal(localized?.description, entry.subscriptionDescription, region + " StoreKit description");
   for (const [key, limit] of Object.entries(limits)) {
     assert.ok(entry[key].length > 1 && entry[key].length <= limit, region + " " + key);
   }

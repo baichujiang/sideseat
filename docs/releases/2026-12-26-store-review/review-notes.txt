@@ -1,18 +1,22 @@
-SideSeat helps university students plan real activities. Use the SideSeat sign-in supplied in App Review Information. This account has completed onboarding and includes a published plan with a participant who accepted. These plan and subscription steps do not require a university email, campus network or location permission. Together has separate student eligibility checks. The demo conversation is with a different account from the participant who accepted the plan.
+SideSeat helps university students plan real activities. Use the SideSeat sign-in supplied in App Review Information. This account has completed onboarding and includes a published plan with a participant who accepted. The demo conversation is with a different account. The plan and subscription steps do not require a university email, campus network or location permission. Suggestions in Together require a university, language details, verified student status and permission to appear in suggestions. For English labels, open Me → Settings → App language and select English.
 
 Testing the free flow
 
-Open Plans and choose Start a plan. Add a title and future dates. Mark your availability and choose Submit & share. Open the link in a separate browser to participate as a guest. Enter a name, select times and submit. In the app, choose the final time and send invitations. In the browser, accept. As the organizer, publish the plan. The organizer sees it in Calendar. A guest sees the result on the shared page. Providing availability never counts as accepting an invitation.
+Open Plans → Start a plan. Add a title and choose future dates. Dismiss the keyboard to reveal “Next: fill my availability”. Tap it, mark your availability and choose Submit & share.
+
+Open the shared link in a separate browser as a guest. Enter a name, select times and submit. Back in the app, open the plan, tap Choose final time, select a time and tap Send invitations. In the same guest browser, reopen the link and accept the invitation. Providing availability alone does not count as accepting.
+
+As the organizer, tap Send final plan and confirm. Tap View in Calendar to see the event. The guest sees the result on the shared page.
 
 Testing SideSeat Plus
 
-Open Plans → Confirmed → the supplied plan → Plan again next week → Explore Plus membership. The offer appears only from an eligible weekly preview. Purchase SideSeat Plus Monthly using the App Store review environment. The subscription identifier is app.sideseat.plus.monthly. The price comes from the App Store. Restore purchases and Manage subscription are on the Membership screen.
+Open Plans → Confirmed and select the supplied plan. If it has ended, tap the clock icon at the top left of Plans to open Plan history and select it there. Choose Plan again next week → Explore Plus membership. The purchase button appears only from an eligible weekly preview. Purchase SideSeat Plus Monthly using the App Store review environment. The subscription identifier is app.sideseat.plus.monthly. The price comes from the App Store. Restore purchases and Manage subscription are also available in Me → Membership.
 
 After subscribing, open the weekly preview and choose Prepare a draft every week. The first draft is available immediately. Choose Create plan from draft to make a separate plan with a new link. Past participants are not invited and their answers are not copied. The organizer decides when to share. In Plans you can also pause, resume, skip a week or stop preparing drafts. These controls do not cancel the Apple subscription. Free users can continue to create plans manually.
 
 Account controls
 
-In Messages, open a conversation and press and hold an incoming message to report it. Open conversation details to block the other account. Blocked users, Send feedback and Delete account are in Me → Settings. Please test account deletion last. It permanently removes the review account and its Plus access. Apple subscriptions must be cancelled separately in Manage subscription.
+In Messages, open the demo conversation, press and hold the incoming message and choose Report. Open conversation details to block the sender. Blocked users, Send feedback and Delete account are in Me → Settings. Please test account deletion last. It permanently removes the review account and its Plus access. Apple subscriptions must be cancelled separately in Manage subscription.
 
 Optional calendar assistance
 

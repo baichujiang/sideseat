@@ -32,7 +32,7 @@ function requireFact(condition, label) {
 
 async function call(label, path, { actor, body, method = body ? "POST" : "GET", status = 200, scope } = {}) {
   step = label;
-  const headers = { "Content-Type": "application/json", "X-SideSeat-Platform": "ios" };
+  const headers = { "Content-Type": "application/json", "X-SideSeat-Platform": "ios", "X-SideSeat-Persistent-Intent": "1" };
   if (actor) headers.Authorization = "Bearer " + actor.token;
   if (scope) {
     const key = randomUUID();
@@ -71,6 +71,34 @@ async function seedContact(run, role, nickname) {
   await login(account);
   requireFact(await db.session.count({ where: { userId: account.id } }) === 1, "server and database binding");
   return account;
+}
+
+async function rehearseExplore(reviewer, peer, messenger) {
+  const config = await call("native feature flags", "/api/v1/client-config");
+  if (config.features.v2ExploreIntents === false) {
+    console.log("SKIP Explore eligibility (v2ExploreIntents disabled on local server)");
+    return;
+  }
+  // Only the two disposable contacts receive simulated campus verification.
+  // The actual review account must still be able to use Plans while unverified.
+  step = "local Explore fixtures";
+  await db.user.updateMany({ where: { id: { in: [peer.id, messenger.id] } },
+    data: { verifiedStudent: true, studentVerificationStatus: "VERIFIED", studentStatus: "CURRENT_STUDENT" } });
+  await db.userLanguage.createMany({ data: [peer, messenger].map(({ id }) =>
+    ({ userId: id, tag: "ENGLISH", proficiency: "FLUENT" })) });
+  const data = { userId: peer.id, topic: "SPORTS", sportTag: "BADMINTON",
+    timeWindows: [], timePreference: { kind: "UNDECIDED" } };
+  const visible = await db.weeklyIntent.create({ data: { ...data, exploreVisible: true } });
+  const hidden = await db.weeklyIntent.create({ data: { ...data, exploreVisible: false } });
+  const path = "/api/v1/explore/intents?limit=5";
+  const restricted = await call("unverified Explore", path, { actor: reviewer });
+  requireFact(restricted.intents.length === 0 && restricted.hasMore === false, "no Explore cards before verification");
+  const profile = await call("verified contact profile", "/api/v1/me", { actor: messenger });
+  requireFact(profile.readiness.ready, "verified contact can enter Together");
+  const eligible = await call("verified Explore", path, { actor: messenger });
+  requireFact(eligible.intents.some(row => row.id === visible.id && row.verifiedStudent && !row.isExample) &&
+    !eligible.intents.some(row => row.id === hidden.id), "only published peer intentions appear");
+  console.log("PASS unverified Explore is empty, verified local contact sees published but not private intentions");
 }
 
 async function rehearse() {
@@ -161,11 +189,17 @@ async function rehearse() {
   requireFact(thread.messages.some(row => row.id === note.id && row.sender.id === messenger.id &&
     row.type === "TEXT" && row.body === note.body), "incoming message readback");
 
+  await rehearseExplore(reviewer, peer, messenger);
+  const report = await call("report incoming message", "/api/reports", { actor: reviewer, status: 201,
+    body: { reportedUserId: messenger.id, messageId: note.id, reason: "OTHER", details: "Local review rehearsal" } });
   const blocked = await call("block independent sender", "/api/v1/connections/" + encodeURIComponent(conversation) + "/block",
     { actor: reviewer, status: 201, scope: "native-connection-block:" + conversation, body: { blockedId: messenger.id } });
   const blockedUsers = await get("/api/v1/me/blocks");
   requireFact(blocked.blocked && blockedUsers.blocks.some(row => row.blockedId === messenger.id),
     "sender blocked");
+  requireFact(report.id && await db.report.count({ where: { id: report.id, reporterId: reviewer.id,
+    reportedUserId: messenger.id, messageId: note.id, reason: "OTHER", status: "OPEN" } }) === 1,
+    "open report still identifies the incoming message and its sender after blocking");
   const remaining = await get(path + "/weekly-plan");
   requireFact(remaining.sourceId === pollId && remaining.status === "PREVIEW" && remaining.occurrenceDate === next &&
     (await get(path)).phase === "CONFIRMED" && await db.calendarEntry.count({ where: { timePollId: pollId } }) === 2,
@@ -187,7 +221,7 @@ async function rehearse() {
     !await db.apiIdempotencyOwner.findUnique({ where: { userId: reviewer.id } }),
     "reviewer receipts erased and sender receipts preserved before fixture cleanup");
   console.log("PASS account erasure removed private receipts while retaining the other account's receipts");
-  console.log("PASS fresh app login without verification, confirmed plan, calendars, incoming text, block, weekly preview, free access and account deletion");
+  console.log("PASS fresh app login without verification, confirmed plan, calendars, incoming text, report, block, weekly preview, free access and account deletion");
   console.log("Sales disabled. No StoreKit purchase, Apple sandbox, physical device or production approval tested.");
 }
 
@@ -199,6 +233,8 @@ async function cleanup() {
   const counts = await Promise.all([
     db.user.count({ where: { id: { in: ids } } }), db.session.count({ where: users }),
     db.block.count({ where: { blockerId: { in: ids } } }), db.storeKitPlusAccount.count({ where: users }),
+    db.report.count({ where: { reporterId: { in: ids } } }), db.weeklyIntent.count({ where: users }),
+    db.userLanguage.count({ where: users }),
     db.timePoll.count({ where: { creatorId: { in: ids } } }),
     db.calendarEntry.count({ where: users }), db.apiIdempotencyOwner.count({ where: users }),
     db.apiIdempotencyRecord.count({ where: { id: { in: records } } }),

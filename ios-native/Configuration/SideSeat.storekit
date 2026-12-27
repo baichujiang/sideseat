@@ -103,7 +103,23 @@
   "subscriptionGroups" : [
     {
       "id" : "EC2B7C10-F80D-447B-B870-E85A3D9D62A1",
-      "localizations" : [],
+      "localizations" : [
+        {
+          "description" : "",
+          "displayName" : "SideSeat Plus",
+          "locale" : "en_US"
+        },
+        {
+          "description" : "",
+          "displayName" : "SideSeat Plus",
+          "locale" : "de_DE"
+        },
+        {
+          "description" : "",
+          "displayName" : "SideSeat Plus",
+          "locale" : "zh_CN"
+        }
+      ],
       "name" : "SideSeat Plus",
       "subscriptions" : [
         {
@@ -116,18 +132,18 @@
           "introductoryOffer" : null,
           "localizations" : [
             {
-              "description" : "A new private plan draft every week.",
-              "displayName" : "SideSeat Plus",
+              "description" : "Get a private plan draft every week",
+              "displayName" : "SideSeat Plus Monthly",
               "locale" : "en_US"
             },
             {
-              "description" : "Jede Woche ein neuer privater Planentwurf.",
-              "displayName" : "SideSeat Plus",
+              "description" : "Jede Woche ein privater Planentwurf",
+              "displayName" : "SideSeat Plus monatlich",
               "locale" : "de_DE"
             },
             {
-              "description" : "每周自动准备下一场活动的私密草稿。",
-              "displayName" : "SideSeat Plus",
+              "description" : "每周自动准备一份私人活动草稿",
+              "displayName" : "SideSeat Plus 月订阅",
               "locale" : "zh_CN"
             }
           ],
