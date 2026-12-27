@@ -537,6 +537,6 @@ export async function savePollPreferences(token: string, actor: TimePollActor, i
 
 export function timePollFailure(request: Request, cause: unknown) {
   if (cause instanceof TimePollError) return v1Error(request, { code: cause.status === 401 ? "AUTHENTICATION_REQUIRED" : cause.status === 429 ? "RATE_LIMITED" : cause.status === 404 ? "NOT_FOUND" : cause.status === 403 ? "CONTENT_RESTRICTED" : cause.status === 409 ? "STATE_CONFLICT" : "INVALID_REQUEST", message: cause.message, status: cause.status });
-  console.error("Time poll request failed", cause);
+  console.error("Time poll request failed");
   return v1Error(request, { code: "INTERNAL_ERROR", message: "The plan could not be saved or loaded.", status: 500, retryable: true });
 }

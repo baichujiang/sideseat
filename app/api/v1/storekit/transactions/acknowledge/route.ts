@@ -51,7 +51,7 @@ export async function POST(request: Request) {
         status,
       });
     }
-    console.error("POST /api/v1/storekit/transactions/acknowledge", cause);
+    console.error("POST /api/v1/storekit/transactions/acknowledge");
     return v1Error(request, {
       code: "INTERNAL_ERROR",
       message: "The StoreKit transaction could not be acknowledged.",

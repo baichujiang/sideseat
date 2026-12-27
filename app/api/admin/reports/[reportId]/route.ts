@@ -70,8 +70,8 @@ export async function PATCH(
     }
 
     return ok(report);
-  } catch (cause) {
-    console.error(cause);
+  } catch {
+    console.error("PATCH /api/admin/reports/[reportId]");
     return error("Unable to update report.", 400);
   }
 }

@@ -55,8 +55,8 @@ export async function POST(
     });
 
     return ok({ blocked: true });
-  } catch (cause) {
-    console.error(cause);
+  } catch {
+    console.error("POST /api/admin/reports/[reportId]/block");
     return error("Unable to block the reported user.", 400);
   }
 }
@@ -108,8 +108,8 @@ export async function DELETE(
     });
 
     return ok({ unblocked: true });
-  } catch (cause) {
-    console.error(cause);
+  } catch {
+    console.error("DELETE /api/admin/reports/[reportId]/block");
     return error("Unable to remove the block.", 400);
   }
 }

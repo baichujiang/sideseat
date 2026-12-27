@@ -16,12 +16,21 @@ if (!safeOrigin || !safeDatabase) {
   process.exit(2);
 }
 
+// Opt in only with a fresh UUID shared by this process and the local test server.
+const adminId = process.env.REVIEW_LOCAL_ADMIN_ID;
+if (adminId !== undefined && (adminId !== process.env.ADMIN_USER_IDS ||
+  !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(adminId))) {
+  console.error("Local moderation requires one fresh UUID v4 as both REVIEW_LOCAL_ADMIN_ID and ADMIN_USER_IDS.");
+  process.exit(2);
+}
+
 const db = new PrismaClient({ log: [] });
 const ids = [];
 const records = [];
 let step = "initialization";
 let conversation;
 let pollId;
+let moderatedReportId;
 
 function requireFact(condition, label) {
   if (!condition) {
@@ -43,9 +52,10 @@ async function call(label, path, { actor, body, method = body ? "POST" : "GET", 
   const response = await fetch(origin + path, {
     method, headers, body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(30_000),
   });
-  requireFact(response.status === status, label + " (HTTP " + response.status + ")");
+  requireFact(Array.isArray(status) ? status.includes(response.status) : response.status === status,
+    label + " (HTTP " + response.status + ")");
   const result = await response.json();
-  return status >= 400 ? result.error : result.data;
+  return response.status >= 400 ? result.error : result.data;
 }
 
 async function login(account) {
@@ -59,10 +69,12 @@ async function login(account) {
   account.token = tokens.accessToken;
 }
 
-async function seedContact(run, role, nickname) {
+async function seedContact(run, role, nickname, id) {
   const account = { username: "test_" + role + "_" + run, password: "Aa1!" + randomUUID() };
-  step = "isolated contact";
+  step = id ? "fresh isolated moderator" : "isolated contact";
+  // A collision must fail before the ID can enter the cleanup list.
   const created = await db.user.create({ data: {
+    ...(id ? { id } : {}),
     username: account.username, nickname, hashedPassword: await bcrypt.hash(account.password, 12),
     onboardingComplete: true, school: "TUM",
   }, select: { id: true } });
@@ -73,12 +85,67 @@ async function seedContact(run, role, nickname) {
   return account;
 }
 
+async function rehearseModeration(run, reviewer, messenger, messageId, reportId) {
+  moderatedReportId = reportId;
+  const admin = await seedContact(run, "mod", "Sam", adminId);
+  const path = "/api/admin/reports/" + encodeURIComponent(reportId);
+  const read = () => db.report.findUniqueOrThrow({ where: { id: reportId },
+    include: { actionLog: true, moderationBlocks: true } });
+  const body = { status: "RESOLVED", adminNotes: "Local review completed" };
+
+  await call("reporter cannot resolve their report", path,
+    { actor: reviewer, method: "PATCH", body, status: [400, 401, 403, 404] });
+  const open = await read();
+  requireFact(open.status === "OPEN" && !open.reviewedAt && !open.adminNotes && !open.actionLog.length,
+    "ordinary reporter left the moderation queue unchanged");
+
+  const blocked = await call("platform block", path + "/block", { actor: admin, method: "POST" });
+  const reviewing = await read();
+  const [block] = reviewing.moderationBlocks;
+  requireFact(blocked.blocked && reviewing.status === "UNDER_REVIEW" && reviewing.reviewedAt &&
+    reviewing.handledByEmail === admin.username && reviewing.moderationBlocks.length === 1 &&
+    block.userId === messenger.id && block.createdByEmail === admin.username && block.isActive,
+    "moderator blocked only the reported sender");
+
+  const released = await call("lift platform block", path + "/block", { actor: admin, method: "DELETE" });
+  const lifted = await read();
+  requireFact(released.unblocked && lifted.status === "UNDER_REVIEW" && lifted.moderationBlocks.length === 1 &&
+    lifted.moderationBlocks[0].id === block.id && !lifted.moderationBlocks[0].isActive,
+    "platform block lifted before resolution");
+
+  const resolved = await call("resolve report", path, { actor: admin, method: "PATCH", body });
+  const closed = await read();
+  requireFact(resolved.id === reportId && resolved.status === "RESOLVED" && closed.status === "RESOLVED" &&
+    closed.reporterId === reviewer.id && closed.reportedUserId === messenger.id && closed.messageId === messageId &&
+    closed.handledByEmail === admin.username && closed.reviewedAt && closed.resolvedAt && closed.adminNotes === body.adminNotes,
+    "same message report resolved by the independent moderator");
+  const actions = [
+    ["USER_BLOCKED", "OPEN", "UNDER_REVIEW"],
+    ["USER_UNBLOCKED", "UNDER_REVIEW", "UNDER_REVIEW"],
+    ["STATUS_CHANGED", "UNDER_REVIEW", "RESOLVED", body.adminNotes],
+    ["NOTES_UPDATED", "RESOLVED", "RESOLVED", body.adminNotes],
+  ];
+  requireFact(closed.actionLog.length === actions.length && actions.every(([type, from, to, note]) =>
+    closed.actionLog.some(action => action.actorEmail === admin.username && action.actionType === type &&
+      action.fromStatus === from && action.toStatus === to && (!note || action.noteSnapshot === note))),
+    "complete moderation audit trail");
+  const personal = await call("personal block after moderation", "/api/v1/me/blocks", { actor: reviewer });
+  requireFact(personal.blocks.some(row => row.blockedId === messenger.id) &&
+    await db.block.count({ where: { blockerId: reviewer.id, blockedId: messenger.id } }) === 1,
+    "reporter's personal block survived platform unblock and resolution");
+  console.log("PASS independent moderator blocked and unblocked the sender, resolved the report and preserved the personal block");
+}
+
 async function rehearseExplore(reviewer, peer, messenger) {
   const config = await call("native feature flags", "/api/v1/client-config");
   if (config.features.v2ExploreIntents === false) {
     console.log("SKIP Explore eligibility (v2ExploreIntents disabled on local server)");
     return;
   }
+  // The card uses /contact to prepare a private draft for reporting or blocking.
+  // A readable list alone can mask an unusable safety menu.
+  requireFact(config.features.v2ExploreIntents === true && config.features.v2WeeklyIntent === true &&
+    config.features.v2MutualOpportunity === true, "Explore requires weekly intents and mutual opportunities for safety");
   // Only the two disposable contacts receive simulated campus verification.
   // The actual review account must still be able to use Plans while unverified.
   step = "local Explore fixtures";
@@ -200,6 +267,7 @@ async function rehearse() {
   requireFact(report.id && await db.report.count({ where: { id: report.id, reporterId: reviewer.id,
     reportedUserId: messenger.id, messageId: note.id, reason: "OTHER", status: "OPEN" } }) === 1,
     "open report still identifies the incoming message and its sender after blocking");
+  if (adminId) await rehearseModeration(run, reviewer, messenger, note.id, report.id);
   const remaining = await get(path + "/weekly-plan");
   requireFact(remaining.sourceId === pollId && remaining.status === "PREVIEW" && remaining.occurrenceDate === next &&
     (await get(path)).phase === "CONFIRMED" && await db.calendarEntry.count({ where: { timePollId: pollId } }) === 2,
@@ -234,6 +302,8 @@ async function cleanup() {
     db.user.count({ where: { id: { in: ids } } }), db.session.count({ where: users }),
     db.block.count({ where: { blockerId: { in: ids } } }), db.storeKitPlusAccount.count({ where: users }),
     db.report.count({ where: { reporterId: { in: ids } } }), db.weeklyIntent.count({ where: users }),
+    ...(moderatedReportId ? [db.reportAction.count({ where: { reportId: moderatedReportId } }),
+      db.moderationBlock.count({ where: users })] : []),
     db.userLanguage.count({ where: users }),
     db.timePoll.count({ where: { creatorId: { in: ids } } }),
     db.calendarEntry.count({ where: users }), db.apiIdempotencyOwner.count({ where: users }),

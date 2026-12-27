@@ -32,7 +32,7 @@ export function weeklyFailure(request: Request, cause: unknown) {
     return v1Error(request, { status: cause.status, code: cause.status === 403 ? "PLUS_REQUIRED"
       : cause.status === 404 ? "NOT_FOUND" : "STATE_CONFLICT", message: cause.message });
   }
-  console.error("Weekly draft operation failed", cause instanceof Error ? cause.name : "Unknown error");
+  console.error("Weekly draft operation failed");
   return v1Error(request, { status: 500, code: "INTERNAL_ERROR", message: "Weekly plans are temporarily unavailable.", retryable: true });
 }
 

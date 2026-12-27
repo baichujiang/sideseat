@@ -19,6 +19,6 @@ export async function authorizeInviteAdmin(request: Request, mutation = false) {
 
 export function inviteAdminFailure(request: Request, cause: unknown) {
   if (cause instanceof InviteAdminError) return v1Error(request, { code: cause.status === 404 ? "NOT_FOUND" : "INVALID_REQUEST", message: cause.message, status: cause.status });
-  console.error("Membership invitation administration failed", cause);
+  console.error("Membership invitation administration failed");
   return v1Error(request, { code: "INTERNAL_ERROR", message: "操作失败，请重试。", status: 500, retryable: true });
 }

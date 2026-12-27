@@ -73,7 +73,7 @@ export async function DELETE(request: Request) {
         field: "confirmUsername",
       });
     }
-    console.error("DELETE /api/v1/me", cause);
+    console.error("DELETE /api/v1/me");
     return v1Error(request, {
       code: "INTERNAL_ERROR",
       message: "The account could not be deleted.",

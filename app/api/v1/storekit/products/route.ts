@@ -21,7 +21,7 @@ export async function GET(request: Request) {
         status: cause.code === "FEATURE_UNAVAILABLE" ? 503 : 422,
       });
     }
-    console.error("GET /api/v1/storekit/products", cause);
+    console.error("GET /api/v1/storekit/products");
     return v1Error(request, {
       code: "INTERNAL_ERROR",
       message: "StoreKit products could not be loaded.",

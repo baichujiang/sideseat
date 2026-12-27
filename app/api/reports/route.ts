@@ -177,8 +177,8 @@ export async function POST(request: Request) {
     }
 
     return ok(report, { status: 201 });
-  } catch (cause) {
-    console.error(cause);
+  } catch {
+    console.error("POST /api/reports");
     return error("Unable to submit report.");
   }
 }

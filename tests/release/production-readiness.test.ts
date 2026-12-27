@@ -10,7 +10,9 @@ const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
 function validProductionEnv(overrides: Partial<NodeJS.ProcessEnv> = {}): NodeJS.ProcessEnv {
   return {
-    ...process.env,
+    // Keep local reviewer grants and real credentials out of the synthetic
+    // release. In particular, a fallback username can mask a missing admin.
+    PATH: process.env.PATH,
     DATABASE_URL: "postgresql://release.example/sideseat",
     DATABASE_URL_UNPOOLED: "postgresql://release.example/sideseat",
     SESSION_SECRET: "release-session-secret-at-least-32-characters",
@@ -201,6 +203,10 @@ describe("production readiness guard", () => {
     };
     const enabled = commercial(sales);
     assert.equal(enabled.status, 0, enabled.stderr);
+    for (const alternate of [{ ADMIN_USERNAMES: "operator" }, { ADMIN_EMAILS: "ops@sideseat.example" }]) {
+      const byAlias = commercial({ ...sales, ADMIN_USER_IDS: "", ...alternate });
+      assert.equal(byAlias.status, 0, byAlias.stderr);
+    }
     const delivery = (overrides: Partial<NodeJS.ProcessEnv>) => spawnSync(process.execPath, ["scripts/check-production-readiness.mjs", "--plus-delivery"], {
       cwd: repoRoot, env: validProductionEnv({ ...sales, STOREKIT_PLUS_SALES_ENABLED: "0", ...overrides }), encoding: "utf8",
     });

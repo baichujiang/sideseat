@@ -5,9 +5,16 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 function createPrismaClient() {
-  return new PrismaClient({
-    log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
+  // PostgreSQL errors can include the entire rejected row. Keep the failure
+  // signal without letting Prisma print row contents ahead of route handlers.
+  const client = new PrismaClient({
+    log: [
+      { level: "error", emit: "event" },
+      ...(process.env.NODE_ENV === "development" ? ["warn" as const] : []),
+    ],
   });
+  client.$on("error", () => console.error("database.operation.failed"));
+  return client;
 }
 
 /**
