@@ -2,6 +2,21 @@
 
 **2026-12-27 UTC，暂缓上线。** 分支 `codex/ios-uxui-20260922`，上轮证据 `77323e3e`，本轮测试 `264b25d9` 已推送。原生应用代码仍为 `7974fe3c`，计划版本 1.0.0 (261)。截至 00:31 未更新生产主库结构、域名指向、手机 Preview 或商店版本。后续已登录 Apple 并保存 1.0.0 商店草稿，见[下方复核](#apple-商店和归档复核)。仍须按照[商业验收记录](2026-12-26-commercial-candidate.md)和[发布流程](../RELEASE.md)逐项放行。
 
+## 01:41 UTC 放行状态
+
+**暂缓送审，保留手动发布。** 后端和演练 `333407cb`、模拟器用例和截图 `ec38abbe` 均已推至 `codex/ios-uxui-20260922`。详见[续订故障与审核演练](#续订故障与审核演练补测)及[德语订阅页](#德语订阅页本地预验)。应用运行时代码和正式部署均未切换。发布、值守、回退由持有人负责。
+
+| 检查 | 实测 | 仍需完成 |
+| --- | --- | --- |
+| 账户持有人 | 01:23–01:24 已登录。[开发者账户](https://developer.apple.com/account/)提示新版许可协议。[商务](https://appstoreconnect.apple.com/business)免费协议有效，付费协议等待用户信息，银行、税务及欧盟交易商资料待补。 | 持有人亲自审核签约、完成银行税务及交易商核验，在 Apple 填写审核联系人和版权。仅沿用已核实且可公开的经营者资料。 |
+| App 与订阅 | [1.0.0](https://appstoreconnect.apple.com/apps/6800410369/distribution/ios/version/inflight)为准备提交，手动发布已选，审核账号和说明尚空。创建[首个订阅](https://appstoreconnect.apple.com/apps/6800410369/distribution/subscription-groups/22763817)被协议更新拦截，仅有组和本地化。 | 设德国区 €2.99 月订阅，核验商品与真实付费页，补齐审核账号与样例、最终截图及声明。首个订阅与 App 同送审。 |
+| 分发与监控 | 01:23 用 261 归档本地导出，Xcode 返回 70、PLA Update available 和无分发证书。01:40 有效开发身份 1、分发身份 0。重新验签归档及 18 类隐私合并清单通过。 | 协议更新后复核云签权限或本机分发证书与私钥。验证 IPA、生产推送、Sentry 合成事件与 TestFlight。本轮没有导出 IPA、发送事件或上传构建。 |
+| 指定真机 | 01:23、01:26、01:40 按指定设备标识复核，iPhone 14 Plus 不可用，Xcode 返回 -27。没有切换手机。 | 接回、解锁、信任本机，匹配描述文件。发布依赖满足后验收登录、两场活动、推送、购买、恢复和退款。 |
+| 线上域名 | 01:26 从 261 签名读取关联域和 App 标识。站点与 Apple CDN 的 AASA 均直接返回 HTTP 200、JSON，16 条路径规则与源码相符。 | 仍需实机点开邀请与回退链接，发布后复验三语公开页面和客服收件。 |
+| 运行配置与备份 | 01:26 线上部署仍 Ready。未来部署的新购配置为 0。停卖交付与销售预检分别报 20 和 22 项，10 个加密字段列名存在但本地不可读，不能当作缺失。另核实下面 9 个配置名未列出。 | 继续保留 Neon 6 小时与 7 天要求之间的阻塞，不增购。未达到条件前不改主库。后续核实发布环境、七项迁移、旧客户端和回退。 |
+
+尚缺的配置名称为 `DATABASE_BACKUP_RETENTION_DAYS`、`CRON_MONITOR_URLS`、`STOREKIT_PLUS_ALERT_URL`、`STOREKIT_APPLE_ISSUER_ID`、`STOREKIT_APPLE_KEY_ID`、`STOREKIT_APPLE_PRIVATE_KEY`、`STOREKIT_PLUS_SANDBOX_USER_IDS`、`SIDESEAT_PUBLIC_OPERATOR_NAME` 和 `SIDESEAT_PUBLIC_OPERATOR_ADDRESS`。未写入占位值。真实验单、通知与告警确认仍待完成。
+
 ## Neon 主库
 
 00:22–00:25 经 Neon 控制台核对项目 `hidden-star-16421165`，分支 `main` / `br-frosty-snow-apffdw0p`，数据库 `neondb`。控制台明确关联 SideSeat 当前 Vercel 生产部署。主库仅执行只读查询。浏览器沿用先前的 GitHub 登录方式成功，独立 Neon CLI 原会话仍不可用。
