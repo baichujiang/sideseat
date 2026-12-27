@@ -2,6 +2,122 @@ import Foundation
 import Testing
 @testable import SideSeat
 
+#if targetEnvironment(simulator) && DEBUG
+import SwiftUI
+import XCTest
+
+// The only fixture is the signed-in organizer's membership response. The
+// paywall and localized price come from MembershipView and StoreKit.
+private struct FreeOrganizerTransport: APITransport {
+    let account = UUID()
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let url = request.url, url.host == "127.0.0.1",
+              url.path == "/api/v1/me/membership", request.httpMethod == "GET",
+              request.value(forHTTPHeaderField: "Authorization") != nil,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+        else { throw URLError(.unsupportedURL) }
+        let body = #"{"data":{"tier":"FREE","plusExpiresAt":null,"storeKit":{"productId":"app.sideseat.plus.monthly","appAccountToken":"\#(account.uuidString)","purchasingEnabled":true,"subscriptionExpiresAt":null,"environment":null}}}"#
+        return (Data(body.utf8), response)
+    }
+}
+
+final class MembershipPreviewTests: XCTestCase {
+    @MainActor
+    func testFreeWeeklyOffer() async throws {
+        let transport = FreeOrganizerTransport()
+        let session = SessionStore(
+            apiClient: APIClient(environment: .developmentFallback, transport: transport),
+            credentialStore: EphemeralCredentialStore(), device: .current
+        )
+        session.installUITestingSession()
+        let membership = MembershipStore()
+        await membership.load(using: session)
+        let member = try XCTUnwrap(membership.membership)
+        let offer = try XCTUnwrap(member.storeKit)
+        XCTAssertFalse(member.isPlus)
+        XCTAssertTrue(offer.acceptsNewPurchase)
+        XCTAssertEqual(offer.appAccountToken, transport.account)
+
+        // Only opt into screenshots in an isolated German Development host.
+        // Run this test alone, with --ui-testing-language=de and a loopback API.
+        guard ProcessInfo.processInfo.environment["SIDESEAT_LOCAL_PAYWALL_PREVIEW"] == "1" else { return }
+        let environment = try AppEnvironment.load(from: .main)
+        guard environment.deployment == .development, environment.apiBaseURL.host == "127.0.0.1",
+              AppLocalization.selectedLanguage == .german else {
+            return XCTFail("Use a German Development test host with a loopback API.")
+        }
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "SideSeat", withExtension: "storekit"))
+        let test = try SKTestSession(contentsOf: url)
+        defer { test.resetToDefaultState() }
+        test.storefront = "DEU"
+        test.locale = Locale(identifier: "de_DE")
+        let subscription = PlusSubscription()
+        await subscription.refresh(offer)
+        let product = try XCTUnwrap(subscription.product)
+        XCTAssertEqual(product.id, PlusOffer.monthlyID)
+        XCTAssertEqual(product.priceFormatStyle.currencyCode, "EUR")
+        XCTAssertEqual(product.price, Decimal(299) / 100)
+        print("Local StoreKit offer: \(product.displayPrice), \(product.priceFormatStyle.currencyCode)")
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = NavigationStack { MembershipView(store: membership, fromWeeklyPreview: true) }
+            .environment(session)
+            .environment(\.locale, AppLanguage.german.locale)
+            .buttonStyle(SSActionButtonStyle(softFill: false))
+            .tint(SideSeatTheme.utilityAction)
+            .preferredColorScheme(.light)
+        window.rootViewController = UIHostingController(rootView: root)
+        window.isUserInteractionEnabled = false
+        window.windowLevel = .normal + 1
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        func form(in view: UIView) -> UICollectionView? {
+            if let list = view as? UICollectionView { return list }
+            for child in view.subviews {
+                if let list = form(in: child) { return list }
+            }
+            return nil
+        }
+        func capture(_ name: String) {
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+            }
+            let attachment = XCTAttachment(image: image, quality: .original)
+            attachment.name = "local-development-de-" + name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+
+        // Wait for the real Form to replace its loading row with the offer
+        // and renewal terms, then scroll through the actual help/legal links.
+        for _ in 0..<100 {
+            try await Task.sleep(for: .milliseconds(100))
+            guard let list = form(in: window), list.numberOfSections >= 3,
+                  list.numberOfItems(inSection: 1) == 7, list.numberOfItems(inSection: 2) == 3 else { continue }
+            try await Task.sleep(for: .milliseconds(350))
+            capture("offer")
+            // Start the second view at the Plus heading, keeping the price
+            // and the legal links together without resizing or stitching.
+            let first = IndexPath(item: 0, section: 1)
+            let heading = try XCTUnwrap(list.layoutAttributesForItem(at: first))
+            let offset = heading.frame.minY - list.adjustedContentInset.top - 8
+            list.setContentOffset(CGPoint(x: list.contentOffset.x, y: offset), animated: false)
+            try await Task.sleep(for: .milliseconds(350))
+            capture("subscription-controls")
+            XCTAssertTrue(list.indexPathsForVisibleItems.contains(first))
+            XCTAssertTrue(list.indexPathsForVisibleItems.contains(IndexPath(item: 2, section: 2)))
+            XCTAssertTrue(test.allTransactions().isEmpty)
+            return
+        }
+        capture("incomplete")
+        XCTFail("The monthly offer and its legal links did not finish loading.")
+    }
+}
+#endif
+
 @Suite("StoreKit")
 struct StoreKitTests {
     @Test("Exposes the fixed consumable product IDs")
