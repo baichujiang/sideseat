@@ -4870,6 +4870,18 @@
         ],
         "parameters": [
           {
+            "name": "readCursor",
+            "in": "query",
+            "required": false,
+            "description": "Use message-specific receipts without recording a legacy delivery snapshot.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "message"
+              ]
+            }
+          },
+          {
             "name": "connectionId",
             "in": "path",
             "required": true,
@@ -5080,6 +5092,27 @@
             }
           }
         ],
+        "description": "Advance through the last message actually seen in this conversation. Legacy clients without a message ID receive best-effort handling using a short-lived snapshot per login and conversation. A missing, consumed or expired snapshot does not advance the cursor. Only an explicit message ID identifies the visible boundary.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "lastReadMessageId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^\\S+$",
+                    "description": "Last visible message in this conversation, in server order."
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "The viewer's server-side read cursor.",
@@ -25182,13 +25215,14 @@
           "status",
           "isPlus",
           "draftReady",
+          "revision",
           "sourceId"
         ],
         "properties": {
           "revision": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$",
-            "description": "Opaque non-authorizing snapshot for same-week edits."
+            "description": "Opaque organizer decision and schedule snapshot, independent of reminder delivery."
           },
           "sourceToken": {
             "type": "string"
@@ -25302,7 +25336,7 @@
           "expectedRevision": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$",
-            "description": "Echo the revision shown for this action. Superseded writes return 409. Optional for older clients."
+            "description": "Required for a state change. Missing or superseded revisions cause 409 STATE_CONFLICT. Legacy clients may still retrieve completed receipts or request the existing state."
           },
           "action": {
             "type": "string",

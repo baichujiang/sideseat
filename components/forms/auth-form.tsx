@@ -7,6 +7,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 
+import { announceWorkspaceChange } from "@/lib/auth/workspace-change";
 import { setAccessToken } from "@/lib/auth/client-access-token";
 import {
   createSignupSchema,
@@ -115,6 +116,7 @@ function SignupBlock({
     }
     if (payload.data?.accessToken) {
       setAccessToken(payload.data.accessToken);
+      announceWorkspaceChange();
     }
     router.replace(safeReturnPath(returnTo, "/home") as Route);
   });
@@ -346,6 +348,7 @@ function EmailSignupBlock({
     }
     if (payload.data?.accessToken) {
       setAccessToken(payload.data.accessToken);
+      announceWorkspaceChange();
     }
     router.replace("/home");
   });
@@ -558,6 +561,7 @@ function PhoneSignupBlock({
     }
     if (payload.data?.accessToken) {
       setAccessToken(payload.data.accessToken);
+      announceWorkspaceChange();
     }
     router.replace("/home");
   });
@@ -688,6 +692,7 @@ export function AuthForm({
     }
     if (payload.data?.accessToken) {
       setAccessToken(payload.data.accessToken);
+      announceWorkspaceChange();
     }
     router.replace(safeReturnPath(returnTo, "/home") as Route);
   });

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
+import { chatMessageDomId } from "@/lib/chat/chat-message-dom-id";
 import { apiFetch } from "@/lib/auth/api-fetch";
 
 type ChatRealtimeRefreshProps =
@@ -128,15 +129,37 @@ export function ChatRealtimeRefresh(props: ChatRealtimeRefreshProps) {
     let cancelled = false;
 
     async function markRead() {
-      await apiFetch(readUrl(props), { method: "POST" }).catch(() => null);
-      if (!cancelled) {
+      if (props.kind === "direct" && (!props.latestMessageId || document.visibilityState !== "visible")) return;
+      const response = await apiFetch(readUrl(props), {
+        method: "POST",
+        ...(props.kind === "direct" && {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lastReadMessageId: props.latestMessageId }),
+        }),
+      }).catch(() => null);
+      if (!cancelled && response?.ok) {
         window.dispatchEvent(new Event("sideseat:inbox-unread-changed"));
       }
     }
 
-    void markRead();
+    if (props.kind !== "direct") {
+      void markRead();
+      return () => { cancelled = true; };
+    }
+    const row = props.latestMessageId && document.getElementById(chatMessageDomId(props.latestMessageId));
+    if (!row) return;
+    let visible = false;
+    const check = () => { if (visible && document.visibilityState === "visible") void markRead(); };
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      check();
+    });
+    observer.observe(row);
+    document.addEventListener("visibilitychange", check);
     return () => {
       cancelled = true;
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", check);
     };
   }, [props, props.latestMessageId, targetKey]);
 

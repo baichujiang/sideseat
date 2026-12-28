@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import type { Route } from "next";
-import { useRouter } from "next/navigation";
+import { announceWorkspaceChange } from "@/lib/auth/workspace-change";
 import { useState, type FormEvent } from "react";
 import { ArrowRight } from "lucide-react";
 import type { Language } from "@/app/support/public-page";
@@ -14,7 +14,6 @@ import { PasswordField } from "./password-field";
 import { useAuthLanguage } from "./auth-language";
 
 export function WebSignup({ language, returnTo }: { language: Language; returnTo?: string }) {
-  const router = useRouter();
   const { t, lang, picker, params } = useAuthLanguage(language, returnTo);
   const [studentStatus, setStudentStatus] = useState("CURRENT_STUDENT");
   const [busy, setBusy] = useState(false);
@@ -43,8 +42,8 @@ export function WebSignup({ language, returnTo }: { language: Language; returnTo
           : { semester: Number(form.get("semester")) }),
       });
       setAccessToken(null);
-      router.replace((returnTo ?? "/web/me") as Route);
-      router.refresh();
+      announceWorkspaceChange();
+      window.location.replace(returnTo ?? "/web/me");
     } catch (cause) {
       setStatus(cause instanceof WebApiError ? cause.status : 503);
     } finally {

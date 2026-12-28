@@ -1,4 +1,5 @@
 "use client";
+import { closeStaleWorkspace } from "@/lib/auth/workspace-change";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -389,7 +390,7 @@ function ChatThread({
     const controller = new AbortController();
     activeRequest.current = controller;
     const previous = windowRef.current;
-    const path = `/api/v1/connections/${encodeURIComponent(connectionId)}/messages?limit=50`;
+    const path = `/api/v1/connections/${encodeURIComponent(connectionId)}/messages?limit=50&readCursor=message`;
     const fetchPage = async (before?: string) => {
       const result = await webEnvelope<ChatData>(
         path + (before ? "&cursor=" + encodeURIComponent(before) : ""), "GET", undefined, controller.signal,
@@ -417,7 +418,10 @@ function ChatThread({
       setLoadError("");
     } catch (cause) {
       if (controller.signal.aborted) return;
-      if (cause instanceof WebApiError && [401, 403, 404].includes(cause.status)) {
+      // The workspace hides immediately and independently confirms a 401.
+      // Keep unsent text until then so a temporary outage is recoverable.
+      if (cause instanceof WebApiError && cause.status === 401) return closeStaleWorkspace();
+      if (cause instanceof WebApiError && [403, 404].includes(cause.status)) {
         windowRef.current = null;
         setData(null);
         setDirect(null);
@@ -426,7 +430,6 @@ function ChatThread({
         setFailedSend(null);
         setSending(false);
         setText("");
-        if (cause.status === 401) window.location.assign("/web/login");
       }
       setLoadError(messageOf(cause));
     } finally {
@@ -467,7 +470,11 @@ function ChatThread({
       scroll.current.scrollTop = scroll.current.scrollHeight;
     }
   }, [data?.messages]);
+  const chatCovered = plan || direct !== null || remark || blocking;
   useEffect(() => {
+    // Keep refreshing behind a modal. Recheck the visible bottom on dismissal,
+    // even if the message window hasn't changed since the last refresh.
+    if (chatCovered) return;
     // A cached window may reuse the same messages after a successful reload.
     // Retry an unacknowledged receipt on that reload, never on a hidden page.
     const id = data?.messages.at(-1)?.id;
@@ -481,7 +488,7 @@ function ChatThread({
     pendingRead.current?.controller.abort();
     const controller = new AbortController();
     pendingRead.current = { id, controller };
-    void webRequest(`/api/v1/connections/${connectionId}/read`, "POST", undefined, controller.signal)
+    void webRequest(`/api/v1/connections/${connectionId}/read`, "POST", { lastReadMessageId: id }, controller.signal)
       .then(() => {
         if (controller.signal.aborted) return;
         lastReadID.current = id;
@@ -494,7 +501,7 @@ function ChatThread({
       .finally(() => {
         if (pendingRead.current?.controller === controller) pendingRead.current = null;
       });
-  }, [data, connectionId, refreshInbox, atBottom]);
+  }, [data, connectionId, refreshInbox, atBottom, chatCovered]);
   function sendText() {
     const revision = draftRevision.current;
     const previous = failedSend?.attempt;

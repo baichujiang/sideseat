@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
 import type { Route } from "next";
-import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
+import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
   CalendarDays,
@@ -16,6 +16,7 @@ import {
   UserRound,
   UsersRound,
 } from "lucide-react";
+import { announceWorkspaceChange, closeStaleWorkspace, observeWorkspace, type WorkspaceStatus } from "@/lib/auth/workspace-change";
 import { setAccessToken } from "@/lib/auth/client-access-token";
 import { checkWebPush, releaseWebPush } from "@/lib/push/web-lease-client";
 import type { Language } from "@/app/support/public-page";
@@ -85,14 +86,54 @@ const navigation = [
   { href: "/web/me", name: "我", caption: "你的校园名片", icon: UserRound },
 ];
 export function WebShell({
+  language,
   user,
   children,
 }: {
+  language: Language;
   user: WebUser;
   children: ReactNode;
 }) {
+  return <WorkspaceBoundary key={user.webSessionId} language={language} user={user}>{children}</WorkspaceBoundary>;
+}
+
+type WorkspaceProps = { user: WebUser; children: ReactNode };
+function WorkspaceBoundary({ language, user, children }: WorkspaceProps & { language: Language }) {
+  const { t } = useAuthLanguage(language);
+  const [status, setStatus] = useState<WorkspaceStatus>("open");
+  useLayoutEffect(() => observeWorkspace(user.id, user.webSessionId, setStatus),
+    [user.id, user.webSessionId]);
+  if (status === "closed") return (
+    <main className="sw-workspace-closed" data-testid="workspace-closed" role="alert" lang={language}>
+      <h1>{t("登录状态已变更", "Your sign-in has changed", "Deine Anmeldung hat sich geändert")}</h1>
+      <p>{t("为保护隐私，本页已关闭。重新打开后请确认当前账号。", "This page closed to protect your privacy. Check the current account when you reopen it.", "Zum Schutz deiner Daten wurde diese Seite geschlossen. Prüfe beim erneuten Öffnen dein Konto.")}</p>
+      <button type="button" className="sw-button" onClick={() => window.location.replace("/web/login")}>
+        {t("重新打开 SideSeat", "Reopen SideSeat", "SideSeat erneut öffnen")}
+      </button>
+    </main>
+  );
+  return <>
+    <SignedInWorkspace user={user}>{children}</SignedInWorkspace>
+    {status !== "open" && (
+      <dialog className="sw-workspace-closed" data-testid="workspace-verification" lang={language}
+        aria-labelledby="workspace-check-title" onCancel={event => event.preventDefault()}
+        ref={node => { if (node && !node.open) node.showModal(); }}>
+        <h1 id="workspace-check-title" aria-live="polite">
+          {status === "checking"
+            ? t("正在确认登录状态…", "Checking your sign-in…", "Anmeldung wird geprüft…")
+            : t("暂时无法确认登录状态", "We couldn’t verify your sign-in", "Anmeldung konnte nicht geprüft werden")}
+        </h1>
+        <p>{t("本页已暂时隐藏。请保持页面打开，恢复连接后重试。", "This page is temporarily hidden. Keep it open and retry once you’re connected.", "Diese Seite ist vorübergehend ausgeblendet. Lass sie geöffnet und versuche es erneut, sobald du wieder online bist.")}</p>
+        <button type="button" className="sw-button" disabled={status === "checking"} onClick={closeStaleWorkspace}>
+          {t("重试", "Retry", "Erneut versuchen")}
+        </button>
+      </dialog>
+    )}
+  </>;
+}
+
+function SignedInWorkspace({ user, children }: WorkspaceProps) {
   const pathname = usePathname();
-  const router = useRouter();
   const unread = useWebResource<{
     unreadTotal: number;
   }>(user.onboardingComplete ? "/api/v1/inbox" : null, 30000);
@@ -132,11 +173,11 @@ export function WebShell({
       });
       // One network retry is safe because both attempts pin the rendered session.
       const response = await signOut().catch(signOut);
-      if (response.status === 409) return window.location.reload();
+      if (response.status === 409) return closeStaleWorkspace();
       if (!response.ok) throw new Error("Sign-out unconfirmed");
       setAccessToken(null);
-      router.replace("/web/login");
-      router.refresh();
+      announceWorkspaceChange();
+      window.location.replace("/web/login");
       if (typeof BroadcastChannel !== "undefined") {
         const channel = new BroadcastChannel("sideseat-web-push");
         channel.postMessage("signed-out");

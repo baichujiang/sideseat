@@ -645,6 +645,7 @@ model User {
   updatedAt                          DateTime                            @updatedAt
   lastActiveAt                       DateTime?
   sessions                           Session[]
+  legacyReadSnapshots                LegacyReadSnapshot[]
   courses                            UserCourse[]
   submittedCourses                   Course[]                            @relation("CourseSubmitter")
   savedCourses                       SavedCourse[]
@@ -1249,6 +1250,22 @@ model Session {
   @@index([expiresAt])
   @@index([familyId])
   @@index([userId, clientKind, revokedAt])
+}
+
+/// Single-use legacy receipt per web session or native login family and chat.
+/// A consumed row retains its reservation with no messageId until expiry.
+model LegacyReadSnapshot {
+  userId       String
+  loginId      String
+  connectionId String
+  messageId    String?
+  expiresAt    DateTime
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connection   Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@id([userId, loginId, connectionId])
+  @@index([expiresAt])
+  @@index([connectionId])
 }
 
 model ApiRateLimitCounter {
@@ -1961,10 +1978,12 @@ model Connection {
   contactRemarkByA           String?                     @db.VarChar(64)
   /// User B's private display name for this thread (only B sees it).
   contactRemarkByB           String?                     @db.VarChar(64)
-  /// Last time user A viewed this thread; drives unread counts.
+  /// Direct message cursor ordered by (createdAt, id). A timestamp without an
+  /// ID is a pre-migration watermark and includes every message at that time.
   readByAAt                  DateTime?
-  /// Last time user B viewed this thread; drives unread counts.
+  readByAMessageId           String?
   readByBAt                  DateTime?
+  readByBMessageId           String?
   /// Permanently set after both participants have sent a non-system message.
   /// The two-message anti-spam gate only applies before this point.
   replyLimitUnlockedAt       DateTime?
@@ -1978,6 +1997,7 @@ model Connection {
   userB                      User                        @relation("ConnectionUserB", fields: [userBId], references: [id], onDelete: Cascade)
   endedBy                    User?                       @relation("ConnectionEndedBy", fields: [endedById], references: [id], onDelete: SetNull)
   messages                   Message[]
+  legacyReadSnapshots        LegacyReadSnapshot[]
   contactExchangeRequests    ContactExchangeRequest[]
   friendLink                 FriendLink?
   blocks                     Block[]
@@ -2845,9 +2865,9 @@ model PlanCancellationNotice {
   note         String? @db.VarChar(240)
   readAt       DateTime?
   createdAt    DateTime @default(now())
-  plan         PlanRequest @relation(fields: [planId], references: [id], onDelete: Cascade)
-  actor        User @relation("CancellationActor", fields: [actorId], references: [id], onDelete: Cascade)
-  recipient    User @relation("CancellationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  plan         PlanRequest @relation(fields: [planId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  actor        User @relation("CancellationActor", fields: [actorId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  recipient    User @relation("CancellationRecipient", fields: [recipientId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   @@index([recipientId, readAt, createdAt])
 }
 
@@ -2899,6 +2919,7 @@ model TimePoll {
 model WeeklyPlan {
   sourceId       String   @id
   status         String
+  decisionVersion Int     @default(0)
   occurrenceDate String
   readyAt        DateTime?
   nextRunAt      DateTime?

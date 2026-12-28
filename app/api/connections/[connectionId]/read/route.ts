@@ -1,25 +1,19 @@
 import { requireConnection } from "@/lib/auth/guards";
-import { prisma } from "@/lib/db/prisma";
+import { markDirectConversationRead, parseDirectRead } from "@/lib/chat/direct-message-read-service";
 import { ok, error } from "@/lib/http";
 
 export async function POST(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ connectionId: string }> },
 ) {
   try {
     const { connectionId } = await params;
     const { connection, user } = await requireConnection(connectionId);
-    const now = new Date();
-
-    await prisma.connection.update({
-      where: { id: connection.id },
-      data:
-        connection.userAId === user.id
-          ? { readByAAt: now }
-          : { readByBAt: now },
-    });
-
-    return ok({ readAt: now.toISOString() });
+    const input = await parseDirectRead(request);
+    if (!input.success) return error("Invalid read receipt.", 422);
+    const result = await markDirectConversationRead(connection.id, user.id, input.data.lastReadMessageId);
+    if (!result) return error("Conversation not found.", 404);
+    return ok({ readAt: result.readAt.toISOString() });
   } catch (cause) {
     console.error(cause);
     return error("Unable to mark chat as read.");

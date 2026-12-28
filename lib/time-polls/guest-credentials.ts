@@ -1,5 +1,22 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+
+export const guestCreationSchema = z.object({
+  id: z.string().uuid(),
+  previousGuestId: z.string().cuid(),
+}).strict();
+export type GuestCreation = z.infer<typeof guestCreationSchema>;
+
+// The tab-local operation ID is never an access credential. Only the authenticated
+// previous guest can create the handoff. Its independent recovery credential stays
+// server-side or in the existing HttpOnly cookie until explicitly copied by its owner.
+export function handoffSecret(token: string, operation: GuestCreation) {
+  const key = process.env.SESSION_SECRET ?? process.env.ACCESS_TOKEN_SECRET;
+  if (!key || key.length < 16) throw new Error("Missing guest creation signing key.");
+  return createHmac("sha256", key)
+    .update(JSON.stringify(["sideseat-guest-handoff-v1", token, operation.previousGuestId, operation.id]))
+    .digest("base64url");
+}
 
 export const guestCredentialSchema = z.string().regex(/^c[a-z0-9]+\.[A-Za-z0-9_-]{43}$/).max(100);
 export const guestSecret = () => randomBytes(32).toString("base64url");

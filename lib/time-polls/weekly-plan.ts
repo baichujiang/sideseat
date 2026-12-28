@@ -5,6 +5,8 @@ import { z } from "zod";
 export const weeklyPlanChange = z.object({
   action: z.enum(["ENABLE", "PAUSE", "RESUME", "SKIP", "STOP", "CONFIRM"]),
   occurrenceDate: z.string().date(),
+  // A legacy retry can still read a receipt. The service requires a matching
+  // snapshot for every state change, including the first enable.
   expectedRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).strict();
 
@@ -12,7 +14,7 @@ export type WeeklyPlanChange = z.infer<typeof weeklyPlanChange>;
 export type WeeklyPlan = {
   /** Non-authorizing reference for matching a reminder to the owner's list. */
   sourceId: string;
-  /** Optional for interoperation with clients and servers predating revision checks. */
+  /** Older servers may omit this. Clients display those snapshots read-only. */
   revision?: string;
   sourceToken: string;
   title: string;

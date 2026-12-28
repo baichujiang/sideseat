@@ -150,12 +150,44 @@ test("organizer previews a real plan and confirms a separate private Plus draft 
     // Isolated fixture exercises entitlement consumption, not an Apple purchase.
     await db.userMembership.create({ data: { userId: ownerId, plusExpiresAt: new Date(Date.now() + 30 * 86_400_000) } });
     await page.reload();
+    // During a rolling upgrade the old server may omit the snapshot. Keep
+    // the plan visible and allow a fresh read without a date-only write.
+    await page.route("**" + endpoint, async route => {
+      const response = await route.fetch();
+      const body = await response.json();
+      delete body.data.revision;
+      await route.fulfill({ response, json: body });
+    }, { times: 1 });
     await button(page, "下周再办").click();
+    await expect(button(page, "重新读取草稿")).toBeVisible();
+    await expect(button(page, "开启每周草稿")).toHaveCount(0);
+    await expect(button(page, "免费手动发起")).toBeVisible();
+    await button(page, "重新读取草稿").click();
     await button(page, "开启每周草稿").click();
     await expect(button(page, "确认创建新计划")).toBeVisible();
     expect(await db.timePoll.count({ where: { creatorId: ownerId } })).toBe(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByRole("dialog").screenshot({ path: testInfo.outputPath("weekly-mobile.png") });
+
+    // A membership lapse changes eligibility, even when the week and its
+    // decision revision stay the same. Renewal must not revive the prompt.
+    await button(page, "跳过本期").click();
+    await expect(button(page, "确认跳过")).toBeVisible();
+    const refreshEntitlement = async (days: number) => {
+      await db.userMembership.update({ where: { userId: ownerId },
+        data: { plusExpiresAt: new Date(Date.now() + days * 86_400_000) } });
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    };
+    await refreshEntitlement(-1);
+    await expect(page.getByRole("dialog").getByText(/Plus 已到期/)).toBeVisible();
+    await expect(button(page, "确认跳过")).toHaveCount(0);
+    await expect(button(page, "跳过本期")).toHaveCount(0);
+    await expect(button(page, "停止")).toBeVisible();
+    await refreshEntitlement(30);
+    await expect(button(page, "跳过本期")).toBeVisible();
+    await expect(button(page, "确认跳过")).toHaveCount(0);
+    expect(await db.weeklyPlanOccurrence.count({ where: { sourceId: preview.sourceId } })).toBe(0);
+
     await button(page, "暂停").click();
     await button(page, "恢复每周草稿").click();
     await expect(button(page, "确认创建新计划")).toBeVisible();
@@ -184,6 +216,9 @@ test("organizer previews a real plan and confirms a separate private Plus draft 
     const second: string = (await confirmed.json()).data.createdPollToken;
     expect(second).toBeTruthy();
     expect(second).not.toBe(source);
+    const receipt = await page.request.post(endpoint, { headers, data: { action: "CONFIRM", occurrenceDate: preview.occurrenceDate } });
+    expect(receipt.status()).toBe(200);
+    expect((await receipt.json()).data.createdPollToken).toBe(second);
     await expect(page).toHaveURL(baseURL + "/web/plans/" + second);
     await expect(button(page, "分享计划")).toBeVisible();
     const poll = await db.timePoll.findUniqueOrThrow({ where: { token: second }, include: { _count: true } });
@@ -231,12 +266,27 @@ test("organizer previews a real plan and confirms a separate private Plus draft 
     expect((await reloaded.json()).data.plans).toMatchObject([{ sourceId: id, status: "ACTIVE" }]);
     // Repeat with the child token used by the native sheet, including a retry.
     const childEndpoint = "/api/v1/time-polls/" + second + "/weekly-plan";
-    const next = (await restart.json()).data.plan.occurrenceDate;
-    for (const action of ["STOP", "ENABLE", "ENABLE"]) {
-      const result = await page.request.post(childEndpoint, { headers, data: { action, occurrenceDate: next } });
-      expect(result.status()).toBe(200);
-      expect((await result.json()).data.plan).toMatchObject({ sourceId: id, status: action === "STOP" ? "STOPPED" : "ACTIVE" });
-    }
+    const current = (await restart.json()).data.plan;
+    const send = (action: string, expectedRevision?: string) => page.request.post(childEndpoint, {
+      headers, data: { action, occurrenceDate: current.occurrenceDate, expectedRevision },
+    });
+    const stopped = await send("STOP", current.revision);
+    expect(stopped.status()).toBe(200);
+    const last = (await stopped.json()).data.plan;
+    expect(last).toMatchObject({ sourceId: id, status: "STOPPED" });
+    const outdated = await send("ENABLE");
+    expect(outdated.status()).toBe(409);
+    expect((await outdated.json()).error).toMatchObject({ code: "STATE_CONFLICT", message: expect.stringContaining("Update SideSeat") });
+    const restarted = await send("ENABLE", last.revision);
+    expect(restarted.status()).toBe(200);
+    const active = (await restarted.json()).data.plan;
+    expect(active).toMatchObject({ sourceId: id, status: "ACTIVE" });
+    expect(active.revision).not.toBe(current.revision);
+    const retry = await send("ENABLE", last.revision);
+    expect(retry.status()).toBe(200);
+    expect((await retry.json()).data.plan.revision).toBe(active.revision);
+    expect((await send("STOP")).status()).toBe(409);
+    expect((await send("STOP", current.revision)).status()).toBe(409);
     expect(await db.timePoll.count({ where: { creatorId: ownerId } })).toBe(2);
     expect(await db.weeklyPlan.count({ where: { source: { creatorId: ownerId } } })).toBe(1);
   } finally {

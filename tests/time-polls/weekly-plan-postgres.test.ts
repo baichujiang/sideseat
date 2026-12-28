@@ -17,7 +17,7 @@ const local = url && ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
 
 test("only owner can preview, Plus creates one private draft and explicit confirmation creates exactly one independent poll", { skip: !local }, async () => {
   const db = new PrismaClient();
-  const { getWeeklyPlan, changeWeeklyPlan, listWeeklyPlans, prepareDueWeeklyPlan } = await import("../../lib/api/v1/weekly-plan-service");
+  const { getWeeklyPlan, changeWeeklyPlan, listWeeklyPlans, prepareDueWeeklyPlan, finishWeeklyReminder } = await import("../../lib/api/v1/weekly-plan-service");
   const key = randomUUID().replaceAll("-", "").slice(0, 12);
   const owners = await Promise.all(["a", "b"].map(suffix => db.user.create({
     data: { username: `week_${key}_${suffix}`, hashedPassword: "isolated-test-only", onboardingComplete: true },
@@ -36,8 +36,9 @@ test("only owner can preview, Plus creates one private draft and explicit confir
       responses: { create: { userId: peerId, displayName: "Peer", slotIds: [1, 2] } },
     } });
     const date = moveDate(day, 7);
-    function act(action: WeeklyPlanChange["action"], occurrenceDate = date) {
-      return changeWeeklyPlan(ownerId, source.token, { action, occurrenceDate });
+    async function act(action: WeeklyPlanChange["action"], occurrenceDate = date) {
+      const { revision } = await getWeeklyPlan(ownerId, source.token);
+      return changeWeeklyPlan(ownerId, source.token, { action, occurrenceDate, expectedRevision: revision });
     }
     await assert.rejects(getWeeklyPlan(ownerId, source.token), { status: 404 });
     await db.timePollInvitation.updateMany({ where: { userId: peerId, pollId: source.id }, data: { version: 2 } });
@@ -104,11 +105,27 @@ test("only owner can preview, Plus creates one private draft and explicit confir
     await act("PAUSE", nextDate);
     assert.equal((await act("RESUME", nextDate)).plan.draftReady, false);
     await assert.rejects(act("CONFIRM", nextDate), { status: 409 });
+    const snapshot = await getWeeklyPlan(ownerId, source.token);
+    const decisionVersion = async () => (await db.weeklyPlan.findUniqueOrThrow({ where: { sourceId: source.id } })).decisionVersion;
+    const beforeReminder = await decisionVersion();
     const due = new Date(date + "T06:15:00Z");
     const pushes = await Promise.all([prepareDueWeeklyPlan(source.id, due), prepareDueWeeklyPlan(source.id, due)]);
     assert.deepEqual(pushes.filter(Boolean).map(claim => claim?.userId), [ownerId]);
     assert.deepEqual(pushes.find(Boolean)?.pendingPushIds, []);
-    assert.equal((await act("SKIP", nextDate)).plan.occurrenceDate, moveDate(nextDate, 7));
+    const claim = pushes.find(Boolean);
+    assert.ok(claim);
+    assert.equal((await getWeeklyPlan(ownerId, source.token)).revision, snapshot.revision);
+    await finishWeeklyReminder(claim, []);
+    assert.equal((await getWeeklyPlan(ownerId, source.token)).revision, snapshot.revision);
+    assert.equal(await decisionVersion(), beforeReminder);
+    const skipped = await changeWeeklyPlan(ownerId, source.token, {
+      action: "SKIP", occurrenceDate: nextDate, expectedRevision: snapshot.revision,
+    });
+    assert.equal(skipped.plan.occurrenceDate, moveDate(nextDate, 7));
+    assert.equal(await decisionVersion(), beforeReminder + 1);
+    const retry = await changeWeeklyPlan(ownerId, source.token, { action: "SKIP", occurrenceDate: nextDate });
+    assert.equal(retry.plan.revision, skipped.plan.revision);
+    assert.equal(await decisionVersion(), beforeReminder + 1);
     assert.equal((await act("SKIP", nextDate)).plan.occurrenceDate, moveDate(nextDate, 7));
     await assert.rejects(act("CONFIRM", nextDate), { status: 409 });
     await db.userMembership.update({ where: { userId: ownerId }, data: { plusExpiresAt: new Date(0) } });
@@ -156,12 +173,12 @@ test("fixed previews, reminders and the new empty poll all use 13:00–14:00 Ber
   assert.deepEqual(preview.dates, [occurrenceDate]);
   assert.deepEqual([preview.startMinute, preview.endMinute, preview.isPlus], [780, 840, false]);
   await db.userMembership.create({ data: { userId: owner.id, plusExpiresAt: new Date(Date.now() + 60 * 86400000) } });
-  await changeWeeklyPlan(owner.id, source.token, { action: "ENABLE", occurrenceDate });
+  await changeWeeklyPlan(owner.id, source.token, { action: "ENABLE", occurrenceDate, expectedRevision: preview.revision });
   const [listed] = (await listWeeklyPlans(owner.id)).plans;
   assert.deepEqual([listed.startMinute, listed.endMinute], [780, 840]);
   const first = await db.weeklyPlan.findUniqueOrThrow({ where: { sourceId: source.id } });
   assert.deepEqual(first.nextRunAt, localTime(occurrenceDate, "13:00"));
-  const created = await changeWeeklyPlan(owner.id, source.token, { action: "CONFIRM", occurrenceDate });
+  const created = await changeWeeklyPlan(owner.id, source.token, { action: "CONFIRM", occurrenceDate, expectedRevision: listed.revision });
   assert(created.createdPollToken);
   const poll = await db.timePoll.findUniqueOrThrow({ where: { token: created.createdPollToken }, include: { _count: true } });
   assert.deepEqual([poll.startMinute, poll.endMinute, poll.dates], [780, 840, [occurrenceDate]]);
@@ -200,8 +217,14 @@ test("a confirmed follow-up can restart the same stopped series after the first 
   const plus = new Date(Date.now() + 60 * 86400000);
   await db.userMembership.create({ data: { userId: owner.id, plusExpiresAt: plus } });
   const date = moveDate(day, 7);
-  const change = (token: string, action: WeeklyPlanChange["action"], occurrenceDate: string) =>
-    changeWeeklyPlan(owner.id, token, { action, occurrenceDate });
+  let latest = await getWeeklyPlan(owner.id, source.token);
+  const initialPreviewAt = (await db.timePoll.findUniqueOrThrow({ where: { id: source.id } })).firstWeeklyPreviewAt;
+  assert.ok(initialPreviewAt);
+  const change = async (token: string, action: WeeklyPlanChange["action"], occurrenceDate: string) => {
+    const result = await changeWeeklyPlan(owner.id, token, { action, occurrenceDate, expectedRevision: latest.revision });
+    latest = result.plan;
+    return result;
+  };
   await change(source.token, "ENABLE", date);
   const created = await change(source.token, "CONFIRM", date);
   const token = created.createdPollToken;
@@ -228,7 +251,7 @@ test("a confirmed follow-up can restart the same stopped series after the first 
   assert(viewedAt);
   await getWeeklyPlan(owner.id, token);
   assert.deepEqual(await previewAt(second.id), viewedAt);
-  assert.equal(await previewAt(source.id), null);
+  assert.deepEqual(await previewAt(source.id), initialPreviewAt);
   await assert.rejects(change(token, "ENABLE", next), { status: 403 });
   await db.userMembership.update({ where: { userId: owner.id }, data: { plusExpiresAt: plus } });
 
@@ -272,6 +295,8 @@ test("same-week stale enable, stop and confirmation cannot overwrite a newer dec
   const act = (action: WeeklyPlanChange["action"], snapshot: Awaited<ReturnType<typeof read>>) =>
     changeWeeklyPlan(owner.id, source.token, { action, occurrenceDate: snapshot.occurrenceDate, expectedRevision: snapshot.revision });
   const preview = await read();
+  const legacy = (action: WeeklyPlanChange["action"]) =>
+    changeWeeklyPlan(owner.id, source.token, { action, occurrenceDate: preview.occurrenceDate });
   const plus = new Date(Date.now() + 30 * 86400000);
   await db.userMembership.create({ data: { userId: owner.id, plusExpiresAt: plus } });
   // Returning from purchase cannot start a series after the last guest withdrew.
@@ -279,17 +304,27 @@ test("same-week stale enable, stop and confirmation cannot overwrite a newer dec
   await db.timePollInvitation.updateMany({ where: guest, data: { selected: false } });
   await assert.rejects(act("ENABLE", preview), { status: 404 });
   await db.timePollInvitation.updateMany({ where: guest, data: { selected: true } });
+  await assert.rejects(legacy("ENABLE"), { status: 409 });
   const active = (await act("ENABLE", preview)).plan;
+  assert.equal((await legacy("ENABLE")).plan.revision, active.revision);
   const stopped = (await act("STOP", active)).plan;
+  await assert.rejects(legacy("ENABLE"), { status: 409 });
+  assert.equal((await legacy("STOP")).plan.revision, stopped.revision);
   await assert.rejects(act("ENABLE", preview), { status: 409 });
   assert.equal((await read()).status, "STOPPED");
   assert.match(stopped.revision!, /^[a-f0-9]{64}$/);
   assert.equal((await act("STOP", active)).plan.revision, stopped.revision);
   const restarted = (await act("ENABLE", stopped)).plan;
+  assert.notEqual(restarted.revision, active.revision);
+  for (const action of ["SKIP", "CONFIRM", "PAUSE", "STOP"] as const) {
+    await assert.rejects(legacy(action), { status: 409 });
+  }
+  assert.equal((await read()).revision, restarted.revision);
   assert.equal((await act("ENABLE", stopped)).plan.revision, restarted.revision);
   await assert.rejects(act("STOP", active), { status: 409 });
   await assert.rejects(act("SKIP", active), { status: 409 });
   const paused = (await act("PAUSE", restarted)).plan;
+  await assert.rejects(legacy("RESUME"), { status: 409 });
   const resumed = (await act("RESUME", paused)).plan;
   await assert.rejects(act("PAUSE", restarted), { status: 409 });
   await db.timePoll.update({ where: { id: source.id }, data: { location: "Room 2" } });
@@ -302,6 +337,7 @@ test("same-week stale enable, stop and confirmation cannot overwrite a newer dec
   await db.timePoll.update({ where: { token }, data: { location: "Room 3" } });
   await db.userMembership.update({ where: { userId: owner.id }, data: { plusExpiresAt: new Date(0) } });
   assert.equal((await act("CONFIRM", current)).createdPollToken, token);
+  assert.equal((await legacy("CONFIRM")).createdPollToken, token);
   assert.equal((await db.timePoll.findUniqueOrThrow({ where: { token } })).location, "Room 3");
   const expired = await read();
   await act("STOP", expired);

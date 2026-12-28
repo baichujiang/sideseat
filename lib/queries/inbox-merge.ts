@@ -37,7 +37,7 @@ type ConnectionInbox = Awaited<
         invitation: { include: { course: true } };
         originCourse: true;
         messages: {
-          orderBy: { createdAt: "desc" },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: 1,
           include: {
             sender: true,
@@ -166,7 +166,7 @@ export async function getInboxMergeBundle(userId: string): Promise<InboxMergeBun
         invitation: { include: { course: true } },
         originCourse: true,
         messages: {
-          orderBy: { createdAt: "desc" },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: 1,
           include: {
             sender: true,

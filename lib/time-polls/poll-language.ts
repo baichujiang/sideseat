@@ -199,6 +199,8 @@ const errors: Record<string, [string, string]> = {
   "Plan unavailable.": ["暂时无法打开计划。", "Plan nicht verfügbar."],
   "Too many requests. Please try again shortly.": ["请求过多，请稍后重试。", "Zu viele Anfragen. Versuche es gleich noch einmal."],
   "The participant changed. Nothing was sent. Reload and select Create another response to continue your own draft.": ["填写人已变更，本次未提交。请刷新后选择「其他人填写」继续你的草稿。", "Die teilnehmende Person hat sich geändert. Es wurde nichts gesendet. Lade die Seite neu und wähle „Andere Person“, um deinen Entwurf fortzusetzen."],
+  "The participant changed. Cancel this handoff and reload before editing.": ["填写人已变更，请取消本次换人并刷新后再填写。", "Die teilnehmende Person hat sich geändert. Brich den Wechsel ab und lade die Seite neu."],
+  "This handoff can no longer be retried. Cancel and start a new response.": ["这次换人已超时或名字有变。请取消后重新选择「其他人填写」。", "Die Zeit ist abgelaufen oder der Name hat sich geändert. Brich ab und wähle erneut „Andere Person“."],
   "Your participant session changed. Reload this page before editing.": ["当前参与者已更改，请刷新页面。", "Deine Sitzung hat sich geändert. Lade die Seite neu."],
   "Preferences are closed for this plan.": ["此计划已停止收集选择。", "Für diesen Plan werden keine Wünsche mehr angenommen."],
   "Suggestions are closed for this plan.": ["此计划已停止收集提议。", "Für diesen Plan werden keine Vorschläge mehr angenommen."],

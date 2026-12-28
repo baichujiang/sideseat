@@ -23,7 +23,7 @@ export class WeeklyPlanError extends Error {
   constructor(readonly status: 403 | 404 | 409, message: string) { super(message); }
 }
 const unavailable = () => new WeeklyPlanError(404, "This weekly plan is unavailable.");
-const conflict = () => new WeeklyPlanError(409, "The weekly draft changed. Refresh to see the next date.");
+const conflict = () => new WeeklyPlanError(409, "The weekly plan changed. Refresh and check its details before continuing.");
 
 export function weeklyFailure(request: Request, cause: unknown) {
   if (cause instanceof UnsupportedWeeklyTime) {
@@ -86,11 +86,11 @@ function present(source: Source, isPlus: boolean, now: Date): WeeklyPlan {
   const title = combined.length > 120 && activity ? activity : combined;
   const window = weeklyWindow(source, row?.occurrenceDate ?? null, now);
   const ready = (row?.occurrenceDate === window.occurrenceDate && row.readyAt !== null) || window.prepareAt <= now;
-  // An occurrence date alone cannot distinguish stopping and restarting the
-  // same week, or edits to the proposed meeting. Never copy a reply into the
-  // revision. Entitlement changes are checked separately at mutation time.
+  // The decision counter distinguishes two starts in the same week. Reminder
+  // preparation, delivery and retries also touch updatedAt without changing
+  // the organizer's choice. Keep those lease writes out of this snapshot.
   const revision = createHash("sha256").update(JSON.stringify([
-    source.id, row?.status, row?.updatedAt, title, source.location, source.timeZone,
+    source.id, row?.status, row?.decisionVersion, title, source.location, source.timeZone,
     window.dates, window.startMinute, window.endMinute,
   ])).digest("hex");
   return {
@@ -127,7 +127,11 @@ async function saveSeries(tx: DB, source: Source, status: "ACTIVE" | "PAUSED" | 
   const readyAt = status === "ACTIVE" && (immediate || window.prepareAt <= now) ? now : null;
   const nextRunAt = status !== "ACTIVE" ? null : readyAt ? window.startsAt : window.prepareAt;
   const values = { status, occurrenceDate: window.occurrenceDate, readyAt, nextRunAt, pendingPushIds: [] };
-  return tx.weeklyPlan.upsert({ where: { sourceId: source.id }, create: { sourceId: source.id, ...values }, update: values });
+  return tx.weeklyPlan.upsert({
+    where: { sourceId: source.id },
+    create: { sourceId: source.id, ...values, decisionVersion: 1 },
+    update: { ...values, decisionVersion: { increment: 1 } },
+  });
 }
 
 /** Only an explicit confirmation mints a fresh share token. This allowlist
@@ -171,7 +175,12 @@ export async function changeWeeklyPlan(userId: string, token: string, input: Wee
         ((action === "ENABLE" || action === "RESUME") && current.status === "ACTIVE")) {
       return { plan: current, createdPollToken: null };
     }
-    if (input.expectedRevision !== undefined && input.expectedRevision !== current.revision) throw conflict();
+    // Older clients may read an existing receipt or observe the requested
+    // state above. A date alone cannot authorize a new same-week decision.
+    if (!input.expectedRevision) {
+      throw new WeeklyPlanError(409, "This version can only view weekly plans. Update SideSeat or reload the website to make changes.");
+    }
+    if (input.expectedRevision !== current.revision) throw conflict();
     let createdPollToken: string | null = null;
     switch (action) {
       case "ENABLE":
@@ -220,7 +229,9 @@ export async function prepareDueWeeklyPlan(sourceId: string, now: Date) {
     }
     const { occurrenceDate, startsAt, prepareAt } = weeklyWindow(source, row.occurrenceDate, now);
     if (prepareAt > now) {
-      await saveSeries(tx, source, "ACTIVE", occurrenceDate, now, false);
+      await tx.weeklyPlan.update({
+        where: { sourceId }, data: { occurrenceDate, readyAt: null, nextRunAt: prepareAt, pendingPushIds: [] },
+      });
       return null;
     }
     const userId = source.creatorId;
@@ -237,7 +248,7 @@ export async function prepareDueWeeklyPlan(sourceId: string, now: Date) {
       where: { sourceId },
       data: { occurrenceDate, readyAt: retry ? row.readyAt : now, nextRunAt, pendingPushIds },
     });
-    return { userId, sourceId, occurrenceDate, pendingPushIds, startsAt, nextRunAt, updatedAt, retry };
+    return { userId, sourceId, occurrenceDate, pendingPushIds, startsAt, nextRunAt, updatedAt, decisionVersion: row.decisionVersion, retry };
   });
 }
 
@@ -245,10 +256,10 @@ export async function finishWeeklyReminder(
   claim: NonNullable<Awaited<ReturnType<typeof prepareDueWeeklyPlan>>>,
   failed: string[],
 ) {
-  const { sourceId, occurrenceDate, updatedAt, nextRunAt, startsAt } = claim;
+  const { sourceId, occurrenceDate, updatedAt, decisionVersion, nextRunAt, startsAt } = claim;
   // A pause, skip, confirmation or newer lease supersedes this attempt.
   await prisma.weeklyPlan.updateMany({
-    where: { sourceId, status: "ACTIVE", occurrenceDate, updatedAt, nextRunAt },
+    where: { sourceId, status: "ACTIVE", occurrenceDate, decisionVersion, updatedAt, nextRunAt },
     data: { pendingPushIds: failed, nextRunAt: failed.length ? new Date() : startsAt },
   });
 }

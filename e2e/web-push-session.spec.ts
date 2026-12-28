@@ -257,6 +257,10 @@ for (const browserName of ["chromium", "webkit"] as const) {
         await other.route("**/api/push/subscribe", route =>
           route.request().method() === "DELETE" ? route.abort() : route.continue());
         await other.getByRole("button", { name: "退出登录", exact: true }).click();
+        await expect(other.getByTestId("workspace-closed")).toBeVisible();
+        await expect(otherPanel).toHaveCount(0);
+        await other.getByTestId("workspace-closed").getByRole("button").click();
+        await other.goto("/web/me?section=recovery&lang=zh-CN");
         await expect(otherPanel).toContainText("已为本次登录开启");
         expect((await row())?.id).toBe(binding?.id);
         expect(await db.session.count({ where: { userId: a } })).toBe(1);
@@ -335,6 +339,9 @@ for (const browserName of ["chromium", "webkit"] as const) {
         await expect(panel).toContainText("Your sign-in has changed");
         expect(await row()).toBeNull();
         await page.getByRole("button", { name: "Sign out", exact: true }).click();
+        await expect(page.getByTestId("workspace-closed")).toBeVisible();
+        await expect(panel).toHaveCount(0);
+        await page.goto("/web/me?section=recovery&lang=en");
         await expect(button("Enable again")).toBeVisible();
         expect(await db.session.count({ where: { id: latest.id } })).toBe(1);
         await button("Enable again").click();
@@ -347,7 +354,8 @@ for (const browserName of ["chromium", "webkit"] as const) {
         await expect(active.locator("#web-push")).toContainText("Off.");
         await active.getByRole("button", { name: "Sign out", exact: true }).click();
         await expect(active).toHaveURL(/\/web\/login/);
-        await expect(panel).toContainText("Your sign-in has changed");
+        await expect(page.getByTestId("workspace-closed")).toBeVisible();
+        await expect(panel).toHaveCount(0);
       } finally {
         await browser.close();
         await db.user.deleteMany({ where: { id: { in: [a, b] } } });

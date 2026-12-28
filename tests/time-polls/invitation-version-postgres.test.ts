@@ -18,7 +18,7 @@ const local = !!url && ["localhost", "127.0.0.1"].includes(new URL(url).hostname
 const origin = "http://localhost";
 
 test("closing link admission and moving a poll preserve the roster and its original survey window", { skip: !local }, async t => {
-  const { createTimePoll, getTimePoll, sendPollInvitations, respondPollInvitation, publishPollPlan } = await import("../../lib/api/v1/time-poll-service");
+  const { createTimePoll, getTimePoll, renameTimePollParticipant, sendPollInvitations, respondPollInvitation, publishPollPlan } = await import("../../lib/api/v1/time-poll-service");
   const { getWeeklyPlan } = await import("../../lib/api/v1/weekly-plan-service");
   const db = new PrismaClient();
   const ids: string[] = [];
@@ -37,7 +37,11 @@ test("closing link admission and moving a poll preserve the roster and its origi
   const input = { title: "Study", timeZone: "UTC", dates: [day], startMinute: 540, endMinute: 720 };
   await assert.rejects(createTimePoll(creatorId, { ...input, dates: ["2020-01-01"] }, origin), { status: 422 });
   assert.equal(await db.timePoll.count({ where: { creatorId } }), 0);
-  const collecting = await createTimePoll(creatorId, { ...input, expectedCount: 3 }, origin);
+  const later = new Date(Date.parse(day) + 2 * 86_400_000).toISOString().slice(0, 10);
+  const collecting = await createTimePoll(creatorId, { ...input, dates: [later, day, day], expectedCount: 3 }, origin);
+  assert.deepEqual(collecting.dates, [day, later]);
+  assert.deepEqual([...new Set(collecting.slots.map(slot => slot.date))], [day, later]);
+  assert.equal(collecting.slots.length, 24);
   const { token } = collecting;
   const editor = invitationEditorDefaults(collecting);
   assert.deepEqual(editor, { open: true, limit: 3 });
@@ -76,10 +80,20 @@ test("closing link admission and moving a poll preserve the roster and its origi
   assert.deepEqual(moved.invitees?.filter(p => !p.isMe && p.selected).map(p => p.id), one);
   await assert.rejects(accept(otherId, 3), { status: 403 });
   await accept(peerId, 3);
-  await publishPollPlan(token, creatorId, 3, origin);
+  // Returning to the original clock time must not revive the old RSVP or
+  // substitute an excluded namesake when that person changes their name.
+  await renameTimePollParticipant(token, otherId, "A Peer", origin);
+  const back = await sendPollInvitations(token, creatorId, { ...revision, version: 3, previousAttendeeIds: one }, origin);
+  assert.equal(back.chosenStart, new Date(schedule.start).toISOString());
+  assert.equal(back.invitations.find(p => !p.isMe)?.status, "INVITED");
+  assert.deepEqual(back.invitees?.filter(p => !p.isMe && p.selected).map(p => p.id), one);
+  await assert.rejects(accept(peerId, 2), { status: 409 });
+  await assert.rejects(accept(otherId, 4), { status: 403 });
+  await accept(peerId, 4);
+  await publishPollPlan(token, creatorId, 4, origin);
   const weekly = await getWeeklyPlan(creatorId, token);
   assert.deepEqual([weekly.startMinute, weekly.endMinute], [540, 720]);
-  await assert.rejects(accept({ guestId }, 3), { status: 403 });
+  await assert.rejects(accept({ guestId }, 4), { status: 403 });
   assert.deepEqual((await db.calendarEntry.findMany({ where: { timePollId: pollId } })).map(row => row.userId).sort(), [creatorId, peerId].sort());
 });
 

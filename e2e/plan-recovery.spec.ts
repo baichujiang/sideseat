@@ -470,3 +470,243 @@ test("an anonymous tab never writes into another tab’s newly created guest", a
     await db.$disconnect();
   }
 });
+
+test("handoff survives a lost creation receipt, a reload and simultaneous retries", async ({ baseURL, browser, request }) => {
+  assertLocalTestDatabase();
+  expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
+  const db = new PrismaClient();
+  const username = "planqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
+  let creatorId: string | undefined;
+  const guest = await browser.newPage({ baseURL, locale: "zh-CN" });
+  try {
+    const signup = await request.post("/api/auth/signup", { data: {
+      username, password: `QA-${randomUUID()}!`, displayName: "主办人",
+      school: "TUM", studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+    } });
+    expect(signup.status()).toBe(201);
+    const { userId, accessToken } = (await signup.json()).data;
+    creatorId = userId;
+    const created = await request.post("/api/v1/time-polls", {
+      headers: { Authorization: "Bearer " + accessToken, "Idempotency-Key": randomUUID() },
+      data: {
+        title: "球局", timeZone: "Europe/Berlin", startMinute: 540, endMinute: 720,
+        dates: [new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)],
+      },
+    });
+    expect(created.status()).toBe(201);
+    const { token } = (await created.json()).data;
+    const path = "/api/public/time-polls/" + token;
+    const join = path + "/participant";
+    const count = () => db.timePollGuest.count({ where: { poll: { token } } });
+    const displayName = "小安";
+    await guest.goto("/time-polls/" + token);
+    const name = guest.locator("#poll-nickname");
+    const submit = guest.getByTestId("availability-submit");
+    const saved = guest.getByText("已提交空闲", { exact: true });
+    await name.fill(displayName);
+    await guest.getByTestId("time-poll-cell-0").click();
+    await submit.click();
+    await expect(saved).toBeVisible();
+    const first = (await (await guest.request.get(path)).json()).data;
+    expect(await count()).toBe(1);
+
+    // The second person has the same nickname. Lose the response after the
+    // service actually committed, then restart the form in this same tab.
+    await guest.getByRole("button", { name: "其他人填写", exact: true }).click();
+    await name.fill(displayName);
+    await guest.getByTestId("time-poll-cell-2").click();
+    let committedId: string | undefined;
+    let operationId: string | undefined;
+    await guest.route("**" + join, async route => {
+      const result = await route.fetch();
+      committedId = (await result.json()).data?.viewerId;
+      operationId = route.request().postDataJSON().creation?.id;
+      await route.abort();
+    }, { times: 1 });
+    await submit.click();
+    await expect(guest.getByRole("alert").filter({ hasText: "连接失败" })).toBeVisible();
+    expect(await count()).toBe(2);
+    expect(Boolean(committedId && operationId && committedId !== first.viewerId)).toBe(true);
+    expect(await guest.evaluate(value => location.href.includes(value) ||
+      Object.values(localStorage).some(item => item.includes(value)), operationId!)).toBe(false);
+    await guest.reload();
+    await name.fill(displayName);
+    await expect(guest.getByTestId("time-poll-cell-2")).toHaveAttribute("aria-pressed", "true");
+    const retried = guest.waitForRequest(r => r.url().endsWith(join) && r.method() === "POST");
+    await submit.click();
+    expect((await retried).postDataJSON().creation?.id === operationId).toBe(true);
+    await expect(saved).toBeVisible();
+    expect(await guest.evaluate(value => Object.values(sessionStorage).some(item => item.includes(value)), operationId!)).toBe(false);
+    const current = (await (await guest.request.get(path)).json()).data;
+    expect(current.viewerId).toBe(committedId);
+    expect(await count()).toBe(2);
+    expect(await db.timePollResponse.findMany({
+      where: { poll: { token }, guestId: { not: null } }, select: { guestId: true, slotIds: true },
+    })).toEqual(expect.arrayContaining([
+      { guestId: first.viewerId, slotIds: [0, 1] }, { guestId: committedId, slotIds: [2, 3] },
+    ]));
+
+    // A genuinely new handoff has a new operation, regardless of the name.
+    const data = { displayName, newParticipant: true, creation: { id: randomUUID(), previousGuestId: current.viewerId } };
+    const results = await Promise.all([guest.request.post(join, { data }), guest.request.post(join, { data })]);
+    expect(results.map(r => r.status())).toEqual([200, 200]);
+    const [a, b] = await Promise.all(results.map(async r => (await r.json()).data.viewerId));
+    expect(a).toBe(b);
+    expect(a).not.toBe(current.viewerId);
+    // A subsequently selected third person cannot be replaced by an old tab.
+    const stale = await guest.request.post(join, { data: {
+      displayName, newParticipant: true, creation: { id: operationId, previousGuestId: first.viewerId },
+    } });
+    expect(stale.status()).toBe(409);
+    expect((await (await guest.request.get(path)).json()).data.viewerId).toBe(a);
+    expect(await count()).toBe(3);
+    expect((await guest.request.post(join, { data: { ...data, displayName: "另一人" } })).status()).toBe(409);
+    await db.timePollGuest.update({ where: { id: a }, data: { createdAt: new Date(Date.now() - 16 * 60_000) } });
+    expect((await guest.request.post(join, { data })).status()).toBe(409);
+    expect(await count()).toBe(3);
+  } finally {
+    await guest.close();
+    if (creatorId) await db.user.deleteMany({ where: { id: creatorId, username } });
+    await db.$disconnect();
+  }
+});
+
+for (const collaborative of [false, true]) {
+  test(`handoff clears recovery and failed submissions for ${collaborative ? "preferences" : "availability"}`, async ({ baseURL, page, request }) => {
+    assertLocalTestDatabase();
+    expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
+    const db = new PrismaClient();
+    const username = "planqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
+    let creatorId: string | undefined;
+    try {
+      const signup = await request.post("/api/auth/signup", { data: {
+        username, password: `QA-${randomUUID()}!`, displayName: "主办人",
+        school: "TUM", studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+      } });
+      expect(signup.status()).toBe(201);
+      const { userId, accessToken } = (await signup.json()).data;
+      creatorId = userId;
+      const create = await request.post("/api/v1/time-polls", {
+        headers: { Authorization: "Bearer " + accessToken, "Idempotency-Key": randomUUID() },
+        data: {
+          title: "球局", timeZone: "Europe/Berlin", startMinute: 540, endMinute: 720,
+          dates: [new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)],
+          ...(collaborative ? { collaboration: {
+            activity: false, location: true, time: true, activityType: "网球", activityOptions: [], locationOptions: ["北区"],
+          } } : {}),
+        },
+      });
+      expect(create.status()).toBe(201);
+      const { token } = (await create.json()).data;
+      const path = "/api/public/time-polls/" + token;
+      await page.goto("/time-polls/" + token);
+      const name = page.locator(collaborative ? "#collaboration-name" : "#poll-nickname");
+      const submit = page.getByTestId("availability-submit");
+      const saved = page.getByText(collaborative ? "已提交选择" : "已提交空闲", { exact: true });
+      const handoff = page.getByRole("button", { name: "其他人填写", exact: true });
+      const panel = page.getByTestId("guest-recovery-panel");
+      const copy = page.getByTestId("guest-recovery-copy");
+      const manualLink = panel.locator("input[readonly]");
+      const openPanel = async () => {
+        await expect(panel).toBeVisible();
+        if (await panel.getAttribute("open") === null) await panel.locator("summary").click();
+      };
+      // The first user needs the manual fallback. The second user's clipboard
+      // confirmation arrives only after a handoff has been cancelled.
+      await page.evaluate(() => {
+        let first = true;
+        Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+          writeText: async () => {
+            if (first) { first = false; throw new Error("Manual copy"); }
+            document.body.dataset.clipboard = "pending";
+            await new Promise<void>(resolve => window.addEventListener("finish-copy", () => resolve(), { once: true }));
+          },
+        } });
+      });
+      await name.fill("小安");
+      await page.getByTestId("time-poll-cell-0").click();
+      await submit.click();
+      await expect(saved).toBeVisible();
+      await openPanel();
+      await copy.click();
+      await expect(manualLink).toBeVisible();
+
+      await handoff.click();
+      await name.fill("小林");
+      await page.getByTestId("time-poll-cell-2").click();
+      await submit.click();
+      await expect(saved).toBeVisible();
+      await openPanel();
+      await expect(manualLink).toHaveCount(0);
+      await copy.click();
+      await expect(page.locator("body")).toHaveAttribute("data-clipboard", "pending");
+      await handoff.click();
+      await name.fill("小王");
+      await page.getByTestId("time-poll-cell-4").click();
+      await page.route("**" + path + "/participant", route => route.abort(), { times: 1 });
+      await submit.click();
+      const failed = page.getByRole("status").filter({ hasText: "提交失败" });
+      await expect(failed).toBeVisible();
+      await page.getByRole("button", { name: "取消", exact: true }).click();
+      await expect(saved).toBeVisible();
+      await expect(failed).toHaveCount(0);
+      await expect(page.getByTestId("time-poll-cell-2")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("time-poll-cell-4")).toHaveAttribute("aria-pressed", "false");
+      await openPanel();
+      await page.evaluate(async () => {
+        window.dispatchEvent(new Event("finish-copy"));
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      });
+      await expect(copy).toHaveText("复制恢复链接");
+      await expect(manualLink).toHaveCount(0);
+      expect((await (await page.request.get(path)).json()).data).toMatchObject({ myDisplayName: "小林", mySlotIds: [2, 3] });
+      expect(await db.timePollGuest.count({ where: { poll: { token } } })).toBe(2);
+
+      // Receive the new cookie, then lose the body of the creation response.
+      // Cancelling while offline must retain the draft until a fresh GET can
+      // resolve the current participant, even after editing clears the error.
+      await handoff.click();
+      await name.fill("小夏");
+      await page.getByTestId("time-poll-cell-4").click();
+      await page.evaluate(join => {
+        const original = window.fetch;
+        window.fetch = async (...args) => {
+          const result = await original(...args);
+          if (args[0] === join && args[1]?.method === "POST" && result.ok) {
+            window.fetch = original;
+            result.json = async () => { throw new TypeError("Lost response body"); };
+          }
+          return result;
+        };
+      }, path + "/participant");
+      await submit.click();
+      await expect(failed).toBeVisible();
+      const current = (await (await page.request.get(path)).json()).data;
+      expect(current).toMatchObject({ myDisplayName: "小夏", didRespond: false });
+      await page.getByTestId("time-poll-cell-0").click();
+      await expect(failed).toHaveCount(0);
+      const cancel = page.getByRole("button", { name: "取消", exact: true });
+      await page.route("**" + path, route => route.abort(), { times: 1 });
+      await cancel.click();
+      await expect(page.getByRole("alert").filter({ hasText: "连接失败" })).toBeVisible();
+      await expect(name).toHaveValue("小夏");
+      await expect(page.getByTestId("time-poll-cell-4")).toHaveAttribute("aria-pressed", "true");
+      await expect(submit).toBeEnabled();
+      await cancel.click();
+      await expect(handoff).toBeVisible();
+      await expect(saved).toHaveCount(0);
+      for (const id of [0, 2, 4]) await expect(page.getByTestId("time-poll-cell-" + id)).toHaveAttribute("aria-pressed", "false");
+      await page.getByRole("button", { name: "编辑昵称" }).click();
+      await expect(name).toHaveValue("小夏");
+      await cancel.click();
+      await page.getByTestId("time-poll-cell-4").click();
+      await submit.click();
+      await expect(saved).toBeVisible();
+      expect((await (await page.request.get(path)).json()).data).toMatchObject({ viewerId: current.viewerId, mySlotIds: [4, 5] });
+      expect(await db.timePollGuest.count({ where: { poll: { token } } })).toBe(3);
+    } finally {
+      if (creatorId) await db.user.deleteMany({ where: { id: creatorId, username } });
+      await db.$disconnect();
+    }
+  });
+}

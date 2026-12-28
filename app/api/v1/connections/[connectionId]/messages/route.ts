@@ -28,6 +28,7 @@ import {
   recordFirstFocusedCounterpartResponse,
 } from "@/lib/chat/direct-message-service";
 import { prisma } from "@/lib/db/prisma";
+import { offerLegacyReadSnapshot } from "@/lib/chat/direct-read-snapshot";
 import { scheduleNewDirectChatMessageNotification } from "@/lib/push/notify-user";
 import { pairSafetyLock } from "@/lib/v2/action-coordination/db-locks";
 import { directMessageSchema, type DirectMessageInput } from "@/lib/validators/invitation";
@@ -105,6 +106,10 @@ export async function GET(
     });
     const hasMore = rows.length > query.data.limit;
     const pageRows = rows.slice(0, query.data.limit);
+    if (pageRows.length && !query.data.cursor && new URL(request.url).searchParams.get("readCursor") !== "message") {
+      // A failure to retain a legacy hint must not prevent reading the chat.
+      await offerLegacyReadSnapshot(request, auth.user.id, connectionId, pageRows[0].id).catch(() => undefined);
+    }
     const peer = connection.userAId === auth.user.id ? connection.userB : connection.userA;
     const viewerRemark =
       connection.userAId === auth.user.id

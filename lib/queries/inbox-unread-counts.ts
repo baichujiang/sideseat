@@ -22,14 +22,13 @@ export async function inboxDirectUnreadCounts(
         AND m."deletedAt" IS NULL
         AND m."type" <> 'ACTION_INTEREST_CARD'
         AND m."type" <> 'MUTUAL_OPPORTUNITY_CARD'
-        AND m."createdAt" > COALESCE(
-          CASE
-            WHEN c."userAId" = ${userId} THEN c."readByAAt"
-            WHEN c."userBId" = ${userId} THEN c."readByBAt"
-            ELSE NULL
-          END,
-          to_timestamp(0)
-        )
+        AND CASE
+          WHEN c."userAId" = ${userId} THEN c."readByAAt" IS NULL OR
+            (m."createdAt", m."id") > (c."readByAAt", c."readByAMessageId")
+          WHEN c."userBId" = ${userId} THEN c."readByBAt" IS NULL OR
+            (m."createdAt", m."id") > (c."readByBAt", c."readByBMessageId")
+          ELSE FALSE
+        END
       GROUP BY c."id"
     `,
   );

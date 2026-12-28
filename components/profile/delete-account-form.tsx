@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { announceWorkspaceChange } from "@/lib/auth/workspace-change";
 import { setAccessToken } from "@/lib/auth/client-access-token";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -79,6 +80,7 @@ export function DeleteAccountForm({ username }: { username: string }) {
               return;
             }
             setAccessToken(null);
+            announceWorkspaceChange();
             router.push("/login");
             router.refresh();
           } catch {

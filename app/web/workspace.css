@@ -1328,3 +1328,13 @@
     max-width: none;
   }
 }
+
+.sw-workspace-closed {
+  max-width: 32rem;
+  margin: 15vh auto;
+  padding: 1.5rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.sw-workspace-closed h1 { font-size: 1.5rem; }
+.sw-workspace-closed p { margin: 1rem 0 1.5rem; line-height: 1.65; }

@@ -98,9 +98,9 @@ test("a background chat retries a failed receipt on return without marking anoth
     ids.push(peer.id);
     const [userAId, userBId] = [userId, peer.id].sort();
     const { id } = await db.connection.create({ data: { userAId, userBId, replyLimitUnlockedAt: new Date() } });
-    await db.message.create({ data: { connectionId: id, senderId: peer.id, body: label } });
+    const message = await db.message.create({ data: { connectionId: id, senderId: peer.id, body: label } });
     return {
-      id,
+      id, message,
       receipt: async () => {
         const row = await db.connection.findUniqueOrThrow({ where: { id } });
         return userId === userAId ? row.readByAAt : row.readByBAt;
@@ -112,6 +112,7 @@ test("a background chat retries a failed receipt on return without marking anoth
   let dropped = true;
   let attempts = 0;
   await page.route("**/api/v1/connections/" + first.id + "/read", route => {
+    expect(route.request().postDataJSON()).toEqual({ lastReadMessageId: first.message.id });
     attempts++;
     return dropped ? route.abort() : route.continue();
   });
@@ -135,7 +136,7 @@ test("a background chat retries a failed receipt on return without marking anoth
   await input.fill("未发送的草稿");
   dropped = false;
   await button(page, "重试").click();
-  await expect.poll(first.receipt).not.toBeNull();
+  await expect.poll(first.receipt).toEqual(first.message.createdAt);
   await expect(issue).toHaveCount(0);
   expect(await second.receipt()).toBeNull();
   await expect(input).toHaveValue("未发送的草稿");
@@ -146,6 +147,48 @@ test("a background chat retries a failed receipt on return without marking anoth
   await expect(thread.getByText("Blue notebook", { exact: true })).toBeVisible();
   expect(attempts).toBe(settled);
   expect(await second.receipt()).toBeNull();
+});
+
+test("a covered chat waits until the plan dialog closes before acknowledging a new arrival", async ({ page }) => {
+  const userId = await register(page);
+  const peer = await db.user.create({ data: {
+    username: "qa_covered_" + randomUUID().slice(0, 8), hashedPassword: "isolated",
+    school: "TUM", onboardingComplete: true, verifiedStudent: true,
+  } });
+  ids.push(peer.id);
+  const [userAId, userBId] = [userId, peer.id].sort();
+  const { id } = await db.connection.create({ data: { userAId, userBId, replyLimitUnlockedAt: new Date() } });
+  const incoming = (body: string) => db.message.create({ data: { connectionId: id, senderId: peer.id, body } });
+  const cursor = async () => {
+    const row = await db.connection.findUniqueOrThrow({ where: { id } });
+    return userId === userAId ? row.readByAMessageId : row.readByBMessageId;
+  };
+  const receipts: string[] = [];
+  await page.route("**/api/v1/connections/" + id + "/read", route => {
+    receipts.push(route.request().postDataJSON().lastReadMessageId);
+    return route.continue();
+  });
+  const initial = await incoming("Before opening the dialog");
+  await page.goto("/web/messages?chat=" + id);
+  await expect.poll(cursor).toBe(initial.id);
+  await button(page, "发起双人计划").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  const covered = await incoming("Behind the plan dialog");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const thread = page.locator(".sw-chat-scroll");
+  await expect(thread.getByText("Behind the plan dialog", { exact: true })).toHaveCount(1);
+  // Exercise another refresh after the covered message is already in the DOM.
+  const refreshed = page.waitForResponse(r => r.url().includes("/" + id + "/messages?"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await refreshed;
+  await expect(dialog).toBeVisible();
+  expect(await cursor()).toBe(initial.id);
+  expect(receipts).toEqual([initial.id]);
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(cursor).toBe(covered.id);
+  expect(receipts).toEqual([initial.id, covered.id]);
 });
 
 test("older chat stays contiguous, drafts survive late replies and time fields fit", async ({ page }) => {

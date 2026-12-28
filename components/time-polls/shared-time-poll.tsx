@@ -24,7 +24,6 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
   const [name, setName] = useState("");
   const [nameRequired, setNameRequired] = useState(false);
   const [deferred, setDeferred] = useState(false);
-  const [copiedRecoveryID, setCopiedRecoveryID] = useState<string | null>(null);
   const table = useRef<HTMLElement>(null);
   const collecting = poll?.phase === "COLLECTING";
   const fixedTime = poll?.planningMode === "FIXED" && !!poll.chosenStart && !!poll.chosenEnd;
@@ -43,7 +42,6 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
   const nameInput = useRef<HTMLInputElement>(null);
   const requireName = () => { if (!needsName || name.trim()) return true; setNameRequired(true); nameInput.current?.focus(); return false; };
   const viewerId = poll?.viewerId;
-  const recoveryCopied = !!viewerId && copiedRecoveryID === viewerId;
   useEffect(() => {
     if ((collecting || poll?.phase === "INVITING") && viewerId && !choosingName && poll?.didRespond) table.current?.scrollIntoView({ block: "start" });
   }, [collecting, viewerId, choosingName, poll?.phase, poll?.invitationVersion, poll?.didRespond]);
@@ -117,25 +115,22 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
                 <label htmlFor="poll-nickname" className="block text-sm font-medium">{t("你的名字", "Your name")}</label>
                 <div className="flex flex-wrap items-center gap-2"><input ref={nameInput} id="poll-nickname" autoComplete="nickname" maxLength={60} required value={name} onChange={(event) => { setName(event.target.value); setNameRequired(false); }} aria-invalid={nameRequired} aria-describedby={nameRequired ? "poll-name-error" : undefined} placeholder={t("例如：小林", "For example: Lin")} className="min-h-12 w-full max-w-sm rounded-xl border bg-background px-3 text-base" />
                 {editingName ? <Button type="submit" disabled={disabled || !name.trim()} className={"min-h-12 rounded-xl " + styles.finishButton}>{busy ? t("保存中…", "Saving…") : t("保存名字", "Save name")}</Button> : null}
-                {poll.viewerId ? <Button type="button" variant="ghost" disabled={disabled} onClick={state.cancelNameEditing}>{t("取消", "Cancel")}</Button> : null}</div>
+                {poll.viewerId || switchingParticipant ? <Button type="button" variant="ghost" disabled={disabled} onClick={state.cancelNameEditing}>{t("取消", "Cancel")}</Button> : null}</div>
                 {nameRequired ? <p id="poll-name-error" role="alert" className="text-sm text-amber-700">{t("请先填写名字。", "Please enter your name first.")}</p> : null}
                 {poll.legacyGuestNeedsRecovery ? <p role="status" className="text-sm leading-6" data-testid="legacy-guest-recovery">{t("恢复旧记录，请向发起人索取个人恢复链接。", "Ask the organizer for your personal recovery link to restore your earlier response.")}</p> : null}
                 {!editingName ? <details className="text-xs leading-5 text-muted-foreground"><summary className="min-h-11 cursor-pointer py-3">{t("恢复之前的填写", "Restore an earlier response")}</summary><p className="pb-1">{t("使用个人恢复链接继续填写；没有链接请联系发起人。同名不会恢复原记录。", "Use your personal recovery link, or ask the organizer for one. Entering the same name will not restore your response.")}</p></details> : null}
               </form>
             </section> : <section className="flex flex-wrap items-center justify-between gap-x-4 border-b py-2">
               <p className="break-words text-sm"><span className="text-muted-foreground">{t("填写人：", "Your name: ")}</span><strong>{poll.myDisplayName}</strong></p>
-              <div className="flex gap-3"><button type="button" disabled={disabled} aria-label={t("编辑昵称", "Edit nickname")} onClick={() => { setName(poll.myDisplayName); state.setEditingName(true); }} className="inline-flex min-h-11 items-center gap-1 text-xs"><Pencil className="h-3.5 w-3.5" aria-hidden />{t("改名字", "Edit name")}</button><button type="button" disabled={disabled} className="min-h-11 text-xs text-muted-foreground underline underline-offset-4" onClick={() => { setName(""); state.startSwitchingParticipant(); setCopiedRecoveryID(null); }}>{t("其他人填写", "Create another response")}</button></div>
+              <div className="flex gap-3"><button type="button" disabled={disabled} aria-label={t("编辑昵称", "Edit nickname")} onClick={() => { setName(poll.myDisplayName); state.setEditingName(true); }} className="inline-flex min-h-11 items-center gap-1 text-xs"><Pencil className="h-3.5 w-3.5" aria-hidden />{t("改名字", "Edit name")}</button><button type="button" disabled={disabled} className="min-h-11 text-xs text-muted-foreground underline underline-offset-4" onClick={() => { setName(""); state.startSwitchingParticipant(); setNameRequired(false); }}>{t("其他人填写", "Create another response")}</button></div>
               {resumed ? <p className={"w-full pb-1 text-xs " + styles.savedText}>{t("已恢复填写", "Response restored")}</p> : null}
             </section> : null}
 
             {poll.viewerId && !needsName && !choosingName ? <details className="rounded-xl border bg-background px-4 py-2" data-testid="guest-recovery-panel">
               <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">{t("保存恢复链接", "Save recovery link")}</summary>
               <p className="mb-3 text-xs leading-5 text-muted-foreground">{t("换设备或清除浏览器数据后，可恢复已提交的填写。此链接可修改你的记录，请勿转发。未提交草稿仅保存在当前浏览器。", "Restore submitted responses after changing devices or clearing browser data. This link allows edits, so keep it private. Unsubmitted drafts stay in this browser.")}</p>
-              <Button type="button" variant="outline" disabled={disabled} data-testid="guest-recovery-copy" onClick={async () => {
-                const link = await state.loadRecoveryLink();
-                if (link) { try { await navigator.clipboard.writeText(link); setCopiedRecoveryID(poll.viewerId); } catch { setCopiedRecoveryID(null); } }
-              }}>{recoveryCopied ? t("已复制", "Copied") : t("复制恢复链接", "Copy recovery link")}</Button>
-              {state.recoveryLink && !recoveryCopied ? <div><p className="mt-3 text-xs">{t("请手动复制链接", "Copy the link manually")}</p><input className="mt-2 min-h-11 w-full rounded-lg border px-3 text-sm" readOnly aria-label={t("个人恢复链接", "Personal recovery link")} value={state.recoveryLink} onFocus={event => event.target.select()} /></div> : null}
+              <Button type="button" variant="outline" disabled={disabled} data-testid="guest-recovery-copy" onClick={state.copyRecoveryLink}>{state.recoveryCopied ? t("已复制", "Copied") : t("复制恢复链接", "Copy recovery link")}</Button>
+              {state.recoveryLink && !state.recoveryCopied ? <div><p className="mt-3 text-xs">{t("请手动复制链接", "Copy the link manually")}</p><input className="mt-2 min-h-11 w-full rounded-lg border px-3 text-sm" readOnly aria-label={t("个人恢复链接", "Personal recovery link")} value={state.recoveryLink} onFocus={event => event.target.select()} /></div> : null}
             </details> : null}
 
             {collecting && poll.activitySelection && !choosingName ? <div ref={choosingActivity ? (node) => { table.current = node; } : undefined} className="scroll-mt-4">

@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
+import { announceWorkspaceChange } from "@/lib/auth/workspace-change";
 import { setAccessToken } from "@/lib/auth/client-access-token";
 import { releaseWebPush } from "@/lib/push/web-lease-client";
 
@@ -31,6 +32,7 @@ export function LogoutForm({ children, className, account }: {
         }).catch(() => null);
         if (!response?.ok) return window.location.reload();
         setAccessToken(null);
+        announceWorkspaceChange();
         router.replace("/login");
       }}
     >

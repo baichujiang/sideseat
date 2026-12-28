@@ -7,7 +7,7 @@ import { consumeV1RateLimit, getV1ClientIp, rateLimitSubject } from "@/lib/api/v
 import { getSessionUser } from "@/lib/auth/session";
 import { hasPlanningBlock, lockPollPlan } from "@/lib/time-polls/planning";
 import { timePollPhase } from "@/lib/time-polls/lifecycle";
-import { guestDigest, guestSecret, securedGuestHash, parseGuestCredential, matchesGuestSecret, guestRecoveryUrl } from "@/lib/time-polls/guest-credentials";
+import { type GuestCreation, handoffSecret, guestDigest, guestSecret, securedGuestHash, parseGuestCredential, matchesGuestSecret, guestRecoveryUrl } from "@/lib/time-polls/guest-credentials";
 
 export const pollGuestCookie = "sideseat_poll_guest";
 export const pollGuestCookieOptions = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path: "/api/public/time-polls", maxAge: 180 * 86400 };
@@ -70,15 +70,32 @@ export async function publicPollData(token: string, appOrigin: string) {
     legacyGuestNeedsRecovery: !guest && Boolean((await cookies()).get(pollParticipantCookie)?.value) };
 }
 
-export async function joinPublicPoll(token: string, displayName: string, appOrigin: string, newParticipant = false) {
+export async function joinPublicPoll(token: string, displayName: string, appOrigin: string, newParticipant = false, creation?: GuestCreation) {
   const current = await publicPollGuest(token);
   if (current && !newParticipant) return { ...await publicPollData(token, appOrigin), resumed: true };
-  const secret = guestSecret();
+  const changed = () => new TimePollError(409, "The participant changed. Cancel this handoff and reload before editing.");
+  if (creation && (!newParticipant || !current)) throw changed();
+  const secret = creation ? handoffSecret(token, creation) : guestSecret();
+  const credentialHash = securedGuestHash(secret);
   const guest = await prisma.$transaction(async (tx) => {
     const poll = await lockPollPlan(tx, token, null);
     if (!poll) throw new TimePollError(404, "Plan unavailable.");
+    if (creation) {
+      // Serialize the lookup and insert with ordinary poll edits. A request
+      // can lose the entire response, or just its body after Set-Cookie.
+      const prior = await tx.timePollGuest.findUnique({
+        where: { pollId_credentialHash: { pollId: poll.id, credentialHash } },
+      });
+      if (current?.id !== creation.previousGuestId && current?.id !== prior?.id) throw changed();
+      if (prior) {
+        if (Date.now() - prior.createdAt.getTime() >= 15 * 60_000 || prior.displayName !== displayName) {
+          throw new TimePollError(409, "This handoff can no longer be retried. Cancel and start a new response.");
+        }
+        return prior;
+      }
+    }
     if (!["COLLECTING", "INVITING"].includes(timePollPhase(poll)) && !(poll.phase === "CONFIRMED" && poll.chosenStart && poll.chosenStart > new Date())) throw new TimePollError(409, "This plan is no longer open to new participants.");
-    return tx.timePollGuest.create({ data: { pollId: poll.id, credentialHash: securedGuestHash(secret), displayName } });
+    return tx.timePollGuest.create({ data: { pollId: poll.id, credentialHash, displayName } });
   });
   await rememberGuest(token, guest.id, secret);
   return { ...await publicPollData(token, appOrigin), resumed: false };

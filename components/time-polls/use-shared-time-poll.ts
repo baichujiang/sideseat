@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { requestPollData } from "./poll-request";
+import type { GuestCreation } from "@/lib/time-polls/guest-credentials";
 import type { SharedTimePoll } from "@/lib/time-polls/browser-types";
 
 type Draft = { version: 1; slotIds: number[]; optionIds?: string[]; availabilityEdited?: boolean };
@@ -40,9 +41,31 @@ export function useSharedTimePoll(token: string) {
   const [editingName, setEditingName] = useState(false);
   const [switchingParticipant, setSwitchingParticipant] = useState(false);
   const switchingRef = useRef(false);
-  const changeSwitching = useCallback((value: boolean) => { switchingRef.current = value; setSwitchingParticipant(value); try { if (value) sessionStorage.setItem(switchingKey(token), "1"); else sessionStorage.removeItem(switchingKey(token)); } catch { setStorageFailed(true); setError("This device could not keep your draft. Keep this page open until you submit."); } }, [token]);
+  const creation = useRef<GuestCreation | null>(null);
+  const handoffAttempted = useRef(false);
+  const changeSwitching = useCallback((value: boolean, previousGuestId?: string | null) => {
+    switchingRef.current = value;
+    handoffAttempted.current = false;
+    setSwitchingParticipant(value);
+    creation.current = value && previousGuestId ? { id: crypto.randomUUID(), previousGuestId } : null;
+    try {
+      if (creation.current) sessionStorage.setItem(switchingKey(token), JSON.stringify(creation.current));
+      else sessionStorage.removeItem(switchingKey(token));
+    } catch { setStorageFailed(true); setError("This device could not keep your draft. Keep this page open until you submit."); }
+  }, [token]);
   const [resumed, setResumed] = useState(false);
-  const [recoveryLink, setRecoveryLink] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState<{ key: string; link: string; copied: boolean } | null>(null);
+  const recoveryAttempt = useRef(0);
+  const resetParticipantFeedback = useCallback(() => {
+    recoveryAttempt.current += 1;
+    setRecovery(null);
+    setSubmissionFailed(false);
+    setFailedReply(null);
+    setRefreshError("");
+    setError("");
+  }, []);
+  const ownRecovery = !switchingParticipant && poll?.viewerId && recovery?.key === draftKey(token, poll.viewerId)
+    ? recovery : null;
   const recoveryRequest = useRef<Promise<SharedTimePoll & { resumed?: boolean }> | null>(null);
   const [editingAvailability, setEditingAvailability] = useState(false);
   const hasChanges = !!poll && (switchingParticipant || !poll.viewerId ? edited || restoredDraft : restoredDraft || (!poll.didRespond && edited) || selected.join(",") !== poll.mySlotIds.join(","));
@@ -67,7 +90,7 @@ export function useSharedTimePoll(token: string) {
   const adopt = useCallback((data: SharedTimePoll, preserveDraft: boolean) => {
     const key = draftKey(token, switchingRef.current ? pendingViewer : data.viewerId ?? pendingViewer);
     const keep = key === identity.current && preserveDraft && dirty.current;
-    if (key !== identity.current) setRecoveryLink(null);
+    if (identity.current && key !== identity.current) resetParticipantFeedback();
     identity.current = key; setPoll(data); setRefreshError("");
     setFailedReply(previous => previous?.key === key && previous.version === data.invitationVersion ? previous : null);
     if (keep) return;
@@ -82,17 +105,30 @@ export function useSharedTimePoll(token: string) {
     const isDirty = !!draft && (draft.availabilityEdited ?? true);
     setEdited(isDirty);
     dirty.current = isDirty; setRestoredDraft(isDirty);
-  }, [token]);
+  }, [token, resetParticipantFeedback]);
 
   useEffect(() => {
     let alive = true;
-    try { if (sessionStorage.getItem(switchingKey(token)) === "1") { switchingRef.current = true; setSwitchingParticipant(true); } } catch { storageError(); }
+    try {
+      const raw = sessionStorage.getItem(switchingKey(token));
+      if (raw) {
+        switchingRef.current = true;
+        setSwitchingParticipant(true);
+        // Earlier pages stored just a handoff flag. Give it a new ID only
+        // once we know the authenticated participant on that page.
+        const operation = JSON.parse(raw) as Partial<GuestCreation> | 1;
+        if (operation !== 1 && typeof operation?.id === "string" && typeof operation.previousGuestId === "string") {
+          creation.current = { id: operation.id, previousGuestId: operation.previousGuestId };
+        }
+      }
+    } catch { storageError(); }
     const refresh = async () => {
       if (pauseRefresh.current || running.current) return;
       const current = revision.current, request = ++refreshRequest.current;
       try {
         const data = await call();
         if (alive && request === refreshRequest.current && !pauseRefresh.current && !running.current) {
+          if (switchingRef.current && !creation.current) changeSwitching(!!data.viewerId, data.viewerId);
           const key = draftKey(token, switchingRef.current ? pendingViewer : data.viewerId ?? pendingViewer);
           if (identity.current && identity.current !== key) {
             // A background refresh must not silently change who this form is editing.
@@ -108,6 +144,7 @@ export function useSharedTimePoll(token: string) {
     const restoreFromLink = () => {
       const recovery = new URLSearchParams(window.location.hash.slice(1)).get("recover");
       if (recovery !== null) {
+        resetParticipantFeedback();
         changeSwitching(false);
         window.history.replaceState(null, "", window.location.pathname + window.location.search);
         revision.current += 1; refreshRequest.current += 1;
@@ -131,8 +168,8 @@ export function useSharedTimePoll(token: string) {
     const timer = window.setInterval(() => { if (document.visibilityState === "visible") void refresh(); }, 15000);
     const visible = () => { if (document.visibilityState === "visible") void refresh(); };
     document.addEventListener("visibilitychange", visible);
-    return () => { alive = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", visible); window.removeEventListener("hashchange", hashChanged); };
-  }, [call, adopt, changeSwitching, token]);
+    return () => { alive = false; refreshRequest.current += 1; window.clearInterval(timer); document.removeEventListener("visibilitychange", visible); window.removeEventListener("hashchange", hashChanged); };
+  }, [call, adopt, changeSwitching, resetParticipantFeedback, token]);
 
   useEffect(() => {
     if ((!hasChanges && !preferencesDirty) || !storageFailed) return;
@@ -141,11 +178,20 @@ export function useSharedTimePoll(token: string) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [hasChanges, preferencesDirty, storageFailed]);
 
+  const joinBody = (displayName: string) => {
+    // Keep this even if editing the draft clears the visible submission error.
+    if (switchingParticipant) handoffAttempted.current = true;
+    return {
+      displayName: displayName.trim(), newParticipant: switchingParticipant,
+      ...(switchingParticipant && creation.current ? { creation: creation.current } : {}),
+    };
+  };
+
   // Another tab can obtain a guest cookie between the first read and this POST.
   // A resumed identity may be read, but cannot authorize this anonymous draft.
   const joinForWrite = async (displayName: string) => {
     const expected = identity.current;
-    const guest = await call("/participant", "POST", { displayName: displayName.trim(), newParticipant: switchingParticipant });
+    const guest = await call("/participant", "POST", joinBody(displayName));
     if (identity.current !== expected) return null;
     if (guest.resumed) {
       setFailedReply(null);
@@ -177,7 +223,7 @@ export function useSharedTimePoll(token: string) {
       }
       const data = await call("/response", "PUT", { participantId: current.viewerId, displayName: current.myDisplayName, slotIds: slots });
       if (identity.current !== key) return false;
-      setPoll(data);
+      setPoll(data); setRefreshError("");
       if (submittedRevision === revision.current) { setSelected(data.mySlotIds); setEdited(false); setRestoredDraft(false); }
       // An older acknowledgement must not remove edits made while it was in flight.
       try {
@@ -231,7 +277,7 @@ export function useSharedTimePoll(token: string) {
       }
       const data = await call("/preferences", "POST", { participantId: current.viewerId, optionIds: choices, ...(hasChanges && current.collaboration?.time ? { slotIds: slots } : {}) });
       if (identity.current !== key) return false;
-      setPoll(data);
+      setPoll(data); setRefreshError("");
       if (submittedRevision === revision.current) {
         setSelected(data.mySlotIds); setOptionIds(ownOptions(data)); setEdited(false); setRestoredDraft(false);
         try { localStorage.removeItem(key); setStorageFailed(false); } catch { storageError(); }
@@ -268,7 +314,7 @@ export function useSharedTimePoll(token: string) {
           try { localStorage.setItem(draftKey(token, data.viewerId ?? pendingViewer), JSON.stringify({ version: 1, slotIds: selected, optionIds: next, availabilityEdited: edited || restoredDraft } satisfies Draft)); } catch { storageError(); }
         }
       }
-      adopt(data, true); setEditingName(false); changeSwitching(false);
+      changeSwitching(false); adopt(data, true); setEditingName(false);
       if (suffix === "/participant" && method === "POST") setResumed(data.resumed === true);
       return true;
     }
@@ -282,28 +328,72 @@ export function useSharedTimePoll(token: string) {
     }
     finally { acting.current = false; setBusy(false); }
   };
-  const loadRecoveryLink = async () => {
-    if (!poll?.viewerId || busy || saving) return null;
-    const viewer = poll.viewerId;
-    setBusy(true); setError("");
+  const copyRecoveryLink = async () => {
+    if (!poll?.viewerId || switchingRef.current || busy || saving) return;
+    const viewer = poll.viewerId, key = draftKey(token, viewer);
+    const attempt = ++recoveryAttempt.current;
+    const isCurrent = () => attempt === recoveryAttempt.current && identity.current === key;
+    setBusy(true); setError(""); setRecovery(null);
+    let link: string;
     try {
       const { recoveryUrl } = await requestPollData<{ recoveryUrl: string }>(
         `${base}/participant/recovery?participantId=${encodeURIComponent(viewer)}`,
         { cache: "no-store", credentials: "same-origin" }, "Your recovery link could not be opened.",
       );
-      if (identity.current !== draftKey(token, viewer)) return null;
-      setRecoveryLink(recoveryUrl);
-      return recoveryUrl;
-    } catch (cause) { setError((cause as Error).message); return null; }
-    finally { setBusy(false); }
+      if (!isCurrent()) return;
+      link = recoveryUrl;
+    } catch (cause) {
+      if (isCurrent()) setError((cause as Error).message);
+      return;
+    } finally { if (isCurrent()) setBusy(false); }
+    // A clipboard prompt may finish after a handoff, even after switching back.
+    let copied = false;
+    try { await navigator.clipboard.writeText(link); copied = true; }
+    catch { /* Offer manual copy only to the same participant. */ }
+    if (isCurrent()) setRecovery({ key, link, copied });
   };
   const reply = (status: string, displayName = "") => act("/invitation-response", "PUT", { participantId: poll?.viewerId, status, version: poll?.invitationVersion }, displayName);
-  return { poll, selected, optionIds, preferencesDirty, preferencesSaved, saveOptionSelection, submitPreferences, error: actionError || refreshError, busy, saving, saved, hasChanges, submissionFailed, restoredDraft, editingName, setEditingName, switchingParticipant, setSwitchingParticipant, resumed, recoveryLink, loadRecoveryLink, setEditingAvailability, saveSelection, submit, reply,
+  return { poll, selected, optionIds, preferencesDirty, preferencesSaved, saveOptionSelection, submitPreferences, error: actionError || refreshError, busy, saving, saved, hasChanges, submissionFailed, restoredDraft, editingName, setEditingName, switchingParticipant, resumed, recoveryLink: ownRecovery?.link, recoveryCopied: ownRecovery?.copied, copyRecoveryLink, setEditingAvailability, saveSelection, submit, reply,
     retryReply: failedReply && failedReply.version === poll?.invitationVersion && failedReply.key === identity.current
       ? (displayName: string) => reply(failedReply.status, displayName) : null,
-    cancelNameEditing: () => { setEditingName(false); changeSwitching(false); if (switchingParticipant) { try { sessionStorage.removeItem(draftKey(token, pendingViewer)); } catch { storageError(); } } if (switchingParticipant && poll) adopt(poll, false); setError(""); },
-    startSwitchingParticipant: () => { setError(""); setFailedReply(null); changeSwitching(true); setResumed(false); identity.current = draftKey(token, pendingViewer); let draft: Draft | null = null; try { if (poll) draft = readDraft(identity.current, poll); } catch { storageError(); } setSelected(draft?.slotIds ?? []); setOptionIds(draft?.optionIds ?? []); const availabilityDirty = !!draft && (draft.availabilityEdited ?? true); setEdited(availabilityDirty); setRestoredDraft(availabilityDirty); dirty.current = !!draft; },
-    join: (displayName: string) => act("/participant", "POST", { displayName, newParticipant: switchingParticipant }),
+    cancelNameEditing: async () => {
+      if (acting.current || running.current || busy) return;
+      setEditingName(false); setError("");
+      if (!switchingParticipant) return;
+      const request = ++refreshRequest.current;
+      let current = poll;
+      // The cookie can change even when the response body never arrived.
+      // Keep the draft and operation until we know whose form to reopen.
+      if (handoffAttempted.current) {
+        acting.current = true; setBusy(true);
+        try {
+          current = await call();
+          if (request !== refreshRequest.current || !switchingRef.current) return;
+        } catch (cause) {
+          if (request === refreshRequest.current) setError((cause as Error).message);
+          return;
+        } finally {
+          acting.current = false;
+          if (request === refreshRequest.current) setBusy(false);
+        }
+      }
+      resetParticipantFeedback();
+      changeSwitching(false);
+      try { sessionStorage.removeItem(draftKey(token, pendingViewer)); } catch { storageError(); }
+      if (current) adopt(current, false);
+    },
+    startSwitchingParticipant: () => {
+      refreshRequest.current += 1;
+      resetParticipantFeedback();
+      changeSwitching(true, poll?.viewerId); setResumed(false);
+      identity.current = draftKey(token, pendingViewer);
+      let draft: Draft | null = null;
+      try { if (poll) draft = readDraft(identity.current, poll); } catch { storageError(); }
+      setSelected(draft?.slotIds ?? []); setOptionIds(draft?.optionIds ?? []);
+      const availabilityDirty = !!draft && (draft.availabilityEdited ?? true);
+      setEdited(availabilityDirty); setRestoredDraft(availabilityDirty); dirty.current = !!draft;
+    },
+    join: (displayName: string) => act("/participant", "POST", joinBody(displayName)),
     rename: (displayName: string) => act("/participant", "PATCH", { participantId: poll?.viewerId, displayName }),
     suggestActivity: (title: string, location: string, displayName = "") => act("/activities", "POST", { participantId: poll?.viewerId, title, location }, displayName),
     suggestOption: (kind: "ACTIVITY" | "LOCATION", value: string, displayName = "") => act("/options", "POST", { participantId: poll?.viewerId, kind, value }, displayName),

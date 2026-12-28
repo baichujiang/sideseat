@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { randomUUID } from "node:crypto";
+import { guestCreationSchema, handoffSecret, parseGuestCredential } from "../../lib/time-polls/guest-credentials";
 import { invitationAccess } from "../../lib/time-polls/browser-types";
 import { collectionTimeError, pollLocalInstants } from "../../lib/time-polls/local-time";
 import { buildPollSlots, createTimePollSchema, sendPollInvitationsSchema } from "../../lib/time-polls/domain";
@@ -88,4 +90,23 @@ test("fixed time does not imply link admission, and full open plans still allow 
   const body = { start: "2099-05-01T10:00:00Z", attendeeIds: ["p"], version: 1, linkJoinOpen: false };
   assert.ok(sendPollInvitationsSchema.safeParse(body).success);
   assert.equal(sendPollInvitationsSchema.safeParse({ ...body, linkParticipantCount: 2 }).success, false);
+});
+
+test("repeating a guest handoff preserves only that plan, participant and operation", () => {
+  const prior = process.env.SESSION_SECRET;
+  process.env.SESSION_SECRET = randomUUID();
+  try {
+    const source = "coperation0000000000000001";
+    const next = "coperation0000000000000002";
+    const creation = guestCreationSchema.parse({ previousGuestId: source, id: randomUUID() });
+    const first = handoffSecret("plan-A", creation);
+    assert.ok(parseGuestCredential(next + "." + first));
+    assert.equal(handoffSecret("plan-A", { ...creation }) === first, true);
+    assert.equal(handoffSecret("plan-B", creation) === first, false);
+    assert.equal(handoffSecret("plan-A", { ...creation, previousGuestId: next }) === first, false);
+    assert.equal(handoffSecret("plan-A", { ...creation, id: randomUUID() }) === first, false);
+  } finally {
+    if (prior === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = prior;
+  }
 });

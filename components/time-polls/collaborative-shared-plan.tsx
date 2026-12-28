@@ -22,7 +22,6 @@ export function CollaborativeSharedPlan({ token, state, language, setLanguage, r
   const collaboration = poll.collaboration!;
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState(false);
-  const [copiedFor, setCopiedFor] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const pendingName = !poll.viewerId || state.switchingParticipant;
@@ -60,11 +59,11 @@ export function CollaborativeSharedPlan({ token, state, language, setLanguage, r
         <label htmlFor="collaboration-name">{t("你的名字", "Your name")}</label>
         <input ref={input} id="collaboration-name" maxLength={60} autoComplete="nickname" value={name} aria-invalid={nameError} aria-describedby={nameError ? "collaboration-name-error" : undefined} placeholder={t("填写名字", "Your name")} onChange={event => { setName(event.target.value); setNameError(false); }} />
         {state.editingName ? <button type="button" disabled={disabled || !name.trim()} onClick={() => void state.rename(name.trim())}>{t("保存名字", "Save name")}</button> : null}
-        {poll.viewerId ? <button type="button" disabled={disabled} onClick={state.cancelNameEditing}>{t("取消", "Cancel")}</button> : null}
+        {poll.viewerId || state.switchingParticipant ? <button type="button" disabled={disabled} onClick={state.cancelNameEditing}>{t("取消", "Cancel")}</button> : null}
         {nameError ? <p id="collaboration-name-error" className={styles.error} role="alert">{t("请先填写名字。", "Please enter your name.")}</p> : null}
         {poll.legacyGuestNeedsRecovery ? <p>{t("请使用个人恢复链接找回旧记录。", "Use your personal recovery link for an earlier response.")}</p> : null}
       </div> : <div className={styles.identity}>
-        <span>{poll.myDisplayName}</span><button type="button" disabled={disabled} aria-label={t("编辑昵称", "Edit nickname")} onClick={() => { setName(poll.myDisplayName); state.setEditingName(true); }}><Pencil size={13} aria-hidden />{t("改名字", "Edit name")}</button><button type="button" disabled={disabled} onClick={() => { setName(""); state.startSwitchingParticipant(); setNotice(""); }}>{t("其他人填写", "Create another response")}</button>
+        <span>{poll.myDisplayName}</span><button type="button" disabled={disabled} aria-label={t("编辑昵称", "Edit nickname")} onClick={() => { setName(poll.myDisplayName); state.setEditingName(true); }}><Pencil size={13} aria-hidden />{t("改名字", "Edit name")}</button><button type="button" disabled={disabled} onClick={() => { setName(""); state.startSwitchingParticipant(); setNameError(false); setNotice(""); }}>{t("其他人填写", "Create another response")}</button>
         {state.resumed ? <p role="status">{t("已恢复填写", "Response restored")}</p> : null}
       </div> : null}
 
@@ -98,8 +97,8 @@ export function CollaborativeSharedPlan({ token, state, language, setLanguage, r
       {!pendingName && poll.viewerId ? <details className={styles.recovery} data-testid="guest-recovery-panel">
         <summary>{t("保存恢复链接", "Save recovery link")}</summary>
         <p>{t("换设备可恢复已提交的填写。此链接可修改你的记录，请勿转发。未提交草稿仅保存在当前浏览器。", "Restore submitted responses on another device. Keep this editing link private. Unsubmitted drafts remain in this browser.")}</p>
-        <button type="button" data-testid="guest-recovery-copy" disabled={disabled} onClick={async () => { const link = await state.loadRecoveryLink(); if (link) { try { await navigator.clipboard.writeText(link); setCopiedFor(poll.viewerId); } catch { setCopiedFor(null); } } }}><Copy size={14} aria-hidden />{copiedFor === poll.viewerId ? t("已复制", "Copied") : t("复制恢复链接", "Copy recovery link")}</button>
-        {state.recoveryLink && copiedFor !== poll.viewerId ? <input aria-label={t("个人恢复链接", "Personal recovery link")} readOnly value={state.recoveryLink} onFocus={event => event.target.select()} /> : null}
+        <button type="button" data-testid="guest-recovery-copy" disabled={disabled} onClick={state.copyRecoveryLink}><Copy size={14} aria-hidden />{state.recoveryCopied ? t("已复制", "Copied") : t("复制恢复链接", "Copy recovery link")}</button>
+        {state.recoveryLink && !state.recoveryCopied ? <input aria-label={t("个人恢复链接", "Personal recovery link")} readOnly value={state.recoveryLink} onFocus={event => event.target.select()} /> : null}
       </details> : !closed ? <details className={styles.recovery}><summary>{t("恢复之前的填写", "Restore an earlier response")}</summary><p>{t("用个人恢复链接继续；同名不会自动恢复记录。", "Use your personal recovery link. A matching name does not restore a response.")}</p></details> : null}
       {!collecting && !closed && !included && !open ? <p role="status">{t("仅限获邀者参加。", "Only invited people can participate.")}</p> : null}
       {open && mine?.status === "DECLINED" && !closed ? <p>{t("开始前有余位时才能重新加入。", "Rejoining depends on availability before the start.")}</p> : null}

@@ -8,6 +8,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 
+import { announceWorkspaceChange } from "@/lib/auth/workspace-change";
 import { setAccessToken } from "@/lib/auth/client-access-token";
 import {
   mapForgotPasswordResetApiError,
@@ -96,6 +97,7 @@ export function ForgotPasswordForm({
     }
     if (payload.data?.accessToken) {
       setAccessToken(payload.data.accessToken);
+      announceWorkspaceChange();
     }
     setOtpFeedback({ kind: "success", message: fp.errors.resetSuccess });
     const dest =

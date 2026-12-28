@@ -22,6 +22,7 @@ export default async function WorkspaceLayout({
   ]);
   return (
     <WebShell
+      language={language}
       user={{
         id: user.id,
         webSessionId,

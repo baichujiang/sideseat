@@ -155,11 +155,27 @@ test("course roster, Together visibility and matching preferences are independen
 
 test("in-app language wins over browser language for private recovery help", async ({ request }) => {
   for (const [locale, text] of [["de", "Ich habe keinen Zugriff"], ["zh-Hans", "没绑定找回邮箱"], ["en", "I can’t use my recovery email"]]) {
-    const page = await request.get("/support?lang=" + locale, {
+    const marker = "qa-private-" + randomUUID();
+    const page = await request.get("/support?lang=" + locale + "&source=" + marker, {
       headers: { "Accept-Language": locale === "de" ? "en-US" : "de-DE" },
     });
     expect(page.status()).toBe(200);
-    expect(await page.text()).toContain(text);
+    const body = await page.text();
+    expect(body).toContain(text);
+    expect(body).toContain("https://reportaproblem.apple.com/");
+    expect(body).toContain("https://support.apple.com/");
+    if (locale === "de") {
+      expect(body).toContain("Abo kündigen");
+      expect(body).toContain("Erstattung beantragen");
+    }
+    // Framework navigation metadata can legitimately contain the current
+    // URL. Check only what the user can actually share with a third party.
+    const links = Array.from(body.matchAll(/<a\b[^>]*?href="([^"]+)"/g), match => match[1]);
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(link).not.toContain(marker);
+    for (const mailto of links.filter(link => link.startsWith("mailto:"))) {
+      expect(mailto.split("?")[1]).toBe("subject=SideSeat%20support");
+    }
   }
 });
 
@@ -223,10 +239,126 @@ test("A stale feedback draft cannot cross accounts and a lost acknowledgement ca
   const oldPage = await page.locator("[data-sideseat-session]").getAttribute("data-sideseat-session");
   expect(oldPage).toBeTruthy();
   await login(b);
-  const refresh = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/me" &&
-    response.request().method() === "GET" && response.request().headers()["x-sideseat-page-session"] === oldPage);
+  const blocked = await page.request.get("/api/v1/me", { headers: { "X-SideSeat-Page-Session": oldPage! } });
+  expect(blocked.status()).toBe(401);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  expect((await refresh).status()).toBe(401);
+  await expect(page.getByTestId("workspace-closed")).toBeVisible();
+  await expect(page.locator("textarea[name=message]")).toHaveCount(0);
   const stillSignedIn = await page.request.get("/api/v1/me");
   expect((await stillSignedIn.json()).data.id).toBe(b);
+});
+
+test("a failed workspace check shields drafts and a confirmed same-account retry restores them", async ({ page }) => {
+  const password = "Local-" + randomUUID() + "!";
+  const id = randomUUID();
+  ids.push(id);
+  await db.user.create({ data: {
+    id, username: "qa_" + id.slice(0, 10), email: id + "@example.invalid", hashedPassword: await hashPassword(password),
+    emailVerifiedAt: new Date(), onboardingComplete: true,
+  } });
+  const login = await page.request.post("/api/auth/login", {
+    data: { identifier: id + "@example.invalid", password }, maxRedirects: 0,
+  });
+  expect(login.status()).toBe(200);
+  await page.goto("/web/me");
+  await page.getByRole("button", { name: "帮助与反馈" }).click();
+  const draft = "Unsent " + randomUUID();
+  const message = page.locator("textarea[name=message]");
+  await message.fill(draft);
+  const key = "sideseat:web:activity-create:v1:" + id;
+  await page.evaluate(({ key, draft }) => localStorage.setItem(key, draft), { key, draft });
+  const saved = () => page.evaluate(key => localStorage.getItem(key), key);
+  const shield = page.getByTestId("workspace-verification");
+  const retry = shield.getByRole("button");
+  let outage: "offline" | "database" | "resolved" = "offline";
+  await page.route("**/api/auth/workspace", route => {
+    if (outage === "offline") return route.abort();
+    if (outage === "database") return route.fulfill({ status: 503 });
+    return route.continue();
+  });
+  // Simulate restoration from the back/forward cache while offline.
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+  });
+  await expect(retry).toBeEnabled();
+  await expect(message).toBeHidden();
+  expect(await saved()).toBe(draft);
+  outage = "database";
+  const failed = page.waitForResponse(r => r.url().endsWith("/api/auth/workspace") && r.status() === 503);
+  await retry.click();
+  await failed;
+  await expect(retry).toBeEnabled();
+  expect(await saved()).toBe(draft);
+  outage = "resolved";
+  await retry.click();
+  await expect(shield).toHaveCount(0);
+  await expect(message).toBeVisible();
+  await expect(message).toHaveValue(draft);
+
+  // A normal API may respond 401 when a database connection is unavailable.
+  outage = "database";
+  await page.route("**/api/v1/inbox", route => route.fulfill({
+    status: 401, json: { success: false, error: { code: "AUTHENTICATION_REQUIRED" } },
+  }), { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event("sideseat:web-refresh")));
+  await expect(retry).toBeEnabled();
+  await expect(message).toBeHidden();
+  expect(await saved()).toBe(draft);
+  outage = "resolved";
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(shield).toHaveCount(0);
+  await expect(message).toBeVisible();
+  await expect(message).toHaveValue(draft);
+  expect(await saved()).toBe(draft);
+  expect(await db.productFeedback.count({ where: { message: draft } })).toBe(0);
+});
+
+test("a second sign-in immediately shields a private draft and sign-out works without BroadcastChannel", async ({ page, context }) => {
+  const password = "Local-" + randomUUID() + "!";
+  const hashedPassword = await hashPassword(password);
+  const a = randomUUID(), b = randomUUID();
+  ids.push(a, b);
+  await db.user.createMany({ data: [a, b].map(id => ({
+    id, username: "qa_" + id.slice(0, 10), email: id + "@example.invalid", hashedPassword,
+    emailVerifiedAt: new Date(), onboardingComplete: true,
+  })) });
+  const draft = "Unsent " + randomUUID();
+  const next = await context.newPage();
+  try {
+    await next.goto("/web/login?lang=de");
+    const result = await page.request.post("/api/auth/login", {
+      data: { identifier: a + "@example.invalid", password }, maxRedirects: 0,
+    });
+    expect(result.status()).toBe(200);
+    await page.goto("/web/me");
+    await page.getByRole("button", { name: "帮助与反馈" }).click();
+    await page.locator("textarea[name=message]").fill(draft);
+    await page.evaluate(({ a, draft }) => {
+      localStorage.setItem("sideseat:web:activity-create:v1:" + a, draft);
+      localStorage.setItem("sideseat:web:choices:v1:" + a + ":local", draft);
+      localStorage.setItem("sideseat:web:availability:" + a + ":local", draft);
+      localStorage.setItem("unrelated", "keep");
+    }, { a, draft });
+    await next.locator("input[name=identifier]").fill(b + "@example.invalid");
+    await next.locator("input[name=password]").fill(password);
+    await next.locator('form button[type="submit"]').click();
+    await expect(page.getByTestId("workspace-closed")).toBeVisible();
+    await expect(page.locator("[data-sideseat-session],textarea[name=message]")).toHaveCount(0);
+    expect(await page.evaluate(text => Object.values(localStorage).some(value => value.includes(text)), draft)).toBe(false);
+    expect(await page.evaluate(() => localStorage.getItem("unrelated"))).toBe("keep");
+    await expect(next.locator("[data-sideseat-session]")).toBeVisible();
+    expect((await (await next.request.get("/api/v1/me")).json()).data.id).toBe(b);
+    expect(await db.productFeedback.count({ where: { message: draft } })).toBe(0);
+    // Reopen deliberately. This tab must rely on the storage event for logout.
+    await page.addInitScript(() => { Object.defineProperty(window, "BroadcastChannel", { value: undefined }); });
+    await page.getByTestId("workspace-closed").getByRole("button").click();
+    await expect(page.locator("[data-sideseat-session]")).toBeVisible();
+    await next.goto("/web/me?section=recovery&lang=en");
+    await next.getByRole("button", { name: "Sign out", exact: true }).click();
+    await expect(next).toHaveURL(/\/web\/login/);
+    await expect(page.getByTestId("workspace-closed")).toBeVisible();
+    await expect(page.locator("[data-sideseat-session]")).toHaveCount(0);
+    expect((await page.request.get("/api/v1/me")).status()).toBe(401);
+  } finally { await next.close(); }
 });

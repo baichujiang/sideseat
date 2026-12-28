@@ -102,6 +102,12 @@ async function getUserFromRefreshCookie(expectedPageSession: string | null) {
   return user;
 }
 
+// A foreground check may discard private drafts. Unlike a general auth
+// lookup it must never turn a database outage into a confirmed sign-out.
+export async function matchesWorkspaceSession(pageSession: string) {
+  return !!pageSession && !!(await getUserFromRefreshCookie(pageSession));
+}
+
 export class LoginInvalidated extends Error {}
 
 // Serialize session creation, rotation and revocation with password updates.

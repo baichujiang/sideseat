@@ -21,6 +21,7 @@ let peerId = "";
 let connectionId = "";
 let createdMessageId = "";
 let originalReadAt: Date | null = null;
+let originalReadId: string | null = null;
 let viewerIsUserA = false;
 
 async function accessToken(request: APIRequestContext) {
@@ -51,16 +52,17 @@ test.beforeAll(async () => {
         { userAId: peerId, userBId: userId },
       ],
     },
-    select: { id: true, userAId: true, readByAAt: true, readByBAt: true },
+    select: { id: true, userAId: true, readByAAt: true, readByBAt: true, readByAMessageId: true, readByBMessageId: true },
   });
   if (!connection) throw new Error("The seeded inbox connection is missing.");
 
   connectionId = connection.id;
   viewerIsUserA = connection.userAId === userId;
   originalReadAt = viewerIsUserA ? connection.readByAAt : connection.readByBAt;
+  originalReadId = viewerIsUserA ? connection.readByAMessageId : connection.readByBMessageId;
   await prisma.connection.update({
     where: { id: connectionId },
-    data: viewerIsUserA ? { readByAAt: new Date(0) } : { readByBAt: new Date(0) },
+    data: viewerIsUserA ? { readByAAt: new Date(0), readByAMessageId: null } : { readByBAt: new Date(0), readByBMessageId: null },
   });
   const message = await prisma.message.create({
     data: {
@@ -80,7 +82,7 @@ test.afterAll(async () => {
   if (connectionId) {
     await prisma.connection.update({
       where: { id: connectionId },
-      data: viewerIsUserA ? { readByAAt: originalReadAt } : { readByBAt: originalReadAt },
+      data: viewerIsUserA ? { readByAAt: originalReadAt, readByAMessageId: originalReadId } : { readByBAt: originalReadAt, readByBMessageId: originalReadId },
     });
   }
   await prisma.$disconnect();
@@ -123,6 +125,7 @@ test.describe.serial("API v1 inbox", () => {
   test("marks a direct conversation as read and clears its unread count", async ({ request }) => {
     const token = await accessToken(request);
     const marked = await request.post(`/api/v1/connections/${connectionId}/read`, {
+      data: { lastReadMessageId: createdMessageId },
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(marked.status()).toBe(200);

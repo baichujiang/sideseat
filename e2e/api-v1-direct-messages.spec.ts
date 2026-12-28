@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import { randomBytes } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 
 import { assertLocalTestDatabase } from "./helpers/local-test-database";
@@ -263,28 +264,29 @@ test.describe.serial("API v1 direct messages", () => {
   });
 
   test("blocks a third unreplied message until the peer replies", async ({ request }) => {
-    const users = await prisma.user.findMany({
-      where: { username: { in: [E2E_USER, E2E_PEER] } },
-      select: { id: true, username: true },
+    // The seeded pair already has an ACTIVE conversation. Use a disposable
+    // peer so the unordered-pair constraint and the real reply limit both apply.
+    const sender = await prisma.user.findUniqueOrThrow({
+      where: { username: E2E_USER },
+      select: { id: true, hashedPassword: true, school: true },
     });
-    const byUsername = new Map(users.map((user) => [user.username, user.id]));
-    const userId = byUsername.get(E2E_USER);
-    const peerId = byUsername.get(E2E_PEER);
-    expect(userId && peerId).toBeTruthy();
-
+    const username = `chat_${randomBytes(6).toString("hex")}`;
     const isolated = await prisma.connection.create({
       data: {
-        userAId: userId!,
-        userBId: peerId!,
+        userA: { connect: { id: sender.id } },
+        userB: { create: {
+          username, hashedPassword: sender.hashedPassword, school: sender.school ?? "TUM",
+          nickname: "Reply QA", gender: "PRIVATE", onboardingComplete: true, isGuest: false,
+        } },
         status: "ACTIVE",
       },
-      select: { id: true },
+      select: { id: true, userBId: true },
     });
     const isolatedIds: string[] = [];
 
     try {
       const token = await accessToken(request, E2E_USER);
-      const peerToken = await accessToken(request, E2E_PEER);
+      const peerToken = await accessToken(request, username);
 
       for (const index of [1, 2] as const) {
         const created = await request.post(`/api/v1/connections/${isolated.id}/messages`, {
@@ -381,7 +383,7 @@ test.describe.serial("API v1 direct messages", () => {
         await prisma.message.deleteMany({ where: { id: { in: isolatedIds } } });
       }
       await prisma.message.deleteMany({ where: { connectionId: isolated.id } });
-      await prisma.connection.delete({ where: { id: isolated.id } }).catch(() => {});
+      await prisma.user.delete({ where: { id: isolated.userBId } });
     }
   });
 });

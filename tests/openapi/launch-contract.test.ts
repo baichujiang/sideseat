@@ -71,6 +71,7 @@ test("weekly drafts are account-scoped and expose no prior participants or answe
   assert.deepEqual(schemas.WeeklyPlanChangeRequest.required, ["action", "occurrenceDate"]);
   assert.deepEqual(schemas.WeeklyPlanChangeRequest.properties.action.enum, weeklyPlanChange.shape.action.options);
   assert.equal(schemas.WeeklyPlan.additionalProperties, false);
+  assert.ok(schemas.WeeklyPlan.required.includes("revision"));
   assert.equal(schemas.WeeklyPlanChangeRequest.properties.expectedRevision.pattern, "^[a-f0-9]{64}$");
   assert.equal(schemas.WeeklyPlan.properties.revision.pattern, schemas.WeeklyPlanChangeRequest.properties.expectedRevision.pattern);
   assert.deepEqual(Object.keys(schemas.WeeklyPlan.properties).sort(), [
@@ -126,4 +127,16 @@ test("expired-account resubscription preflight never returns a membership or the
   assert.equal(result.additionalProperties, false);
   assert.deepEqual(result.properties.canResubscribe.enum, [true]);
   for (const code of [401, 409, 422, 429, 503]) assert.ok(operation.responses[code]);
+});
+
+test("direct receipts are bounded and permit earlier clients to omit the body", () => {
+  const thread = "/api/v1/connections/{connectionId}/";
+  const request = spec.paths[thread + "read"].post.requestBody;
+  assert.equal(request.required, false);
+  const schema = request.content["application/json"].schema;
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(Object.keys(schema.properties), ["lastReadMessageId"]);
+  assert.equal(schema.properties.lastReadMessageId.maxLength, 128);
+  const params = spec.paths[thread + "messages"].get.parameters;
+  assert.deepEqual(params.find((p: { name: string }) => p.name === "readCursor").schema.enum, ["message"]);
 });

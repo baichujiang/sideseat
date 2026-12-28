@@ -73,14 +73,20 @@ export function WeeklyPlanEntry({ token }: { token: string }) {
 function WeeklyDialog({ token, close, onManual }: { token: string; close: () => void; onManual?: () => void }) {
   const { data: plan, error, setData, reload } = useWebResource<WeeklyPlan>(weeklyPath(token), 0);
   const [pending, setPending] = useState<WeeklyPlanChange["action"] | null>(null);
-  const [confirmation, setWarning] = useState<{ action: "SKIP" | "STOP"; date: string; revision?: string } | null>(null);
+  const [confirmation, setWarning] = useState<{ action: "SKIP" | "STOP"; date: string; revision: string } | null>(null);
+  const canUseDraft = plan?.isPlus && plan.status === "ACTIVE" && plan.draftReady;
   const warning = confirmation && confirmation.date === plan?.occurrenceDate && confirmation.revision === plan?.revision
-    ? confirmation.action : null;
+    && (confirmation.action !== "SKIP" || canUseDraft) ? confirmation.action : null;
+  // A membership refresh can revoke skip eligibility without changing the
+  // schedule revision. Renewing later must not revive the discarded prompt.
+  useEffect(() => {
+    if (confirmation && !warning) setWarning(null);
+  }, [confirmation, warning]);
   const [issue, setIssue] = useState("");
   const router = useRouter();
 
   async function act(action: WeeklyPlanChange["action"]) {
-    if (!plan || pending) return;
+    if (!plan?.revision || pending) return;
     setIssue("");
     setPending(action);
     try {
@@ -98,12 +104,13 @@ function WeeklyDialog({ token, close, onManual }: { token: string; close: () => 
       if (cause instanceof WebApiError && [403, 404, 409].includes(cause.status)) {
         setWarning(null);
         reload();
-        setIssue(cause.code === "PLUS_REQUIRED" ? "请先确认 Plus 会员状态。" : "计划有变化，请重新核对日期。");
+        setIssue(cause.code === "PLUS_REQUIRED" ? "请先确认 Plus 会员状态。" : "计划有变化，请重新核对时间、地点和当前状态。");
       } else setIssue("保存失败，请重试。");
     } finally { setPending(null); }
   }
 
   const preview = plan?.status === "PREVIEW" || plan?.status === "STOPPED";
+  const revision = plan?.revision;
   const paused = plan?.status === "PAUSED";
   const skipped = plan?.skippedLocalDate;
   const repeated = plan && skipped && [plan.startMinute, plan.endMinute].some(
@@ -122,7 +129,15 @@ function WeeklyDialog({ token, close, onManual }: { token: string; close: () => 
             {skipped && <p role="status">{skipped} 的当地钟点因夏令时切换{repeated ? "出现两次" : "不存在"}，已跳过这一周。下一期为 {plan.occurrenceDate}。<button type="button" className="underline" disabled={!!pending} onClick={() => { close(); if (onManual) onManual(); else router.push("/web/plans?create=1"); }}>改为手动发起</button></p>}
             {plan.location && <p><MapPin size={16} aria-hidden />{plan.location}</p>}
           </div>
-          {warning ? (
+          {!revision ? (
+            <>
+              <p role="status">这份每周计划暂时只能查看。重新读取后再尝试修改。</p>
+              <div className={styles.actions}>
+                <button className="sw-button" type="button" onClick={reload}>重新读取草稿</button>
+                <button className="sw-button" type="button" onClick={() => { close(); if (onManual) onManual(); else router.push("/web/plans?create=1"); }}>免费手动发起</button>
+              </div>
+            </>
+          ) : warning ? (
             <>
               <p>{warning === "SKIP" ? `跳过 ${plan.occurrenceDate} 的草稿？下一周会继续自动准备。` : "停止自动准备？已发出的计划会保留。此操作不会取消 Plus 订阅。"}</p>
               <div className={styles.actions}>
@@ -143,11 +158,11 @@ function WeeklyDialog({ token, close, onManual }: { token: string; close: () => 
               {!plan.isPlus && <p>可在 iPhone 上查看 Plus，或继续免费手动发起。</p>}
               <div className={styles.actions}>
                 {plan.isPlus && preview && <button className="sw-button sw-primary" disabled={!!pending} onClick={() => void act("ENABLE")}>开启每周草稿</button>}
-                {plan.draftReady && <button className="sw-button sw-primary" disabled={!!pending} onClick={() => void act("CONFIRM")}>确认创建新计划</button>}
-                {plan.draftReady && <button className="sw-button" disabled={!!pending} onClick={() => setWarning({ action: "SKIP", date: plan.occurrenceDate, revision: plan.revision })}>跳过本期</button>}
+                {canUseDraft && <button className="sw-button sw-primary" disabled={!!pending} onClick={() => void act("CONFIRM")}>确认创建新计划</button>}
+                {canUseDraft && <button className="sw-button" disabled={!!pending} onClick={() => setWarning({ action: "SKIP", date: plan.occurrenceDate, revision })}>跳过本期</button>}
                 {paused && plan.isPlus && <button className="sw-button sw-primary" disabled={!!pending} onClick={() => void act("RESUME")}>恢复每周草稿</button>}
                 {!preview && !paused && <button className="sw-button" disabled={!!pending} onClick={() => void act("PAUSE")}>暂停</button>}
-                {!preview && <button className="sw-button sw-danger" disabled={!!pending} onClick={() => setWarning({ action: "STOP", date: plan.occurrenceDate, revision: plan.revision })}>停止</button>}
+                {!preview && <button className="sw-button sw-danger" disabled={!!pending} onClick={() => setWarning({ action: "STOP", date: plan.occurrenceDate, revision })}>停止</button>}
                 {(preview || !plan.isPlus) && <button className="sw-button" disabled={!!pending} onClick={() => { close(); if (onManual) onManual(); else router.push("/web/plans?create=1"); }}>免费手动发起</button>}
               </div>
             </>

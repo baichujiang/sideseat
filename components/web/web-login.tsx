@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import type { Route } from "next";
-import { useRouter } from "next/navigation";
+import { announceWorkspaceChange } from "@/lib/auth/workspace-change";
 import { useState, type FormEvent } from "react";
 import { ArrowRight, BookOpen, Coffee, ShieldCheck, Sparkles, UsersRound } from "lucide-react";
 import type { Language } from "@/app/support/public-page";
@@ -17,7 +17,6 @@ export function WebLogin({ returnTo, language, localPreview = false }: {
   language: Language;
   localPreview?: boolean;
 }) {
-  const router = useRouter();
   const { t, lang, picker, params } = useAuthLanguage(language, returnTo);
   const [mode, setMode] = useState<"login" | "email" | "reset">("login");
   const [email, setEmail] = useState("");
@@ -61,8 +60,8 @@ export function WebLogin({ returnTo, language, localPreview = false }: {
         await webRequest("/api/auth/forgot-password/reset", "POST", { email, code: form.get("code"), password, confirmPassword });
       }
       setAccessToken(null);
-      router.replace((returnTo ?? "/web/together") as Route);
-      router.refresh();
+      announceWorkspaceChange();
+      window.location.replace(returnTo ?? "/web/together");
     } catch (cause) {
       setStatus(cause instanceof WebApiError ? cause.status : 503);
     } finally {

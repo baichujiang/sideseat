@@ -1,4 +1,5 @@
 "use client";
+import { closeStaleWorkspace } from "@/lib/auth/workspace-change";
 import { bindRenderedWebSession } from "@/lib/auth/rendered-web-session";
 import { useCallback, useEffect, useRef, useState } from "react";
 export class WebApiError extends Error {
@@ -103,7 +104,7 @@ export function useWebResource<T>(path: string | null, interval = 15000) {
       } catch (cause) {
         if (controller.signal.aborted) return;
         if (cause instanceof WebApiError && cause.status === 401) {
-          window.location.assign("/web/login");
+          closeStaleWorkspace();
           return;
         }
         setError(cause instanceof Error ? cause.message : "加载失败，请重试。");

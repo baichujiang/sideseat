@@ -818,6 +818,7 @@ test.describe.serial("API v1 two-account live realtime gates", () => {
     expect(
       (
         await request.post(`/api/v1/connections/${connectionId}/read`, {
+          data: { lastReadMessageId: directId },
           headers: { Authorization: `Bearer ${viewerToken}` },
         })
       ).status(),
