@@ -119,6 +119,18 @@ enum DiscoverBuddyComposerMode: Equatable, Sendable {
     case courseAction
 }
 
+enum DiscoverSchedulePolicy {
+    static func canPost(start: Date, end: Date, originalStart: Date?, clock: WallClockRange,
+                        now: Date = Date(), zone: TimeZone = .current) -> Bool {
+        (start == originalStart || start > now) && end > start && !clock.needsChoice(start, end, in: zone)
+    }
+
+    static func canCreateActivity(start: Date, choice: WallClockChoice,
+                                  now: Date = Date(), zone: TimeZone = .current) -> Bool {
+        start >= now.addingTimeInterval(3600) && !choice.needsChoice(start, zone: zone)
+    }
+}
+
 struct DiscoverPlanCreateView: View {
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
@@ -129,6 +141,7 @@ struct DiscoverPlanCreateView: View {
     @State private var visibilityPreset: BuddyVisibilityPreset = .everyone
     @State private var selectedCourseIds = Set<String>()
     @State private var hasSchedule = false
+    @State private var clock = WallClockRange()
     @State private var startsAt = Date().addingTimeInterval(60 * 60)
     @State private var endsAt = Date().addingTimeInterval(2 * 60 * 60)
     @State private var location = ""
@@ -228,6 +241,8 @@ struct DiscoverPlanCreateView: View {
         _hasSchedule = State(initialValue: isDemoDraft || (canReuseSchedule && sourceStart != nil && sourceEnd != nil))
         _startsAt = State(initialValue: isDemoDraft ? demoStart : start)
         _endsAt = State(initialValue: isDemoDraft ? demoEnd : end)
+        _clock = State(initialValue: WallClockRange(existingStart: editingPost?.startDate,
+                                                    existingEnd: editingPost?.endDate))
         _location = State(initialValue: isDemoDraft ? AppLocalization.string( "TUM Main Library") : sourcePost?.location ?? "")
         _hasCapacityLimit = State(initialValue: isDemoDraft || sourcePost?.capacity != nil)
         _capacity = State(initialValue: sourcePost?.capacity ?? 4)
@@ -280,7 +295,10 @@ struct DiscoverPlanCreateView: View {
         isCourseActionFlow ? "SHARED_COURSES" : "OTHER"
     }
     private var totalImageCount: Int { existingImageURLs.count + imageDrafts.count }
-    private var earliestStart: Date { isEditing ? min(Date(), startsAt) : Date() }
+    private var scheduleReady: Bool {
+        !hasSchedule || DiscoverSchedulePolicy.canPost(start: startsAt, end: endsAt,
+                                                      originalStart: editingPost?.startDate, clock: clock)
+    }
     private var selectedExpiryDate: Date {
         if isEditing,
            expiryPreset == initialExpiryPreset,
@@ -296,7 +314,7 @@ struct DiscoverPlanCreateView: View {
             trimmedTitle.count <= titleMax &&
             bodyText.count <= bodyMax &&
             (!needsCourseSelection || !selectedCourseIds.isEmpty) &&
-            (!hasSchedule || endsAt > startsAt) &&
+            scheduleReady &&
             !isPreparingImages &&
             !store.isSaving &&
             !isClosing
@@ -321,13 +339,16 @@ struct DiscoverPlanCreateView: View {
     }
 
     private var scheduleSummary: String {
-        let day = startsAt.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
-        let start = startsAt.formatted(date: .omitted, time: .shortened)
-        let end = endsAt.formatted(date: .omitted, time: .shortened)
+        guard scheduleReady else { return AppLocalization.string("Review the selected times.") }
+        let formatter = DateFormatter()
+        formatter.locale = AppLocalization.selectedLanguage.locale
+        formatter.timeZone = .current
+        formatter.setLocalizedDateFormatFromTemplate("EEEMMMdjm")
+        let start = WallClock.label(startsAt, using: formatter)
         if Calendar.current.isDate(startsAt, inSameDayAs: endsAt) {
-            return "\(day), \(start)\u{2013}\(end)"
+            formatter.setLocalizedDateFormatFromTemplate("jm")
         }
-        return "\(day), \(start)"
+        return "\(start)–\(WallClock.label(endsAt, using: formatter))"
     }
 
     var body: some View {
@@ -958,6 +979,7 @@ struct DiscoverPlanCreateView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { presentedEditor = nil }
                         .fontWeight(.semibold)
+                        .disabled(editor == .time && !scheduleReady)
                         .accessibilityIdentifier("buddy-editor-done")
                 }
             }
@@ -971,10 +993,21 @@ struct DiscoverPlanCreateView: View {
                     .tint(SideSeatTheme.accentText)
                     .accessibilityIdentifier("plan-has-schedule")
                 if hasSchedule {
-                    DatePicker("Starts", selection: $startsAt, in: earliestStart...)
-                        .accessibilityIdentifier("plan-starts-at")
-                    DatePicker("Ends", selection: $endsAt, in: startsAt...)
-                        .accessibilityIdentifier("plan-ends-at")
+                    WallClockField(instant: $startsAt, choice: $clock.start, zone: .current,
+                                   identifier: "plan-starts-at") { digits in
+                        DatePicker("Starts", selection: digits).accessibilityIdentifier("plan-starts-at")
+                    }
+                    WallClockField(instant: $endsAt, choice: $clock.end, zone: .current,
+                                   identifier: "plan-ends-at") { digits in
+                        DatePicker("Ends", selection: digits).accessibilityIdentifier("plan-ends-at")
+                    }
+                    if !scheduleReady, !clock.needsChoice(startsAt, endsAt, in: .current) {
+                        if endsAt <= startsAt {
+                            Text("End must be after start.").foregroundStyle(SideSeatTheme.danger)
+                        } else {
+                            Text("Choose a future start time.").foregroundStyle(SideSeatTheme.danger)
+                        }
+                    }
                 }
             } footer: {
                 Text("Leave this off if you want to decide the time together later.")
@@ -1487,6 +1520,7 @@ struct DiscoverActivityCreateView: View {
     @State private var title = ""
     @State private var descriptionText = ""
     @State private var startAt = Date.now.addingTimeInterval(2 * 60 * 60)
+    @State private var startClock = WallClockChoice()
     @State private var location = ""
     @State private var unlimitedCapacity = true
     @State private var capacity = 8
@@ -1501,6 +1535,7 @@ struct DiscoverActivityCreateView: View {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             !descriptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
             !location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            DiscoverSchedulePolicy.canCreateActivity(start: startAt, choice: startClock) &&
             !store.isSaving
     }
 
@@ -1555,12 +1590,15 @@ struct DiscoverActivityCreateView: View {
             }
 
             Section {
-                DatePicker(
-                    "Starts",
-                    selection: $startAt,
-                    in: Date.now.addingTimeInterval(60 * 60)...,
-                    displayedComponents: [.date, .hourAndMinute]
-                )
+                WallClockField(instant: $startAt, choice: $startClock, zone: .current,
+                               identifier: "activity-starts-at") { digits in
+                    DatePicker("Starts", selection: digits, displayedComponents: [.date, .hourAndMinute])
+                        .accessibilityIdentifier("activity-starts-at")
+                }
+                if !startClock.needsChoice(startAt, zone: .current),
+                   !DiscoverSchedulePolicy.canCreateActivity(start: startAt, choice: startClock) {
+                    Text("Choose a start at least an hour from now.").foregroundStyle(SideSeatTheme.danger)
+                }
                 TextField(
                     "Location",
                     text: $location,

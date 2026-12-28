@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import SideSeat
@@ -240,9 +241,19 @@ struct SessionStoreTests {
     }
 
     @MainActor
+    @Test("Foreground renews an active push lease daily and after clock rollback")
+    func pushLeaseRenewal() {
+        let now = Date()
+        #expect(PushRegistration.needsRenewal(since: nil, now: now))
+        #expect(!PushRegistration.needsRenewal(since: now.addingTimeInterval(-86_399), now: now))
+        #expect(PushRegistration.needsRenewal(since: now.addingTimeInterval(-86_400), now: now))
+        #expect(PushRegistration.needsRenewal(since: now.addingTimeInterval(30), now: now))
+    }
+
+    @MainActor
     @Test("A late registration with no receipt is revoked before a new account binds the same token")
     func delayedPushRegistration() async throws {
-        let keys = ["sideseat.apns-device-token", "sideseat.push.registration", "sideseat.push.removals"]
+        let keys = ["sideseat.apns-device-token", "sideseat.push.registration", "sideseat.push.removals", "sideseat.push.installation"]
         let previous = keys.map { UserDefaults.standard.object(forKey: $0) }
         defer {
             for (key, value) in zip(keys, previous) { UserDefaults.standard.set(value, forKey: key) }
@@ -260,6 +271,8 @@ struct SessionStoreTests {
         #expect(await transport.pushEvents == ["POST"])
         let pending = try #require(UserDefaults.standard.data(forKey: keys[2]))
         #expect(!String(decoding: pending, as: UTF8.self).contains("user-1"))
+        #expect(PushDeviceTokenStore.currentToken == nil)
+        #expect(!PushRegistration.acceptsRemoteNotification(tag: nil))
         await store.login(identifier: "test_002", password: "Password123")
         await PushRegistration.syncDeviceToken(token, using: store)
         #expect(await transport.pushEvents == ["POST"])
@@ -272,8 +285,31 @@ struct SessionStoreTests {
             #expect(generations[0] == generations[1])
             #expect(generations[1] != generations[2])
         }
+        #expect(await transport.pushGenerations == [1, 1, 2])
+        let ids = await transport.pushInstallationIDs
+        #expect(Set(ids).count == 1)
+        #expect(UUID(uuidString: ids.first ?? "") != nil)
         #expect(store.pushIsSynced)
+        func tag(for key: String) -> String {
+            let hash = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+            return SHA256.hash(data: Data(("notice:" + hash).utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        }
+        let currentTag = tag(for: try #require(generations.last))
+        #expect(PushRegistration.acceptsRemoteNotification(tag: currentTag))
+        #expect(!PushRegistration.acceptsRemoteNotification(tag: nil))
+        #expect(!PushRegistration.acceptsRemoteNotification(tag: tag(for: generations[0])))
+        await PushRegistration.syncDeviceToken(token, using: store)
+        #expect(await transport.pushEvents == ["POST", "DELETE", "POST"])
+        var record = try #require(UserDefaults.standard.data(forKey: keys[1]))
+        var decoded = try #require(JSONSerialization.jsonObject(with: record) as? [String: Any])
+        decoded.removeValue(forKey: "renewedAt")
+        record = try JSONSerialization.data(withJSONObject: decoded)
+        UserDefaults.standard.set(record, forKey: keys[1])
+        await PushRegistration.syncDeviceToken(token, using: store)
+        #expect(await transport.pushGenerations == [1, 1, 2, 2])
+        #expect(PushRegistration.acceptsRemoteNotification(tag: currentTag))
         await store.logout()
+        #expect(!PushRegistration.acceptsRemoteNotification(tag: currentTag))
         #expect(!store.pushIsSynced)
     }
 
@@ -607,6 +643,8 @@ private actor AuthTestTransport: APITransport {
     private(set) var logoutPushToken: String?
     private(set) var pushEvents: [String] = []
     private(set) var pushKeys: [String] = []
+    private(set) var pushInstallationIDs: [String] = []
+    private(set) var pushGenerations: [Int] = []
     private var waitingForPush: CheckedContinuation<Void, Never>?
     private var pushReply: CheckedContinuation<Void, Never>?
 
@@ -737,6 +775,8 @@ private actor AuthTestTransport: APITransport {
         case "/api/v1/push/devices":
             pushEvents.append(request.httpMethod ?? "")
             pushKeys.append(jsonBody(from: request)?["revocationKey"] as? String ?? "")
+            pushInstallationIDs.append(jsonBody(from: request)?["installationId"] as? String ?? "")
+            pushGenerations.append(jsonBody(from: request)?["generation"] as? Int ?? 0)
             if request.httpMethod == "DELETE" {
                 return response(for: request, status: 200, body: #"{"data":{"removed":true}}"#)
             }

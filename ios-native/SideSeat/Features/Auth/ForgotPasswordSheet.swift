@@ -333,7 +333,8 @@ struct ForgotPasswordSheet: View {
 
 struct RecoveryEmailBinding: Decodable, Sendable {
     let email: String?
-    private enum CodingKeys: String, CodingKey { case email }
+    let transitionEndsAt: Date?
+    private enum CodingKeys: String, CodingKey { case email, transitionEndsAt }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -342,12 +343,40 @@ struct RecoveryEmailBinding: Decodable, Sendable {
         if let email, email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw DecodingError.dataCorruptedError(forKey: .email, in: fields, debugDescription: "Empty recovery address")
         }
+        if email == nil, let stamp = try? fields.decode(String.self, forKey: .transitionEndsAt) {
+            transitionEndsAt = try? Date(stamp, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        } else {
+            transitionEndsAt = nil
+        }
+    }
+
+    func reminderEnd(at now: Date = Date()) -> Date? {
+        guard let transitionEndsAt, transitionEndsAt > now else { return nil }
+        return transitionEndsAt
+    }
+}
+
+struct RecoveryTransitionDetails: View {
+    let end: Date
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Keep access to your account").font(.headline)
+            Text("Your school email is not automatically used for recovery. To reset a forgotten password by email, verify an address you can keep using.")
+            Text(String(format: AppLocalization.string("This reminder ends on %@. You can still sign in and add an address afterwards."),
+                        end.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened)
+                            .locale(AppLocalization.selectedLanguage.locale))))
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("recovery-transition-details")
     }
 }
 
 struct RecoveryEmailView: View {
     @Environment(SessionStore.self) private var session
     @State private var existing: String?
+    @State private var reminderEnd: Date?
     @State private var email = ""
     @State private var password = ""
     @State private var code = ""
@@ -363,6 +392,9 @@ struct RecoveryEmailView: View {
     var body: some View {
         Form {
             Section {
+                if let reminderEnd, reminderEnd > Date.now {
+                    RecoveryTransitionDetails(end: reminderEnd)
+                }
                 if let existing {
                     LabeledContent("Verified recovery email", value: existing)
                         .accessibilityIdentifier("recovery-confirmed")
@@ -399,6 +431,15 @@ struct RecoveryEmailView: View {
                 } footer: {
                     Text("The new address is used only after verification.")
                 }
+                if existing == nil {
+                    Section {
+                        Text("If you no longer know your password, keep your current session open and contact support. Support cannot reset your password without proof of ownership.")
+                            .font(.footnote).fixedSize(horizontal: false, vertical: true)
+                        Link("No recovery email or lost access? Get help",
+                             destination: AppLocalization.localizedSupportURL(URL(string: "https://www.sideseat.de/support")!))
+                            .accessibilityIdentifier("recovery-transition-help")
+                    }
+                }
             }
             if busy { ProgressView() }
             if let issue {
@@ -433,6 +474,7 @@ struct RecoveryEmailView: View {
             guard epoch == session.authorizationGeneration else { return }
             loaded = true
             existing = result.data.email
+            reminderEnd = result.data.reminderEnd()
             sent = false
             email = ""
             code = ""

@@ -36,6 +36,15 @@ struct ProfileStoreTests {
         let verified = try binding(#"{"data":{"email":"kept@example.invalid"}}"#)
         #expect(missing.email == nil)
         #expect(verified.email == "kept@example.invalid")
+        #expect(missing.reminderEnd() == nil)
+        let window = try binding(#"{"data":{"email":null,"transitionEndsAt":"2027-01-31T12:00:00.000Z"}}"#)
+        let end = try Date("2027-01-31T12:00:00Z", strategy: Date.ISO8601FormatStyle())
+        #expect(window.reminderEnd(at: end.addingTimeInterval(-1)) == end)
+        #expect(window.reminderEnd(at: end) == nil)
+        let malformed = try binding(#"{"data":{"email":null,"transitionEndsAt":"invalid"}}"#)
+        #expect(malformed.reminderEnd(at: end) == nil)
+        let completed = try binding(#"{"data":{"email":"kept@example.invalid","transitionEndsAt":"2027-01-31T12:00:00.000Z"}}"#)
+        #expect(completed.reminderEnd(at: end.addingTimeInterval(-1)) == nil)
         for invalid in [#"{"data":{}}"#, #"{"data":{"email":""}}"#, #"{"data":{"email":false}}"#, "{}"] {
             #expect(throws: DecodingError.self) { _ = try binding(invalid) }
         }

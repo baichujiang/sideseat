@@ -50,6 +50,7 @@ struct CalendarDayTimelineView: View {
     let canPaste: Bool
     let onCreateAtSlot: (Date) -> Void
     let onPasteAtSlot: (Date) -> Void
+    let onMissingTime: () -> Void
     /// Bumped by Home "Today" to re-anchor near now without chasing the clock.
     var scrollAnchorToken: Int = 0
 
@@ -275,11 +276,11 @@ struct CalendarDayTimelineView: View {
                     .offset(x: timeGutter, y: CGFloat(minute) * minuteHeight)
                     .calendarTapOrLongPress(
                         onTap: {
-                            guard let slot = slotDate(minute: minute) else { return }
+                            guard let slot = slotDate(minute: minute) else { onMissingTime(); return }
                             onCreateAtSlot(slot)
                         },
                         onLongPress: {
-                            guard let slot = slotDate(minute: minute) else { return }
+                            guard let slot = slotDate(minute: minute) else { onMissingTime(); return }
                             menuSlot = slot
                         }
                     )
@@ -512,20 +513,26 @@ struct CalendarDayTimelineView: View {
 
     private func slotAccessibilityLabel(minute: Int) -> String {
         guard let slot = slotDate(minute: minute) else {
-            return "Calendar time"
+            return AppLocalization.string("This time does not exist here. Choose a different time.")
         }
-        return slot.formatted(date: .omitted, time: .shortened)
+        return CalendarChrome.reviewClock(slot, calendar: calendar)
     }
 
     private func newEventLabel(for slot: Date) -> String {
         String(
             format: AppLocalization.string( "New event at %@"),
-            slot.formatted(date: .omitted, time: .shortened)
+            accessibleTime(slot)
         )
     }
 
     private func timeRange(for item: HomeAgendaItem) -> String {
-        "\(item.start.formatted(date: .omitted, time: .shortened)) - \(item.end.formatted(date: .omitted, time: .shortened))"
+        "\(accessibleTime(item.start)) – \(accessibleTime(item.end))"
+    }
+
+    private func accessibleTime(_ date: Date) -> String {
+        let zone = calendar.timeZone
+        let time = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, calendar: calendar, timeZone: zone))
+        return WallClock.repeated(date, in: zone) ? time + " " + WallClock.offset(date, in: zone) : time
     }
 
     private func eventSubtitle(
@@ -576,8 +583,8 @@ enum CalendarTimelineClock {
         calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
     }
 
-    /// Empty slots choose the first repeated hour; edits preserve the original occurrence.
-    /// A missing spring clock time advances to the next valid time on that day.
+    /// Return a provisional occurrence for the editor, never a normalized
+    /// replacement for a missing minute. No-op edits retain subsecond precision.
     static func date(on day: Date, minute: Int, preserving reference: Date? = nil,
                      calendar: Calendar = .sideSeatBerlin) -> Date? {
         let dayOffset = Int(floor(Double(minute) / 1_440))
@@ -586,14 +593,13 @@ enum CalendarTimelineClock {
                                             to: calendar.startOfDay(for: day)) else { return nil }
         if let reference, calendar.isDate(reference, inSameDayAs: targetDay),
            self.minute(of: reference, calendar: calendar) == clockMinute { return reference }
-        let hour = clockMinute / 60, minute = clockMinute % 60
-        let last = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: targetDay,
-                                 matchingPolicy: .nextTime, repeatedTimePolicy: .last)
-        let preserveLast = reference.map { reference in
-            last.map { calendar.timeZone.secondsFromGMT(for: $0) == calendar.timeZone.secondsFromGMT(for: reference) } ?? false
-        } ?? false
-        return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: targetDay,
-                             matchingPolicy: .nextTime, repeatedTimePolicy: preserveLast ? .last : .first)
+        let zone = calendar.timeZone
+        let midnight = WallClock.pickerCalendar.startOfDay(for: WallClock.digits(targetDay, in: zone))
+        let choices = WallClock.instants(midnight.addingTimeInterval(TimeInterval(clockMinute * 60)), in: zone)
+        if let reference, let sameOffset = choices.first(where: {
+            zone.secondsFromGMT(for: $0) == zone.secondsFromGMT(for: reference)
+        }) { return sameOffset }
+        return choices.first
     }
 
     static func shiftedDate(_ reference: Date, from originDay: Date, to targetDay: Date, by minutes: Int,

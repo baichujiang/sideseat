@@ -699,6 +699,12 @@ private struct CalendarSmartDraftRow: View {
                     .frame(width: 3, height: 58)
 
                 VStack(alignment: .leading, spacing: 6) {
+                    if draft.needsClockReview {
+                        Text("Check the time and UTC offset before saving.")
+                            .foregroundStyle(SideSeatTheme.danger)
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Text(draft.title)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(SideSeatTheme.textPrimary)
@@ -742,7 +748,7 @@ private struct CalendarSmartDraftRow: View {
         }
         .buttonStyle(SSActionButtonStyle(horizontalPadding: 0))
         .accessibilityLabel(draft.title)
-        .accessibilityHint("Edit event details")
+        .accessibilityHint(draft.needsClockReview ? "Check the time and UTC offset before saving." : "Edit event details")
         .accessibilityIdentifier("smart-schedule-draft-\(draft.id.uuidString)")
     }
 
@@ -772,6 +778,7 @@ private struct CalendarSmartDraftEditorView: View {
     @State private var note: String
     @State private var startAt: Date
     @State private var endAt: Date
+    @State private var clock: WallClockRange
     @State private var repeatRule: NativeCalendarRepeatRule
     @State private var repeatUntil: Date
     @State private var repeatHasEnd: Bool
@@ -804,6 +811,8 @@ private struct CalendarSmartDraftEditorView: View {
         _note = State(initialValue: draft.note)
         _startAt = State(initialValue: start)
         _endAt = State(initialValue: end)
+        _clock = State(initialValue: draft.confirmedClock
+            ? WallClockRange(existingStart: start, existingEnd: end) : WallClockRange())
         _repeatRule = State(initialValue: rule)
         _repeatUntil = State(initialValue: repeatEnd)
         _repeatHasEnd = State(initialValue: !draft.repeatUntil.isEmpty)
@@ -819,6 +828,7 @@ private struct CalendarSmartDraftEditorView: View {
                     note: $note,
                     startAt: $startAt,
                     endAt: $endAt,
+                    clock: $clock,
                     categoryID: $categoryID,
                     repeatRule: $repeatRule,
                     repeatUntil: $repeatUntil,
@@ -873,6 +883,7 @@ private struct CalendarSmartDraftEditorView: View {
                 }.ssStandaloneAction()
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Apply") { applyChanges() }
+                        .disabled(clock.needsChoice(startAt, endAt, in: Calendar.sideSeatBerlin.timeZone))
                         .ssConfirmationActionStyle()
                         .accessibilityIdentifier("smart-draft-apply")
                 }
@@ -883,6 +894,7 @@ private struct CalendarSmartDraftEditorView: View {
     }
 
     private func applyChanges() {
+        guard !clock.needsChoice(startAt, endAt, in: Calendar.sideSeatBerlin.timeZone) else { return }
         focusedField = nil
         issue = nil
 
@@ -903,12 +915,13 @@ private struct CalendarSmartDraftEditorView: View {
         updated.title = normalizedTitle
         updated.location = location.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.startAt = startAt.ISO8601Format()
-        updated.endAt = endAt.ISO8601Format()
+        updated.startAt = CalendarEventTiming.editTimestamp(startAt, original: draft.startAt)
+        updated.endAt = CalendarEventTiming.editTimestamp(endAt, original: draft.endAt)
+        updated.confirmedClock = true
         updated.repeatRule = repeatRule.rawValue
         updated.repeatUntil = repeatRule == .none || !repeatHasEnd
             ? ""
-            : repeatUntil.ISO8601Format()
+            : CalendarEventTiming.editTimestamp(repeatUntil, original: draft.repeatUntil)
         updated.categoryId = categoryID
         onApply(updated)
         dismiss()

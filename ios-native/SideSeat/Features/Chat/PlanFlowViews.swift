@@ -708,7 +708,7 @@ struct PlanCardSchedule: View {
     }
     private var clockText: String {
         let format = formatter("jmm")
-        return format.string(from: start) + " – " + format.string(from: end)
+        return WallClock.label(start, using: format) + " – " + WallClock.label(end, using: format)
     }
 }
 

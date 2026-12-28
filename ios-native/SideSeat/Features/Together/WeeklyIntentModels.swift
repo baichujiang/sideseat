@@ -193,6 +193,46 @@ struct NativeWeeklyIntentTimeWindow: Codable, Hashable, Sendable {
     let endAt: Date
 }
 
+struct WeeklyIntentWindowDraft: Identifiable, Codable, Equatable {
+    let id: UUID
+    var startAt: Date
+    var endAt: Date
+    // Older drafts have only dates. They still decode, and ambiguous minutes
+    // require explicit review before they can become a new publication.
+    private var savedClock: WallClockRange?
+
+    var clock: WallClockRange {
+        get { savedClock ?? WallClockRange() }
+        set { savedClock = newValue }
+    }
+
+    init(id: UUID = UUID(), startAt: Date, endAt: Date, existing: Bool = false) {
+        self.id = id
+        self.startAt = startAt
+        self.endAt = endAt
+        if existing { savedClock = WallClockRange(existingStart: startAt, existingEnd: endAt) }
+    }
+
+    var value: NativeWeeklyIntentTimeWindow {
+        NativeWeeklyIntentTimeWindow(startAt: startAt, endAt: endAt)
+    }
+
+    func needsReview(in zone: TimeZone = .current) -> Bool {
+        clock.needsChoice(startAt, endAt, in: zone)
+    }
+
+    mutating func moveStart(to start: Date, in zone: TimeZone = .current) {
+        if WallClock.sameReading(startAt, start, in: zone) {
+            startAt = start
+            return
+        }
+        let duration = endAt.timeIntervalSince(startAt)
+        startAt = start
+        endAt = min(.distantFuture, start.addingTimeInterval(max(duration, NativeWeeklyIntentTimeRules.minimumDuration)))
+        if clock.end.pending == nil { clock.end = WallClockChoice() }
+    }
+}
+
 enum NativeWeeklyIntentTimeRules {
     static let minuteInterval = 15
     static let minimumDuration: TimeInterval = 30 * 60
@@ -202,21 +242,19 @@ enum NativeWeeklyIntentTimeRules {
         _ date: Date,
         calendar: Calendar = .current
     ) -> Date {
-        let components = calendar.dateComponents(
-            [.era, .year, .month, .day, .hour, .minute],
-            from: date
-        )
-        guard let minuteStart = calendar.date(from: components) else { return date }
+        // Reconstructing the civil minute would silently switch a second
+        // occurrence back to the first. Round along the absolute timeline.
+        let minuteStart = Date(timeIntervalSinceReferenceDate: floor(date.timeIntervalSinceReferenceDate / 60) * 60)
         let minute = calendar.component(.minute, from: minuteStart)
         let remainder = minute % minuteInterval
-        let containsSubminute = date.timeIntervalSince(minuteStart) > 0.001
+        let containsSubminute = date > minuteStart
         let minutesToAdd: Int
         if remainder == 0 {
             minutesToAdd = containsSubminute ? minuteInterval : 0
         } else {
             minutesToAdd = minuteInterval - remainder
         }
-        return calendar.date(byAdding: .minute, value: minutesToAdd, to: minuteStart) ?? date
+        return minuteStart.addingTimeInterval(TimeInterval(minutesToAdd * 60))
     }
 
     static func minimumEnd(after start: Date) -> Date {
@@ -248,6 +286,16 @@ enum NativeWeeklyIntentTimeRules {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> [NativeWeeklyIntentTimeWindow] {
+        let drafts = repeatedDrafts(from: windows, now: now, calendar: calendar)
+        guard !drafts.contains(where: { $0.needsReview(in: calendar.timeZone) }) else { return [] }
+        return drafts.map(\.value)
+    }
+
+    static func repeatedDrafts(
+        from windows: [NativeWeeklyIntentTimeWindow],
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [WeeklyIntentWindowDraft] {
         let nextWeek = calendar.date(byAdding: .weekOfYear, value: 1, to: now) ?? now
         let ordered = windows.sorted { $0.startAt < $1.startAt }
         guard let first = ordered.first,
@@ -257,14 +305,22 @@ enum NativeWeeklyIntentTimeRules {
                 [.weekOfYear], from: originalWeek.start, to: targetWeek.start
               ).weekOfYear
         else {
-            return [defaultWindow(startingAt: nextWeek)]
+            let window = defaultWindow(startingAt: nextWeek)
+            return [.init(startAt: window.startAt, endAt: window.endAt)]
         }
         return ordered.map { window in
-            let start = calendar.date(byAdding: .weekOfYear, value: weeks, to: window.startAt) ?? nextWeek
-            return NativeWeeklyIntentTimeWindow(
+            // Shift the local digits, retaining missing and repeated starts
+            // in the draft instead of silently publishing an adjusted instant.
+            let zone = calendar.timeZone
+            let digits = WallClock.digits(window.startAt, in: zone).addingTimeInterval(TimeInterval(weeks) * 604_800)
+            let options = WallClock.instants(digits, in: zone)
+            let start = options.first ?? digits
+            var draft = WeeklyIntentWindowDraft(
                 startAt: start,
                 endAt: start.addingTimeInterval(window.endAt.timeIntervalSince(window.startAt))
             )
+            if options.isEmpty { _ = draft.clock.start.edit(digits, zone: zone) }
+            return draft
         }
     }
 }

@@ -31,7 +31,7 @@ func unifiedPlanTimeLabel(start: Date, end: Date, timeZone: String) -> String {
     formatter.locale = AppLocalization.selectedLanguage.locale
     formatter.timeZone = TimeZone(identifier: timeZone)
     formatter.dateStyle = .medium; formatter.timeStyle = .short
-    return formatter.string(from: start) + " – " + formatter.string(from: end)
+    return WallClock.label(start, using: formatter) + " – " + WallClock.label(end, using: formatter)
 }
 
 /// Optional invitation settings; selecting the final time sends from the timetable itself.

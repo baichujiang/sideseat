@@ -170,6 +170,37 @@ struct CalendarTransferStoreTests {
 
 @Suite("Schedule share proposal time")
 struct ScheduleShareProposalTimeTests {
+    @Test("A shared free day requires both Berlin offsets and cannot submit the prior time after a gap edit")
+    func reviewsSharedAvailabilityClocks() throws {
+        let zone = Calendar.sideSeatBerlin.timeZone
+        let parser = ISO8601DateFormatter()
+        let first = try #require(parser.date(from: "2026-10-25T00:30:00Z"))
+        let second = try #require(parser.date(from: "2026-10-25T01:30:00Z"))
+        let bounds = NativeScheduleShareSlot(start: "2026-10-24T22:00:00.000Z", end: "2026-10-25T23:00:00.000Z")
+        let selected = NativeScheduleShareProposalSelection(bounds: bounds, start: first, end: second)
+        var clock = WallClockRange()
+        #expect(!selected.isReady(using: clock))
+        clock.start.confirm(first)
+        #expect(!selected.isReady(using: clock))
+        clock.end.confirm(second)
+        #expect(selected.isReady(using: clock))
+        let moved = selected.editingStart(second)
+        #expect(moved.start == second)
+        #expect(moved.end == second)
+        #expect(!moved.isReady(using: clock))
+        clock.start.confirm(second)
+        #expect(!moved.isReady(using: clock))
+        let corrected = NativeScheduleShareProposalSelection(bounds: bounds, start: second, end: second.addingTimeInterval(3600))
+        #expect(corrected.isReady(using: clock))
+        let gap = try #require(parser.date(from: "2026-03-29T02:30:00Z"))
+        let invalid = clock.end.edit(gap, zone: zone)
+        #expect(invalid == nil)
+        #expect(!corrected.isReady(using: clock))
+        let outside = selected.editingStart(first.addingTimeInterval(-86_400))
+        #expect(outside.start == first.addingTimeInterval(-86_400))
+        #expect(!outside.isReady(using: WallClockRange()))
+    }
+
     @Test("Selecting a free window creates a snapped 90 minute proposal")
     func createsDefaultSubrange() throws {
         let bounds = NativeScheduleShareSlot(

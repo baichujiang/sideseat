@@ -44,6 +44,8 @@ struct CalendarEventTransfer: Equatable, Sendable {
     let repeatUntilISO: String?
     let originalStart: Date
     let originalEnd: Date
+    private let originalStartISO: String
+    private let originalEndISO: String
 
     init?(event: NativeHomeStudyEntry) {
         guard
@@ -62,10 +64,24 @@ struct CalendarEventTransfer: Equatable, Sendable {
         repeatUntilISO = event.repeatUntilISO
         originalStart = start
         originalEnd = end
+        originalStartISO = event.startISO
+        originalEndISO = event.endISO
     }
 
     var duplicateStart: Date { originalEnd }
     var isRecurring: Bool { repeatRule != "NONE" }
+
+    /// A pasted event has no prior choices. A resize only needs a new
+    /// choice for an endpoint that actually moved into a repeated minute.
+    func clockReviewRequest(startingAt start: Date, endingAt end: Date, asCopy: Bool) -> NativeCalendarEventRequest? {
+        let clock = WallClockRange(
+            existingStart: asCopy ? nil : originalStart,
+            existingEnd: asCopy ? nil : originalEnd
+        )
+        guard clock.needsChoice(start, end, in: Calendar.sideSeatBerlin.timeZone) else { return nil }
+        return request(startingAt: start, endingAt: end, repeatRule: asCopy ? "NONE" : repeatRule,
+                       repeatUntil: asCopy || !isRecurring ? "" : (repeatUntilISO ?? ""))
+    }
 
     func copyRequest(startingAt start: Date) -> NativeCalendarEventRequest {
         request(startingAt: start, repeatRule: "NONE", repeatUntil: "")
@@ -86,7 +102,7 @@ struct CalendarEventTransfer: Equatable, Sendable {
     ) -> NativeCalendarEventRequest {
         request(
             startingAt: start,
-            endingAt: max(end, start.addingTimeInterval(5 * 60)),
+            endingAt: end == originalEnd ? end : max(end, start.addingTimeInterval(5 * 60)),
             repeatRule: repeatRule,
             repeatUntil: isRecurring ? (repeatUntilISO ?? "") : ""
         )
@@ -102,8 +118,8 @@ struct CalendarEventTransfer: Equatable, Sendable {
             title: title,
             location: location,
             note: note,
-            startAt: start.ISO8601Format(),
-            endAt: (end ?? start.addingTimeInterval(duration)).ISO8601Format(),
+            startAt: CalendarEventTiming.editTimestamp(start, original: originalStartISO),
+            endAt: CalendarEventTiming.editTimestamp(end ?? start.addingTimeInterval(duration), original: originalEndISO),
             withUserIds: participantIDs,
             repeatRule: repeatRule,
             repeatUntil: repeatUntil,

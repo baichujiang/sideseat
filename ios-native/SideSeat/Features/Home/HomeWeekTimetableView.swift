@@ -30,6 +30,7 @@ struct HomeWeekTimetableView: View {
     let canPaste: Bool
     let onCreateAtSlot: (Date) -> Void
     let onPasteAtSlot: (Date) -> Void
+    let onMissingTime: () -> Void
     let onJumpToToday: () -> Void
     /// Bumped by Home "Today" to re-anchor near now without chasing the clock.
     var scrollAnchorToken: Int = 0
@@ -406,7 +407,7 @@ struct HomeWeekTimetableView: View {
     private func slotMenuTitle(for slot: Date) -> String {
         String(
             format: AppLocalization.string( "New event at %@"),
-            slot.formatted(date: .omitted, time: .shortened)
+            CalendarChrome.reviewClock(slot, calendar: calendar)
         )
     }
 
@@ -648,12 +649,14 @@ struct HomeWeekTimetableView: View {
                     .id("week-slot-\(dayID(day))-\(minute)")
                     .calendarTapOrLongPress(
                         onTap: {
-                            guard canUseEmptySlots, let slot = slotDate(on: day, minute: minute) else { return }
+                            guard canUseEmptySlots else { return }
+                            guard let slot = slotDate(on: day, minute: minute) else { onMissingTime(); return }
                             onFocusDate(day)
                             onCreateAtSlot(slot)
                         },
                         onLongPress: {
-                            guard canUseEmptySlots, let slot = slotDate(on: day, minute: minute) else { return }
+                            guard canUseEmptySlots else { return }
+                            guard let slot = slotDate(on: day, minute: minute) else { onMissingTime(); return }
                             onFocusDate(day)
                             menuSlot = slot
                         }
@@ -816,7 +819,7 @@ struct HomeWeekTimetableView: View {
         .accessibilityIdentifier(weekEventAccessibilityID(for: placement.item, renderedDay: renderedDay))
         .accessibilityLabel(placement.item.title)
         .accessibilityValue(
-            "\(CalendarChrome.compactClock(placement.item.start)) - \(CalendarChrome.compactClock(placement.item.end))"
+            "\(CalendarChrome.reviewClock(placement.item.start)) - \(CalendarChrome.reviewClock(placement.item.end))"
         )
         .accessibilityAddTraits(.isButton)
         .accessibilityHidden(isDenseCalendarStressTest)
@@ -906,7 +909,10 @@ struct HomeWeekTimetableView: View {
                     days: days,
                     operation: previousPreview.operation
                 ) else { return }
-                guard let target = dragTargetRange(for: preview, days: days) else { return }
+                guard let target = dragTargetRange(for: preview, days: days) else {
+                    onMissingTime()
+                    return
+                }
                 let startChanged = abs(target.start.timeIntervalSince(placement.item.start)) >= 60
                 let endChanged = abs(target.end.timeIntervalSince(placement.item.end)) >= 60
                 guard startChanged || endChanged else { return }
@@ -1112,12 +1118,12 @@ struct HomeWeekTimetableView: View {
                 )
             )
         case .resizeStart:
-            guard visualStart < preview.item.end else { return nil }
+            // The alternate occurrence can make a reversed wall-clock
+            // range valid. Let the editor resolve it before checking order.
             return (visualStart, preview.item.end)
         case .resizeEnd:
             guard let visualEnd = CalendarTimelineClock.shiftedDate(preview.item.end, from: preview.item.start,
-                to: targetDay, by: preview.targetEndMinute - original.endMinute, calendar: calendar),
-                visualEnd > preview.item.start else { return nil }
+                to: targetDay, by: preview.targetEndMinute - original.endMinute, calendar: calendar) else { return nil }
             return (preview.item.start, visualEnd)
         }
     }
@@ -1208,9 +1214,10 @@ struct HomeWeekTimetableView: View {
 
     private func dragPreviewTimeLabel(_ preview: WeekDragPreview, days: [Date]) -> String {
         guard let range = dragTargetRange(for: preview, days: days) else {
-            return CalendarChrome.compactClock(preview.item.start)
+            return "—"
         }
-        let day = range.start.formatted(.dateTime.weekday(.abbreviated).day())
+        let style = Date.FormatStyle(date: .omitted, time: .omitted, calendar: calendar, timeZone: calendar.timeZone)
+        let day = range.start.formatted(style.weekday(.abbreviated).day())
         return "\(day)  \(CalendarChrome.compactClock(range.start))–\(CalendarChrome.compactClock(range.end))"
     }
 

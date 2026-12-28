@@ -175,7 +175,8 @@ struct DirectChatView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("direct-chat")
             #if DEBUG
-            .accessibilityValue(ProcessInfo.processInfo.arguments.contains("--ui-testing-chat-layout-diagnostics") ? String(describing: dynamicTypeSize) : "")
+            .accessibilityValue(store.reportReceiptForTesting
+                ?? (ProcessInfo.processInfo.arguments.contains("--ui-testing-chat-layout-diagnostics") ? String(describing: dynamicTypeSize) : ""))
             #endif
             .toolbar {
                 ToolbarItem(placement: .principal) {
@@ -477,13 +478,12 @@ struct DirectChatView: View {
 
     private var messageList: some View {
         let displayedMessages = DirectChatStore.presentationMessages(from: store.messages)
+        let usesLazyLayout = store.messages.count > ChatMessageStack<EmptyView>.eagerMessageLimit
         let textSize = dynamicTypeSize
         return ScrollViewReader { proxy in
             ZStack(alignment: .bottom) {
                 ScrollView {
-                    ChatMessageStack(
-                        usesLazyLayout: store.messages.count > ChatMessageStack<EmptyView>.eagerMessageLimit
-                    ) {
+                    ChatMessageStack(usesLazyLayout: usesLazyLayout) {
                         if store.isLoadingOlder {
                             ProgressView()
                                 .padding(.vertical, 8)
@@ -668,6 +668,12 @@ struct DirectChatView: View {
                         guard composerFocus.isFocused else { return }
                         composerFocus.blur()
                     }
+                )
+                // Lazy rows may not yet expose the last sentinel to scrollTo
+                // on iOS 17. Start long conversations at the bottom, but
+                // leave explicit message targets and later reading alone.
+                .defaultScrollAnchor(
+                    usesLazyLayout && initialFocus == nil && !isInitialViewportVisible ? .bottom : nil
                 )
                 .scrollDismissesKeyboard(.interactively)
                 .accessibilityIdentifier("chat-message-list")

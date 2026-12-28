@@ -35,7 +35,7 @@ final class SessionStore {
     func monitorPushCleanup() async { await PushRegistration.monitorCleanup(using: self) }
 
     private func endPushRegistration() {
-        PushRegistration.endRegistration()
+        PushRegistration.signOut()
         pushIsSynced = false
     }
     var authorizationGeneration: UInt64 { sessionEpoch }

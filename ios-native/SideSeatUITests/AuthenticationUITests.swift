@@ -6,6 +6,82 @@ final class AuthenticationUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testLegacyAccountDefersReminderAndCanStillAddRecoveryBeforeLogout() throws {
+        #if DEBUG && DEVELOPMENT && targetEnvironment(simulator)
+        let environment = ProcessInfo.processInfo.environment
+        guard let rawURL = environment["SIDESEAT_QA_API_URL"],
+              let base = URL(string: rawURL), base.scheme == "http", base.host == "127.0.0.1",
+              base.user == nil, base.password == nil, base.port != nil,
+              let name = environment["SIDESEAT_QA_RECOVERY_USER"], name.hasPrefix("qa_"),
+              let secret = environment["SIDESEAT_QA_RECOVERY_PASSWORD"], !secret.isEmpty else {
+            throw XCTSkip("Requires a disposable pre-migration account and a loopback QA server.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-testing-signed-out", "--ui-testing-ephemeral-credentials",
+            "--ui-testing-local-api", "--ui-testing-skip-tutorial", "--ui-testing-language=de",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+        ]
+        app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = rawURL
+        app.launch()
+        let login = app.textFields["login-identifier"]
+        XCTAssertTrue(login.waitForExistence(timeout: 8))
+        login.tap()
+        login.typeText(name)
+        let password = app.secureTextFields["login-password"]
+        revealAuthControl(password, in: app)
+        password.tap()
+        password.typeText(secret)
+        XCTAssertEqual((password.value as? String)?.count, secret.count)
+        XCTAssertEqual(login.value as? String, name)
+        // Type the return key separately. XCTest can batch it into the
+        // text replacement rather than sending a UIKit return event.
+        if environment["SIDESEAT_QA_RECOVERY_SUBMIT"] == "keyboard" {
+            password.typeText("\n")
+        } else {
+            let submit = app.buttons["login-submit"]
+            revealAuthControl(submit, in: app)
+            submit.tap()
+        }
+
+        let me = app.tabBars.buttons["Ich"]
+        XCTAssertTrue(me.waitForExistence(timeout: 15))
+        me.tap()
+        let settings = app.buttons["me-settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        let skip = app.buttons["settings-recovery-transition-skip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["settings-recovery-transition-add"].isHittable)
+        let reminder = XCTAttachment(screenshot: app.screenshot())
+        reminder.name = "Optional recovery reminder in German settings"
+        reminder.lifetime = .keepAlways
+        add(reminder)
+        skip.tap()
+        XCTAssertTrue(skip.waitForNonExistence(timeout: 5))
+        let logout = app.buttons["settings-logout"]
+        for _ in 0..<6 where !logout.exists || !logout.isHittable { app.swipeUp() }
+        XCTAssertTrue(logout.isHittable)
+        logout.tap()
+        let recover = app.buttons["settings-add-recovery"]
+        XCTAssertTrue(recover.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings-confirm-logout"].exists)
+        XCTAssertTrue(app.buttons["settings-cancel-logout"].exists)
+        recover.tap()
+        let email = app.textFields["recovery-email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.secureTextFields["recovery-password"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["recovery-confirmed"].firstMatch.exists)
+        XCTAssertFalse(login.exists)
+        let editor = XCTAttachment(screenshot: app.screenshot())
+        editor.name = "Recovery editor after choosing to keep the account signed in"
+        editor.lifetime = .keepAlways
+        add(editor)
+        #else
+        throw XCTSkip("The recovery transition fixture runs on a Development simulator only.")
+        #endif
+    }
+
     func testSignupChecksUsernameBeforeSubmissionWithLiveAPI() throws {
         guard let takenName = ProcessInfo.processInfo.environment["SIDESEAT_QA_TAKEN_USERNAME"],
               let baseURL = ProcessInfo.processInfo.environment["SIDESEAT_QA_API_URL"] else {
@@ -51,17 +127,30 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["signup-submit"].isEnabled)
         username.typeText("_new")
         expectStatus("可以使用")
-        // Continue in normal form order instead of scrolling across focused secure fields.
-        username.typeText("\n")
-        let password = app.secureTextFields["signup-password"]
-        revealAuthControl(password, in: app)
-        password.tap()
-        password.typeText("Username-QA-password\n")
-        let confirm = app.secureTextFields["signup-confirm-password"]
-        revealAuthControl(confirm, in: app)
-        confirm.tap()
-        confirm.typeText("Username-QA-password")
-        XCTAssertTrue(app.buttons["signup-submit"].isEnabled)
+        // The iOS 17 simulator may obscure both new-password fields with
+        // its system strong-password suggestion. Use the visible manual
+        // entry path for this disposable example, then verify both masks.
+        let example = "Username-QA-password"
+        for id in ["signup-password", "signup-confirm-password"] {
+            let eye = app.buttons[id + "-visibility"]
+            revealAuthControl(eye, in: app)
+            eye.tap()
+            let visible = app.textFields[id]
+            XCTAssertTrue(visible.waitForExistence(timeout: 5))
+            visible.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+            visible.typeText(example)
+            XCTAssertTrue(visible.value as? String == example)
+        }
+        let createAccount = app.buttons["signup-submit"]
+        XCTAssertTrue(createAccount.isEnabled)
+        for id in ["signup-confirm-password", "signup-password"] {
+            let eye = app.buttons[id + "-visibility"]
+            revealAuthControl(eye, in: app)
+            eye.tap()
+            XCTAssertTrue(app.secureTextFields[id].waitForExistence(timeout: 5))
+            XCTAssertTrue(createAccount.isEnabled)
+        }
         // Checking a name must not create an account or sign out the real Preview.
         app.terminate()
     }
@@ -276,6 +365,7 @@ final class AuthenticationUITests: XCTestCase {
 
         let identifier = app.textFields["login-identifier"]
         XCTAssertTrue(identifier.waitForExistence(timeout: 5))
+        identifier.tap()
         identifier.typeText("test_001")
 
         let password = app.secureTextFields["login-password"]
@@ -283,7 +373,9 @@ final class AuthenticationUITests: XCTestCase {
         password.tap()
         password.typeText("almost-right")
         let enteredValue = password.value as? String
+        XCTAssertEqual(enteredValue?.count, "almost-right".count)
 
+        revealAuthControl(app.buttons["login-submit"], in: app)
         app.buttons["login-submit"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["login-error"].waitForExistence(timeout: 3))
 
@@ -1904,6 +1996,7 @@ final class AuthenticationUITests: XCTestCase {
         app.launchArguments = [
             "--ui-testing-authenticated",
             "--ui-testing-calendar-move-delay",
+            "--ui-testing-language=en",
         ]
         app.launch()
 
@@ -2882,6 +2975,91 @@ final class AuthenticationUITests: XCTestCase {
             XCTAssertTrue(title.waitForNonExistence(timeout: 3))
             app.terminate()
         }
+    }
+
+    func testNewEventDistinguishesTheTwoBerlinTimes() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-skip-tutorial",
+            "--ui-testing-clock-fold", "--ui-testing-language=de"]
+        app.launch()
+        let newEvent = app.buttons["new-event"]
+        XCTAssertTrue(newEvent.waitForExistence(timeout: 8))
+        newEvent.tap()
+        let save = app.buttons["event-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertFalse(save.isEnabled)
+        checkRepeatedHour(app, prefix: "event-start", save: save)
+    }
+
+    func testChatTimeRequiresChoosingAnOffsetBeforeSending() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-skip-tutorial",
+            "--ui-testing-clock-fold", "--ui-testing-chats", "--ui-testing-language=zh-Hans"]
+        app.launch()
+        let row = app.buttons["inbox-row-ui-connection"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
+        let plan = app.buttons["chat-composer-plan"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 6))
+        plan.tap()
+        let send = app.buttons["plan-create-submit"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertFalse(send.isEnabled)
+        checkRepeatedHour(app, prefix: "plan-create-start", save: send)
+    }
+
+    func testChatSwitchingOnlyStartOffsetKeepsSelectedEnd() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-skip-tutorial",
+            "--ui-testing-clock-fold", "--ui-testing-clock-both", "--ui-testing-chats", "--ui-testing-language=en"]
+        app.launch()
+        let row = app.buttons["inbox-row-ui-connection"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
+        let plan = app.buttons["chat-composer-plan"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 6))
+        plan.tap()
+        let first = app.buttons["plan-create-start-occurrence-0"]
+        let last = app.buttons["plan-create-start-occurrence-1"]
+        let ends = app.buttons["plan-create-end-occurrence-1"]
+        let send = app.buttons["plan-create-submit"]
+        XCTAssertTrue(first.waitForExistence(timeout: 6))
+        first.tap()
+        XCTAssertFalse(send.isEnabled)
+        for _ in 0..<3 where !ends.isHittable { app.swipeUp(velocity: .slow) }
+        ends.tap()
+        XCTAssertTrue(ends.isSelected)
+        XCTAssertTrue(send.isEnabled)
+        for _ in 0..<3 where !last.isHittable { app.swipeDown(velocity: .slow) }
+        last.tap()
+        XCTAssertTrue(ends.isSelected)
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertTrue(app.staticTexts["A plan must be at least 30 minutes."].waitForExistence(timeout: 4))
+        first.tap()
+        XCTAssertTrue(ends.isSelected)
+        XCTAssertTrue(send.isEnabled)
+    }
+
+    private func checkRepeatedHour(_ app: XCUIApplication, prefix: String, save: XCUIElement) {
+        let first = app.buttons[prefix + "-occurrence-0"]
+        let last = app.buttons[prefix + "-occurrence-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !last.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(first.label.contains("UTC+02:00"))
+        XCTAssertTrue(last.label.contains("UTC+01:00"))
+        XCTAssertFalse(first.isSelected)
+        XCTAssertFalse(last.isSelected)
+        XCTAssertGreaterThanOrEqual(last.frame.height, 44)
+        last.tap()
+        XCTAssertTrue(last.isSelected)
+        XCTAssertTrue(save.isEnabled)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = prefix + "-fold"
+        shot.lifetime = .keepAlways
+        add(shot)
+        first.tap()
+        XCTAssertTrue(first.isSelected)
+        XCTAssertFalse(last.isSelected)
     }
 
     func testHomeNewEventOpensEditableCalendarForm() {
@@ -4209,7 +4387,7 @@ final class AuthenticationUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 5))
-        let row = app.descendants(matching: .any)["inbox-row-ui-connection"]
+        let row = app.buttons["inbox-row-ui-connection"]
         XCTAssertTrue(row.waitForExistence(timeout: 3))
         row.tap()
 
@@ -4727,6 +4905,60 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertTrue(quote.waitForExistence(timeout: 3))
     }
 
+    func testDirectReportKeepsEmojiAfterFailureAndSavesOneCorrection() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-skip-tutorial",
+            "--ui-testing-chats", "--ui-testing-cached-chat-refresh", "--ui-testing-report-fail-once",
+            "--ui-testing-language=en", "--ui-testing-appearance=light",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
+        app.launch()
+        defer { app.terminate() }
+        let chat = app.buttons["inbox-row-ui-connection"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        chat.tap()
+        openChatContextAction(in: app, bubbleID: "chat-bubble-ui-unread-12",
+            actionID: "chat-report-ui-unread-12", actionLabels: ["Report"])
+        let sheet = app.descendants(matching: .any)["chat-report-sheet"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        let details = app.descendants(matching: .any)["chat-report-details"].firstMatch
+        let send = app.buttons["chat-report-send"]
+        let original = "Report 📚 12"
+        details.tap()
+        details.typeText(original)
+        XCTAssertEqual(details.value as? String, original)
+        send.tap()
+        let failure = app.staticTexts["chat-report-issue"]
+        XCTAssertTrue(failure.waitForExistence(timeout: 5))
+        XCTAssertEqual(failure.label, "The network connection failed. Please try again.")
+        XCTAssertTrue(sheet.exists)
+        XCTAssertTrue(details.isEnabled)
+        XCTAssertTrue(send.isEnabled)
+        XCTAssertEqual(details.value as? String, original)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Report draft after failed delivery"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        // Tapping the centre of a multiline field can place the caret
+        // before the first character after the keyboard has been dismissed.
+        details.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        details.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.16)).tap()
+        details.typeText(XCUIKeyboardKey.delete.rawValue)
+        details.typeText("34")
+        let correction = "Report 📚 134"
+        XCTAssertEqual(details.value as? String, correction)
+        XCTAssertTrue(failure.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+        let thread = app.descendants(matching: .any)["direct-chat"].firstMatch
+        let receipt = "attempts=2 saved=1 utf16=\(correction.utf16.count)"
+        let recorded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", receipt), object: thread)
+        XCTAssertEqual(XCTWaiter.wait(for: [recorded], timeout: 5), .completed, "Expected one corrected report. Actual receipt: \(String(describing: thread.value))")
+    }
+
     func testReportExplainsDetailLimitAndLocksPendingSubmission() {
         for (language, size) in [("en", "UICTContentSizeCategoryL"),
                                  ("de", "UICTContentSizeCategoryAccessibilityXXXL")] {
@@ -4744,6 +4976,20 @@ final class AuthenticationUITests: XCTestCase {
                 maximumMenuWidthFraction: language == "de" ? 0.85 : 0.55)
             let sheet = app.descendants(matching: .any)["chat-report-sheet"]
             XCTAssertTrue(sheet.waitForExistence(timeout: 3))
+            if language == "de" {
+                let reason = app.buttons["chat-report-reason"].firstMatch
+                XCTAssertTrue(reason.isHittable)
+                XCTAssertEqual(reason.value as? String, "Belästigung")
+                let reasonScreenshot = XCTAttachment(screenshot: app.screenshot())
+                reasonScreenshot.name = "Full German report reason at accessibility5"
+                reasonScreenshot.lifetime = .keepAlways
+                add(reasonScreenshot)
+                reason.tap()
+                let spam = app.buttons["Spam"].firstMatch
+                XCTAssertTrue(spam.waitForExistence(timeout: 5))
+                spam.tap()
+                XCTAssertEqual(reason.value as? String, "Spam")
+            }
             let details = app.descendants(matching: .any)["chat-report-details"].firstMatch
             details.tap()
             details.typeText(String(repeating: "a", count: 497) + "TAIL")
@@ -5116,7 +5362,10 @@ final class AuthenticationUITests: XCTestCase {
 
     func testAcceptingPlanUpdatesTheCardAndOpensCalendar() {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-chats"]
+        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-chats",
+            "--ui-testing-skip-tutorial", "--ui-testing-ephemeral-credentials",
+            "--ui-testing-local-api", "--ui-testing-language=en"]
+        app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 5))
@@ -5125,10 +5374,14 @@ final class AuthenticationUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(plansTab.waitForExistence(timeout: 3))
         plansTab.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["plans-root"].waitForExistence(timeout: 3))
-        app.descendants(matching: .any)["plans-row-ui-plan-1"].tap()
+        let waiting = app.scrollViews["plans-scroll-waitingResponse"].firstMatch
+        XCTAssertTrue(waiting.waitForExistence(timeout: 8))
+        let invitation = waiting.buttons["plans-row-ui-plan-1"].firstMatch
+        XCTAssertTrue(invitation.waitForExistence(timeout: 5))
+        invitation.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].firstMatch.waitForExistence(timeout: 8))
 
-        let planCard = app.descendants(matching: .any)["plan-card-ui-plan-1"]
+        let planCard = app.descendants(matching: .any)["plan-card-ui-plan-1"].firstMatch
         XCTAssertTrue(planCard.waitForExistence(timeout: 3))
         let accept = app.buttons["plan-card-accept-ui-plan-1"]
         XCTAssertTrue(accept.waitForExistence(timeout: 3))
@@ -5600,7 +5853,7 @@ final class AuthenticationUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 8))
-        let row = app.descendants(matching: .any)["inbox-row-ui-connection"]
+        let row = app.buttons["inbox-row-ui-connection"]
         XCTAssertTrue(row.waitForExistence(timeout: 3))
         row.tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 8))

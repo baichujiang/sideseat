@@ -163,6 +163,23 @@ final class ScheduleShareRecipientStore {
     }
 }
 
+extension NativeScheduleShareProposalSelection {
+    func isReady(using clock: WallClockRange) -> Bool {
+        !clock.needsChoice(start, end, in: Calendar.sideSeatBerlin.timeZone)
+            && ScheduleShareProposalTime.fits(start: start, end: end, in: bounds)
+    }
+
+    /// The timeline helper clamps a drag to the nearest free time. An
+    /// explicitly picked minute or offset must never be replaced that way.
+    func editingStart(_ requested: Date) -> Self {
+        if WallClock.sameReading(start, requested, in: Calendar.sideSeatBerlin.timeZone) {
+            return Self(bounds: bounds, start: requested, end: end)
+        }
+        let adjusted = ScheduleShareProposalTime.updatingStart(self, to: requested)
+        return Self(bounds: bounds, start: requested, end: adjusted.end)
+    }
+}
+
 struct ScheduleShareRecipientView: View {
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
@@ -174,6 +191,12 @@ struct ScheduleShareRecipientView: View {
     @State private var isCheckingTime = false
     @State private var timingIssue: String?
     @State private var timeSelection: NativeScheduleShareProposalSelection?
+    @State private var clock = WallClockRange()
+    private var readySelection: NativeScheduleShareProposalSelection? {
+        guard let timeSelection, timeSelection.isReady(using: clock) else { return nil }
+        return timeSelection
+    }
+
     @State private var visibleDayCount = 3
     @State private var showsFullDay = false
     @State private var showsFullSchedule = false
@@ -197,7 +220,7 @@ struct ScheduleShareRecipientView: View {
                         } else {
                             if store.allowGuestProposals {
                                 SmartTimeSuggestionsPanel(peerSlots: snapshot.freeSlots, ownStore: smartAvailability,
-                                    selection: timeSelection, onSelect: { candidate in
+                                    selection: readySelection, onSelect: { candidate in
                                         timingIssue = nil
                                         if let candidate { selectCandidate(candidate) } else { timeSelection = nil }
                                     }, onRetry: { Task { await smartAvailability.load(using: session) } })
@@ -228,7 +251,7 @@ struct ScheduleShareRecipientView: View {
                                 .font(.body.weight(.semibold))
                             if let start = Date.sideSeatChatISO8601(proposal.startTime),
                                let end = Date.sideSeatChatISO8601(proposal.endTime) {
-                                Text("\(SmartTimeFormatting.label(start, date: true, time: true)) – \(SmartTimeFormatting.label(end, date: false, time: true))")
+                                Text("\(clockLabel(start, date: true)) – \(clockLabel(end, date: false))")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
@@ -418,7 +441,7 @@ struct ScheduleShareRecipientView: View {
                 compact: false,
                 fullDay: showsFullDay,
                 selectedSlotID: timeSelection?.bounds.id,
-                selectedRange: timeSelection.map { DateInterval(start: $0.start, end: $0.end) },
+                selectedRange: readySelection.map { DateInterval(start: $0.start, end: $0.end) },
                 onSelectSlot: store.allowGuestProposals ? { slot in
                     selectFreeWindow(slot)
                 } : nil
@@ -562,7 +585,7 @@ struct ScheduleShareRecipientView: View {
     }
 
     private func isCandidateSelected(_ candidate: NativeScheduleShareCandidate) -> Bool {
-        guard let timeSelection else { return false }
+        guard let timeSelection = readySelection else { return false }
         return abs(timeSelection.start.timeIntervalSince(candidate.start)) < 1
             && abs(timeSelection.end.timeIntervalSince(candidate.end)) < 1
     }
@@ -574,6 +597,7 @@ struct ScheduleShareRecipientView: View {
             end: candidate.end
         ) else { return }
         withAnimation(.easeOut(duration: 0.18)) {
+            clock = WallClockRange()
             timeSelection = selection
         }
     }
@@ -614,7 +638,7 @@ struct ScheduleShareRecipientView: View {
                 Task { await submitProposal() }
             }
             .disabled(
-                timeSelection == nil
+                readySelection == nil
                     || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || store.isSubmitting || isCheckingTime
             )
@@ -626,63 +650,63 @@ struct ScheduleShareRecipientView: View {
         if let boundsStart = Date.sideSeatChatISO8601(selection.bounds.start),
            let boundsEnd = Date.sideSeatChatISO8601(selection.bounds.end) {
             VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
-                HStack(spacing: SideSeatTheme.spaceSM) {
-                    Image(systemName: "calendar.badge.checkmark")
-                        .foregroundStyle(SideSeatTheme.HubTint.plans)
-                    Text("\(SmartTimeFormatting.label(selection.start, date: true, time: true)) – \(SmartTimeFormatting.label(selection.end, date: false, time: true))")
-                        .foregroundStyle(SideSeatTheme.textPrimary)
+                let zone = Calendar.sideSeatBerlin.timeZone
+                if selection.isReady(using: clock) {
+                    Label {
+                        Text("\(clockLabel(selection.start, date: true)) – \(clockLabel(selection.end, date: !Calendar.sideSeatBerlin.isDate(selection.start, inSameDayAs: selection.end)))")
+                            .foregroundStyle(SideSeatTheme.textPrimary)
+                    } icon: {
+                        Image(systemName: "calendar.badge.checkmark").foregroundStyle(SideSeatTheme.HubTint.plans)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                } else if !clock.needsChoice(selection.start, selection.end, in: zone) {
+                    Text("Choose 15 minutes to 4 hours within the free window.")
+                        .foregroundStyle(SideSeatTheme.danger)
                 }
-                .font(.subheadline.weight(.semibold))
 
                 Text(
-                    "\(AppLocalization.string( "Free window")) \(SmartTimeFormatting.label(boundsStart, date: false, time: true))–\(SmartTimeFormatting.label(boundsEnd, date: false, time: true))"
+                    "\(AppLocalization.string( "Free window")) \(clockLabel(boundsStart, date: false))–\(clockLabel(boundsEnd, date: false))"
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
+                let components = datePickerComponents(boundsStart: boundsStart, boundsEnd: boundsEnd)
                 VStack(spacing: 0) {
-                    DatePicker(
-                        "Starts",
-                        selection: Binding(
+                    WallClockField(
+                        instant: Binding(
                             get: { timeSelection?.start ?? selection.start },
                             set: { requested in
                                 guard let current = timeSelection else { return }
-                                timeSelection = ScheduleShareProposalTime.updatingStart(current, to: requested)
+                                let next = current.editingStart(requested)
+                                if next.end != current.end, clock.end.pending == nil { clock.end = WallClockChoice() }
+                                timeSelection = next
                             }
                         ),
-                        in: boundsStart...boundsEnd.addingTimeInterval(
-                            -TimeInterval(ScheduleShareProposalTime.minimumMinutes * 60)
-                        ),
-                        displayedComponents: datePickerComponents(boundsStart: boundsStart, boundsEnd: boundsEnd)
-                    )
+                        choice: $clock.start, zone: zone, identifier: "schedule-share-proposal-start"
+                    ) { digits in
+                        DatePicker("Starts", selection: digits, displayedComponents: components)
+                            .accessibilityIdentifier("schedule-share-proposal-start")
+                    }
                     .padding(.horizontal, SideSeatTheme.spaceMD)
                     .frame(minHeight: 46)
-                    .accessibilityIdentifier("schedule-share-proposal-start")
 
                     Divider()
 
-                    DatePicker(
-                        "Ends",
-                        selection: Binding(
+                    WallClockField(
+                        instant: Binding(
                             get: { timeSelection?.end ?? selection.end },
                             set: { requested in
                                 guard let current = timeSelection else { return }
-                                timeSelection = ScheduleShareProposalTime.updatingEnd(current, to: requested)
+                                timeSelection = .init(bounds: current.bounds, start: current.start, end: requested)
                             }
                         ),
-                        in: selection.start.addingTimeInterval(
-                            TimeInterval(ScheduleShareProposalTime.minimumMinutes * 60)
-                        )...min(
-                            boundsEnd,
-                            selection.start.addingTimeInterval(
-                                TimeInterval(ScheduleShareProposalTime.maximumMinutes * 60)
-                            )
-                        ),
-                        displayedComponents: datePickerComponents(boundsStart: boundsStart, boundsEnd: boundsEnd)
-                    )
+                        choice: $clock.end, zone: zone, identifier: "schedule-share-proposal-end"
+                    ) { digits in
+                        DatePicker("Ends", selection: digits, displayedComponents: components)
+                            .accessibilityIdentifier("schedule-share-proposal-end")
+                    }
                     .padding(.horizontal, SideSeatTheme.spaceMD)
                     .frame(minHeight: 46)
-                    .accessibilityIdentifier("schedule-share-proposal-end")
                 }
                 .background(SideSeatTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
@@ -701,9 +725,11 @@ struct ScheduleShareRecipientView: View {
         boundsEnd: Date
     ) -> some View {
         let currentMinutes = Int(selection.end.timeIntervalSince(selection.start) / 60)
-        let fits = selection.start.addingTimeInterval(TimeInterval(minutes * 60)) <= boundsEnd
+        let fits = !clock.start.needsChoice(selection.start, zone: Calendar.sideSeatBerlin.timeZone)
+            && selection.start.addingTimeInterval(TimeInterval(minutes * 60)) <= boundsEnd
         return Button {
             withAnimation(.easeOut(duration: 0.16)) {
+                clock.end = WallClockChoice()
                 timeSelection = ScheduleShareProposalTime.applyingDuration(minutes, to: selection)
             }
         } label: {
@@ -732,24 +758,34 @@ struct ScheduleShareRecipientView: View {
         }
     }
 
+    private func clockLabel(_ value: Date, date: Bool) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = AppLocalization.selectedLanguage.locale
+        formatter.timeZone = Calendar.sideSeatBerlin.timeZone
+        formatter.dateStyle = date ? .medium : .none
+        formatter.timeStyle = .short
+        return WallClock.label(value, using: formatter)
+    }
+
     private func freeWindowTimeLabel(start: Date, end: Date) -> String {
         let calendar = Calendar.sideSeatBerlin
         if calendar.isDate(start, inSameDayAs: end.addingTimeInterval(-0.001)) {
-            return "\(SmartTimeFormatting.label(start, date: false, time: true))–\(SmartTimeFormatting.label(end, date: false, time: true))"
+            return "\(clockLabel(start, date: false))–\(clockLabel(end, date: false))"
         }
-        return "\(SmartTimeFormatting.label(start, date: false, time: true))–\(SmartTimeFormatting.label(end, date: true, time: true))"
+        return "\(clockLabel(start, date: false))–\(clockLabel(end, date: true))"
     }
 
     private func datePickerComponents(boundsStart: Date, boundsEnd: Date) -> DatePickerComponents {
         Calendar.sideSeatBerlin.isDate(
             boundsStart,
-            inSameDayAs: boundsEnd.addingTimeInterval(-0.001)
+            inSameDayAs: boundsEnd
         ) ? .hourAndMinute : [.date, .hourAndMinute]
     }
 
     private func selectFreeWindow(_ slot: NativeScheduleShareSlot) {
         guard let selection = ScheduleShareProposalTime.initialSelection(in: slot) else { return }
         withAnimation(.easeOut(duration: 0.18)) {
+            clock = WallClockRange()
             timeSelection = selection
         }
     }
@@ -763,6 +799,7 @@ struct ScheduleShareRecipientView: View {
                   ScheduleShareProposalTime.fits(start: start, end: end, in: $0)
               })
         else { return }
+        clock = WallClockRange(existingStart: start, existingEnd: end)
         timeSelection = ScheduleShareProposalTime.selection(in: bounds, start: start, end: end)
     }
 
@@ -791,7 +828,7 @@ struct ScheduleShareRecipientView: View {
     }
 
     private func submitProposal() async {
-        guard let selection = timeSelection, !isCheckingTime, !store.isSubmitting else { return }
+        guard let selection = readySelection, !isCheckingTime, !store.isSubmitting else { return }
         isCheckingTime = true
         timingIssue = nil
         defer { isCheckingTime = false }
@@ -807,6 +844,7 @@ struct ScheduleShareRecipientView: View {
             timingIssue = AppLocalization.string("This time is no longer free for both of you. Choose another suggestion.")
             return
         }
+        guard readySelection == selection else { return }
         let sent = await store.submit(
             token: token,
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),

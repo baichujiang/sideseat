@@ -1977,32 +1977,19 @@ private struct WeeklyIntentCard: View {
         if Calendar.current.isDateInToday(window.startAt) { day = AppLocalization.string("Today") }
         else if Calendar.current.isDateInTomorrow(window.startAt) { day = AppLocalization.string("Tomorrow") }
         else { day = window.startAt.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().locale(locale)) }
-        let time = window.startAt.formatted(.dateTime.hour().minute().locale(locale))
-        let end = Calendar.current.isDate(window.startAt, inSameDayAs: window.endAt)
-            ? window.endAt.formatted(.dateTime.hour().minute().locale(locale))
-            : window.endAt.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(locale))
+        let time = weeklyIntentClockLabel(window.startAt, locale: locale)
+        let end = weeklyIntentClockLabel(window.endAt, locale: locale,
+                                        includeDay: !Calendar.current.isDate(window.startAt, inSameDayAs: window.endAt))
         return "\(day) · \(time)–\(end)"
     }
 }
 
-private struct WeeklyIntentWindowDraft: Identifiable, Codable, Equatable {
-    let id: UUID
-    var startAt: Date
-    var endAt: Date
-
-    init(
-        id: UUID = UUID(),
-        startAt: Date,
-        endAt: Date
-    ) {
-        self.id = id
-        self.startAt = startAt
-        self.endAt = endAt
-    }
-
-    var value: NativeWeeklyIntentTimeWindow {
-        NativeWeeklyIntentTimeWindow(startAt: startAt, endAt: endAt)
-    }
+private func weeklyIntentClockLabel(_ date: Date, locale: Locale, includeDay: Bool = false) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = locale
+    formatter.timeZone = .current
+    formatter.setLocalizedDateFormatFromTemplate(includeDay ? "MMMdjm" : "jm")
+    return WallClock.label(date, using: formatter)
 }
 
 private struct WeeklyIntentDateTimePicker: UIViewRepresentable {
@@ -2021,8 +2008,8 @@ private struct WeeklyIntentDateTimePicker: UIViewRepresentable {
         picker.preferredDatePickerStyle = .compact
         picker.minuteInterval = NativeWeeklyIntentTimeRules.minuteInterval
         picker.roundsToMinuteInterval = true
-        picker.timeZone = .current
-        picker.calendar = .current
+        picker.timeZone = WallClock.utc
+        picker.calendar = WallClock.pickerCalendar
         picker.locale = AppLocalization.selectedLanguage.locale
         picker.setContentCompressionResistancePriority(.required, for: .horizontal)
         picker.addTarget(
@@ -2044,7 +2031,7 @@ private struct WeeklyIntentDateTimePicker: UIViewRepresentable {
         context.coordinator.selection = $selection
         picker.minimumDate = range.lowerBound
         picker.maximumDate = range.upperBound
-        picker.timeZone = .current
+        picker.timeZone = WallClock.utc
         picker.locale = AppLocalization.selectedLanguage.locale
         picker.accessibilityLabel = accessibilityLabel
         picker.accessibilityIdentifier = accessibilityIdentifier
@@ -2139,12 +2126,17 @@ private struct WeeklyIntentEditorView: View {
         self.completedPlanDraft = completedPlanDraft
         self.saveIssue = saveIssue
         self.onSave = onSave
-        let proposed: [NativeWeeklyIntentTimeWindow]
+        let proposed: [WeeklyIntentWindowDraft]
         if let rebookingPlan, let start = rebookingPlan.startDate, let end = rebookingPlan.endDate, start > Date() {
             proposed = [.init(startAt: start, endAt: end)]
         } else if let template {
-            proposed = NativeWeeklyIntentTimeRules.repeatedWindows(from: template.timeWindows)
-        } else { proposed = Self.defaultWindows(intent: intent) }
+            proposed = NativeWeeklyIntentTimeRules.repeatedDrafts(from: template.timeWindows)
+        } else {
+            proposed = Self.defaultWindows(intent: intent).map { value in
+                WeeklyIntentWindowDraft(startAt: value.startAt, endAt: value.endAt,
+                                        existing: intent?.timeWindows.contains(value) == true)
+            }
+        }
         let source = intent ?? template
         _topic = State(initialValue: completedPlanDraft?.topic ?? source?.topic ?? (rebookingPlan.map { ["MEAL": NativeWeeklyIntentTopic.food, "STUDY": .study, "LANGUAGE": .study, "SPORTS": .sports][$0.planType] ?? .events } ?? .coffee))
         _hasChosenTopic = State(initialValue: completedPlanDraft == nil || completedPlanDraft?.topic != nil)
@@ -2157,11 +2149,7 @@ private struct WeeklyIntentEditorView: View {
         default: initialActivity = source?.activityText ?? ""
         }
         _activityText = State(initialValue: completedPlanDraft?.title ?? rebookingPlan?.title ?? initialActivity)
-        _timeWindows = State(
-            initialValue: proposed.map {
-                WeeklyIntentWindowDraft(startAt: $0.startAt, endAt: $0.endAt)
-            }
-        )
+        _timeWindows = State(initialValue: proposed)
         let initialTimingKind = template != nil ? "EXACT" : intent?.timePreference?.kind ?? (intent == nil ? "UNDECIDED" : "EXACT")
         _timeIsUndecided = State(initialValue: rebookingPlan == nil && initialTimingKind == "UNDECIDED")
         // Retain an existing date range until the user explicitly changes the time choice.
@@ -2430,7 +2418,12 @@ private struct WeeklyIntentEditorView: View {
             } else if effectiveTimingKind == "EXACT" {
                 VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
                     ForEach(timeWindows.sorted { $0.startAt < $1.startAt }) { window in
-                        selectedTimeRow(window)
+                        if window.needsReview() {
+                            Text("Review the selected times.")
+                                .foregroundStyle(SideSeatTheme.danger)
+                        } else {
+                            selectedTimeRow(window)
+                        }
                     }
                 }
                 .listRowInsets(EdgeInsets(top: 0, leading: SideSeatTheme.spaceMD,
@@ -2468,10 +2461,9 @@ private struct WeeklyIntentEditorView: View {
 
     private func timeRange(for window: WeeklyIntentWindowDraft) -> String {
         let locale = AppLocalization.selectedLanguage.locale
-        let start = window.startAt.formatted(.dateTime.hour().minute().locale(locale))
-        let end = Calendar.current.isDate(window.startAt, inSameDayAs: window.endAt)
-            ? window.endAt.formatted(.dateTime.hour().minute().locale(locale))
-            : window.endAt.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(locale))
+        let start = weeklyIntentClockLabel(window.startAt, locale: locale)
+        let end = weeklyIntentClockLabel(window.endAt, locale: locale,
+                                        includeDay: !Calendar.current.isDate(window.startAt, inSameDayAs: window.endAt))
         return "\(start)–\(end)"
     }
 
@@ -2562,7 +2554,8 @@ private struct WeeklyIntentEditorView: View {
                   let end = NativeIntentTimePreference.date(preservedTimePreference.endDate) else { return false }
             return start <= end && start >= Calendar.current.startOfDay(for: Date())
         }
-        return NativeWeeklyIntentTimeRules.hasValidExactWindows(normalizedTimeWindows)
+        return !timeWindows.contains { $0.needsReview() }
+            && NativeWeeklyIntentTimeRules.hasValidExactWindows(normalizedTimeWindows)
     }
 
     private static func defaultWindows(intent: NativeWeeklyIntent?) -> [NativeWeeklyIntentTimeWindow] {
@@ -2654,69 +2647,43 @@ private struct WeeklyIntentTimePickerSheet: View {
                   let end = NativeIntentTimePreference.date(preference.endDate) else { return false }
             return start <= end && start >= Calendar.current.startOfDay(for: Date())
         }
-        return NativeWeeklyIntentTimeRules.hasValidExactWindows(timeWindows.map(\.value))
+        return !timeWindows.contains { $0.needsReview() }
+            && NativeWeeklyIntentTimeRules.hasValidExactWindows(timeWindows.map(\.value))
     }
 
     private var exactTimeFields: some View {
         Group {
             ForEach($timeWindows) { $window in
                 VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
-                    timeRowLayout {
-                        Text("Start")
-                            .fixedSize()
-                            .layoutPriority(2)
-                        if !dynamicTypeSize.isAccessibilitySize { Spacer() }
-                        WeeklyIntentDateTimePicker(
-                            selection: Binding(
-                                get: { window.startAt },
-                                set: { newValue in
-                                    let start = min(
-                                        max(
-                                            NativeWeeklyIntentTimeRules
-                                                .roundedUpToQuarterHour(newValue),
-                                            pickerLowerBound
-                                        ),
-                                        pickerUpperBound
-                                    )
-                                    window.startAt = start
-                                    window.endAt =
-                                        NativeWeeklyIntentTimeRules
-                                        .minimumEnd(after: start)
-                                }
-                            ),
-                            range: pickerLowerBound...pickerUpperBound,
-                            accessibilityLabel: AppLocalization.string("Start"),
-                            accessibilityIdentifier: "intent-time-start-\(window.id)"
-                        )
-                        .frame(minHeight: 44)
-                        .layoutPriority(1)
+                    WallClockField(
+                        instant: Binding(get: { window.startAt }, set: { window.moveStart(to: $0) }),
+                        choice: $window.clock.start, zone: .current, identifier: "intent-time-start-\(window.id)"
+                    ) { digits in
+                        timeRowLayout {
+                            Text("Start").fixedSize().layoutPriority(2)
+                            if !dynamicTypeSize.isAccessibilitySize { Spacer() }
+                            WeeklyIntentDateTimePicker(
+                                selection: digits, range: pickerLowerBound...pickerUpperBound,
+                                accessibilityLabel: AppLocalization.string("Start"),
+                                accessibilityIdentifier: "intent-time-start-\(window.id)"
+                            )
+                            .frame(minHeight: 44)
+                            .layoutPriority(1)
+                        }
                     }
-                    timeRowLayout {
-                        Text("End")
-                            .fixedSize()
-                            .layoutPriority(2)
-                        if !dynamicTypeSize.isAccessibilitySize { Spacer() }
-                        WeeklyIntentDateTimePicker(
-                            selection: Binding(
-                                get: { window.endAt },
-                                set: { newValue in
-                                    let minimumEnd =
-                                        NativeWeeklyIntentTimeRules
-                                        .minimumEnd(after: window.startAt)
-                                    let end =
-                                        NativeWeeklyIntentTimeRules
-                                        .roundedUpToQuarterHour(newValue)
-                                    window.endAt = min(max(end, minimumEnd), latestSelectableDate)
-                                }
-                            ),
-                            range:
-                                NativeWeeklyIntentTimeRules
-                                .minimumEnd(after: window.startAt)...latestSelectableDate,
-                            accessibilityLabel: AppLocalization.string("End"),
-                            accessibilityIdentifier: "intent-time-end-\(window.id)"
-                        )
-                        .frame(minHeight: 44)
-                        .layoutPriority(1)
+                    WallClockField(instant: $window.endAt, choice: $window.clock.end,
+                                   zone: .current, identifier: "intent-time-end-\(window.id)") { digits in
+                        timeRowLayout {
+                            Text("End").fixedSize().layoutPriority(2)
+                            if !dynamicTypeSize.isAccessibilitySize { Spacer() }
+                            WeeklyIntentDateTimePicker(
+                                selection: digits, range: pickerLowerBound...latestSelectableDate,
+                                accessibilityLabel: AppLocalization.string("End"),
+                                accessibilityIdentifier: "intent-time-end-\(window.id)"
+                            )
+                            .frame(minHeight: 44)
+                            .layoutPriority(1)
+                        }
                     }
                     if timeWindows.count > 1 {
                         Button("Remove time", systemImage: "minus.circle", role: .destructive) {
@@ -2761,14 +2728,13 @@ private struct WeeklyIntentTimePickerSheet: View {
     }
 
     private var pickerLowerBound: Date {
-        min(
-            NativeWeeklyIntentTimeRules.roundedUpToQuarterHour(Date()),
-            pickerUpperBound
-        )
+        // A later instant may have earlier local digits when clocks go back.
+        // Leave the entire day available, validating real instants at save.
+        WallClock.pickerCalendar.startOfDay(for: WallClock.digits(Date(), in: .current))
     }
 
     private var nextTimeWindow: NativeWeeklyIntentTimeWindow? {
-        guard timeWindows.count < 7 else { return nil }
+        guard timeWindows.count < 7, !timeWindows.contains(where: { $0.needsReview() }) else { return nil }
         let latestEnd = timeWindows.map(\.endAt).max() ?? Date()
         let window = NativeWeeklyIntentTimeRules.defaultWindow(
             startingAt: max(Date(), latestEnd)
@@ -2903,15 +2869,27 @@ private struct WeeklyIntentEditorDraft: Codable, Equatable {
 }
 
 private enum TogetherDraftStorage {
+    private static func storageKey(_ key: String) -> String {
+        #if DEBUG && targetEnvironment(simulator)
+        // Keep a test's draft across relaunches, isolated from interrupted runs.
+        if key.hasPrefix("sideseat.together.draft.ui-test-user."),
+           ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated"),
+           let scope = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--ui-testing-drafts=") }) {
+            return scope + "." + key
+        }
+        #endif
+        return key
+    }
+
     static func read<Value: Decodable>(_ type: Value.Type, key: String?) -> Value? {
-        guard let key, let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        guard let key, let data = UserDefaults.standard.data(forKey: storageKey(key)) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
     }
     static func write<Value: Encodable>(_ value: Value, key: String?) {
         guard let key, let data = try? JSONEncoder().encode(value) else { return }
-        UserDefaults.standard.set(data, forKey: key)
+        UserDefaults.standard.set(data, forKey: storageKey(key))
     }
     static func remove(_ key: String?) {
-        if let key { UserDefaults.standard.removeObject(forKey: key) }
+        if let key { UserDefaults.standard.removeObject(forKey: storageKey(key)) }
     }
 }

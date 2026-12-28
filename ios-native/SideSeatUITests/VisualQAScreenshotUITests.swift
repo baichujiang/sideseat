@@ -893,7 +893,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
 
     @MainActor
     func testTogetherDraftRestoreAndClear() {
-        let args = ["--ui-testing-language=zh-Hans"]
+        let args = ["--ui-testing-language=zh-Hans", "--ui-testing-drafts=\(UUID().uuidString)"]
         let app = togetherApp(args)
         let first = app.buttons["together-add-first-intent"]
         let field = app.descendants(matching: .any)["intent-editor-activity"].firstMatch
@@ -909,8 +909,17 @@ final class VisualQAScreenshotUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars.buttons["intent-editor-save"].firstMatch.waitForExistence(timeout: 5),
             "One tap on the activity field must enter typing mode")
         field.typeText("草稿咖啡")
-        let choose = app.buttons["intent-timing-choose"]
-        revealFlowElement(choose, in: app); choose.tap()
+        let choose = app.buttons["intent-timing-choose"].firstMatch
+        // This action lives in the current form, before any date picker
+        // exists. Avoid snapshotting hidden pages while the keyboard opens.
+        if !choose.exists || !choose.isHittable {
+            let form = app.descendants(matching: .any)["intent-editor-fields"].firstMatch
+            XCTAssertTrue(form.waitForExistence(timeout: 5))
+            form.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        XCTAssertTrue(choose.isHittable)
+        choose.tap()
         let done = app.buttons["intent-time-picker-done"]
         XCTAssertTrue(done.waitForExistence(timeout: 5)); done.tap()
         XCTAssertTrue(done.waitForNonExistence(timeout: 5))

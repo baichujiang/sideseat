@@ -101,6 +101,77 @@ struct CourseModelsTests {
 
 @Suite("Together weekly intentions")
 struct WeeklyIntentModelsTests {
+    @Test("Quarter-hour rounding stays on the absolute timeline through both Berlin clock changes")
+    func roundsAcrossBothClockChanges() throws {
+        let calendar = Calendar.sideSeatBerlin
+        let parser = ISO8601DateFormatter()
+        for (input, expected) in [
+            ("2026-10-25T01:30:00Z", "2026-10-25T01:30:00Z"),
+            ("2026-10-25T01:30:01Z", "2026-10-25T01:45:00Z"),
+            ("2026-10-25T00:59:59Z", "2026-10-25T01:00:00Z"),
+            ("2026-03-29T00:59:59Z", "2026-03-29T01:00:00Z")
+        ] {
+            let instant = try #require(parser.date(from: input))
+            let rounded = NativeWeeklyIntentTimeRules.roundedUpToQuarterHour(instant, calendar: calendar)
+            #expect(rounded == parser.date(from: expected))
+            #expect(rounded >= instant)
+        }
+    }
+
+    @Test("Legacy drafts decode and a repeated intention cannot silently skip a nonexistent minute")
+    func reviewsRepeatedIntentions() throws {
+        let parser = ISO8601DateFormatter()
+        var calendar = Calendar.sideSeatBerlin
+        calendar.firstWeekday = 2
+        let zone = calendar.timeZone
+        let original = try #require(parser.date(from: "2026-03-22T01:30:00Z"))
+        let now = try #require(parser.date(from: "2026-03-20T08:00:00Z"))
+        let drafts = NativeWeeklyIntentTimeRules.repeatedDrafts(
+            from: [.init(startAt: original, endAt: original.addingTimeInterval(3600))],
+            now: now, calendar: calendar
+        )
+        let gap = try #require(drafts.first)
+        #expect(gap.clock.start.pending == parser.date(from: "2026-03-29T02:30:00Z"))
+        #expect(gap.needsReview(in: zone))
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let restored = try decoder.decode(WeeklyIntentWindowDraft.self, from: encoder.encode(gap))
+        #expect(restored == gap)
+        #expect(restored.needsReview(in: zone))
+        let unresolved = NativeWeeklyIntentTimeRules.repeatedWindows(
+            from: [.init(startAt: original, endAt: original.addingTimeInterval(3600))],
+            now: now, calendar: calendar
+        )
+        #expect(unresolved.isEmpty)
+
+        struct LegacyDraft: Encodable {
+            let id: UUID
+            let startAt: Date
+            let endAt: Date
+        }
+        let second = try #require(parser.date(from: "2026-10-25T01:30:00Z"))
+        var moved = WeeklyIntentWindowDraft(startAt: second.addingTimeInterval(-3600), endAt: second)
+        moved.clock.start.confirm(second)
+        moved.clock.end.confirm(second)
+        moved.moveStart(to: second, in: zone)
+        #expect(moved.endAt == second)
+        #expect(!moved.needsReview(in: zone))
+        #expect(!NativeWeeklyIntentTimeRules.hasValidExactWindows([moved.value], now: now))
+        let pendingEnd = try #require(gap.clock.start.pending)
+        _ = moved.clock.end.edit(pendingEnd, zone: zone)
+        moved.moveStart(to: second.addingTimeInterval(3600))
+        #expect(moved.needsReview(in: zone))
+        let legacy = LegacyDraft(id: UUID(), startAt: second, endAt: second.addingTimeInterval(3600))
+        var recovered = try decoder.decode(WeeklyIntentWindowDraft.self, from: encoder.encode(legacy))
+        #expect(recovered.id == legacy.id)
+        #expect(recovered.startAt == second)
+        #expect(recovered.needsReview(in: zone))
+        recovered.clock.start.confirm(second)
+        let saved = try decoder.decode(WeeklyIntentWindowDraft.self, from: encoder.encode(recovered))
+        #expect(!saved.needsReview(in: zone))
+        #expect(saved.startAt == second)
+    }
+
     @Test("Decodes the multi-intent collection and legacy singleton payloads")
     func decodesCollectionAndLegacyPayloads() throws {
         let first = intentJSON(id: "intent-1", topic: "STUDY")

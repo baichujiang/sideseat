@@ -923,6 +923,19 @@ final class DirectChatStore {
         }
     }
 
+    #if DEBUG
+    private var reportAttemptsForTesting = 0
+    private var savedReportsForTesting: [NativeMessageReportRequest] = []
+
+    /// Counts only the in-memory fixture. Do not expose report text in accessibility diagnostics.
+    var reportReceiptForTesting: String? {
+        guard reportAttemptsForTesting > 0 else { return nil }
+        let count = savedReportsForTesting.count
+        let length = savedReportsForTesting.last?.details.utf16.count ?? 0
+        return "attempts=\(reportAttemptsForTesting) saved=\(count) utf16=\(length)"
+    }
+    #endif
+
     /// Returns `nil` on success, or an error message on failure.
     func reportMessage(
         _ message: NativeDirectMessage,
@@ -934,8 +947,23 @@ final class DirectChatStore {
             return AppLocalization.string( "You can't report your own content.")
         }
 
+        let request = NativeMessageReportRequest(
+            reportedUserId: message.sender.id,
+            messageId: message.id,
+            reason: reason,
+            details: details
+        )
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+            if ProcessInfo.processInfo.arguments.contains("--ui-testing-report-fail-once"),
+               message.id.hasPrefix("ui-") {
+                reportAttemptsForTesting += 1
+                guard reportAttemptsForTesting > 1 else {
+                    return AppLocalization.string("The network connection failed. Please try again.")
+                }
+                savedReportsForTesting.append(request)
+                return nil
+            }
             if ProcessInfo.processInfo.arguments.contains("--ui-testing-slow-report") {
                 try? await Task.sleep(for: .seconds(5))
             }
@@ -947,12 +975,7 @@ final class DirectChatStore {
             let _: APIEnvelope<NativeReportResult> = try await session.sendAuthorized(
                 "api/reports",
                 method: .post,
-                body: NativeMessageReportRequest(
-                    reportedUserId: message.sender.id,
-                    messageId: message.id,
-                    reason: reason,
-                    details: details
-                )
+                body: request
             )
             return nil
         } catch {

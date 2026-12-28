@@ -39,8 +39,10 @@ struct MeRootView: View {
 
                         SSManagementSection(title: AppLocalization.string("Membership"), accessibilityID: "me-section-membership") {
                             SSManagementRow(
-                                title: AppLocalization.string("Membership"),
-                                value: membershipStore.membership?.displayName,
+                                title: AppLocalization.string("Status and benefits"),
+                                value: membershipStore.membership.map {
+                                    $0.isPlus ? $0.displayName : AppLocalization.string("Free tier")
+                                },
                                 systemImage: "sparkles",
                                 showDivider: false,
                                 accessibilityID: "me-membership"

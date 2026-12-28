@@ -4,6 +4,35 @@ import Testing
 
 @Suite("Discover stores")
 struct DiscoverStoreTests {
+    @Test("A post or activity cannot send a stale instant for a missing or unconfirmed repeated minute")
+    func validatesAttachedWallTimes() throws {
+        let zone = Calendar.sideSeatBerlin.timeZone
+        let parser = ISO8601DateFormatter()
+        let first = try #require(parser.date(from: "2026-10-25T00:30:00Z"))
+        let second = try #require(parser.date(from: "2026-10-25T01:30:00Z"))
+        let now = first.addingTimeInterval(-3600)
+        var clock = WallClockRange()
+        func canPost() -> Bool {
+            DiscoverSchedulePolicy.canPost(start: first, end: second, originalStart: nil, clock: clock,
+                                           now: now, zone: zone)
+        }
+        #expect(!canPost())
+        #expect(!DiscoverSchedulePolicy.canCreateActivity(start: first, choice: clock.start, now: now, zone: zone))
+        clock.start.confirm(first)
+        #expect(!canPost())
+        #expect(DiscoverSchedulePolicy.canCreateActivity(start: first, choice: clock.start, now: now, zone: zone))
+        #expect(!DiscoverSchedulePolicy.canCreateActivity(start: first, choice: clock.start,
+                                                         now: now.addingTimeInterval(1), zone: zone))
+        clock.end.confirm(second)
+        #expect(canPost())
+        #expect(DiscoverSchedulePolicy.canPost(start: first, end: second, originalStart: first, clock: clock,
+                                              now: second, zone: zone))
+        let gap = try #require(parser.date(from: "2026-03-29T02:30:00Z"))
+        _ = clock.start.edit(gap, zone: zone)
+        #expect(!canPost())
+        #expect(!DiscoverSchedulePolicy.canCreateActivity(start: first, choice: clock.start, now: now, zone: zone))
+    }
+
     private func compactOpportunity(_ fields: [String: Any] = [:]) throws -> NativeMutualOpportunity {
         var wire: [String: Any] = [
             "id": "compact-cue-test", "policyVersion": "MUTUAL_OPPORTUNITY_V1",

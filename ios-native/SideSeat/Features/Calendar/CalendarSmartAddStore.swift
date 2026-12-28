@@ -55,7 +55,7 @@ final class CalendarSmartAddStore {
             }
         } catch {
             let message = Self.friendlyIssue(from: error)
-            if Self.isAuthenticationIssue(message) {
+            if Self.isAuthenticationIssue(message) || (error as? APIClientError)?.statusCode == 422 {
                 issue = message
             } else if !Task.isCancelled {
                 drafts = [CalendarSmartInputDefaults.shared.basicDraft(text: normalized, referenceTime: referenceTime)]
@@ -71,14 +71,27 @@ final class CalendarSmartAddStore {
     func updateDraft(_ draft: NativeCalendarNaturalDraft) {
         guard let index = drafts.firstIndex(where: { $0.id == draft.id }) else { return }
         drafts[index] = draft
+        clearResolvedTimeWarning()
     }
 
     func removeDraft(withID draftID: UUID) {
         drafts.removeAll { $0.id == draftID }
+        clearResolvedTimeWarning()
+    }
+
+    private func clearResolvedTimeWarning() {
+        if issue == AppLocalization.string("Check the time and UTC offset before saving."),
+           !drafts.contains(where: \.needsClockReview) {
+            issue = nil
+        }
     }
 
     func save(using session: SessionStore) async -> Bool {
         guard !drafts.isEmpty, !isParsing, !isSaving else { return false }
+        guard !drafts.contains(where: \.needsClockReview) else {
+            issue = AppLocalization.string("Check the time and UTC offset before saving.")
+            return false
+        }
         isSaving = true
         issue = nil
         defer { isSaving = false }

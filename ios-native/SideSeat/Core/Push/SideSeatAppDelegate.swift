@@ -169,8 +169,11 @@ extension SideSeatAppDelegate: UNUserNotificationCenterDelegate {
             url: url,
             userInfo: userInfo
         )
-        Self.refreshAppState(for: notice)
+        let remote = notification.request.trigger is UNPushNotificationTrigger
+        let tag = userInfo["pushBinding"] as? String
         Task { @MainActor in
+            guard !remote || PushRegistration.acceptsRemoteNotification(tag: tag) else { return }
+            Self.refreshAppState(for: notice)
             NotificationCenter.default.post(
                 name: .sideSeatForegroundPushReceived,
                 object: notice
@@ -193,8 +196,11 @@ extension SideSeatAppDelegate: UNUserNotificationCenterDelegate {
             url: url,
             userInfo: userInfo
         )
-        Self.refreshAppState(for: notice)
+        let remote = response.notification.request.trigger is UNPushNotificationTrigger
+        let tag = userInfo["pushBinding"] as? String
         Task { @MainActor [weak self] in
+            guard !remote || PushRegistration.acceptsRemoteNotification(tag: tag) else { return }
+            Self.refreshAppState(for: notice)
             if let navigationURL = notice.navigationURL {
                 self?.routeNotification(navigationURL)
             }

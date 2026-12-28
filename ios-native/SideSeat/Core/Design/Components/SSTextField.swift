@@ -153,9 +153,9 @@ private struct SSPreservingSecureTextField: UIViewRepresentable {
         }
         if textField.text != text || secureEntryChanged {
             textField.text = text
-        }
-        if let selection {
-            textField.selectedTextRange = selection
+            if let selection {
+                textField.selectedTextRange = selection
+            }
         }
     }
 
@@ -181,8 +181,13 @@ private struct SSPreservingSecureTextField: UIViewRepresentable {
         }
 
         func textFieldDidEndEditing(_ textField: UITextField) {
-            if parent.isFocused.wrappedValue {
-                parent.isFocused.wrappedValue = false
+            // UIKit ends the first field before it starts the next. Clearing
+            // the shared focus synchronously can dismiss the new keyboard.
+            Task { @MainActor [weak self, weak textField] in
+                await Task.yield()
+                guard let self, let textField, !textField.isFirstResponder,
+                      self.parent.isFocused.wrappedValue else { return }
+                self.parent.isFocused.wrappedValue = false
             }
         }
 

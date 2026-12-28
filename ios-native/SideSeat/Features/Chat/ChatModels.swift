@@ -159,14 +159,18 @@ struct ChatMessageContextMenuTarget<Content: View>: View {
 
     private var menuWidth: CGFloat {
         let available = max(0, windowSize.width - 32)
-        if dynamicTypeSize.isAccessibilitySize { return min(available, 480) }
-        let bodyFont = UIFont.preferredFont(forTextStyle: .body)
+        let bodyFont = UIFont.preferredFont(forTextStyle: .body).withSize(bodyPoints)
         let longestTitleWidth = actions
             .map { ($0.title as NSString).size(withAttributes: [.font: bodyFont]).width }
             .max() ?? 0
-        let horizontalChrome: CGFloat = 26 + 22 + 12 + 4
+        // The icon grows with the body style. Leave room beside the
+        // overlay to dismiss it, even with the largest text on a phone.
+        let icon = ceil(22 * bodyPoints / 17)
+        let horizontalChrome: CGFloat = 26 + icon + 12 + 4
         let idealWidth = ceil(longestTitleWidth + horizontalChrome)
-        return min(max(idealWidth, 132), 204, available)
+        let accessibilityLimit: CGFloat = windowSize.width >= 600 ? 480 : 360
+        let limit: CGFloat = dynamicTypeSize.isAccessibilitySize ? accessibilityLimit : 204
+        return min(max(idealWidth, 132), limit, available)
     }
 
     private var windowSize: CGSize {

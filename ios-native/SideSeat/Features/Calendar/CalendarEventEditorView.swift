@@ -8,7 +8,13 @@ struct CalendarEventEditorContext: Identifiable {
     let categories: [NativeHomeCalendarCategory]
     let companions: [NativeHomeCompanionOption]
 
-    init(proposedStart: Date, event: NativeHomeStudyEntry?, schedule: NativeHomeSchedule?) {
+    let seed: NativeCalendarEventRequest?
+
+    init(
+        proposedStart: Date, event: NativeHomeStudyEntry?, schedule: NativeHomeSchedule?,
+        seed: NativeCalendarEventRequest? = nil
+    ) {
+        self.seed = seed
         self.proposedStart = proposedStart
         self.event = event
         self.categories = schedule?.initialCalendarCategories ?? []
@@ -78,7 +84,22 @@ enum CalendarEventTiming {
     // of an untouched exception so a rename cannot look like a move.
     static func editTimestamp(_ date: Date, original: String?) -> String {
         if let original, Date.sideSeatEventISO8601(original) == date { return original }
+        let seconds = date.timeIntervalSinceReferenceDate
+        if seconds != seconds.rounded() {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return formatter.string(from: date)
+        }
         return date.ISO8601Format()
+    }
+
+    static func selectedTime(_ newValue: Date, replacing oldValue: Date, snapToGrid: Bool) -> Date {
+        // Selecting another occurrence changes the offset alone. Snapping
+        // here would drop imported milliseconds and move the other endpoint.
+        if !snapToGrid || WallClock.sameReading(oldValue, newValue, in: Calendar.sideSeatBerlin.timeZone) {
+            return newValue
+        }
+        return snappedToNearestSelectionStep(newValue)
     }
 
     static func isAlignedToSelectionStep(
@@ -160,6 +181,12 @@ enum CalendarEventTiming {
         newStart: Date,
         end: Date
     ) -> Date {
+        // Changing only the occurrence must not silently move a separate
+        // endpoint. If the range is now reversed, the form asks for a fix.
+        let zone = Calendar.sideSeatBerlin.timeZone
+        if WallClock.sameReading(oldStart, newStart, in: zone) {
+            return end
+        }
         let currentDuration = end.timeIntervalSince(oldStart)
         return newStart.addingTimeInterval(
             currentDuration > 0 ? currentDuration : defaultDuration
@@ -208,6 +235,7 @@ struct CalendarEventFormFields: View {
     @Binding var note: String
     @Binding var startAt: Date
     @Binding var endAt: Date
+    @Binding var clock: WallClockRange
     @Binding var categoryID: String?
     @Binding var repeatRule: NativeCalendarRepeatRule
     @Binding var repeatUntil: Date
@@ -233,10 +261,23 @@ struct CalendarEventFormFields: View {
             }
 
             Section {
-                startTimePicker
-                    .calendarEventPrimaryRow()
-                endTimePicker
-                    .calendarEventPrimaryRow()
+                Label(Calendar.sideSeatBerlin.timeZone.identifier, systemImage: "globe")
+                    .font(.footnote)
+                    .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                    .accessibilityIdentifier("event-time-zone")
+                WallClockField(instant: startAtBinding, choice: $clock.start,
+                               zone: Calendar.sideSeatBerlin.timeZone, identifier: "event-start") { digits in
+                    eventTimePicker(start: true, digits: digits)
+                }
+                .calendarEventPrimaryRow()
+                WallClockField(instant: endAtBinding, choice: $clock.end,
+                               zone: Calendar.sideSeatBerlin.timeZone, identifier: "event-end") { digits in
+                    eventTimePicker(start: false, digits: digits)
+                }
+                .calendarEventPrimaryRow()
+                if endAt <= startAt && !clock.needsChoice(startAt, endAt, in: Calendar.sideSeatBerlin.timeZone) {
+                    Text("End must be after start.").foregroundStyle(SideSeatTheme.danger)
+                }
                 Picker("Repeat", selection: $repeatRule) {
                     ForEach(NativeCalendarRepeatRule.allCases) { rule in
                         Text(rule.label).tag(rule)
@@ -400,48 +441,22 @@ struct CalendarEventFormFields: View {
     }
 
     @ViewBuilder
-    private var startTimePicker: some View {
-        if !preservesLegacyOffGridTimes || CalendarEventTiming.isAlignedToSelectionStep(startAt) {
+    private func eventTimePicker(start: Bool, digits: Binding<Date>) -> some View {
+        let label: LocalizedStringKey = start ? "Starts" : "Ends"
+        let identifier = start ? "event-start" : "event-end"
+        let usesStep = start
+            ? (!preservesLegacyOffGridTimes || CalendarEventTiming.isAlignedToSelectionStep(startAt))
+            : usesFiveMinuteEndPicker
+        if usesStep {
             fiveMinuteTimePickerRow(
-                label: "Starts",
-                selection: startAtBinding,
-                minimumDate: nil,
-                accessibilityLabel: AppLocalization.string("Starts"),
-                identifier: "event-start"
+                label: label, selection: digits,
+                accessibilityLabel: AppLocalization.string(start ? "Starts" : "Ends"),
+                identifier: identifier
             )
         } else {
-            // Preserve legacy/imported off-grid values until the user intentionally edits time.
-            adaptiveDatePickerRow(label: "Starts") {
-                DatePicker("Starts", selection: startAtBinding)
-                    .environment(\.calendar, Calendar.sideSeatBerlin)
-                    .environment(\.timeZone, Calendar.sideSeatBerlin.timeZone)
-                    .accessibilityIdentifier("event-start")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var endTimePicker: some View {
-        if usesFiveMinuteEndPicker {
-            fiveMinuteTimePickerRow(
-                label: "Ends",
-                selection: endAtBinding,
-                minimumDate: CalendarEventTiming.firstSelectableEnd(after: startAt),
-                accessibilityLabel: AppLocalization.string("Ends"),
-                identifier: "event-end"
-            )
-        } else {
-            // Preserve legacy/imported off-grid values until the user intentionally edits time.
-            adaptiveDatePickerRow(label: "Ends") {
-                DatePicker(
-                    "Ends",
-                    selection: endAtBinding,
-                    in: legacyMinimumEnd...,
-                    displayedComponents: [.date, .hourAndMinute]
-                )
-                .environment(\.calendar, Calendar.sideSeatBerlin)
-                .environment(\.timeZone, Calendar.sideSeatBerlin.timeZone)
-                .accessibilityIdentifier("event-end")
+            adaptiveDatePickerRow(label: label) {
+                DatePicker(label, selection: digits)
+                    .accessibilityIdentifier(identifier)
             }
         }
     }
@@ -470,7 +485,6 @@ struct CalendarEventFormFields: View {
     private func fiveMinuteTimePickerRow(
         label: LocalizedStringKey,
         selection: Binding<Date>,
-        minimumDate: Date?,
         accessibilityLabel: String,
         identifier: String
     ) -> some View {
@@ -481,7 +495,6 @@ struct CalendarEventFormFields: View {
                     .accessibilityHidden(true)
                 CalendarMinuteStepDatePicker(
                     selection: selection,
-                    minimumDate: minimumDate,
                     style: .compact,
                     locale: eventPresentationLocale,
                     accessibilityLabel: accessibilityLabel,
@@ -497,7 +510,6 @@ struct CalendarEventFormFields: View {
                 Spacer(minLength: SideSeatTheme.spaceMD)
                 CalendarMinuteStepDatePicker(
                     selection: selection,
-                    minimumDate: minimumDate,
                     style: .compact,
                     locale: eventPresentationLocale,
                     accessibilityLabel: accessibilityLabel,
@@ -512,10 +524,12 @@ struct CalendarEventFormFields: View {
         Binding(
             get: { startAt },
             set: { newStart in
-                let alignedStart = !preservesLegacyOffGridTimes
-                    || CalendarEventTiming.isAlignedToSelectionStep(startAt)
-                    ? CalendarEventTiming.snappedToNearestSelectionStep(newStart)
-                    : newStart
+                let alignedStart = CalendarEventTiming.selectedTime(
+                    newStart,
+                    replacing: startAt,
+                    snapToGrid: !preservesLegacyOffGridTimes || CalendarEventTiming.isAlignedToSelectionStep(startAt)
+                )
+                guard startAt != alignedStart else { return }
                 let nextEnd = CalendarEventTiming.endPreservingDuration(
                     oldStart: startAt,
                     newStart: alignedStart,
@@ -538,13 +552,11 @@ struct CalendarEventFormFields: View {
         Binding(
             get: { endAt },
             set: { newEnd in
-                guard usesFiveMinuteEndPicker else {
-                    endAt = max(newEnd, legacyMinimumEnd)
-                    return
-                }
-                let minimumEnd = CalendarEventTiming.firstSelectableEnd(after: startAt)
-                let alignedEnd = CalendarEventTiming.snappedToNearestSelectionStep(newEnd)
-                endAt = max(alignedEnd, minimumEnd)
+                // Wall-clock order can reverse during a fold. Check the real
+                // instants at save, without silently clamping the user's choice.
+                endAt = CalendarEventTiming.selectedTime(
+                    newEnd, replacing: endAt, snapToGrid: usesFiveMinuteEndPicker
+                )
             }
         )
     }
@@ -555,10 +567,6 @@ struct CalendarEventFormFields: View {
                 CalendarEventTiming.isAlignedToSelectionStep(endAt)
                     && endAt >= CalendarEventTiming.firstSelectableEnd(after: startAt)
             )
-    }
-
-    private var legacyMinimumEnd: Date {
-        startAt.addingTimeInterval(60)
     }
 
     private var eventPresentationLocale: Locale {
@@ -637,6 +645,7 @@ struct CalendarEventEditorView: View {
     @State private var note: String
     @State private var startAt: Date
     @State private var endAt: Date
+    @State private var clock: WallClockRange
     @State private var categoryId: String?
     @State private var repeatRule: NativeCalendarRepeatRule
     @State private var repeatUntil: Date
@@ -671,26 +680,34 @@ struct CalendarEventEditorView: View {
             context.proposedStart,
             calendar: calendar
         )
-        let start = eventStart ?? proposed
-        let end = eventEnd ?? calendar.date(byAdding: .hour, value: 1, to: start) ?? start
-        let rule = NativeCalendarRepeatRule(rawValue: context.event?.repeatRule ?? "NONE") ?? .none
-        let repeatEnd = context.event
-            .flatMap { $0.repeatUntilISO }
+        let seed = context.seed
+        var start = seed.flatMap { Date.sideSeatEventISO8601($0.startAt) } ?? eventStart ?? proposed
+        var end = seed.flatMap { Date.sideSeatEventISO8601($0.endAt) } ?? eventEnd
+            ?? calendar.date(byAdding: .hour, value: 1, to: start) ?? start
+        #if DEBUG
+        if context.event == nil, seed == nil, let fold = WallClock.testingFold {
+            start = fold
+            end = fold.addingTimeInterval(7200)
+        }
+        #endif
+        let rule = NativeCalendarRepeatRule(rawValue: seed?.repeatRule ?? context.event?.repeatRule ?? "NONE") ?? .none
+        let repeatEnd = (seed?.repeatUntil ?? context.event?.repeatUntilISO)
             .flatMap(Date.sideSeatEventISO8601)
             ?? calendar.date(byAdding: .month, value: 1, to: start)
             ?? start
 
-        _title = State(initialValue: context.event?.title ?? "")
-        _location = State(initialValue: context.event?.location ?? "")
-        _note = State(initialValue: context.event?.note ?? "")
+        _title = State(initialValue: seed?.title ?? context.event?.title ?? "")
+        _location = State(initialValue: seed?.location ?? context.event?.location ?? "")
+        _note = State(initialValue: seed?.note ?? context.event?.note ?? "")
         _startAt = State(initialValue: start)
         _endAt = State(initialValue: end)
-        _categoryId = State(initialValue: context.event?.categoryId)
+        _clock = State(initialValue: WallClockRange(existingStart: eventStart, existingEnd: eventEnd))
+        _categoryId = State(initialValue: seed?.categoryId ?? context.event?.categoryId)
         _repeatRule = State(initialValue: rule)
         _repeatUntil = State(initialValue: repeatEnd)
-        _repeatHasEnd = State(initialValue: context.event?.repeatUntilISO != nil)
+        _repeatHasEnd = State(initialValue: seed.map { !$0.repeatUntil.isEmpty } ?? (context.event?.repeatUntilISO != nil))
         _companionIDs = State(
-            initialValue: Set(context.event?.eventParticipants.compactMap(\.userId) ?? [])
+            initialValue: Set(seed?.withUserIds ?? context.event?.eventParticipants.compactMap(\.userId) ?? [])
         )
     }
 
@@ -736,6 +753,7 @@ struct CalendarEventEditorView: View {
                     note: $note,
                     startAt: $startAt,
                     endAt: $endAt,
+                    clock: $clock,
                     categoryID: $categoryId,
                     repeatRule: $repeatRule,
                     repeatUntil: $repeatUntil,
@@ -813,7 +831,7 @@ struct CalendarEventEditorView: View {
                         commitTextInputAndPrepareSave()
                     }.ssToolbarAction()
                     .accessibilityIdentifier("event-save")
-                    .disabled(isSaving)
+                    .disabled(isSaving || clock.needsChoice(startAt, endAt, in: Calendar.sideSeatBerlin.timeZone))
                     .ssConfirmationActionStyle()
                 }.ssStandaloneAction()
             }
@@ -858,7 +876,10 @@ struct CalendarEventEditorView: View {
     }
 
     private var currentInputIssue: String? {
-        CalendarEventFormValidation.issue(
+        if clock.needsChoice(startAt, endAt, in: Calendar.sideSeatBerlin.timeZone) {
+            return AppLocalization.string("Check the time and UTC offset before saving.")
+        }
+        return CalendarEventFormValidation.issue(
             title: title,
             startAt: startAt,
             endAt: endAt,
@@ -1242,7 +1263,6 @@ private extension View {
 struct CalendarMinuteStepDatePicker: UIViewRepresentable {
     @Binding var selection: Date
 
-    let minimumDate: Date?
     let style: UIDatePickerStyle
     let locale: Locale
     let accessibilityLabel: String
@@ -1271,12 +1291,11 @@ struct CalendarMinuteStepDatePicker: UIViewRepresentable {
     }
 
     private func configure(_ picker: UIDatePicker) {
-        picker.calendar = Calendar.sideSeatBerlin
-        picker.timeZone = Calendar.sideSeatBerlin.timeZone
+        picker.calendar = WallClock.pickerCalendar
+        picker.timeZone = WallClock.utc
         picker.locale = locale
         picker.minuteInterval = CalendarEventTiming.selectionStepMinutes
         picker.roundsToMinuteInterval = true
-        picker.minimumDate = minimumDate
         picker.accessibilityLabel = accessibilityLabel
         picker.accessibilityIdentifier = accessibilityIdentifier
         if abs(picker.date.timeIntervalSince(selection)) >= 1 {
@@ -1293,7 +1312,7 @@ struct CalendarMinuteStepDatePicker: UIViewRepresentable {
         }
 
         @objc func valueChanged(_ picker: UIDatePicker) {
-            parent.selection = CalendarEventTiming.snappedToNearestSelectionStep(picker.date)
+            parent.selection = CalendarEventTiming.snappedToNearestSelectionStep(picker.date, calendar: WallClock.pickerCalendar)
         }
     }
 }

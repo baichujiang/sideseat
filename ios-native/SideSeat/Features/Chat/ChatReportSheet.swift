@@ -4,6 +4,7 @@ struct ChatReportSheet: View {
     var title = AppLocalization.string("Report")
     let onSubmit: (NativeReportReason, String) async -> String?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var reason: NativeReportReason = .harassment
     @State private var details = ""
@@ -18,12 +19,8 @@ struct ChatReportSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("Reason", selection: $reason) {
-                        ForEach(NativeReportReason.allCases) { value in
-                            Text(value.title).tag(value)
-                        }
-                    }
-                    .accessibilityIdentifier("chat-report-reason")
+                    reasonControl
+                        .accessibilityIdentifier("chat-report-reason")
 
                     TextField("Details (optional)", text: $details, axis: .vertical)
                         .lineLimit(3...6)
@@ -36,9 +33,12 @@ struct ChatReportSheet: View {
                         Text(issue)
                             .foregroundStyle(SideSeatTheme.danger)
                             .font(.footnote)
+                            .accessibilityIdentifier("chat-report-issue")
                     }
                 }
             }
+            .onChange(of: details) { _, _ in issue = nil }
+            .onChange(of: reason) { _, _ in issue = nil }
             .scrollDismissesKeyboard(.interactively)
             .disabled(isSubmitting)
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -79,6 +79,41 @@ struct ChatReportSheet: View {
         }
         .interactiveDismissDisabled(isSubmitting)
         .accessibilityIdentifier("chat-report-sheet")
+    }
+
+    private var reasonPicker: some View {
+        Picker("Reason", selection: $reason) {
+            ForEach(NativeReportReason.allCases) { value in
+                Text(value.title).tag(value)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var reasonControl: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            // The default form picker puts two large labels on one row,
+            // clipping long German reasons above the details field.
+            Menu {
+                reasonPicker.pickerStyle(.inline)
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Reason").font(.footnote).foregroundStyle(.secondary)
+                    HStack {
+                        Text(reason.title)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.up.chevron.down").font(.footnote)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityLabel("Reason")
+            .accessibilityValue(Text(reason.title))
+        } else {
+            reasonPicker
+        }
     }
 
     private func submit() async {

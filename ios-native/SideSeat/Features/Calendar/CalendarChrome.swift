@@ -125,6 +125,14 @@ enum CalendarChrome {
         )
     }
 
+    /// Full-size confirmation and menu text can disambiguate repeated times
+    /// without overfilling the narrow labels inside timetable cards.
+    static func reviewClock(_ date: Date, calendar: Calendar = .sideSeatBerlin) -> String {
+        let clock = compactClock(date, calendar: calendar)
+        let zone = calendar.timeZone
+        return WallClock.repeated(date, in: zone) ? clock + " " + WallClock.offset(date, in: zone) : clock
+    }
+
     static func compactTimeRange(
         from start: Date,
         to end: Date,

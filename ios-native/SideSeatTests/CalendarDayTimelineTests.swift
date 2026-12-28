@@ -210,6 +210,48 @@ struct CalendarDayTimelineTests {
         #expect(resizedRequest.repeatUntil == repeatUntil.ISO8601Format())
     }
 
+    @Test("A pasted fold is unconfirmed; resizing preserves the untouched endpoint, revision and recurrence")
+    func calendarTransferClockReview() throws {
+        let startText = "2026-10-25T02:30:20.123+01:00"
+        let endText = "2026-10-25T03:30:20.456+01:00"
+        let event = NativeHomeStudyEntry(
+            id: "fold", title: "Meet up", location: "Library", withLabel: nil, note: "Bring books",
+            repeatRule: "WEEKLY", repeatUntilISO: "2026-11-25T00:00:00Z",
+            eventParticipants: [NativeHomeEventParticipant(userId: "peer", name: "Partner")],
+            startISO: startText, endISO: endText, categoryId: "study", categoryColor: nil,
+            categoryName: nil, discoverActivityId: nil, editRevision: "original"
+        )
+        let transfer = try #require(CalendarEventTransfer(event: event))
+        let start = transfer.originalStart, end = transfer.originalEnd
+        let first = try #require(CalendarTimelineClock.date(on: start, minute: 150))
+        #expect(CalendarChrome.reviewClock(first) == "02:30 UTC+02:00")
+        #expect(CalendarChrome.reviewClock(start) == "02:30 UTC+01:00")
+        #expect(CalendarChrome.reviewClock(end) == "03:30")
+        let copy = try #require(transfer.clockReviewRequest(startingAt: first, endingAt: end, asCopy: true))
+        #expect(copy.repeatRule == "NONE" && copy.repeatUntil.isEmpty)
+        #expect(copy.withUserIds == ["peer"] && copy.categoryId == "study")
+        #expect(copy.title == event.title && copy.location == event.location && copy.note == event.note)
+        #expect(transfer.clockReviewRequest(startingAt: start, endingAt: end, asCopy: true) != nil)
+        #expect(transfer.clockReviewRequest(startingAt: start, endingAt: end, asCopy: false) == nil)
+        let moved = try #require(transfer.clockReviewRequest(startingAt: first, endingAt: end, asCopy: false))
+        #expect(moved.endAt == endText)
+        #expect(moved.repeatRule == "WEEKLY" && moved.repeatUntil == event.repeatUntilISO)
+        let context = CalendarEventEditorContext(proposedStart: first, event: event, schedule: nil, seed: moved)
+        #expect(context.event?.editRevision == "original")
+        #expect(context.seed?.startAt == first.ISO8601Format())
+        let earlier = first.addingTimeInterval(-3600)
+        #expect(transfer.clockReviewRequest(startingAt: earlier, endingAt: first, asCopy: false) != nil)
+        #expect(transfer.clockReviewRequest(startingAt: earlier, endingAt: first, asCopy: true) != nil)
+        #expect(transfer.clockReviewRequest(startingAt: earlier, endingAt: end, asCopy: false) == nil)
+        #expect(transfer.timingRequest(startingAt: earlier, endingAt: end).endAt == endText)
+        #expect(transfer.timingRequest(startingAt: start, endingAt: end.addingTimeInterval(300)).startAt == startText)
+        // The provisional first occurrence is earlier than the fixed start.
+        // Do not clamp it away before the user can choose the second.
+        let fixed = first.addingTimeInterval(300)
+        let resize = try #require(transfer.clockReviewRequest(startingAt: fixed, endingAt: first, asCopy: false))
+        #expect(resize.endAt == first.ISO8601Format())
+    }
+
     @Test("Timed cards use their Berlin clock coordinates on autumn, spring and ordinary days")
     func wallClockPlacementAcrossSeasons() throws {
         for offsetDay in ["2026-10-25", "2026-03-29", "2026-07-17"] {
@@ -283,10 +325,15 @@ struct CalendarDayTimelineTests {
         #expect(nextDay.ISO8601Format() == "2026-10-26T01:30:00Z")
     }
 
-    @Test("A nonexistent spring slot advances to the next valid local clock time")
+    @Test("Taps, paste destinations and drag endpoints reject a missing spring minute")
     func springGapClockConversion() throws {
         let event = try absoluteItem("spring", start: "2026-03-29T01:30:00+01:00", end: "2026-03-29T03:30:00+02:00")
-        let slot = try #require(CalendarTimelineClock.date(on: event.start, minute: 150))
+        #expect(CalendarTimelineClock.date(on: event.start, minute: 120) == nil)
+        #expect(CalendarTimelineClock.date(on: event.start, minute: 150) == nil)
+        #expect(CalendarTimelineClock.date(on: event.start, minute: 179) == nil)
+        #expect(CalendarTimelineClock.shiftedDate(event.start, from: event.start, to: event.start, by: 60) == nil)
+        #expect(CalendarTimelineClock.shiftedDate(event.end, from: event.start, to: event.start, by: -60) == nil)
+        let slot = try #require(CalendarTimelineClock.date(on: event.start, minute: 180))
         #expect(slot.ISO8601Format() == "2026-03-29T01:00:00Z")
         #expect(CalendarTimelineClock.minute(of: slot) == 180)
         let placement = try #require(CalendarDayLayout.placements(items: [event], on: event.start).first)

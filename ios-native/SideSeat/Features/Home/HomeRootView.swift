@@ -117,6 +117,7 @@ struct HomeRootView: View {
                     onPasteAtSlot: { slot in
                         Task { await pasteCopiedEvent(at: slot) }
                     },
+                    onMissingTime: showMissingTime,
                     onJumpToToday: jumpToToday,
                     scrollAnchorToken: timelineScrollToken
                 )
@@ -138,6 +139,7 @@ struct HomeRootView: View {
                     onPasteAtSlot: { slot in
                         Task { await pasteCopiedEvent(at: slot) }
                     },
+                    onMissingTime: showMissingTime,
                     scrollAnchorToken: timelineScrollToken
                 )
                 .refreshable {
@@ -585,7 +587,7 @@ struct HomeRootView: View {
         case .move:
             return String(
                 format: AppLocalization.string("Move to %@?"),
-                destination.start.formatted(date: .abbreviated, time: .shortened)
+                adjustmentTimeLabel(destination.start)
             )
         case .resize:
             return String(
@@ -595,14 +597,21 @@ struct HomeRootView: View {
         }
     }
 
+    private func adjustmentTimeLabel(_ date: Date) -> String {
+        let style = Date.FormatStyle(date: .abbreviated, time: .omitted, calendar: calendar, timeZone: calendar.timeZone)
+            .locale(AppLocalization.selectedLanguage.locale)
+        return date.formatted(style) + "  " + CalendarChrome.reviewClock(date, calendar: calendar)
+    }
+
     private func adjustmentRangeLabel(for destination: CalendarMoveDestination) -> String {
-        let date = destination.start.formatted(date: .abbreviated, time: .omitted)
-        let range = CalendarChrome.compactTimeRange(
-            from: destination.start,
-            to: destination.end,
-            calendar: calendar
-        )
-        return "\(date)  \(range)"
+        let end = calendar.isDate(destination.start, inSameDayAs: destination.end)
+            ? CalendarChrome.reviewClock(destination.end, calendar: calendar)
+            : adjustmentTimeLabel(destination.end)
+        return adjustmentTimeLabel(destination.start) + "–" + end
+    }
+
+    private func showMissingTime() {
+        operationIssue = AppLocalization.string("This time does not exist here. Choose a different time.")
     }
 
     private func openNewEvent(at date: Date) {
@@ -720,15 +729,8 @@ struct HomeRootView: View {
             let event = event(withID: item.id),
             let transfer = CalendarEventTransfer(event: event)
         else { return }
-        withAnimation(.snappy(duration: 0.2)) {
-            calendarNotice = nil
-            pendingMove = CalendarMoveDestination(
-                event: event,
-                start: start,
-                end: start.addingTimeInterval(transfer.duration),
-                kind: .move
-            )
-        }
+        prepareAdjustment(event, transfer: transfer, start: start,
+                          end: start.addingTimeInterval(transfer.duration), kind: .move)
     }
 
     private func dragResizeAgendaItem(
@@ -736,17 +738,26 @@ struct HomeRootView: View {
         to start: Date,
         end: Date
     ) {
-        guard item.isUserEditableEvent, end > start, let event = event(withID: item.id) else {
+        guard item.isUserEditableEvent, let event = event(withID: item.id),
+              let transfer = CalendarEventTransfer(event: event) else { return }
+        prepareAdjustment(event, transfer: transfer, start: start, end: end, kind: .resize)
+    }
+
+    private func prepareAdjustment(
+        _ event: NativeHomeStudyEntry, transfer: CalendarEventTransfer, start: Date, end: Date,
+        kind: CalendarTimingAdjustmentKind
+    ) {
+        calendarNotice = nil
+        if let seed = transfer.clockReviewRequest(startingAt: start, endingAt: end, asCopy: false) {
+            sheet = .event(CalendarEventEditorContext(proposedStart: start, event: event, schedule: store.schedule, seed: seed))
+            return
+        }
+        guard end > start else {
+            operationIssue = AppLocalization.string("End must be after start.")
             return
         }
         withAnimation(.snappy(duration: 0.2)) {
-            calendarNotice = nil
-            pendingMove = CalendarMoveDestination(
-                event: event,
-                start: start,
-                end: end,
-                kind: .resize
-            )
+            pendingMove = CalendarMoveDestination(event: event, start: start, end: end, kind: kind)
         }
     }
 
@@ -909,7 +920,7 @@ struct HomeRootView: View {
                             ? adjustmentRangeLabel(for: destination)
                             : String(
                                 format: AppLocalization.string("Move event to %@"),
-                                destination.start.formatted(date: .abbreviated, time: .shortened)
+                                adjustmentTimeLabel(destination.start)
                             )
                     )
                     .font(.footnote)
@@ -1051,6 +1062,10 @@ struct HomeRootView: View {
     @MainActor
     private func createEvent(from transfer: CalendarEventTransfer, at start: Date) async {
         operationIssue = nil
+        if let seed = transfer.clockReviewRequest(startingAt: start, endingAt: start.addingTimeInterval(transfer.duration), asCopy: true) {
+            sheet = .event(CalendarEventEditorContext(proposedStart: start, event: nil, schedule: store.schedule, seed: seed))
+            return
+        }
 
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
@@ -1171,7 +1186,7 @@ struct HomeRootView: View {
         case .move:
             message = String(
                 format: AppLocalization.string("Moved to %@"),
-                destination.start.formatted(date: .abbreviated, time: .shortened)
+                adjustmentTimeLabel(destination.start)
             )
         case .resize:
             message = String(
@@ -1456,7 +1471,7 @@ private struct HomeAgendaDetailView: View {
         formatter.timeZone = Calendar.sideSeatBerlin.timeZone
         formatter.dateStyle = .long
         formatter.timeStyle = .short
-        return formatter.string(from: date)
+        return WallClock.label(date, using: formatter)
     }
 
     private func formattedDate(_ date: Date) -> String {

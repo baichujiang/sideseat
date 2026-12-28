@@ -17,6 +17,8 @@ struct SettingsRootView: View {
     @State private var showAppShare = false
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @State private var unboundGeneration: UInt64?
+    @State private var recoveryReminderEnd: Date?
+    @State private var deferredRecoveryGeneration: UInt64?
     @State private var showLogoutWarning = false
     @State private var showRecoveryEditor = false
 
@@ -34,6 +36,16 @@ struct SettingsRootView: View {
 
     var body: some View {
         List {
+            if needsRecoveryEmail, deferredRecoveryGeneration != session.authorizationGeneration,
+               let recoveryReminderEnd, recoveryReminderEnd > Date.now {
+                Section {
+                    RecoveryTransitionDetails(end: recoveryReminderEnd)
+                    Button("Add recovery email") { showRecoveryEditor = true }
+                        .accessibilityIdentifier("settings-recovery-transition-add")
+                    Button("Remind me later") { deferredRecoveryGeneration = session.authorizationGeneration }
+                        .accessibilityIdentifier("settings-recovery-transition-skip")
+                }
+            }
             Section("Preferences") {
                 AppThemePicker(selection: $colorScheme)
                 .accessibilityIdentifier("settings-app-theme")
@@ -217,6 +229,7 @@ struct SettingsRootView: View {
         }
         .task(id: scenePhase == .active ? session.authorizationGeneration : nil) {
             unboundGeneration = nil
+            recoveryReminderEnd = nil
             showLogoutWarning = false
             guard scenePhase == .active, session.canMakeAuthenticatedRequests else { return }
             #if DEBUG
@@ -226,6 +239,7 @@ struct SettingsRootView: View {
             guard let result: APIEnvelope<RecoveryEmailBinding> = try? await session.sendAuthorized("api/profile/recovery-email"),
                   !Task.isCancelled, generation == session.authorizationGeneration, result.data.email == nil else { return }
             unboundGeneration = generation
+            recoveryReminderEnd = result.data.reminderEnd()
         }
         .task {
             await cityPreference.refreshConfig(using: session)

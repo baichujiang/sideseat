@@ -47,6 +47,10 @@ struct PlusOffer: Decodable, Sendable {
         else { defaults.removeObject(forKey: approvalKey) }
     }
 
+    func recordPendingApproval(_ result: Product.PurchaseResult) {
+        if case .pending = result { setApprovalPending(true) }
+    }
+
     func reconcileApproval(in defaults: UserDefaults = .standard) {
         if hasActiveSubscription { setApprovalPending(false, in: defaults) }
     }
@@ -114,7 +118,7 @@ enum PlusTransactionDelivery {
         }
     }
 
-    private static func retryUnfinished(using session: SessionStore, epoch: UInt64) async {
+    static func retryUnfinished(using session: SessionStore, epoch: UInt64) async {
         for await update in Transaction.unfinished {
             guard !Task.isCancelled, epoch == recoveryEpoch(for: session) else { break }
             await recover(update, session: session)
@@ -205,8 +209,14 @@ final class PlusSubscription {
         }
     }
 
+    func requestableProduct(for offer: PlusOffer) -> Product? {
+        guard !working, !offer.approvalPending(), offer.acceptsNewPurchase,
+              let product, product.id == offer.productId else { return nil }
+        return product
+    }
+
     func purchase(offer: PlusOffer, using session: SessionStore, store: MembershipStore) async {
-        guard !working, !offer.approvalPending(), offer.acceptsNewPurchase, let product, product.id == offer.productId else { return }
+        guard let product = requestableProduct(for: offer) else { return }
         working = true
         message = nil
         defer { working = false }
@@ -269,7 +279,7 @@ final class PlusSubscription {
             guard !fresh.approvalPending() else { return }
             let result = try await product.purchase(options: [.appAccountToken(fresh.appAccountToken)])
             // A switch during the Apple sheet must not attach this request to a new login.
-            if case .pending = result { fresh.setApprovalPending(true) }
+            fresh.recordPendingApproval(result)
             guard epoch == session.authorizationGeneration else { return }
             switch result {
             case .success(let verification):

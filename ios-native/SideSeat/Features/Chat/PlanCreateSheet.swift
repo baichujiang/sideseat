@@ -27,6 +27,11 @@ struct PlanCreateSheet: View {
     @State private var showSmartTime = false
     @State private var suggestedTime: SmartTimeWindow?
     @State private var showsRepeatTimePicker = false
+    @State private var clock = WallClockRange()
+    @State private var timeZone = TimeZone.current
+    @State private var repeatSnapshot: (Date, Date, WallClockRange)?
+
+    private var needsClockChoice: Bool { clock.needsChoice(start, end, in: timeZone) }
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable {
@@ -107,18 +112,23 @@ struct PlanCreateSheet: View {
             }
             .onAppear { seedIfNeeded() }
             .onChange(of: start) { oldValue, newValue in
-                guard end <= newValue else { return }
+                guard end <= newValue,
+                      !WallClock.sameReading(oldValue, newValue, in: timeZone) else { return }
                 let previousDuration = max(end.timeIntervalSince(oldValue), 30 * 60)
                 end = newValue.addingTimeInterval(previousDuration)
             }
-            .sheet(isPresented: $showsRepeatTimePicker) {
+            .sheet(isPresented: $showsRepeatTimePicker, onDismiss: {
+                if let original = repeatSnapshot {
+                    (start, end, clock) = original
+                    repeatSnapshot = nil
+                }
+            }) {
                 NavigationStack {
                     Form {
-                        DatePicker("Starts", selection: $start, in: Date()..., displayedComponents: [.date, .hourAndMinute])
-                        DatePicker("Ends", selection: $end, displayedComponents: [.date, .hourAndMinute])
+                        timeZoneLabel
+                        timeControls
                     }
                     .environment(\.locale, AppLocalization.selectedLanguage.locale)
-                    .environment(\.timeZone, Calendar.sideSeatBerlin.timeZone)
                     .navigationTitle("Choose a new time")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -126,8 +136,8 @@ struct PlanCreateSheet: View {
                             Button("Cancel", systemImage: "xmark") { showsRepeatTimePicker = false }.ssToolbarAction()
                         }.ssStandaloneAction()
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("Done", systemImage: "checkmark") { hasConfirmedTiming = true; showsRepeatTimePicker = false }.ssToolbarAction()
-                                .disabled(start <= Date() || end.timeIntervalSince(start) < 30 * 60)
+                            Button("Done", systemImage: "checkmark") { repeatSnapshot = nil; hasConfirmedTiming = true; showsRepeatTimePicker = false }.ssToolbarAction()
+                                .disabled(needsClockChoice || start <= Date() || end.timeIntervalSince(start) < 30 * 60)
                                 .accessibilityIdentifier("plan-repeat-time-done")
                         }.ssStandaloneAction()
                     }
@@ -136,6 +146,7 @@ struct PlanCreateSheet: View {
             }
             .sheet(isPresented: $showSmartTime) {
                 SmartTimeSuggestionSheet(activityTitle: title) { window in
+                    clock = WallClockRange()
                     start = window.start
                     end = window.end
                     suggestedTime = window
@@ -294,18 +305,18 @@ struct PlanCreateSheet: View {
                 .font(.headline)
 
             if draft?.isRepeat == true && !hasConfirmedTiming {
-                Button { showsRepeatTimePicker = true } label: {
+                Button {
+                    repeatSnapshot = (start, end, clock)
+                    showsRepeatTimePicker = true
+                } label: {
                     Text("Choose a new time")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("plan-repeat-choose-time")
             } else {
-                VStack(spacing: 0) {
-                dateRow(label: AppLocalization.string("Starts"), icon: "clock", selection: $start)
-                Divider().padding(.leading, 50)
-                dateRow(label: AppLocalization.string("Ends"), icon: "clock.badge.checkmark", selection: $end)
-                }
+                timeZoneLabel
+                timeControls
             }
             if needsExplicitTiming && draft?.isRepeat != true {
                 Toggle("Propose these times", isOn: $hasConfirmedTiming)
@@ -315,14 +326,33 @@ struct PlanCreateSheet: View {
                     .foregroundStyle(SideSeatTheme.textSecondaryStrong)
             }
 
-            if start <= Date() {
+            if !needsClockChoice && start <= Date() {
                 Text("Choose a future start time.")
                     .font(.caption)
                     .foregroundStyle(SideSeatTheme.danger)
-            } else if end.timeIntervalSince(start) < 30 * 60 {
+            } else if !needsClockChoice && end.timeIntervalSince(start) < 30 * 60 {
                 Text("A plan must be at least 30 minutes.")
                     .font(.caption)
                     .foregroundStyle(SideSeatTheme.danger)
+            }
+        }
+    }
+
+    private var timeZoneLabel: some View {
+        Label(timeZone.identifier, systemImage: "globe")
+            .font(.footnote)
+            .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+            .accessibilityIdentifier("plan-time-zone")
+    }
+
+    private var timeControls: some View {
+        VStack(spacing: 0) {
+            WallClockField(instant: $start, choice: $clock.start, zone: timeZone, identifier: "plan-create-start") { digits in
+                dateRow(label: AppLocalization.string("Starts"), icon: "clock", selection: digits)
+            }
+            Divider().padding(.leading, 50)
+            WallClockField(instant: $end, choice: $clock.end, zone: timeZone, identifier: "plan-create-end") { digits in
+                dateRow(label: AppLocalization.string("Ends"), icon: "clock.badge.checkmark", selection: digits)
             }
         }
     }
@@ -344,7 +374,6 @@ struct PlanCreateSheet: View {
                 .labelsHidden()
                 .datePickerStyle(.compact)
                 .environment(\.locale, AppLocalization.selectedLanguage.locale)
-                .environment(\.timeZone, Calendar.sideSeatBerlin.timeZone)
                 .accessibilityIdentifier(
                     label == AppLocalization.string("Starts") ? "plan-create-start" : "plan-create-end")
         }
@@ -366,6 +395,16 @@ struct PlanCreateSheet: View {
     private func seedIfNeeded() {
         guard !didSeed else { return }
         didSeed = true
+        #if DEBUG
+        if let fold = WallClock.testingFold {
+            timeZone = Calendar.sideSeatBerlin.timeZone
+            start = fold
+            let testBoth = ProcessInfo.processInfo.arguments.contains("--ui-testing-clock-both")
+            end = fold.addingTimeInterval(testBoth ? 3600 : 7200)
+            title = "Berlin"
+            return
+        }
+        #endif
         if let plan = counterOf {
             title = plan.title
             location = plan.location ?? ""
@@ -395,6 +434,7 @@ struct PlanCreateSheet: View {
 
     private var canSend: Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !needsClockChoice
             && (!needsExplicitTiming || hasConfirmedTiming)
             && start > Date()
             && end.timeIntervalSince(start) >= 30 * 60
@@ -405,6 +445,7 @@ struct PlanCreateSheet: View {
     }
 
     private func create() async {
+        guard canSend, !isCreating else { return }
         isCreating = true
         issue = nil
         defer { isCreating = false }

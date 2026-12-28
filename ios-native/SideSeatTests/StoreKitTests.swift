@@ -350,6 +350,103 @@ struct PlusSubscriptionTests {
     }
 
     #if targetEnvironment(simulator)
+    @Test("Local Ask to Buy stays pending across reopening and only finishes for the original account")
+    @MainActor
+    func localAskToBuy() async throws {
+        let url = try #require(Bundle(for: SideSeatStoreKitBundle.self).url(forResource: "SideSeat", withExtension: "storekit"))
+        let test = try SKTestSession(contentsOf: url)
+        test.resetToDefaultState()
+        test.disableDialogs = true
+        test.clearTransactions()
+        test.askToBuyEnabled = true
+        defer { test.clearTransactions(); test.resetToDefaultState() }
+
+        func account() -> PlusOffer {
+            PlusOffer(productId: PlusOffer.monthlyID, appAccountToken: UUID(), purchasingEnabled: true,
+                      subscriptionExpiresAt: nil, environment: nil)
+        }
+        let owner = account()
+        let other = account()
+        defer { owner.setApprovalPending(false); other.setApprovalPending(false) }
+        let initial = PlusSubscription()
+        await initial.refresh(owner)
+        let product = try #require(initial.requestableProduct(for: owner))
+        // The production environment gate remains unchanged. Only the local
+        // SKTestSession supplies the purchase sheet result in this test.
+        let result = try await product.purchase(options: [.appAccountToken(owner.appAccountToken)])
+        guard case .pending = result else {
+            Issue.record("The local Ask to Buy request must await approval")
+            return
+        }
+        owner.recordPendingApproval(result)
+        let reopened = PlusSubscription()
+        await reopened.refresh(owner)
+        #expect(reopened.product != nil)
+        #expect(reopened.requestableProduct(for: owner) == nil)
+        #expect(reopened.awaitingApproval(for: owner))
+        #expect(!other.approvalPending())
+        await reopened.refresh(other, loadProduct: false)
+        #expect(!reopened.awaitingApproval(for: other))
+        #expect(owner.approvalPending())
+        #expect(test.allTransactions().count == 1)
+        let request = try #require(test.allTransactions().first(where: {
+            $0.productIdentifier == PlusOffer.monthlyID && $0.pendingAskToBuyConfirmation
+        }))
+
+        let transport = PlusDeliveryTransport()
+        let session = SessionStore(
+            apiClient: APIClient(environment: .developmentFallback, transport: transport),
+            credentialStore: EphemeralCredentialStore(), device: .current
+        )
+        session.installUITestingSession()
+        let epoch = session.authorizationGeneration
+        await PlusTransactionDelivery.retryUnfinished(using: session, epoch: epoch)
+        #expect(await transport.attempts == 0)
+        try test.approveAskToBuyTransaction(identifier: request.identifier)
+
+        func unfinished() async -> VerificationResult<StoreKit.Transaction>? {
+            for await result in StoreKit.Transaction.unfinished {
+                guard case .verified(let transaction) = result, transaction.environment == .xcode,
+                      transaction.productID == PlusOffer.monthlyID,
+                      transaction.appAccountToken == owner.appAccountToken else { continue }
+                return result
+            }
+            return nil
+        }
+        // StoreKit publishes an approved transaction asynchronously.
+        var approved = await unfinished()
+        for _ in 0..<80 where approved == nil {
+            try await Task.sleep(for: .milliseconds(100))
+            approved = await unfinished()
+        }
+        let verified = try #require(approved)
+        await transport.prepare(signedTransaction: verified.jwsRepresentation, respondingFor: other.appAccountToken)
+        await PlusTransactionDelivery.retryUnfinished(using: session, epoch: epoch)
+        #expect(await transport.attempts == 1)
+        #expect(owner.approvalPending())
+        let retained = await unfinished()
+        let retry = try #require(retained)
+
+        // A later sign-in may recover it. The previous foreground task must
+        // not deliver on behalf of this newly established session.
+        session.installUITestingSession()
+        await reopened.refresh(owner, loadProduct: false)
+        #expect(reopened.awaitingApproval(for: owner))
+        await transport.prepare(signedTransaction: retry.jwsRepresentation, respondingFor: owner.appAccountToken)
+        await PlusTransactionDelivery.retryUnfinished(using: session, epoch: epoch)
+        #expect(await transport.attempts == 1)
+        let current = session.authorizationGeneration
+        await PlusTransactionDelivery.retryUnfinished(using: session, epoch: current)
+        #expect(await transport.attempts == 2)
+        #expect(!owner.approvalPending())
+        await reopened.refresh(owner, loadProduct: false)
+        #expect(!reopened.awaitingApproval(for: owner))
+        let finished = await unfinished() == nil
+        #expect(finished)
+        await PlusTransactionDelivery.retryUnfinished(using: session, epoch: current)
+        #expect(await transport.attempts == 2)
+    }
+
     @Test("A monthly purchase stays unfinished until delivery succeeds for its StoreKit account token")
     @MainActor
     func localStoreKit() async throws {
