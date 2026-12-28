@@ -4,13 +4,61 @@ import Testing
 
 @Suite("Native time polls")
 struct TimePollTests {
+    @Test("The invitation roster distinguishes no response, no available time and available slots")
+    func invitationAvailability() {
+        func person(_ response: Bool?, slots: [Int] = []) -> NativeTimePoll.Participant {
+            .init(id: "guest", displayName: "Alex", slotIds: slots, isMe: false, isGuest: true, didRespond: response)
+        }
+        #expect(person(false).availabilityStatus == "Has not filled availability yet")
+        #expect(person(true).availabilityStatus == "No free time")
+        #expect(!person(true).hasAvailableSlots)
+        #expect(person(true, slots: [0]).availabilityStatus == "Availability submitted")
+        #expect(person(nil, slots: [0]).hasAvailableSlots)
+        #expect(person(nil).availabilityStatus == "Has not filled availability yet")
+    }
+
+    @Test("Same-name recipients stay identifiable across searches and only remaining connections are sent")
+    func contactInviteSelection() throws {
+        func contact(_ key: String) -> NativeContactRow {
+            NativeContactRow(connectionId: "connection-\(key)",
+                peer: NativeChatAuthor(id: "peer-\(key)", username: "alex_\(key)", nickname: "Alex", avatarUrl: nil),
+                remark: nil, courseName: nil, updatedAt: "2030-10-16T08:00:00Z")
+        }
+        let first = contact("a"), second = contact("b"), previous = contact("c")
+        let all = [first, second, previous]
+        let sent: Set<String> = [previous.peer.id]
+        var selection = PlanContactSelection()
+        let names = PlanContactSelection.results(in: all, query: "Alex").map { PlanContactSelection.label(for: $0) }
+        #expect(names == ["Alex · @alex_a", "Alex · @alex_b", "Alex · @alex_c"])
+        let firstSearch = PlanContactSelection.results(in: all, query: "  @ALEX_A ")
+        #expect(firstSearch == [first])
+        selection.toggle(try #require(firstSearch.first), excluding: sent)
+        let secondSearch = PlanContactSelection.results(in: all, query: "alex_b")
+        #expect(secondSearch == [second])
+        selection.toggle(try #require(secondSearch.first), excluding: sent)
+        selection.toggle(previous, excluding: sent)
+        #expect(PlanContactSelection.results(in: all, query: "no matches").isEmpty)
+        #expect(selection.recipients(in: all, excluding: sent) == [first, second])
+        selection.remove(first)
+        #expect(selection.recipients(in: all, excluding: sent) == [second])
+        let request = try #require(selection.request(in: all, excluding: sent, version: 3))
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any]
+        #expect(encoded?["connectionIds"] as? [String] == ["connection-b"])
+        #expect(encoded?["version"] as? Int == 3)
+        #expect(selection.request(in: [first], excluding: sent, version: 3) == nil)
+        #expect(selection.request(in: all, excluding: [second.peer.id], version: 3) == nil)
+        selection.toggle(second, excluding: sent)
+        #expect(selection.request(in: all, excluding: sent, version: 3) == nil)
+    }
+
     @Test("Pending invitees reserve link places; declining frees a place without counting shared or declined rows")
     func invitationCapacityAndReplyEligibility() throws {
         let now = try #require(ISO8601DateFormatter().date(from: "2030-10-16T06:00:00Z"))
         func poll(phase: String, mine: String? = nil, selected: Bool = false,
-                  reserved: Bool = true, owner: Bool = false, mode: String = "FIXED") throws -> NativeTimePoll {
+                  reserved: Bool = true, owner: Bool = false, mode: String = "FIXED", open: Bool? = nil) throws -> NativeTimePoll {
             var object = try JSONSerialization.jsonObject(with: collectingPollData()) as! [String: Any]
             object["phase"] = phase; object["planningMode"] = mode; object["expectedCount"] = 2; object["isOwner"] = owner
+            object["linkJoinOpen"] = open
             object["chosenStart"] = "2030-10-16T07:00:00Z"; object["chosenEnd"] = "2030-10-16T08:00:00Z"
             var invitations: [[String: Any]] = [["id": "owner", "displayName": "Owner", "status": "ACCEPTED", "selected": true, "isMe": owner]]
             if reserved { invitations.append(["id": "peer", "displayName": "Peer", "status": "INVITED", "selected": true, "isMe": false]) }
@@ -20,6 +68,12 @@ struct TimePollTests {
             return try decoder.decode(NativeTimePoll.self, from: JSONSerialization.data(withJSONObject: object))
         }
         for phase in ["INVITING", "CONFIRMED"] {
+            let fixedClosed = try poll(phase: phase, reserved: false, open: false)
+            #expect(!fixedClosed.canReplyToInvitation(at: now))
+            #expect(fixedClosed.presentation(at: now).nextStep == .notIncluded)
+            let surveyedOpen = try poll(phase: phase, reserved: false, mode: "COLLECT", open: true)
+            #expect(surveyedOpen.canReplyToInvitation(at: now))
+            #expect(surveyedOpen.presentation(at: now).nextStep == .confirm)
             let full = try poll(phase: phase)
             #expect(full.occupiedCount == 2 && full.remainingCount == 0)
             #expect(full.allInvitations.filter { $0.selected && $0.status == "ACCEPTED" }.count == 1)
@@ -129,6 +183,87 @@ struct TimePollTests {
         let poll = try invitationPoll(responses: responses, candidates: responses + [shared])
         #expect(poll.invitationParticipantIDs(adding: []) == ["owner", "app", "guest-one", "guest-two"])
         #expect(!poll.invitationParticipantIDs(adding: []).contains("shared"))
+    }
+
+    @Test("Roster edits and reopening a link cannot increase an invitation limit")
+    func invitationLimitChangesAreExplicit() throws {
+        var object = try JSONSerialization.jsonObject(with: collectingPollData()) as! [String: Any]
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        func capacity(version: Int, open: Bool, friends: Int) throws -> PlanInvitationCapacity {
+            object["phase"] = version == 0 ? "COLLECTING" : "INVITING"
+            object["invitationVersion"] = version
+            object["linkJoinOpen"] = open
+            object["expectedCount"] = 4
+            let poll = try decoder.decode(NativeTimePoll.self, from: JSONSerialization.data(withJSONObject: object))
+            return poll.invitationCapacity(friends: friends)
+        }
+        let first = try capacity(version: 0, open: false, friends: 0)
+        #expect(first.linkParticipantCount == 4 && first.canSend(friends: 0))
+        var previous = try capacity(version: 2, open: true, friends: 4)
+        #expect(previous.linkParticipantCount == 4 && previous.canSend(friends: 3))
+        #expect(!previous.canSend(friends: 4))
+        previous.isOpen = false
+        #expect(previous.linkParticipantCount == nil && previous.canSend(friends: 4))
+        #expect(!previous.canSend(friends: 0))
+        for version in [0, 2] {
+            var closed = try capacity(version: version, open: false, friends: 4)
+            #expect(closed.linkParticipantCount == nil && !closed.canSend(friends: 0))
+            closed.isOpen = true
+            #expect(closed.linkParticipantCount == 4 && !closed.canSend(friends: 4))
+            closed.limit = 5
+            #expect(closed.linkParticipantCount == 5 && closed.canSend(friends: 4))
+            closed.isOpen = false
+            closed.isOpen = true
+            #expect(closed.linkParticipantCount == 5)
+        }
+        let full = PlanInvitationCapacity(isOpen: true, limit: 20)
+        #expect(full.canSend(friends: 19) && !full.canSend(friends: 20))
+        #expect(!PlanInvitationCapacity(isOpen: false).canSend(friends: 20))
+    }
+
+    @Test("Closing and restoring an invitation draft remembers the last limit without reopening the link")
+    func invitationDraftLimit() throws {
+        var draft = TimePollFinalDraft(selected: [0, 1], choosingFinal: true, invitationVersion: 1)
+        var legacy = draft.invitationCapacity(expectedCount: 3)
+        #expect(legacy.linkParticipantCount == nil)
+        legacy.isOpen = true
+        #expect(legacy.linkParticipantCount == 3 && !legacy.canSend(friends: 3))
+        draft.closedLinkLimit = 2
+        let restored = try JSONDecoder().decode(TimePollFinalDraft.self, from: JSONEncoder().encode(draft))
+        var capacity = restored.invitationCapacity(expectedCount: 3)
+        #expect(capacity.linkParticipantCount == nil && !capacity.canSend(friends: 0))
+        capacity.isOpen = true
+        #expect(capacity.linkParticipantCount == 2 && !capacity.canSend(friends: 2))
+    }
+
+    @Test("Moving an invitation keeps explicitly excluded respondents out even when the response IDs differ")
+    func rescheduledRoster() throws {
+        var object = try JSONSerialization.jsonObject(with: collectingPollData()) as! [String: Any]
+        let people: [[String: Any]] = [
+            ["id": "one", "displayName": "Peer", "slotIds": [], "isMe": false, "selected": true],
+            ["id": "two", "displayName": "Peer", "slotIds": [0], "isMe": false, "selected": false],
+        ]
+        object["participants"] = people
+        object["invitees"] = people
+        object["phase"] = "INVITING"
+        object["invitationVersion"] = 2
+        object["invitations"] = [["id": "delivery-one", "displayName": "Peer", "status": "ACCEPTED", "selected": true, "isMe": false]]
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        let poll = try decoder.decode(NativeTimePoll.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(poll.selectedInviteeIDs == ["one"])
+        #expect(poll.invitationParticipantIDs(adding: []) == ["one"])
+        #expect(poll.invitationParticipantIDs(adding: ["two"]) == ["one", "two"])
+    }
+
+    @Test("Skip actions are bound to a single ready date and conflicts invalidate the old controls")
+    func weeklySkipDate() {
+        let plan = WeeklyPlanDraft(sourceId: nil, sourceToken: "sample", title: "Study", location: nil,
+            timeZone: "Europe/Berlin", dates: ["2027-04-04"], startMinute: 135, endMinute: 210, occurrenceDate: "2027-04-04",
+            status: .active, isPlus: true, draftReady: true, skippedLocalDate: "2027-03-28")
+        #expect(!plan.canSkip(on: "2027-03-28"))
+        #expect(plan.canSkip(on: "2027-04-04"))
+        #expect(WeeklyPlanDraft.needsRefresh(after: APIClientError.decoding(status: 409, requestId: nil)))
+        #expect(!WeeklyPlanDraft.needsRefresh(after: APIClientError.transport("offline")))
     }
 
     @Test("Explicit extras intersect current candidates and never duplicate submitted identities")
@@ -272,6 +407,26 @@ struct TimePollTests {
         #expect(TimePollSelection.interval(cells: cells, from: to, to: from, original: [], selecting: true) == ids)
         #expect(TimePollSelection.interval(cells: cells, from: to, to: from, original: ids, selecting: false).isEmpty)
         #expect(TimePollFinalRange.validated(start: range.start, end: range.end, slots: poll.slots) == nil)
+    }
+
+    @Test("Collections require unambiguous endpoints while invitations may span the repeated hour")
+    func collectionBoundaries() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Berlin"))
+        let fall = try #require(calendar.date(from: DateComponents(year: 2027, month: 10, day: 31)))
+        let spring = try #require(calendar.date(from: DateComponents(year: 2027, month: 3, day: 28)))
+        #expect(TimePollLocalBoundary.resolve(day: fall, minute: 135, calendar: calendar) == .repeated)
+        #expect(TimePollLocalBoundary.resolve(day: spring, minute: 135, calendar: calendar) == .missing)
+        #expect(TimePollLocalBoundary.resolve(day: fall, minute: 180, calendar: calendar) == .unique(fall.addingTimeInterval(4 * 3600)))
+        #expect(TimePollLocalBoundary.resolve(day: fall, minute: 1440, calendar: calendar) == .unique(fall.addingTimeInterval(25 * 3600)))
+        #expect(TimePollLocalBoundary.resolve(day: spring, minute: 1440, calendar: calendar) == .unique(spring.addingTimeInterval(23 * 3600)))
+        var draft = WeeklyPlanDraft(sourceId: nil, sourceToken: "fixture", title: "", location: nil,
+            timeZone: "Europe/Berlin", dates: ["2027-11-07"], startMinute: 60, endMinute: 135,
+            occurrenceDate: "2027-11-07", status: .active, isPlus: true, draftReady: true,
+            skippedLocalDate: "2027-10-31")
+        #expect(draft.skippedBoundaryRepeats)
+        draft.skippedLocalDate = "2027-03-28"
+        #expect(!draft.skippedBoundaryRepeats)
     }
 
     @Test("Whole-day generation preserves real DST boundaries without merging repeated hours")
@@ -563,7 +718,7 @@ struct TimePollTests {
             let store = TimePollStore(token: "poll", poll: try collectingPoll(), draftDefaults: nil)
             store.selected = [2, 3]; store.displayName = "Draft name"
             let refresh = Task { await store.load(session: session) }
-            await transport.waitForRefresh(); await transport.releaseRefresh(); await refresh.value
+            await transport.waitForRefresh(); await transport.releaseRefresh(); _ = await refresh.value
             #expect(store.selected == [2, 3] && store.displayName == "Draft name" && store.hasChanges)
             #expect(store.poll?.participants.first?.displayName == "Friend")
             #expect(store.poll?.planningPhase == phase)
@@ -584,7 +739,7 @@ struct TimePollTests {
             await transport.waitForRefresh()
             store.selected = [2, 3]; await store.submit(session: session)
             while store.saving { await Task.yield() }
-            await transport.releaseRefresh(); await refresh.value
+            await transport.releaseRefresh(); _ = await refresh.value
             #expect(store.selected == [2, 3] && store.poll?.mySlotIds == [2, 3])
             #expect(store.saved && store.error == nil)
             store.selected.insert(4); await store.submit(session: session)
@@ -603,7 +758,7 @@ struct TimePollTests {
         let refresh = Task { await store.load(session: session) }
         await transport.waitForRefresh()
         await store.mutate("cancel", body: CancelPollPlanRequest(version: 1), session: session)
-        await transport.releaseRefresh(); await refresh.value
+        await transport.releaseRefresh(); _ = await refresh.value
         #expect(store.poll?.planningPhase == "CANCELLED" && store.error == nil)
     }
 
@@ -617,7 +772,7 @@ struct TimePollTests {
         let refresh = Task { await store.load(session: session) }
         await transport.waitForRefresh()
         store.displayName = "New nickname"
-        await transport.releaseRefresh(); await refresh.value
+        await transport.releaseRefresh(); _ = await refresh.value
         #expect(store.displayName == "New nickname")
     }
 }

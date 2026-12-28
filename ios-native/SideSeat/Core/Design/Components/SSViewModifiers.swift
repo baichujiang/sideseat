@@ -1079,3 +1079,43 @@ extension View {
         )
     }
 }
+
+/// Keep text measured at the current list width as rows are
+/// reused and Dynamic Type changes, including in an offscreen cell.
+struct SSMeasuredListText: UIViewRepresentable {
+    enum Style { case title, detail }
+
+    let text: String
+    var style: Style = .detail
+    var identifier: String? = nil
+    @ScaledMetric(relativeTo: .body) private var titleSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .subheadline) private var detailSize: CGFloat = 15
+
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return label
+    }
+
+    func updateUIView(_ label: UILabel, context: Context) {
+        switch style {
+        case .title:
+            label.font = .systemFont(ofSize: titleSize, weight: .medium)
+            label.textColor = .label
+        case .detail:
+            label.font = .systemFont(ofSize: detailSize)
+            label.textColor = UIColor(SideSeatTheme.textSecondaryStrong)
+        }
+        label.text = text
+        label.accessibilityIdentifier = identifier
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite else { return nil }
+        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: ceil(size.height))
+    }
+}

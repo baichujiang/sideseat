@@ -88,6 +88,8 @@ import XCTest
         let logout = app.buttons["settings-logout"]
         for _ in 0..<10 where !logout.exists || !logout.isHittable { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(logout.isHittable); logout.tap()
+        let confirm = app.buttons["settings-confirm-logout"].firstMatch
+        if confirm.waitForExistence(timeout: 2) { confirm.tap() }
         XCTAssertTrue(app.textFields["login-identifier"].waitForExistence(timeout: 25))
         // SessionStore.logout clears refresh/cached user locally before its real logout request,
         // which also submits the actual APNs token. The Mac separately verifies device-row removal.

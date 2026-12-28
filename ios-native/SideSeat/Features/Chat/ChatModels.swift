@@ -57,6 +57,7 @@ struct ChatMessageContextMenuTarget<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    @ScaledMetric(relativeTo: .body) private var bodyPoints: CGFloat = 17
     @State private var isPresented = false
     @State private var sourceFrame = CGRect.zero
 
@@ -91,7 +92,9 @@ struct ChatMessageContextMenuTarget<Content: View>: View {
                 }
             }
             .onPreferenceChange(ChatMessageSourceFramePreferenceKey.self) { sourceFrame = $0 }
-            .highPriorityGesture(
+            // An invitation can be taller than the viewport at accessibility sizes.
+            // Its long-press menu must yield to scrolling and the embedded plan buttons.
+            .gesture(
                 LongPressGesture(minimumDuration: 0.46, maximumDistance: 14)
                     .onEnded { completed in
                         guard completed, isEnabled, !actions.isEmpty else { return }
@@ -138,6 +141,8 @@ struct ChatMessageContextMenuTarget<Content: View>: View {
                         actions: actions,
                         width: menuWidth
                     )
+                    // The popover has a separate hosting view.
+                    .dynamicTypeSize(dynamicTypeSize)
                 },
                 background: {
                     ChatMessageContextBackdrop(
@@ -148,35 +153,35 @@ struct ChatMessageContextMenuTarget<Content: View>: View {
     }
 
     private var menuEstimatedHeight: CGFloat {
-        let rowHeight: CGFloat = dynamicTypeSize.isAccessibilitySize ? 64 : 48
+        let rowHeight = max(48, ceil(bodyPoints * 1.25) + 16)
         return CGFloat(actions.count) * rowHeight + 4
     }
 
     private var menuWidth: CGFloat {
+        let available = max(0, windowSize.width - 32)
+        if dynamicTypeSize.isAccessibilitySize { return min(available, 480) }
         let bodyFont = UIFont.preferredFont(forTextStyle: .body)
         let longestTitleWidth = actions
             .map { ($0.title as NSString).size(withAttributes: [.font: bodyFont]).width }
             .max() ?? 0
         let horizontalChrome: CGFloat = 26 + 22 + 12 + 4
         let idealWidth = ceil(longestTitleWidth + horizontalChrome)
-        let minimumWidth: CGFloat = dynamicTypeSize.isAccessibilitySize ? 184 : 132
-        let maximumWidth: CGFloat = dynamicTypeSize.isAccessibilitySize ? 260 : 204
-        return min(max(idealWidth, minimumWidth), maximumWidth)
+        return min(max(idealWidth, 132), 204, available)
     }
 
-    private var windowHeight: CGFloat {
+    private var windowSize: CGSize {
         let connectedScenes = UIApplication.shared.connectedScenes
         return connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
             .first(where: \.isKeyWindow)?
-            .bounds.height ?? UIScreen.main.bounds.height
+            .bounds.size ?? UIScreen.main.bounds.size
     }
 
     private var presentsAbove: Bool {
         guard !sourceFrame.isEmpty else { return true }
         let availableAbove = max(0, sourceFrame.minY - 24)
-        let availableBelow = max(0, windowHeight - sourceFrame.maxY - 24)
+        let availableBelow = max(0, windowSize.height - sourceFrame.maxY - 24)
 
         if availableAbove >= menuEstimatedHeight {
             return true
@@ -241,6 +246,7 @@ private struct ChatMessageContextBackdrop: View {
 }
 
 private struct ChatMessageActionPopover: View {
+    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 22
     @Binding var isPresented: Bool
     let actions: [SSLongPressAction]
     let width: CGFloat
@@ -281,11 +287,12 @@ private struct ChatMessageActionPopover: View {
                 Image(systemName: action.systemImage)
                     .font(.body.weight(.medium))
                     .foregroundStyle(actionTint(action))
-                    .frame(width: 22)
+                    .frame(width: iconWidth)
                     .accessibilityHidden(true)
 
                 Text(action.title)
                     .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(
                         action.role == .destructive
                             ? SideSeatTheme.statusDangerText
@@ -1841,18 +1848,25 @@ struct ChatBubbleShape: Shape {
 private struct ChatKeyboardBottomAnchorModifier: ViewModifier {
     @Binding var state: ChatKeyboardBottomAnchorState
     @Binding var isNearBottom: Bool
+    let observesScrollPan: Bool
     let requestBottom: (_ animated: Bool) -> Void
 
+    @ViewBuilder
+    private func trackingScroll(_ content: Content) -> some View {
+        if observesScrollPan {
+            content
+        } else {
+            content.simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { _ in
+                var updated = state
+                updated.userScrollBegan()
+                state = updated
+                isNearBottom = false
+            })
+        }
+    }
+
     func body(content: Content) -> some View {
-        content
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 6).onChanged { _ in
-                    var updated = state
-                    updated.userScrollBegan()
-                    state = updated
-                    isNearBottom = false
-                }
-            )
+        trackingScroll(content)
             .onChange(of: isNearBottom) { _, nearBottom in
                 var updated = state
                 updated.nearBottomChanged(nearBottom)
@@ -1943,12 +1957,14 @@ extension View {
     func chatKeyboardBottomAnchor(
         state: Binding<ChatKeyboardBottomAnchorState>,
         isNearBottom: Binding<Bool>,
+        observesScrollPan: Bool = false,
         requestBottom: @escaping (_ animated: Bool) -> Void
     ) -> some View {
         modifier(
             ChatKeyboardBottomAnchorModifier(
                 state: state,
                 isNearBottom: isNearBottom,
+                observesScrollPan: observesScrollPan,
                 requestBottom: requestBottom
             )
         )

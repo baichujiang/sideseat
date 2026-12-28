@@ -4,6 +4,17 @@ import Testing
 
 @Suite("Authenticated networking", .serialized)
 struct SessionStoreTests {
+    @Test("The app language follows first-party support links without replacing the destination")
+    func supportLinkLanguage() throws {
+        let page = try #require(URL(string: "https://sideseat.de/support?topic=app&lang=zh-CN#billing"))
+        for language in [AppLanguage.german, .simplifiedChinese, .english] {
+            let output = AppLocalization.localizedSupportURL(page, language: language)
+            #expect(output.absoluteString == "https://sideseat.de/support?topic=app&lang=\(language.rawValue)#billing")
+        }
+        let external = try #require(URL(string: "https://sideseat.de.example.invalid/support?lang=en"))
+        #expect(AppLocalization.localizedSupportURL(external, language: .german) == external)
+    }
+
     @Test("Closing the tutorial does not wait for dismissal synchronization")
     @MainActor
     func tutorialClosesBeforeSynchronization() async throws {
@@ -79,7 +90,32 @@ struct SessionStoreTests {
         )
     }
 
-    @Test("Password reset normalizes email, resets credentials, and signs in")
+    @MainActor
+    @Test("Retry signs in once after confirmed signup, but a missing signup response remains ambiguous")
+    func signupResponseBoundary() async throws {
+        for interruption in ["/api/auth/signup", "/api/v1/auth/login"] {
+            let transport = AuthTestTransport(interruptOnce: interruption)
+            let store = SessionStore(apiClient: APIClient(environment: .test, transport: transport),
+                                     credentialStore: MemoryCredentialStore(), device: .test)
+            var username: String?
+            let issue = await store.signup(displayName: "Live Student", username: " MIXED_CASE ",
+                                           password: "Password123", school: "TUM", studentStatus: "CURRENT_STUDENT",
+                                           degreeLevel: "MASTER", semester: 3, graduationYear: nil,
+                                           retryLogin: { username = $0 })
+            #expect(issue != nil)
+            #expect(store.currentUser == nil)
+            if interruption == "/api/auth/signup" {
+                #expect(username == nil)
+            } else {
+                #expect(username == "mixed_case")
+                await store.login(identifier: try #require(username), password: "Password123")
+                #expect(store.currentUser?.id == "signup-user")
+            }
+            #expect(await transport.registrationCount == 1)
+        }
+    }
+
+    @Test("Password reset signs in with the returned username, not the private recovery address")
     @MainActor
     func passwordResetCompletesNativeAuthentication() async throws {
         let transport = AuthTestTransport()
@@ -115,6 +151,19 @@ struct SessionStoreTests {
         #expect(store.currentUser?.username == "reset_student")
         #expect(store.accessTokenForStreaming == "access-reset")
         #expect(await credentialStore.refreshToken() == "refresh-reset")
+    }
+
+    @MainActor
+    @Test("An interrupted deletion response does not imply cancellation or confirmed erasure")
+    func deletionInterrupted() async throws {
+        let transport = AuthTestTransport(interruptOnce: "/api/v1/me")
+        let store = SessionStore(apiClient: APIClient(environment: .test, transport: transport),
+                                 credentialStore: MemoryCredentialStore(), device: .test)
+        await store.login(identifier: "test_001", password: "Password123")
+        let username = try #require(store.currentUser?.username)
+        let issue = await store.deleteAccount(confirmUsername: username)
+        #expect(issue == AppLocalization.string("Deletion could not be confirmed. Reconnect and check your account before trying again."))
+        #expect(store.currentUser?.username == username)
     }
 
     @Test("Password reset validation never reaches the network")
@@ -188,6 +237,44 @@ struct SessionStoreTests {
         #expect(response.data.value == "ok")
         #expect(await transport.refreshCount == 1)
         #expect(await transport.expiredAccessCount == 1)
+    }
+
+    @MainActor
+    @Test("A late registration with no receipt is revoked before a new account binds the same token")
+    func delayedPushRegistration() async throws {
+        let keys = ["sideseat.apns-device-token", "sideseat.push.registration", "sideseat.push.removals"]
+        let previous = keys.map { UserDefaults.standard.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) { UserDefaults.standard.set(value, forKey: key) }
+        }
+        for key in keys { UserDefaults.standard.removeObject(forKey: key) }
+        let transport = AuthTestTransport()
+        let store = SessionStore(apiClient: APIClient(environment: .test, transport: transport),
+                                 credentialStore: MemoryCredentialStore(), device: .test)
+        let token = Data([0x03, 0x05])
+        await store.login(identifier: "test_001", password: "Password123")
+        let first = Task { await PushRegistration.syncDeviceToken(token, using: store) }
+        await transport.waitForPush()
+        await store.logout()
+        #expect(!store.pushIsSynced)
+        #expect(await transport.pushEvents == ["POST"])
+        let pending = try #require(UserDefaults.standard.data(forKey: keys[2]))
+        #expect(!String(decoding: pending, as: UTF8.self).contains("user-1"))
+        await store.login(identifier: "test_002", password: "Password123")
+        await PushRegistration.syncDeviceToken(token, using: store)
+        #expect(await transport.pushEvents == ["POST"])
+        await transport.dropPushReply()
+        await first.value
+        #expect(await transport.pushEvents == ["POST", "DELETE", "POST"])
+        let generations = await transport.pushKeys
+        #expect(generations.count == 3)
+        if generations.count == 3 {
+            #expect(generations[0] == generations[1])
+            #expect(generations[1] != generations[2])
+        }
+        #expect(store.pushIsSynced)
+        await store.logout()
+        #expect(!store.pushIsSynced)
     }
 
     @Test("Logout followed by another login adopts only the new account")
@@ -512,10 +599,26 @@ private actor AuthTestTransport: APITransport {
         case unauthorized
     }
 
+    private var interruptOnce: String?
+    private(set) var registrationCount = 0
     private let refreshBehavior: RefreshBehavior
     private(set) var refreshCount = 0
     private(set) var expiredAccessCount = 0
     private(set) var logoutPushToken: String?
+    private(set) var pushEvents: [String] = []
+    private(set) var pushKeys: [String] = []
+    private var waitingForPush: CheckedContinuation<Void, Never>?
+    private var pushReply: CheckedContinuation<Void, Never>?
+
+    func waitForPush() async {
+        if pushReply == nil { await withCheckedContinuation { waitingForPush = $0 } }
+    }
+
+    func dropPushReply() {
+        pushReply?.resume()
+        pushReply = nil
+    }
+
     private(set) var signupCapture: SignupCapture?
     private(set) var passwordResetEmail: String?
     private(set) var passwordResetCapture: PasswordResetCapture?
@@ -534,7 +637,8 @@ private actor AuthTestTransport: APITransport {
         tutorialDismissContinuation = nil
     }
 
-    init(refreshBehavior: RefreshBehavior = .slowSuccess) {
+    init(refreshBehavior: RefreshBehavior = .slowSuccess, interruptOnce: String? = nil) {
+        self.interruptOnce = interruptOnce
         self.refreshBehavior = refreshBehavior
     }
 
@@ -547,6 +651,11 @@ private actor AuthTestTransport: APITransport {
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         let path = request.url?.path ?? ""
+        if path == "/api/auth/signup" { registrationCount += 1 }
+        if interruptOnce == path {
+            interruptOnce = nil
+            throw URLError(.networkConnectionLost)
+        }
         switch path {
         case "/api/v1/me/product-tutorial/dismiss":
             await withCheckedContinuation { continuation in
@@ -585,7 +694,7 @@ private actor AuthTestTransport: APITransport {
                 password: body?["password"] as? String ?? "",
                 confirmPassword: body?["confirmPassword"] as? String ?? ""
             )
-            return response(for: request, status: 200, body: #"{"data":{"userId":"reset-user"}}"#)
+            return response(for: request, status: 200, body: #"{"data":{"userId":"reset-user","username":"reset_student"}}"#)
         case "/api/v1/auth/login":
             let identifier = loginIdentifier(from: request)
             if identifier == "mixed_case" {
@@ -612,7 +721,7 @@ private actor AuthTestTransport: APITransport {
                     )
                 )
             }
-            if identifier == "student@tum.de" {
+            if identifier == "reset_student" {
                 return response(
                     for: request,
                     status: 200,
@@ -625,6 +734,21 @@ private actor AuthTestTransport: APITransport {
                 )
             }
             return response(for: request, status: 200, body: authBody(access: "access-old", refresh: "refresh-old"))
+        case "/api/v1/push/devices":
+            pushEvents.append(request.httpMethod ?? "")
+            pushKeys.append(jsonBody(from: request)?["revocationKey"] as? String ?? "")
+            if request.httpMethod == "DELETE" {
+                return response(for: request, status: 200, body: #"{"data":{"removed":true}}"#)
+            }
+            if pushEvents.count == 1 {
+                await withCheckedContinuation { continuation in
+                    pushReply = continuation
+                    waitingForPush?.resume()
+                    waitingForPush = nil
+                }
+                throw URLError(.networkConnectionLost)
+            }
+            return response(for: request, status: 201, body: #"{"data":{"saved":true}}"#)
         case "/api/v1/auth/logout":
             logoutPushToken = jsonBody(from: request)?["pushToken"] as? String
             return response(for: request, status: 200, body: #"{"data":{"revoked":true}}"#)

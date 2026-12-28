@@ -41,6 +41,9 @@ import XCTest
         // Release it by the actual UI before verifying the228 reply transition.
         if app.staticTexts["unified-plan-accepted-status"].exists {
             app.buttons["unified-plan-decline"].tap()
+            let release = app.buttons["unified-plan-release-place"]
+            XCTAssertTrue(release.waitForExistence(timeout: 3))
+            release.tap()
         }
         let accept = app.buttons["unified-plan-accept"]
         XCTAssertTrue(accept.waitForExistence(timeout: 20))

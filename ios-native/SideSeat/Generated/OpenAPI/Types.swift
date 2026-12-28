@@ -32,6 +32,8 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/post(registerNativePushDevice)`.
     func registerNativePushDevice(_ input: Operations.RegisterNativePushDevice.Input) async throws -> Operations.RegisterNativePushDevice.Output
+    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. The latter cannot read or create registrations.
+    ///
     /// - Remark: HTTP `DELETE /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/delete(unregisterNativePushDevice)`.
     func unregisterNativePushDevice(_ input: Operations.UnregisterNativePushDevice.Input) async throws -> Operations.UnregisterNativePushDevice.Output
@@ -749,6 +751,8 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. The latter cannot read or create registrations.
+    ///
     /// - Remark: HTTP `DELETE /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/delete(unregisterNativePushDevice)`.
     internal func unregisterNativePushDevice(
@@ -8247,22 +8251,33 @@ internal enum Components {
             internal struct DataPayload: Codable, Hashable, Sendable {
                 /// - Remark: Generated from `#/components/schemas/ExploreIntentEnvelope/data/intents`.
                 internal var intents: [Components.Schemas.ExploreIntent]
+                /// - Remark: Generated from `#/components/schemas/ExploreIntentEnvelope/data/unavailableReason`.
+                internal enum UnavailableReasonPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case verify = "VERIFY"
+                    case hidden = "HIDDEN"
+                }
+                /// - Remark: Generated from `#/components/schemas/ExploreIntentEnvelope/data/unavailableReason`.
+                internal var unavailableReason: Components.Schemas.ExploreIntentEnvelope.DataPayload.UnavailableReasonPayload?
                 /// - Remark: Generated from `#/components/schemas/ExploreIntentEnvelope/data/hasMore`.
                 internal var hasMore: Swift.Bool
                 /// Creates a new `DataPayload`.
                 ///
                 /// - Parameters:
                 ///   - intents:
+                ///   - unavailableReason:
                 ///   - hasMore:
                 internal init(
                     intents: [Components.Schemas.ExploreIntent],
+                    unavailableReason: Components.Schemas.ExploreIntentEnvelope.DataPayload.UnavailableReasonPayload? = nil,
                     hasMore: Swift.Bool
                 ) {
                     self.intents = intents
+                    self.unavailableReason = unavailableReason
                     self.hasMore = hasMore
                 }
                 internal enum CodingKeys: String, CodingKey {
                     case intents
+                    case unavailableReason
                     case hasMore
                 }
             }
@@ -16872,6 +16887,10 @@ internal enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/HomeStudyEntry`.
         internal struct HomeStudyEntry: Codable, Hashable, Sendable {
+            /// Opaque editor baseline for an editable calendar entry. Send unchanged when saving.
+            ///
+            /// - Remark: Generated from `#/components/schemas/HomeStudyEntry/editRevision`.
+            internal var editRevision: Swift.String?
             /// - Remark: Generated from `#/components/schemas/HomeStudyEntry/id`.
             internal var id: Swift.String
             /// - Remark: Generated from `#/components/schemas/HomeStudyEntry/title`.
@@ -16925,6 +16944,7 @@ internal enum Components {
             /// Creates a new `HomeStudyEntry`.
             ///
             /// - Parameters:
+            ///   - editRevision: Opaque editor baseline for an editable calendar entry. Send unchanged when saving.
             ///   - id:
             ///   - title:
             ///   - location:
@@ -16942,6 +16962,7 @@ internal enum Components {
             ///   - discoverActivityId:
             ///   - timePollToken:
             internal init(
+                editRevision: Swift.String? = nil,
                 id: Swift.String,
                 title: Swift.String,
                 location: Swift.String? = nil,
@@ -16959,6 +16980,7 @@ internal enum Components {
                 discoverActivityId: Swift.String? = nil,
                 timePollToken: Swift.String? = nil
             ) {
+                self.editRevision = editRevision
                 self.id = id
                 self.title = title
                 self.location = location
@@ -16977,6 +16999,7 @@ internal enum Components {
                 self.timePollToken = timePollToken
             }
             internal enum CodingKeys: String, CodingKey {
+                case editRevision
                 case id
                 case title
                 case location
@@ -18706,6 +18729,10 @@ internal enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/NativePushDeviceRegisterRequest`.
         internal struct NativePushDeviceRegisterRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NativePushDeviceRegisterRequest/deviceId`.
+            internal var deviceId: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NativePushDeviceRegisterRequest/revocationKey`.
+            internal var revocationKey: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NativePushDeviceRegisterRequest/token`.
             internal var token: Swift.String
             /// - Remark: Generated from `#/components/schemas/NativePushDeviceRegisterRequest/platform`.
@@ -18727,22 +18754,30 @@ internal enum Components {
             /// Creates a new `NativePushDeviceRegisterRequest`.
             ///
             /// - Parameters:
+            ///   - deviceId:
+            ///   - revocationKey:
             ///   - token:
             ///   - platform:
             ///   - environment:
             ///   - userAgent:
             internal init(
+                deviceId: Swift.String? = nil,
+                revocationKey: Swift.String? = nil,
                 token: Swift.String,
                 platform: Components.Schemas.NativePushDeviceRegisterRequest.PlatformPayload,
                 environment: Components.Schemas.NativePushDeviceRegisterRequest.EnvironmentPayload,
                 userAgent: Swift.String? = nil
             ) {
+                self.deviceId = deviceId
+                self.revocationKey = revocationKey
                 self.token = token
                 self.platform = platform
                 self.environment = environment
                 self.userAgent = userAgent
             }
             internal enum CodingKeys: String, CodingKey {
+                case deviceId
+                case revocationKey
                 case token
                 case platform
                 case environment
@@ -18751,16 +18786,24 @@ internal enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/NativePushDeviceUnregisterRequest`.
         internal struct NativePushDeviceUnregisterRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NativePushDeviceUnregisterRequest/revocationKey`.
+            internal var revocationKey: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NativePushDeviceUnregisterRequest/token`.
             internal var token: Swift.String
             /// Creates a new `NativePushDeviceUnregisterRequest`.
             ///
             /// - Parameters:
+            ///   - revocationKey:
             ///   - token:
-            internal init(token: Swift.String) {
+            internal init(
+                revocationKey: Swift.String? = nil,
+                token: Swift.String
+            ) {
+                self.revocationKey = revocationKey
                 self.token = token
             }
             internal enum CodingKeys: String, CodingKey {
+                case revocationKey
                 case token
             }
         }
@@ -22530,6 +22573,14 @@ internal enum Components {
             }
             /// - Remark: Generated from `#/components/schemas/TimePoll/planningMode`.
             internal var planningMode: Components.Schemas.TimePoll.PlanningModePayload
+            /// Whether holders of a plan link can claim an available place without being on the current invitation list. Independent of the scheduling mode.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimePoll/linkJoinOpen`.
+            internal var linkJoinOpen: Swift.Bool?
+            /// Organizer only. Previous link access is ambiguous. Until explicitly reopened, only the saved invitees can reply.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimePoll/needsLinkReview`.
+            internal var needsLinkReview: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/TimePoll/phase`.
             internal enum PhasePayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case collecting = "COLLECTING"
@@ -22594,6 +22645,8 @@ internal enum Components {
             ///   - durationMinutes:
             ///   - expectedCount:
             ///   - planningMode:
+            ///   - linkJoinOpen: Whether holders of a plan link can claim an available place without being on the current invitation list. Independent of the scheduling mode.
+            ///   - needsLinkReview: Organizer only. Previous link access is ambiguous. Until explicitly reopened, only the saved invitees can reply.
             ///   - phase:
             ///   - invitationVersion:
             ///   - chosenStart:
@@ -22627,6 +22680,8 @@ internal enum Components {
                 durationMinutes: Swift.Int? = nil,
                 expectedCount: Swift.Int? = nil,
                 planningMode: Components.Schemas.TimePoll.PlanningModePayload,
+                linkJoinOpen: Swift.Bool? = nil,
+                needsLinkReview: Swift.Bool? = nil,
                 phase: Components.Schemas.TimePoll.PhasePayload,
                 invitationVersion: Swift.Int,
                 chosenStart: Foundation.Date? = nil,
@@ -22660,6 +22715,8 @@ internal enum Components {
                 self.durationMinutes = durationMinutes
                 self.expectedCount = expectedCount
                 self.planningMode = planningMode
+                self.linkJoinOpen = linkJoinOpen
+                self.needsLinkReview = needsLinkReview
                 self.phase = phase
                 self.invitationVersion = invitationVersion
                 self.chosenStart = chosenStart
@@ -22694,6 +22751,8 @@ internal enum Components {
                 case durationMinutes
                 case expectedCount
                 case planningMode
+                case linkJoinOpen
+                case needsLinkReview
                 case phase
                 case invitationVersion
                 case chosenStart
@@ -22786,6 +22845,14 @@ internal enum Components {
                     Components.Schemas.TimePoll.PlanningModePayload.self,
                     forKey: .planningMode
                 )
+                self.linkJoinOpen = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .linkJoinOpen
+                )
+                self.needsLinkReview = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .needsLinkReview
+                )
                 self.phase = try container.decode(
                     Components.Schemas.TimePoll.PhasePayload.self,
                     forKey: .phase
@@ -22858,6 +22925,8 @@ internal enum Components {
                     "durationMinutes",
                     "expectedCount",
                     "planningMode",
+                    "linkJoinOpen",
+                    "needsLinkReview",
                     "phase",
                     "invitationVersion",
                     "chosenStart",
@@ -22952,6 +23021,10 @@ internal enum Components {
             }
             /// - Remark: Generated from `#/components/schemas/TimePollListItem/planningMode`.
             internal var planningMode: Components.Schemas.TimePollListItem.PlanningModePayload?
+            /// Whether holders of a plan link can claim an available place without being on the current invitation list. Independent of the scheduling mode.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimePollListItem/linkJoinOpen`.
+            internal var linkJoinOpen: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/TimePollListItem/activitySelection`.
             internal var activitySelection: Components.Schemas.TimePollActivitySummary?
             /// - Remark: Generated from `#/components/schemas/TimePollListItem/organizer`.
@@ -23062,6 +23135,7 @@ internal enum Components {
             ///   - isOwner:
             ///   - didRespond:
             ///   - planningMode:
+            ///   - linkJoinOpen: Whether holders of a plan link can claim an available place without being on the current invitation list. Independent of the scheduling mode.
             ///   - activitySelection:
             ///   - organizer:
             ///   - peoplePreview: Existing visible participants, excluding the viewer and organizer; previews do not imply acceptance.
@@ -23085,6 +23159,7 @@ internal enum Components {
                 isOwner: Swift.Bool? = nil,
                 didRespond: Swift.Bool? = nil,
                 planningMode: Components.Schemas.TimePollListItem.PlanningModePayload? = nil,
+                linkJoinOpen: Swift.Bool? = nil,
                 activitySelection: Components.Schemas.TimePollActivitySummary? = nil,
                 organizer: Components.Schemas.TimePollListItem.OrganizerPayload? = nil,
                 peoplePreview: Components.Schemas.TimePollListItem.PeoplePreviewPayload? = nil
@@ -23108,6 +23183,7 @@ internal enum Components {
                 self.isOwner = isOwner
                 self.didRespond = didRespond
                 self.planningMode = planningMode
+                self.linkJoinOpen = linkJoinOpen
                 self.activitySelection = activitySelection
                 self.organizer = organizer
                 self.peoplePreview = peoplePreview
@@ -23132,6 +23208,7 @@ internal enum Components {
                 case isOwner
                 case didRespond
                 case planningMode
+                case linkJoinOpen
                 case activitySelection
                 case organizer
                 case peoplePreview
@@ -23214,6 +23291,10 @@ internal enum Components {
                     Components.Schemas.TimePollListItem.PlanningModePayload.self,
                     forKey: .planningMode
                 )
+                self.linkJoinOpen = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .linkJoinOpen
+                )
                 self.activitySelection = try container.decodeIfPresent(
                     Components.Schemas.TimePollActivitySummary.self,
                     forKey: .activitySelection
@@ -23246,6 +23327,7 @@ internal enum Components {
                     "isOwner",
                     "didRespond",
                     "planningMode",
+                    "linkJoinOpen",
                     "activitySelection",
                     "organizer",
                     "peoplePreview"
@@ -23742,7 +23824,15 @@ internal enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SendPollInvitationsRequest/end`.
             internal var end: Foundation.Date?
-            /// Optional total including the organizer. Generates an open fixed-time invitation on the same plan/link so friends can confirm without an availability response. When omitted, attendeeIds remains a closed roster with at least one other person.
+            /// Set explicitly when editing access. True requires a limit. False requires a closed roster and no limit.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SendPollInvitationsRequest/linkJoinOpen`.
+            internal var linkJoinOpen: Swift.Bool?
+            /// Current selected invitee IDs excluding the creator, as seen before editing. A changed roster returns 409.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SendPollInvitationsRequest/previousAttendeeIds`.
+            internal var previousAttendeeIds: [Swift.String]?
+            /// Total including the organizer for open invitations. A limit alone cannot reopen a closed or ambiguous roster on revision.
             ///
             /// - Remark: Generated from `#/components/schemas/SendPollInvitationsRequest/linkParticipantCount`.
             internal var linkParticipantCount: Swift.Int?
@@ -23804,13 +23894,17 @@ internal enum Components {
             ///   - attendeeIds:
             ///   - version:
             ///   - end: Explicit end chosen by the creator; supports half-day/full-day ranges. If omitted, older clients keep the stored duration or 60-minute fallback.
-            ///   - linkParticipantCount: Optional total including the organizer. Generates an open fixed-time invitation on the same plan/link so friends can confirm without an availability response. When omitted, attendeeIds remains a closed roster with at least one other person.
+            ///   - linkJoinOpen: Set explicitly when editing access. True requires a limit. False requires a closed roster and no limit.
+            ///   - previousAttendeeIds: Current selected invitee IDs excluding the creator, as seen before editing. A changed roster returns 409.
+            ///   - linkParticipantCount: Total including the organizer for open invitations. A limit alone cannot reopen a closed or ambiguous roster on revision.
             ///   - arrangement:
             internal init(
                 start: Foundation.Date,
                 attendeeIds: [Swift.String],
                 version: Swift.Int,
                 end: Foundation.Date? = nil,
+                linkJoinOpen: Swift.Bool? = nil,
+                previousAttendeeIds: [Swift.String]? = nil,
                 linkParticipantCount: Swift.Int? = nil,
                 arrangement: Components.Schemas.SendPollInvitationsRequest.ArrangementPayload? = nil
             ) {
@@ -23818,6 +23912,8 @@ internal enum Components {
                 self.attendeeIds = attendeeIds
                 self.version = version
                 self.end = end
+                self.linkJoinOpen = linkJoinOpen
+                self.previousAttendeeIds = previousAttendeeIds
                 self.linkParticipantCount = linkParticipantCount
                 self.arrangement = arrangement
             }
@@ -23826,6 +23922,8 @@ internal enum Components {
                 case attendeeIds
                 case version
                 case end
+                case linkJoinOpen
+                case previousAttendeeIds
                 case linkParticipantCount
                 case arrangement
             }
@@ -23847,6 +23945,14 @@ internal enum Components {
                     Foundation.Date.self,
                     forKey: .end
                 )
+                self.linkJoinOpen = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .linkJoinOpen
+                )
+                self.previousAttendeeIds = try container.decodeIfPresent(
+                    [Swift.String].self,
+                    forKey: .previousAttendeeIds
+                )
                 self.linkParticipantCount = try container.decodeIfPresent(
                     Swift.Int.self,
                     forKey: .linkParticipantCount
@@ -23860,6 +23966,8 @@ internal enum Components {
                     "attendeeIds",
                     "version",
                     "end",
+                    "linkJoinOpen",
+                    "previousAttendeeIds",
                     "linkParticipantCount",
                     "arrangement"
                 ])
@@ -24693,6 +24801,10 @@ internal enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WeeklyPlan/occurrenceDate`.
             internal var occurrenceDate: Swift.String
+            /// Date skipped because a local boundary does not exist due to a clock change.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/skippedLocalDate`.
+            internal var skippedLocalDate: Swift.String?
             /// - Remark: Generated from `#/components/schemas/WeeklyPlan/status`.
             internal enum StatusPayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case preview = "PREVIEW"
@@ -24721,6 +24833,7 @@ internal enum Components {
             ///   - startMinute:
             ///   - endMinute:
             ///   - occurrenceDate: Local calendar date in the organizer’s plan time zone.
+            ///   - skippedLocalDate: Date skipped because a local boundary does not exist due to a clock change.
             ///   - status:
             ///   - isPlus:
             ///   - draftReady:
@@ -24734,6 +24847,7 @@ internal enum Components {
                 startMinute: Swift.Int,
                 endMinute: Swift.Int,
                 occurrenceDate: Swift.String,
+                skippedLocalDate: Swift.String? = nil,
                 status: Components.Schemas.WeeklyPlan.StatusPayload,
                 isPlus: Swift.Bool,
                 draftReady: Swift.Bool,
@@ -24747,6 +24861,7 @@ internal enum Components {
                 self.startMinute = startMinute
                 self.endMinute = endMinute
                 self.occurrenceDate = occurrenceDate
+                self.skippedLocalDate = skippedLocalDate
                 self.status = status
                 self.isPlus = isPlus
                 self.draftReady = draftReady
@@ -24761,6 +24876,7 @@ internal enum Components {
                 case startMinute
                 case endMinute
                 case occurrenceDate
+                case skippedLocalDate
                 case status
                 case isPlus
                 case draftReady
@@ -24800,6 +24916,10 @@ internal enum Components {
                     Swift.String.self,
                     forKey: .occurrenceDate
                 )
+                self.skippedLocalDate = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .skippedLocalDate
+                )
                 self.status = try container.decode(
                     Components.Schemas.WeeklyPlan.StatusPayload.self,
                     forKey: .status
@@ -24825,6 +24945,7 @@ internal enum Components {
                     "startMinute",
                     "endMinute",
                     "occurrenceDate",
+                    "skippedLocalDate",
                     "status",
                     "isPlus",
                     "draftReady",
@@ -26614,6 +26735,8 @@ internal enum Operations {
             }
         }
     }
+    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. The latter cannot read or create registrations.
+    ///
     /// - Remark: HTTP `DELETE /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/delete(unregisterNativePushDevice)`.
     internal enum UnregisterNativePushDevice {
@@ -39964,12 +40087,40 @@ internal enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/api/v1/calendar/events/{eventId}/PATCH/query/scope`.
                 internal var scope: Operations.UpdateCalendarEvent.Input.Query.ScopePayload?
+                /// - Remark: Generated from `#/paths/api/v1/calendar/events/{eventId}/PATCH/query/exceptions`.
+                internal enum ExceptionsPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case review = "review"
+                    case detach = "detach"
+                }
+                /// Optional for future or all. Review saves normally unless exceptions need detaching. If the server can keep changes as independent events, a 409 returns exceptions.<revision> in error.field. Ask the user before retrying with detach and the exact revision.
+                ///
+                /// - Remark: Generated from `#/paths/api/v1/calendar/events/{eventId}/PATCH/query/exceptions`.
+                internal var exceptions: Operations.UpdateCalendarEvent.Input.Query.ExceptionsPayload?
+                /// Echo the revision shown when the editor opened. A stale edit returns 409 and must be reopened before saving.
+                ///
+                /// - Remark: Generated from `#/paths/api/v1/calendar/events/{eventId}/PATCH/query/editRevision`.
+                internal var editRevision: Swift.String?
+                /// Required with exceptions=detach. A stale revision cannot confirm new changes.
+                ///
+                /// - Remark: Generated from `#/paths/api/v1/calendar/events/{eventId}/PATCH/query/revision`.
+                internal var revision: Swift.String?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - scope: For a recurring event, update only this occurrence, this and future occurrences, or the entire series.
-                internal init(scope: Operations.UpdateCalendarEvent.Input.Query.ScopePayload? = nil) {
+                ///   - exceptions: Optional for future or all. Review saves normally unless exceptions need detaching. If the server can keep changes as independent events, a 409 returns exceptions.<revision> in error.field. Ask the user before retrying with detach and the exact revision.
+                ///   - editRevision: Echo the revision shown when the editor opened. A stale edit returns 409 and must be reopened before saving.
+                ///   - revision: Required with exceptions=detach. A stale revision cannot confirm new changes.
+                internal init(
+                    scope: Operations.UpdateCalendarEvent.Input.Query.ScopePayload? = nil,
+                    exceptions: Operations.UpdateCalendarEvent.Input.Query.ExceptionsPayload? = nil,
+                    editRevision: Swift.String? = nil,
+                    revision: Swift.String? = nil
+                ) {
                     self.scope = scope
+                    self.exceptions = exceptions
+                    self.editRevision = editRevision
+                    self.revision = revision
                 }
             }
             internal var query: Operations.UpdateCalendarEvent.Input.Query

@@ -14,10 +14,7 @@ struct MeRootView: View {
     @State private var editingPrivacy: NativeCurrentProfile?
     @State private var editingLanguages: NativeCurrentProfile?
     @State private var verifyingProfile: NativeCurrentProfile?
-    @State private var selectedAvatarPhoto: PhotosPickerItem?
     @State private var isChoosingAvatar = false
-    @State private var isPreparingAvatar = false
-    @State private var avatarIssue: String?
     @State private var hasCompletedInitialProfileLoad = false
     @State private var schoolChangeResult: NativeProfileSchoolChangeSummary?
 
@@ -29,8 +26,7 @@ struct MeRootView: View {
                         MeHeroCard(
                             profile: profile,
                             isPlus: membershipStore.membership?.isPlus == true,
-                            isPreparingAvatar: isPreparingAvatar || store.isSaving || selectedAvatarPhoto != nil,
-                            avatarIssue: avatarIssue,
+                            isPreparingAvatar: store.isSaving,
                             onChangeAvatar: { isChoosingAvatar = true },
                             onEditProfile: { editingProfile = profile }
                         )
@@ -92,7 +88,7 @@ struct MeRootView: View {
                             }
 
                             SSManagementRow(
-                                title: AppLocalization.string("Languages"),
+                                title: AppLocalization.string("Conversation languages"),
                                 value: languageSummary(profile.languages),
                                 systemImage: "character.bubble",
                                 showDivider: false,
@@ -189,7 +185,7 @@ struct MeRootView: View {
             if let profile = store.profile {
                 SystemAvatarPickerSheet(
                     profile: profile,
-                    selectedPhoto: $selectedAvatarPhoto,
+                    onUpload: { await store.uploadAvatar($0, using: session) },
                     issue: store.issue
                 ) { id in
                     await store.saveSystemAvatar(id, using: session)
@@ -236,9 +232,6 @@ struct MeRootView: View {
                 await store.load(using: session)
             }
         }
-        .onChange(of: selectedAvatarPhoto) { _, item in
-            Task { await uploadAvatar(from: item) }
-        }
         .task {
             await loadProfile()
         }
@@ -248,30 +241,6 @@ struct MeRootView: View {
         await store.load(using: session)
         hasCompletedInitialProfileLoad = true
         await membershipStore.load(using: session)
-    }
-
-    private func uploadAvatar(from item: PhotosPickerItem?) async {
-        guard let item else { return }
-        isPreparingAvatar = true
-        avatarIssue = nil
-        defer {
-            isPreparingAvatar = false
-            selectedAvatarPhoto = nil
-        }
-
-        do {
-            guard let data = try await item.loadTransferable(type: Data.self),
-                  let draft = ProfileAvatarPreprocessor.makeDraft(from: data)
-            else {
-                avatarIssue = AppLocalization.string( "That photo could not be read.")
-                return
-            }
-            if !(await store.uploadAvatar(draft, using: session)) {
-                avatarIssue = store.issue ?? AppLocalization.string( "The profile photo could not be uploaded.")
-            }
-        } catch {
-            avatarIssue = AppLocalization.string( "That photo could not be read.")
-        }
     }
 
     private func languageSummary(_ languages: [NativeCoordinationLanguage]?) -> String {
@@ -353,27 +322,82 @@ private struct SchoolChangeResultBanner: View {
 }
 
 
+/// A selection remains local until the user explicitly saves the visible preview.
+struct ProfileAvatarSelection {
+    let originalPreset: String?
+    private(set) var presetID: String?
+    private(set) var preview: NativeProfileAvatarDraft?
+    private(set) var requestID: UUID?
+    private(set) var unreadable = false
+
+    init(originalPreset: String?) {
+        self.originalPreset = originalPreset
+        presetID = originalPreset
+    }
+
+    var canSave: Bool {
+        preview != nil || (presetID != nil && presetID != originalPreset)
+    }
+
+    mutating func cancel() {
+        self = Self(originalPreset: originalPreset)
+    }
+
+    mutating func choosePreset(_ id: String) {
+        cancel()
+        presetID = id
+    }
+
+    mutating func beginPhoto() {
+        cancel()
+        // A second selection of the same Photos asset is still a new request.
+        requestID = UUID()
+    }
+
+    mutating func finishPhoto(_ draft: NativeProfileAvatarDraft?, for id: UUID) {
+        guard id == requestID else { return }
+        requestID = nil
+        unreadable = draft == nil
+        preview = draft
+        if draft != nil { presetID = nil }
+    }
+
+    @MainActor
+    func save(upload: (NativeProfileAvatarDraft) async -> Bool, preset: (String) async -> Bool) async -> Bool {
+        guard canSave else { return false }
+        if let preview { return await upload(preview) }
+        guard let presetID else { return false }
+        return await preset(presetID)
+    }
+}
+
 private struct SystemAvatarPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let profile: NativeCurrentProfile
-    @Binding var selectedPhoto: PhotosPickerItem?
+    @State private var selectedPhoto: PhotosPickerItem?
+    @State private var draft: ProfileAvatarSelection
+    let onUpload: (NativeProfileAvatarDraft) async -> Bool
     let issue: String?
     let onSave: (String) async -> Bool
-    @State private var selection: String?
     @State private var isSaving = false
 
     init(
         profile: NativeCurrentProfile,
-        selectedPhoto: Binding<PhotosPickerItem?>,
+        onUpload: @escaping (NativeProfileAvatarDraft) async -> Bool,
         issue: String?,
         onSave: @escaping (String) async -> Bool
     ) {
         self.profile = profile
-        _selectedPhoto = selectedPhoto
+        self.onUpload = onUpload
         self.issue = issue
         self.onSave = onSave
-        _selection = State(initialValue: NativeSystemAvatar.presetID(for: profile.avatarUrl))
+        _draft = State(initialValue: ProfileAvatarSelection(originalPreset: NativeSystemAvatar.presetID(for: profile.avatarUrl)))
+    }
+
+    private var selection: String? { draft.presetID }
+    private var photoError: String? {
+        draft.unreadable ? AppLocalization.string("That photo could not be read.") : nil
     }
 
     private var previewName: String {
@@ -386,11 +410,17 @@ private struct SystemAvatarPickerSheet: View {
             ScrollView {
                 VStack(spacing: SideSeatTheme.spaceXL) {
                     VStack(spacing: SideSeatTheme.spaceSM) {
-                        ProfileAvatar(url: selection ?? profile.avatarUrl, name: profile.displayName, size: 88)
-                        Text(previewName)
+                        if let pendingPhoto = draft.preview, let image = UIImage(data: pendingPhoto.data) {
+                            Image(uiImage: image)
+                                .resizable().scaledToFill().frame(width: 88, height: 88)
+                                .clipShape(Circle()).accessibilityIdentifier("pending-avatar-preview")
+                        } else {
+                            ProfileAvatar(url: selection ?? profile.avatarUrl, name: profile.displayName, size: 88)
+                        }
+                        Text(draft.preview == nil ? previewName : AppLocalization.string("Photo preview"))
                             .font(.headline)
                             .accessibilityIdentifier("system-avatar-preview-name")
-                        Text("A little companion, a familiar face.")
+                        Text("Your avatar appears in chats, plans and your profile.")
                             .font(.subheadline)
                             .foregroundStyle(SideSeatTheme.textSecondaryStrong)
                             .multilineTextAlignment(.center)
@@ -413,7 +443,10 @@ private struct SystemAvatarPickerSheet: View {
                             alignment: .center, spacing: 16
                         ) {
                             ForEach(NativeSystemAvatar.all) { avatar in
-                                Button { selection = avatar.id } label: {
+                                Button {
+                                    selectedPhoto = nil
+                                    draft.choosePreset(avatar.id)
+                                } label: {
                                     VStack(spacing: 8) {
                                         Image(avatar.assetName)
                                             .resizable().scaledToFit()
@@ -450,7 +483,7 @@ private struct SystemAvatarPickerSheet: View {
                             }
                         }
                     }
-                    if let issue {
+                    if let issue = photoError ?? issue {
                         Text(issue)
                             .font(.footnote)
                             .foregroundStyle(SideSeatTheme.danger)
@@ -463,28 +496,39 @@ private struct SystemAvatarPickerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark") { dismiss() }.ssToolbarAction().disabled(isSaving)
+                    Button("Cancel", systemImage: "xmark") {
+                        draft.cancel()
+                        selectedPhoto = nil
+                        dismiss()
+                    }.ssToolbarAction().disabled(isSaving)
                 }.ssStandaloneAction()
             }
             .safeAreaInset(edge: .bottom) {
                 SSFlowActionDock(
                     title: AppLocalization.string(dynamicTypeSize.isAccessibilitySize ? "Save" : "Save avatar"),
                     detail: dynamicTypeSize.isAccessibilitySize ? "" : AppLocalization.string("Your avatar appears in chats, plans and your profile."),
-                    isLoading: isSaving,
-                    isEnabled: selection != nil && selection != NativeSystemAvatar.presetID(for: profile.avatarUrl),
+                    isLoading: isSaving || draft.requestID != nil,
+                    isEnabled: draft.canSave && !isSaving,
                     accessibilityID: "system-avatar-save"
                 ) {
-                    guard let selection else { return }
+                    guard draft.canSave, !isSaving else { return }
                     isSaving = true
-                    Task {
-                        if await onSave(selection) { dismiss() }
-                        isSaving = false
+                    Task { [draft] in
+                        defer { isSaving = false }
+                        if await draft.save(upload: onUpload, preset: onSave) { dismiss() }
                     }
                 }
             }
             .interactiveDismissDisabled(isSaving)
             .onChange(of: selectedPhoto) { _, item in
-                if item != nil { dismiss() }
+                if item != nil { draft.beginPhoto() }
+            }
+            .task(id: draft.requestID) { [request = draft.requestID, item = selectedPhoto] in
+                guard let request, let item else { return }
+                let data = try? await item.loadTransferable(type: Data.self)
+                guard !Task.isCancelled, draft.requestID == request, selectedPhoto == item else { return }
+                draft.finishPhoto(data.flatMap { ProfileAvatarPreprocessor.makeDraft(from: $0) }, for: request)
+                selectedPhoto = nil
             }
             .ssFlowSheet()
         }
@@ -496,7 +540,6 @@ private struct MeHeroCard: View {
     let profile: NativeCurrentProfile
     let isPlus: Bool
     let isPreparingAvatar: Bool
-    let avatarIssue: String?
     let onChangeAvatar: () -> Void
     let onEditProfile: () -> Void
 
@@ -537,7 +580,7 @@ private struct MeHeroCard: View {
                 }
 
                 Button(action: onEditProfile) {
-                    HStack(spacing: 14) {
+                    HStack(spacing: dynamicTypeSize.isAccessibilitySize ? 4 : 14) {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(profile.displayName)
                                 .font(.title3.weight(.semibold))
@@ -564,11 +607,12 @@ private struct MeHeroCard: View {
                         }
                         .layoutPriority(1)
 
-                        Spacer(minLength: 4)
-
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                     .contentShape(Rectangle())
                 }
@@ -586,14 +630,7 @@ private struct MeHeroCard: View {
                     .padding(14)
             }
 
-            if let avatarIssue {
-                Divider().opacity(0.5)
-                Text(avatarIssue)
-                    .font(.footnote)
-                    .foregroundStyle(SideSeatTheme.danger)
-                    .padding(14)
-                    .accessibilityIdentifier("profile-avatar-error")
-            }
+
         }
     }
 

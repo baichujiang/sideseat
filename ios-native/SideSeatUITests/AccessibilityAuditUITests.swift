@@ -124,11 +124,18 @@ final class AccessibilityAuditUITests: XCTestCase {
         let scope = app.buttons["course-scope"]
         XCTAssertTrue(scope.exists)
         XCTAssertGreaterThanOrEqual(scope.frame.height, 44)
-        scope.tap()
-        app.buttons["Beliebt"].tap()
-        XCTAssertEqual(scope.value as? String, "Beliebt")
-        scope.tap()
-        app.buttons["Meine Kurse"].tap()
+        for (key, title) in [("popular", "Beliebt"), ("enrolled", "Meine Kurse")] {
+            XCTAssertTrue(scope.isHittable)
+            scope.tap()
+            let choice = app.buttons.matching(NSPredicate(
+                format: "identifier == %@ OR label == %@", "course-filter-" + key, title
+            )).firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 4))
+            XCTAssertEqual(choice.label, title)
+            choice.tap()
+            XCTAssertTrue(choice.waitForNonExistence(timeout: 4))
+            XCTAssertEqual(scope.value as? String, title)
+        }
         XCTAssertEqual(scope.value as? String, "Meine Kurse")
         let header = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         header.name = "Course controls at accessibility5"
@@ -148,6 +155,12 @@ final class AccessibilityAuditUITests: XCTestCase {
         let instructor = app.descendants(matching: .any)["course-instructor-visual-ui-course"]
         XCTAssertTrue(instructor.exists)
         XCTAssertGreaterThanOrEqual(instructor.frame.height, 32)
+
+        let archived = app.buttons["course-archived-entry"]
+        for _ in 0..<6 where !archived.isHittable { list.swipeUp() }
+        XCTAssertTrue(archived.isHittable)
+        XCTAssertEqual(archived.label, "Archivierte Kurse")
+        XCTAssertGreaterThan(archived.frame.height, 90)
 
         let tabButtons = app.tabBars.buttons.allElementsBoundByIndex
         XCTAssertEqual(tabButtons.count, 5)
@@ -188,7 +201,7 @@ final class AccessibilityAuditUITests: XCTestCase {
 
         let home = app.descendants(matching: .any)["together-home"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 6))
-        app.buttons["together-tab-intentions"].tap()
+        XCTAssertFalse(app.buttons["together-tab-intentions"].exists)
         let addIntent = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["together-add-intent", "together-add-first-intent"])).firstMatch
         for _ in 0..<10 where !addIntent.exists || !addIntent.isHittable {
             app.scrollViews.firstMatch.swipeDown()
@@ -198,15 +211,24 @@ final class AccessibilityAuditUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(addIntent.frame.width, 44)
         XCTAssertGreaterThanOrEqual(addIntent.frame.height, 44)
 
-        app.buttons["together-tab-recommendations"].tap()
-        let decision = app.descendants(matching: .any)["mutual-opportunity-actions-cmutualui0000000000000001"].firstMatch
-        for _ in 0..<10 where !decision.exists || !decision.isHittable {
-            app.scrollViews.firstMatch.swipeUp()
+        let picker = app.buttons["together-section-menu"]
+        XCTAssertTrue(picker.isHittable)
+        picker.tap()
+        let recommendations = app.buttons["together-tab-recommendations"]
+        XCTAssertTrue(recommendations.waitForExistence(timeout: 4))
+        recommendations.tap()
+        XCTAssertTrue(recommendations.waitForNonExistence(timeout: 4))
+        let decision = app.buttons["mutual-opportunity-message-cmutualui0000000000000001"]
+        let feed = app.scrollViews["together-section-recommendations"]
+        XCTAssertTrue(feed.waitForExistence(timeout: 5))
+        for _ in 0..<14 {
+            if decision.exists, feed.frame.intersects(decision.frame), decision.isHittable { break }
+            feed.swipeUp()
         }
         XCTAssertTrue(decision.exists)
         XCTAssertTrue(decision.isHittable)
         XCTAssertGreaterThanOrEqual(decision.frame.height, 44)
-        XCTAssertTrue(decision.label.contains("Choose") || decision.label.contains("interest"), "The decision buttons need an accessible group label")
+        XCTAssertEqual(decision.label, "Say hello", "The primary action must announce what it does")
 
         let tabButtons = app.tabBars.buttons.allElementsBoundByIndex
         XCTAssertEqual(tabButtons.count, 5)
@@ -224,69 +246,97 @@ final class AccessibilityAuditUITests: XCTestCase {
     func testCreatePlanNavigationAtLargestDynamicType() {
         let app = XCUIApplication()
         app.launchArguments = [
-            "--ui-testing-authenticated",
-            "--ui-testing-skip-tutorial",
-            "--ui-testing-dynamic-type-accessibility",
+            "--ui-testing-authenticated", "--ui-testing-ephemeral-credentials",
+            "--ui-testing-skip-tutorial", "--ui-testing-plans-empty", "--ui-testing-local-api",
+            "--ui-testing-dynamic-type-accessibility", "--ui-testing-language=de",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
             "--ui-testing-appearance=light",
         ]
+        app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
+        func capture(_ name: String) {
+            let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
 
-        tabButton(in: app, labels: ["Discover", "发现"]).tap()
-        let publish = app.buttons["discover-publish"]
-        XCTAssertTrue(publish.waitForExistence(timeout: 8))
-        publish.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["create-chooser-sheet"].waitForExistence(timeout: 5))
-        app.buttons["create-buddy-post"].tap()
-        let createView = app.descendants(matching: .any)["buddy-create-view"]
-        XCTAssertTrue(createView.waitForExistence(timeout: 6))
-        let titleField = app.textViews["buddy-title"]
-        XCTAssertTrue(titleField.waitForExistence(timeout: 3))
-        XCTAssertGreaterThanOrEqual(titleField.frame.height, 44)
-
-        let cancel = app.buttons["buddy-cancel"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 3))
+        let plans = app.tabBars.buttons["Pläne"]
+        XCTAssertTrue(plans.waitForExistence(timeout: 10))
+        plans.tap()
+        let start = app.buttons["plans-create-primary"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        XCTAssertTrue(start.isHittable)
+        XCTAssertGreaterThanOrEqual(start.frame.height, 44)
+        start.tap()
+        let form = app.descendants(matching: .any)["plan-create-information"].firstMatch
+        XCTAssertTrue(form.waitForExistence(timeout: 6))
+        let title = app.descendants(matching: .any)["time-poll-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        capture("Start a plan at accessibility5")
+        XCTAssertTrue(title.isHittable)
+        XCTAssertGreaterThanOrEqual(title.frame.height, 44)
+        let cancel = app.buttons["time-poll-create-cancel"]
         XCTAssertTrue(cancel.isHittable)
         XCTAssertGreaterThanOrEqual(cancel.frame.height, 36)
-        let screenFrame = app.windows.firstMatch.frame
-        XCTAssertTrue(screenFrame.intersects(cancel.frame))
+        let screen = app.windows.firstMatch.frame
+        XCTAssertTrue(screen.intersects(cancel.frame))
+        let next = app.buttons["time-poll-create-confirm"]
+        XCTAssertFalse(next.isEnabled)
+        title.tap()
+        title.typeText("Bibliothek\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertTrue(next.isEnabled)
 
-        for (identifier, minimumHeight) in [
-            ("buddy-section-plan-details", CGFloat(40)),
-            ("buddy-post-settings", CGFloat(44)),
-        ] {
-            let header = app.descendants(matching: .any)[identifier]
-            for _ in 0..<10 where !header.exists || !screenFrame.intersects(header.frame) {
-                app.swipeUp()
+        func reveal(_ element: XCUIElement) {
+            for _ in 0..<8 {
+                let frame = element.exists ? element.frame : .zero
+                let top = cancel.frame.maxY
+                let bottom = next.frame.minY
+                if !frame.isEmpty && frame.midY >= top && frame.midY < bottom && element.isHittable { break }
+                if !frame.isEmpty && frame.minY < top { form.swipeDown(velocity: .slow) }
+                else { form.swipeUp(velocity: .slow) }
             }
-            XCTAssertTrue(header.exists)
-            XCTAssertTrue(screenFrame.intersects(header.frame))
-            XCTAssertGreaterThanOrEqual(header.frame.height, minimumHeight)
+            XCTAssertTrue(element.isHittable)
+            XCTAssertTrue(screen.intersects(element.frame))
+            XCTAssertGreaterThanOrEqual(element.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(element.frame.width, 44)
         }
-
-        let settings = app.buttons["buddy-post-settings"]
-        XCTAssertTrue(settings.isHittable)
-        settings.tap()
-        XCTAssertTrue(app.staticTexts["buddy-section-visibility"].waitForExistence(timeout: 3))
-        let settingsForm = app.collectionViews.firstMatch
-        for identifier in ["buddy-section-expiry", "buddy-footer-expiry"] {
-            let element = app.staticTexts[identifier]
-            for _ in 0..<8 where !element.exists || !screenFrame.intersects(element.frame) {
-                settingsForm.swipeUp()
-            }
-            XCTAssertTrue(element.exists)
-            XCTAssertTrue(screenFrame.intersects(element.frame))
+        let dates = app.buttons["plan-date-options"]
+        reveal(dates)
+        dates.tap()
+        let picker = app.descendants(matching: .any)["time-poll-dates"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        capture("Candidate date selection at accessibility5")
+        reveal(dates)
+        dates.tap()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 5))
+        for id in ["time-poll-from", "time-poll-until", "plan-start-together"] {
+            reveal(app.buttons[id])
         }
-        let editorDone = app.buttons["buddy-editor-done"]
-        XCTAssertTrue(editorDone.waitForExistence(timeout: 3))
-        editorDone.tap()
-
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = "Create plan navigation at accessibility5"
-        attachment.lifetime = .keepAlways
-        add(attachment)
-
+        let suggestions = app.buttons["plan-start-together"]
+        let previous = suggestions.value as? String
+        suggestions.tap()
+        XCTAssertNotEqual(suggestions.value as? String, previous)
+        capture("Plan hours and suggestions at accessibility5")
+        XCTAssertTrue(cancel.isHittable)
         cancel.tap()
-        XCTAssertFalse(createView.waitForExistence(timeout: 2))
+        XCTAssertTrue(form.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+    }
+
+    func testInboxAccessibilityWithUnreadMessages() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-testing-authenticated", "--ui-testing-ephemeral-credentials",
+            "--ui-testing-local-api", "--ui-testing-skip-tutorial", "--ui-testing-chats",
+            "--ui-testing-language=en", "--ui-testing-appearance=light",
+        ]
+        app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
+        app.launch()
+        XCTAssertTrue(app.buttons["inbox-row-ui-connection"].waitForExistence(timeout: 8))
+        try performAudit(in: app)
     }
 
     func testChatsLayoutAtLargestDynamicType() {
@@ -298,6 +348,8 @@ final class AccessibilityAuditUITests: XCTestCase {
             "--ui-testing-dynamic-type-accessibility",
             "--ui-testing-appearance=light",
         ]
+        app.launchArguments += ["--ui-testing-ephemeral-credentials", "--ui-testing-local-api"]
+        app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
 
         let inbox = app.descendants(matching: .any)["inbox-list"]
@@ -327,26 +379,41 @@ final class AccessibilityAuditUITests: XCTestCase {
         let plansRoot = app.descendants(matching: .any)["plans-root"]
         XCTAssertTrue(plansRoot.waitForExistence(timeout: 5))
 
-        let needsResponseSection = app.descendants(matching: .any)["plans-section-waiting-response"]
+        let waiting = app.scrollViews["plans-scroll-waitingResponse"].firstMatch
+        XCTAssertTrue(waiting.waitForExistence(timeout: 5))
+        let initialPlans = XCTAttachment(screenshot: app.screenshot())
+        initialPlans.name = "Plans on arrival from Messages at accessibility5"
+        initialPlans.lifetime = .keepAlways
+        add(initialPlans)
+        let needsResponseSection = waiting.descendants(matching: .any)["plans-waiting-incoming-heading"].firstMatch
         XCTAssertTrue(needsResponseSection.waitForExistence(timeout: 3))
         XCTAssertTrue(
             screenFrame.intersects(needsResponseSection.frame),
             "The needs-response section should be visible when the page opens."
         )
+        let incoming = waiting.descendants(matching: .any)["plans-needs-you"].firstMatch
+        let count = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"),
+            object: needsResponseSection)
+        XCTAssertEqual(XCTWaiter.wait(for: [count], timeout: 5), .completed)
         XCTAssertEqual(needsResponseSection.value as? String, "1")
 
-        let pendingPlan = app.buttons["plans-row-ui-plan-1"]
-        for _ in 0..<8 where !pendingPlan.exists || !pendingPlan.isHittable {
-            plansRoot.swipeUp()
+        let pendingPlan = waiting.buttons["plans-row-ui-plan-1"].firstMatch
+        let viewport = waiting.frame.intersection(screenFrame).insetBy(dx: 4, dy: 8)
+        for _ in 0..<8 {
+            let frame = pendingPlan.exists ? pendingPlan.frame : .zero
+            if frame.intersection(viewport).height >= 44 && viewport.contains(CGPoint(x: frame.midX, y: frame.midY)) { break }
+            if !frame.isEmpty && frame.midY < viewport.minY { waiting.swipeDown(velocity: .slow) }
+            else { waiting.swipeUp(velocity: .slow) }
         }
-        XCTAssertTrue(pendingPlan.exists)
-        XCTAssertTrue(screenFrame.intersects(pendingPlan.frame))
-        XCTAssertTrue(pendingPlan.isHittable)
-
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = "Pending plans at accessibility5"
         attachment.lifetime = .keepAlways
         add(attachment)
+        XCTAssertTrue(incoming.exists)
+        XCTAssertTrue(pendingPlan.exists)
+        XCTAssertGreaterThanOrEqual(pendingPlan.frame.intersection(viewport).height, 44)
+        XCTAssertTrue(screenFrame.intersects(pendingPlan.frame))
+        XCTAssertTrue(pendingPlan.isHittable)
     }
 
     func testPlanCardActionsAtLargestDynamicType() {
@@ -360,6 +427,9 @@ final class AccessibilityAuditUITests: XCTestCase {
             "--ui-testing-appearance=light",
             "--ui-testing-language=de",
         ]
+        app.launchArguments += ["--ui-testing-local-api", "--ui-testing-ephemeral-credentials",
+                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
 
         XCTAssertFalse(app.buttons["inbox-pending-plans"].exists)
@@ -369,28 +439,86 @@ final class AccessibilityAuditUITests: XCTestCase {
         XCTAssertTrue(plansTab.waitForExistence(timeout: 8))
         plansTab.tap()
 
-        let planRow = app.buttons["plans-row-ui-plan-1"]
-        for _ in 0..<5 where !planRow.exists || !planRow.isHittable { app.swipeUp() }
-        XCTAssertTrue(planRow.waitForExistence(timeout: 5))
-        planRow.tap()
+        let waiting = app.scrollViews["plans-scroll-waitingResponse"].firstMatch
+        XCTAssertTrue(waiting.waitForExistence(timeout: 8))
+        let planRow = waiting.buttons["plans-row-ui-plan-1"].firstMatch
+        let viewport = waiting.frame.intersection(app.windows.firstMatch.frame).insetBy(dx: 4, dy: 8)
+        for _ in 0..<8 {
+            let frame = planRow.exists ? planRow.frame : .zero
+            if frame.intersection(viewport).height >= 44 { break }
+            if !frame.isEmpty && frame.midY < viewport.minY { waiting.swipeDown(velocity: .slow) }
+            else { waiting.swipeUp(velocity: .slow) }
+        }
+        let visible = planRow.frame.intersection(viewport)
+        let list = XCTAttachment(screenshot: app.screenshot())
+        list.name = "Invitation row at accessibility5"
+        list.lifetime = .keepAlways
+        add(list)
+        XCTAssertGreaterThanOrEqual(visible.width, 44)
+        XCTAssertGreaterThanOrEqual(visible.height, 44)
+        XCTAssertTrue(planRow.isEnabled)
+        // When the card is taller than the viewport, tap a visible target inside it.
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: visible.midX - app.frame.minX, dy: visible.midY - app.frame.minY)).tap()
 
-        let chat = app.scrollViews["direct-chat"]
-        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].firstMatch.waitForExistence(timeout: 8))
+        let chat = app.descendants(matching: .any)["chat-message-list"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 8))
+        let ready = app.descendants(matching: .any)["chat-initial-loading"].firstMatch.waitForNonExistence(timeout: 8)
+        let opening = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        opening.name = "Incoming invitation opened from Plans at accessibility5"
+        opening.lifetime = .keepAlways
+        add(opening)
+        XCTAssertTrue(ready, "The focused invitation must replace the initial chat loading screen.")
         let actions = app.descendants(matching: .any)["plan-card-actions-ui-plan-1"]
         XCTAssertTrue(actions.waitForExistence(timeout: 5))
 
         let buttons: [(element: XCUIElement, label: String)] = [
-            (app.buttons["plan-card-accept-ui-plan-1"], "Annehmen"),
+            (app.buttons["plan-card-accept-ui-plan-1"], "Teilnahme bestätigen"),
+            (app.buttons["plan-card-decline-ui-plan-1"], "Ich kann nicht teilnehmen"),
             (app.buttons["plan-card-counter-ui-plan-1"], "Neue Zeit vorschlagen"),
-            (app.buttons["plan-card-decline-ui-plan-1"], "Ablehnen"),
         ]
         let screenFrame = app.windows.firstMatch.frame
         for button in buttons {
-            for _ in 0..<8 where !button.element.exists || !button.element.isHittable {
-                chat.swipeUp()
+            // A drag over the bubble must scroll the thread without invoking its long-press menu.
+            // Stop the gesture before lifting so short follow-up drags don't skip an action.
+            var lastFrame: CGRect?
+            var stalled = 0
+            for attempt in 0..<12 {
+                let viewport = chat.frame.intersection(screenFrame).insetBy(dx: 4, dy: 8)
+                let target = button.element.exists ? button.element.frame : .zero
+                if viewport.intersection(target).height >= 44 && button.element.isHittable { break }
+                print("Plan action \(button.label), drag \(attempt): frame \(target), viewport \(viewport)")
+                let delta = target.isEmpty ? viewport.height : target.midY - viewport.midY
+                let distance = min(viewport.height * 0.8, max(52, abs(delta)))
+                let dy = delta < 0 ? distance : -distance
+                let origin = app.coordinate(withNormalizedOffset: .zero)
+                stalled = !target.isEmpty && target == lastFrame ? stalled + 1 : 0
+                lastFrame = target
+                // Diagnose a blocked bubble separately from a blocked scroll view. A margin
+                // drag is diagnostic only and must never turn a failed central drag into a pass.
+                let checkMargin = stalled >= 2 && !viewport.intersects(target)
+                let x = checkMargin ? viewport.maxX - 24 : viewport.midX
+                let start = origin.withOffset(CGVector(dx: x, dy: viewport.midY - dy / 2))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
+                            withVelocity: .slow, thenHoldForDuration: 0.15)
+                if checkMargin {
+                    let diagnostic = XCTAttachment(screenshot: app.screenshot())
+                    diagnostic.name = "Invitation after a diagnostic margin drag"
+                    diagnostic.lifetime = .keepAlways
+                    add(diagnostic)
+                    XCTFail("Dragging the card twice did not scroll. Before margin drag: \(target), after: \(button.element.frame).")
+                    return
+                }
             }
+            let photo = XCTAttachment(screenshot: app.screenshot())
+            photo.name = "Invitation action \(button.label) at accessibility5"
+            photo.lifetime = .keepAlways
+            add(photo)
             XCTAssertTrue(button.element.exists)
+            XCTAssertTrue(button.element.isEnabled)
             XCTAssertTrue(button.element.isHittable)
+            XCTAssertGreaterThanOrEqual(chat.frame.intersection(screenFrame).intersection(button.element.frame).height, 44)
             XCTAssertTrue(screenFrame.intersects(button.element.frame))
             XCTAssertGreaterThanOrEqual(button.element.frame.width, 44)
             XCTAssertGreaterThanOrEqual(button.element.frame.height, 44)
@@ -401,6 +529,8 @@ final class AccessibilityAuditUITests: XCTestCase {
         attachment.name = "Plan response actions at accessibility5"
         attachment.lifetime = .keepAlways
         add(attachment)
+        app.buttons["plan-card-counter-ui-plan-1"].tap()
+        XCTAssertTrue(app.buttons["plan-create-submit"].waitForExistence(timeout: 5))
     }
 
     func testMeProfileUsesFullWidthAtLargestGermanText() {
@@ -567,24 +697,64 @@ final class AccessibilityAuditUITests: XCTestCase {
             "--ui-testing-appearance=light",
             "--ui-testing-language=de",
         ]
+        app.launchArguments += ["--ui-testing-ephemeral-credentials", "--ui-testing-local-api"]
+        app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
 
         let inbox = app.descendants(matching: .any)["inbox-list"]
         XCTAssertTrue(inbox.waitForExistence(timeout: 8))
-        let row = app.descendants(matching: .any)["inbox-row-ui-connection-leo"]
-        for _ in 0..<8 where !row.exists || !row.isHittable {
-            inbox.swipeUp()
+        // A full swipe at accessibility5 can skip the second virtualized row.
+        // Narrow the inbox through its real peer-name search, then open the result.
+        let search = app.searchFields["inbox-search-field"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("leo\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        let row = app.buttons["inbox-row-ui-connection-leo"].firstMatch
+        let tabBar = app.tabBars.firstMatch
+        let minY = search.frame.maxY + 8
+        let maxY = tabBar.frame.minY - 8
+        let viewport = inbox.frame.intersection(CGRect(x: app.frame.minX, y: minY,
+            width: app.frame.width, height: maxY - minY))
+        for _ in 0..<4 {
+            let frame = row.exists ? row.frame : .zero
+            if frame.intersection(viewport).height >= 44 && viewport.contains(CGPoint(x: frame.midX, y: frame.midY)) { break }
+            if !frame.isEmpty && frame.midY < minY { inbox.swipeDown(velocity: .slow) }
+            else { inbox.swipeUp(velocity: .slow) }
         }
-        XCTAssertTrue(row.exists)
+        let result = XCTAttachment(screenshot: app.screenshot())
+        result.name = "German inbox search for Leo at accessibility5"
+        result.lifetime = .keepAlways
+        add(result)
+        XCTAssertTrue(row.waitForExistence(timeout: 3))
+        let visible = row.frame.intersection(viewport)
+        XCTAssertGreaterThanOrEqual(visible.height, 44)
         XCTAssertTrue(row.isHittable)
-        row.tap()
-
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: visible.midX - app.frame.minX, dy: visible.midY - app.frame.minY)).tap()
+        let opened = app.descendants(matching: .any)["direct-chat"].firstMatch.waitForExistence(timeout: 8)
+        let entry = XCTAttachment(screenshot: app.screenshot())
+        entry.name = "Leo conversation after tapping a visible inbox row"
+        entry.lifetime = .keepAlways
+        add(entry)
+        XCTAssertTrue(opened)
+        let messages = app.scrollViews["chat-message-list"].firstMatch
+        XCTAssertTrue(messages.waitForExistence(timeout: 5))
         let bubble = app.descendants(matching: .any)["chat-bubble-ui-leo-msg-2"]
         XCTAssertTrue(bubble.waitForExistence(timeout: 5))
+        for _ in 0..<3 where bubble.frame.intersection(messages.frame).height < 44 {
+            if bubble.frame.midY < messages.frame.minY { messages.swipeDown(velocity: .slow) }
+            else { messages.swipeUp(velocity: .slow) }
+        }
+        XCTAssertTrue(bubble.isHittable)
         bubble.press(forDuration: 0.8)
 
         let menu = app.descendants(matching: .any)["chat-context-action-menu"].firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "Chat context menu at accessibility5"
+        attachment.lifetime = .keepAlways
+        add(attachment)
         let screenFrame = app.windows.firstMatch.frame
         XCTAssertTrue(screenFrame.contains(menu.frame))
 
@@ -600,11 +770,6 @@ final class AccessibilityAuditUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(action.frame.height, 44)
             XCTAssertTrue(menu.frame.contains(action.frame))
         }
-
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = "Chat context menu at accessibility5"
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 
     func testCalendarConnectionsAtLargestDynamicType() throws {
@@ -677,12 +842,33 @@ final class AccessibilityAuditUITests: XCTestCase {
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
             "--ui-testing-language=de", "--ui-testing-appearance=light",
         ]
+        app.launchArguments += ["--ui-testing-local-api", "--ui-testing-ephemeral-credentials"]
+        app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
-        let conversation = app.descendants(matching: .any)["inbox-row-ui-connection"].firstMatch
+        let inbox = app.descendants(matching: .any)["inbox-list"].firstMatch
+        XCTAssertTrue(inbox.waitForExistence(timeout: 8))
+        let conversation = app.buttons["inbox-row-ui-connection"].firstMatch
         XCTAssertTrue(conversation.waitForExistence(timeout: 8))
+        let bottom = app.tabBars.firstMatch.frame.minY
+        for _ in 0..<5 where conversation.frame.midY > bottom - 24 {
+            inbox.swipeUp(velocity: .slow)
+        }
+        let row = XCTAttachment(screenshot: app.screenshot())
+        row.name = "Conversation row before creating invitation"
+        row.lifetime = .keepAlways
+        add(row)
+        XCTAssertTrue(conversation.isHittable)
         conversation.tap()
+        let chat = app.descendants(matching: .any)["direct-chat"].firstMatch
+        let entered = chat.waitForExistence(timeout: 8)
+        let entry = XCTAttachment(screenshot: app.screenshot())
+        entry.name = "Plan entry from direct chat at accessibility5"
+        entry.lifetime = .keepAlways
+        add(entry)
+        XCTAssertTrue(entered)
         let propose = app.buttons["chat-composer-plan"]
-        XCTAssertTrue(propose.waitForExistence(timeout: 5))
+        XCTAssertTrue(propose.waitForExistence(timeout: 8))
+        XCTAssertTrue(propose.isHittable)
         propose.tap()
 
         let submit = app.buttons["plan-create-submit"]
@@ -692,11 +878,15 @@ final class AccessibilityAuditUITests: XCTestCase {
         opening.lifetime = .keepAlways
         add(opening)
 
-        let form = app.scrollViews["plan-create-sheet"]
+        let form = app.descendants(matching: .any)["plan-create-sheet"].firstMatch
         XCTAssertTrue(form.exists)
         let title = app.textFields["plan-create-title"]
-        for _ in 0..<8 where !title.isHittable || title.frame.midY > submit.frame.minY {
-            form.swipeUp()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let top = app.navigationBars.firstMatch.frame.maxY
+        for _ in 0..<8 {
+            if title.frame.minY >= top && title.frame.maxY <= submit.frame.minY && title.isHittable { break }
+            if title.frame.minY < top { form.swipeDown(velocity: .slow) }
+            else { form.swipeUp(velocity: .slow) }
         }
         XCTAssertTrue(title.isHittable)
         title.tap()
@@ -711,9 +901,22 @@ final class AccessibilityAuditUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(title.frame.minY, app.navigationBars.firstMatch.frame.maxY)
         XCTAssertLessThanOrEqual(title.frame.maxY, submit.frame.minY)
 
-        app.typeText("\nBibliothek")
+        title.typeText("\n")
         let location = app.textFields["plan-create-location"]
+        XCTAssertTrue(location.waitForExistence(timeout: 3))
+        XCTAssertTrue(location.isHittable)
+        XCTAssertLessThanOrEqual(location.frame.maxY, submit.frame.minY)
+        // Do not tap the next field: Return itself must move focus and reveal it.
+        location.typeText("Bibliothek")
+        XCTAssertEqual(title.value as? String, "Lernen")
         XCTAssertEqual(location.value as? String, "Bibliothek")
+        let locationPhoto = XCTAttachment(screenshot: app.screenshot())
+        locationPhoto.name = "Plan location above keyboard at accessibility5"
+        locationPhoto.lifetime = .keepAlways
+        add(locationPhoto)
+        XCTAssertGreaterThan(location.frame.height, 40)
+        XCTAssertGreaterThanOrEqual(location.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+        XCTAssertLessThanOrEqual(location.frame.maxY, submit.frame.minY)
         XCTAssertTrue(submit.isEnabled)
         XCTAssertTrue(submit.isHittable)
         submit.tap()
@@ -724,11 +927,24 @@ final class AccessibilityAuditUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = [
             "--ui-testing-authenticated", "--ui-testing-product-tutorial",
+            "--ui-testing-ephemeral-credentials", "--ui-testing-local-api",
             "--ui-testing-dynamic-type-accessibility", "--ui-testing-language=de",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
         ]
+        // Opening each tab starts its own reads. Keep the synthetic bearer local.
+        app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
         XCTAssertTrue(app.staticTexts["product-tutorial-title"].waitForExistence(timeout: 5))
+        let progress = app.staticTexts["product-tutorial-progress"]
+        func assertStep(_ step: Int) {
+            let expected = "\(step) / 5"
+            let reached = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == true AND label == %@", expected), object: progress
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 4), .completed, "Expected tutorial page \(expected)")
+        }
+        assertStep(1)
+        XCTAssertFalse(app.buttons["product-tutorial-back"].exists)
         let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         screenshot.name = "Product tutorial at accessibility5"
         screenshot.lifetime = .keepAlways
@@ -740,7 +956,7 @@ final class AccessibilityAuditUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(skip.frame.height, 44)
         XCTAssertGreaterThanOrEqual(next.frame.height, 44)
         XCTAssertEqual(skip.label, "Schließen")
-        XCTAssertGreaterThanOrEqual(skip.frame.minY, app.navigationBars.firstMatch.frame.minY)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(skip.frame), "Close must stay fully on the screen even when the tutorial covers the navigation bar")
         let title = app.staticTexts["product-tutorial-title"]
         XCTAssertGreaterThan(title.frame.height, 60)
         XCTAssertGreaterThanOrEqual(title.frame.minY, skip.frame.maxY)
@@ -749,24 +965,38 @@ final class AccessibilityAuditUITests: XCTestCase {
         let firstTitle = title.label
         let content = app.scrollViews["product-tutorial-content"]
         XCTAssertTrue(content.exists)
-        content.swipeUp()
-        XCTAssertTrue(app.staticTexts["product-tutorial-hint"].isHittable)
+        let hint = app.staticTexts["product-tutorial-hint"]
+        for _ in 0..<6 where !hint.isHittable { content.swipeUp() }
+        XCTAssertTrue(hint.isHittable)
         XCTAssertTrue(next.isHittable)
         next.tap()
+        assertStep(2)
         XCTAssertNotEqual(title.label, firstTitle)
         let back = app.buttons["product-tutorial-back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 4))
+        let stepTwo = XCTAttachment(screenshot: app.screenshot())
+        stepTwo.name = "Tutorial back and next controls at maximum text"
+        stepTwo.lifetime = .keepAlways
+        add(stepTwo)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(back.frame))
+        XCTAssertGreaterThanOrEqual(back.frame.height, 44)
         XCTAssertTrue(back.isHittable)
         back.tap()
+        assertStep(1)
         XCTAssertEqual(title.label, firstTitle)
-        for _ in 0..<4 {
+        for step in 2...5 {
             XCTAssertTrue(skip.isHittable)
             XCTAssertTrue(next.isHittable)
             next.tap()
+            assertStep(step)
         }
+        XCTAssertFalse(next.exists)
         let done = app.buttons["product-tutorial-done"]
         XCTAssertTrue(done.isHittable)
         done.tap()
         XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.textFields["login-identifier"].exists, "Completing the tutorial must preserve the signed-in session")
     }
 
     func testLanguageAndPrivacySheetsAtLargestGermanText() {
@@ -822,9 +1052,12 @@ final class AccessibilityAuditUITests: XCTestCase {
         app.launchArguments = [
             "--ui-testing-authenticated", "--ui-testing-skip-tutorial", "--ui-testing-chats",
             "--ui-testing-inbox-empty", "--ui-testing-inbox-refresh-error",
+            "--ui-testing-dynamic-type-accessibility", "--ui-testing-weekly-intent",
             "--ui-testing-language=de", "--ui-testing-appearance=dark",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
         ]
+        app.launchArguments += ["--ui-testing-ephemeral-credentials", "--ui-testing-local-api"]
+        app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
         let list = app.descendants(matching: .any)["inbox-list"]
         XCTAssertTrue(list.waitForExistence(timeout: 5))
@@ -833,17 +1066,17 @@ final class AccessibilityAuditUITests: XCTestCase {
         retry.tap()
         XCTAssertTrue(app.descendants(matching: .any)["inbox-issue-banner"].exists)
         let together = app.buttons["inbox-open-together"]
-        for _ in 0..<5 where !together.isHittable || together.frame.maxY > app.tabBars.firstMatch.frame.minY - 8 {
+        for _ in 0..<5 where !together.exists || together.frame.maxY > app.tabBars.firstMatch.frame.minY - 8 {
             list.swipeUp()
         }
-        XCTAssertTrue(together.isHittable)
-        XCTAssertLessThanOrEqual(together.frame.maxY, app.tabBars.firstMatch.frame.minY - 8)
-        XCTAssertGreaterThan(together.frame.width, app.frame.width * 0.8,
-            "An accessibility-size action should use the available width instead of breaking its destination name.")
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Empty Messages recovery at German accessibility5"
         screenshot.lifetime = .keepAlways
         add(screenshot)
+        XCTAssertTrue(together.isHittable)
+        XCTAssertLessThanOrEqual(together.frame.maxY, app.tabBars.firstMatch.frame.minY - 8)
+        XCTAssertGreaterThan(together.frame.width, app.frame.width * 0.8,
+            "An accessibility-size action should use the available width instead of breaking its destination name.")
         together.tap()
         XCTAssertTrue(app.descendants(matching: .any)["together-home"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.tabBars.buttons["Zusammen"].isSelected)
@@ -853,6 +1086,7 @@ final class AccessibilityAuditUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = [
             "--ui-testing-authenticated", "--ui-testing-skip-tutorial", "--ui-testing-ephemeral-credentials",
+            "--ui-testing-dynamic-type-accessibility",
             "--ui-testing-language=de", "--ui-testing-appearance=light",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
         ]

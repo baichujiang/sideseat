@@ -1149,12 +1149,16 @@ struct HomeRootView: View {
                     startingAt: destination.start,
                     endingAt: destination.end
                 ),
-                queryItems: [URLQueryItem(name: "scope", value: scope)],
+                queryItems: destination.event.calendarEditQuery(scope: scope),
                 idempotencyKey: UUID().uuidString
             )
             await store.load(using: session, around: destination.start)
             selectedDate = destination.start
             showTimingAdjustmentNotice(destination)
+        } catch APIClientError.server(let status, let payload)
+            where status == 409 && payload.code == "STATE_CONFLICT" && payload.field == "editRevision" {
+            operationIssue = payload.message
+            await store.load(using: session, around: selectedDate)
         } catch {
             operationIssue = error.localizedDescription
         }

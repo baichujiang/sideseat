@@ -13,6 +13,16 @@ struct NativeBlockedUser: Decodable, Identifiable, Hashable, Sendable {
         let trimmed = nickname?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? username : trimmed
     }
+
+    var handle: String? {
+        guard displayName != username, displayName != "@\(username)" else { return nil }
+        return "@\(username)"
+    }
+
+    var identityLabel: String {
+        guard let handle else { return displayName }
+        return "\(displayName) · \(handle)"
+    }
 }
 
 struct NativeBlockedUserList: Decodable, Sendable {

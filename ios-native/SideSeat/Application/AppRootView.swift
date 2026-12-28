@@ -83,10 +83,12 @@ struct AppRootView: View {
                 .id(session.currentUser?.id)
         } else if readinessProfile.profile?.id == session.currentUser?.id,
                   readinessProfile.profile?.readiness != nil {
-            RequiredSetupView(
-                profileStore: readinessProfile,
-                onEnter: { Task { await retryReadiness() } }
-            )
+            NavigationStack {
+                RequiredSetupView(
+                    profileStore: readinessProfile,
+                    onEnter: { Task { await retryReadiness() } }
+                )
+            }
         } else if session.isOffline {
             RequiredSetupUnavailableView(
                 onRetry: {
@@ -238,8 +240,10 @@ struct RequiredSetupView: View {
 
     @State private var activeSheet: RequiredSetupSheet?
 
+    // In the shell, this shares the tab's typed navigation path. Never nest
+    // an untyped stack while cached readiness transitions to the home content.
     var body: some View {
-        NavigationStack {
+        Group {
             ScrollView {
                 if let profile = profileStore.profile,
                    let readiness = profile.readiness {
@@ -475,7 +479,7 @@ struct CoordinationLanguageSelectionSheet: View {
                         .accessibilityIdentifier("coordination-language-\(option.tag.lowercased())")
                     }
                 } header: {
-                    Text("Choose at least one language.")
+                    Text("Choose at least one conversation language. Change the app language in Settings.")
                         .font(.footnote)
                         .textCase(nil)
                         .accessibilityIdentifier("coordination-languages-guidance")
@@ -489,7 +493,7 @@ struct CoordinationLanguageSelectionSheet: View {
                 }
             }
             .disabled(isSaving)
-            .navigationTitle("Languages")
+            .navigationTitle("Conversation languages")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

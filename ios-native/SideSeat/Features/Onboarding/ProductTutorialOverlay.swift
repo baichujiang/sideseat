@@ -69,12 +69,26 @@ struct ProductTutorialOverlay: View {
 
             HStack(spacing: 10) {
                 if controller.stepIndex > 0 {
-                    SSSecondaryButton(
-                        title: AppLocalization.string("Back"),
-                        fontWeight: .semibold,
-                        accessibilityID: "product-tutorial-back"
-                    ) {
-                        controller.goBack(selectTab: selectTab)
+                    if dynamicTypeSize.isAccessibilitySize {
+                        Button {
+                            controller.goBack(selectTab: selectTab)
+                        } label: {
+                            Image(systemName: "chevron.backward")
+                                .font(.body.weight(.semibold))
+                                .frame(minWidth: 56, minHeight: 56)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(SSPressButtonStyle())
+                        .accessibilityLabel("Back")
+                        .accessibilityIdentifier("product-tutorial-back")
+                    } else {
+                        SSSecondaryButton(
+                            title: AppLocalization.string("Back"),
+                            fontWeight: .semibold,
+                            accessibilityID: "product-tutorial-back"
+                        ) {
+                            controller.goBack(selectTab: selectTab)
+                        }
                     }
                 }
 

@@ -283,6 +283,40 @@ struct PlanShareSheet: View {
     }
 }
 
+struct PlanContactSelection {
+    private var connectionIDs = Set<String>()
+
+    static func label(for contact: NativeContactRow) -> String {
+        "\(contact.displayName) · @\(contact.peer.username)"
+    }
+
+    static func results(in contacts: [NativeContactRow], query: String) -> [NativeContactRow] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return contacts.filter { term.isEmpty || label(for: $0).localizedCaseInsensitiveContains(term) }
+    }
+
+    func recipients(in contacts: [NativeContactRow], excluding sentTo: Set<String>) -> [NativeContactRow] {
+        contacts.filter { connectionIDs.contains($0.connectionId) && !sentTo.contains($0.peer.id) }
+    }
+
+    func contains(_ contact: NativeContactRow) -> Bool { connectionIDs.contains(contact.connectionId) }
+
+    mutating func remove(_ contact: NativeContactRow) { connectionIDs.remove(contact.connectionId) }
+
+    mutating func toggle(_ contact: NativeContactRow, excluding sentTo: Set<String>) {
+        if contains(contact) { remove(contact) }
+        else if connectionIDs.count < 19 && !sentTo.contains(contact.peer.id) {
+            connectionIDs.insert(contact.connectionId)
+        }
+    }
+
+    func request(in contacts: [NativeContactRow], excluding sentTo: Set<String>, version: Int) -> SharePlanContactsRequest? {
+        let ids = recipients(in: contacts, excluding: sentTo).map(\.connectionId).sorted()
+        guard !ids.isEmpty else { return nil }
+        return SharePlanContactsRequest(connectionIds: ids, version: version)
+    }
+}
+
 struct PlanContactInviteSheet: View {
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
@@ -290,16 +324,17 @@ struct PlanContactInviteSheet: View {
     let onSent: () async -> Void
     @State private var contacts = ContactsStore()
     @State private var search = ""
-    @State private var selected = Set<String>()
+    @State private var selection = PlanContactSelection()
     @State private var sending = false
     @State private var issue: String?
     @State private var requestKey = UUID().uuidString
 
     private var sentTo: Set<String> { Set(poll.sharedWithUserIds ?? []) }
     private var filtered: [NativeContactRow] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return contacts.contacts.filter { query.isEmpty || $0.displayName.localizedCaseInsensitiveContains(query)
-            || $0.peer.username.localizedCaseInsensitiveContains(query) }
+        PlanContactSelection.results(in: contacts.contacts, query: search)
+    }
+    private var selected: [NativeContactRow] {
+        selection.recipients(in: contacts.contacts, excluding: sentTo)
     }
 
     var body: some View {
@@ -318,28 +353,45 @@ struct PlanContactInviteSheet: View {
                         description: Text("Add friends to your contacts to invite them in the App. Use a web link for friends without the App."))
                 } else {
                     List {
+                        if !selected.isEmpty {
+                            Section("Selected recipients") {
+                                ForEach(selected) { contact in
+                                    Button {
+                                        selection.remove(contact)
+                                        requestKey = UUID().uuidString
+                                        issue = nil
+                                    } label: {
+                                        Label(PlanContactSelection.label(for: contact), systemImage: "minus.circle")
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .accessibilityHint("Remove recipient")
+                                    .accessibilityIdentifier("remove-recipient-\(contact.peer.id)")
+                                    .disabled(sending)
+                                }
+                            }
+                        }
                         Section {
                             ForEach(filtered) { contact in
                                 let alreadySent = sentTo.contains(contact.peer.id)
                                 Button {
-                                    if selected.contains(contact.id) { selected.remove(contact.id) }
-                                    else if selected.count < 19 { selected.insert(contact.id) }
+                                    selection.toggle(contact, excluding: sentTo)
                                     issue = nil; requestKey = UUID().uuidString
                                 } label: {
                                     HStack(spacing: SideSeatTheme.spaceSM) {
                                         InitialAvatar(name: contact.displayName, url: contact.peer.avatarUrl, size: 40)
                                         VStack(alignment: .leading, spacing: SideSeatTheme.spaceXS) {
                                             Text(contact.displayName).foregroundStyle(SideSeatTheme.textPrimary)
+                                            Text(verbatim: "@\(contact.peer.username)").font(.caption).foregroundStyle(.secondary)
                                             if alreadySent { Text("Already sent").font(.caption).foregroundStyle(.secondary) }
                                         }
                                         Spacer(minLength: 0)
-                                        Image(systemName: alreadySent || selected.contains(contact.id) ? "checkmark.circle.fill" : "circle")
+                                        Image(systemName: alreadySent || selection.contains(contact) ? "checkmark.circle.fill" : "circle")
                                             .foregroundStyle(alreadySent ? SideSeatTheme.textSecondaryStrong : SideSeatTheme.utilityAction)
                                     }.padding(.vertical, SideSeatTheme.spaceXS)
                                 }
-                                .disabled(sending || alreadySent || selected.count >= 19 && !selected.contains(contact.id))
+                                .disabled(sending || alreadySent || selected.count >= 19 && !selection.contains(contact))
                                 .accessibilityIdentifier("plan-contact-\(contact.peer.id)")
-                                .accessibilityValue(alreadySent ? AppLocalization.string("Already sent") : selected.contains(contact.id) ? "Selected" : "Not selected")
+                                .accessibilityValue(alreadySent ? AppLocalization.string("Already sent") : selection.contains(contact) ? "Selected" : "Not selected")
                             }
                             if filtered.isEmpty { Text("No matching contacts").foregroundStyle(.secondary) }
                         } header: { Text(poll.title) } footer: {
@@ -368,13 +420,14 @@ struct PlanContactInviteSheet: View {
     }
 
     private func send() async {
-        guard !sending && !selected.isEmpty else { return }
+        guard !sending, let request = selection.request(in: contacts.contacts, excluding: sentTo,
+                                                       version: poll.invitationVersion ?? 0) else { return }
         sending = true; issue = nil
         defer { sending = false }
         do {
             let _: APIEnvelope<SharePlanContactsResult> = try await session.sendAuthorized(
                 "/api/v1/time-polls/\(poll.token)/contacts", method: .post,
-                body: SharePlanContactsRequest(connectionIds: selected.sorted(), version: poll.invitationVersion ?? 0), idempotencyKey: requestKey)
+                body: request, idempotencyKey: requestKey)
             await onSent(); dismiss()
         } catch { issue = AppLocalization.string(String.LocalizationValue(error.localizedDescription)) }
     }
@@ -507,6 +560,7 @@ struct PlanDetailHeading: View {
 
 /// Shared display only: each caller retains its existing navigation and mutation actions.
 struct PlanStatusBadge: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let status: PlanDisplayStatus
     var needsYou = false
     var identifier: String = "plan-display-status"
@@ -519,12 +573,20 @@ struct PlanStatusBadge: View {
     }
 
     var body: some View {
-        Label(titleOverride ?? status.title, systemImage: status.symbol)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                // In a narrow chat bubble the icon would split words such as “ausstehend”.
+                Text(titleOverride ?? status.title)
+            } else {
+                Label(titleOverride ?? status.title, systemImage: status.symbol)
+            }
+        }
             .font(.caption.weight(.semibold)).foregroundStyle(foreground)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, SideSeatTheme.spaceSM)
             .padding(.vertical, SideSeatTheme.spaceXS)
-            .background(foreground.opacity(0.08), in: Capsule())
+            .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
+            .background(foreground.opacity(0.08), in: RoundedRectangle(cornerRadius: dynamicTypeSize.isAccessibilitySize ? 10 : 24))
             .accessibilityIdentifier(identifier)
     }
 }

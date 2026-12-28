@@ -18,6 +18,13 @@ struct NativeMembership: Decodable, Sendable {
         tier == "PLUS" && (expirationDate ?? .distantPast) > Date()
     }
 
+    var includesGift: Bool {
+        guard isPlus, let expirationDate, let storeKit else { return false }
+        if storeKit.subscriptionExpiresAt == nil { return true }
+        guard let end = storeKit.subscriptionEnd else { return false }
+        return expirationDate > end
+    }
+
     var displayName: String { isPlus ? "Plus" : AppLocalization.string("Free membership") }
 }
 
@@ -30,6 +37,7 @@ final class MembershipStore {
     // A GET that started before Apple delivery must not overwrite its newer projection.
     func applyVerifiedMembership(_ updated: NativeMembership) {
         revision &+= 1
+        updated.storeKit?.reconcileApproval()
         membership = updated
         issue = nil
     }
@@ -75,6 +83,7 @@ final class MembershipStore {
         do {
             let response: APIEnvelope<NativeMembership> = try await session.sendAuthorized("api/v1/me/membership")
             guard epoch == session.authorizationGeneration, revision == baseline else { return }
+            response.data.storeKit?.reconcileApproval()
             membership = response.data
             issue = nil
         } catch {

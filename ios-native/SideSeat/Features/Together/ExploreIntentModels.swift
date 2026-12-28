@@ -58,6 +58,10 @@ struct NativeExploreIntent: Codable, Identifiable, Hashable, Sendable {
         return topic.title
     }
 
+    var displayDescription: String? {
+        isExample == true ? AppLocalization.string("Example only. This is not a real invitation and cannot receive replies.") : descriptionPreview
+    }
+
     var primaryLanguageTitle: String? {
         guard let language = languages.first else { return nil }
         return AppLocalization.string(String.LocalizationValue([
@@ -82,6 +86,7 @@ struct NativeExploreInterest: Codable, Hashable, Sendable {
 struct NativeExploreIntentPayload: Decodable, Sendable {
     let intents: [NativeExploreIntent]
     let hasMore: Bool
+    let unavailableReason: String?
 }
 
 enum ExploreAccessTier: Equatable, Sendable {

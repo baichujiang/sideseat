@@ -243,6 +243,7 @@ struct NativeHomeStudyEntry: Codable, Hashable, Sendable {
     let planConnectionId: String?
     let planRevisionId: String?
     let timePollToken: String?
+    let editRevision: String?
 
     init(
         id: String,
@@ -262,7 +263,8 @@ struct NativeHomeStudyEntry: Codable, Hashable, Sendable {
         planCommitmentId: String? = nil,
         planConnectionId: String? = nil,
         planRevisionId: String? = nil,
-        timePollToken: String? = nil
+        timePollToken: String? = nil,
+        editRevision: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -282,6 +284,7 @@ struct NativeHomeStudyEntry: Codable, Hashable, Sendable {
         self.planConnectionId = planConnectionId
         self.planRevisionId = planRevisionId
         self.timePollToken = timePollToken
+        self.editRevision = editRevision
     }
 
     var planProjectionIdentity: PlanProjectionIdentity? {

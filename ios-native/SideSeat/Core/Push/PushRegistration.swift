@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import UIKit
 import UserNotifications
 
@@ -46,7 +47,87 @@ enum NativeAPNsEnvironment: String, Encodable, Sendable {
 /// Registers for remote notifications and syncs the APNs device token to `/api/v1/push/devices`.
 @MainActor
 enum PushRegistration {
-    static func requestAndRegister(using session: SessionStore) async {
+    private static let currentKey = "sideseat.push.registration"
+    private static let pendingKey = "sideseat.push.removals"
+    private static var inFlight: [String: UInt64] = [:]
+    private static var resync = Set<String>()
+    private static var clearing = false
+
+    // A signed-out device needs only the exact revocation capability, never
+    // the account ID, refresh token or access token.
+    private struct Removal: Codable, Equatable {
+        let token: String
+        let revocationKey: UUID
+    }
+
+    private struct Registration: Codable, Equatable {
+        let user: String
+        let token: String
+        let revocationKey: UUID
+    }
+
+    private static var registration: Registration? {
+        get { UserDefaults.standard.data(forKey: currentKey).flatMap { try? JSONDecoder().decode(Registration.self, from: $0) } }
+        set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: currentKey) }
+    }
+    private static var pending: [Removal] {
+        get { UserDefaults.standard.data(forKey: pendingKey).flatMap { try? JSONDecoder().decode([Removal].self, from: $0) } ?? [] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: pendingKey) }
+    }
+
+    private static func queueRemoval(_ entry: Registration) {
+        let removal = Removal(token: entry.token, revocationKey: entry.revocationKey)
+        if !pending.contains(removal) { pending.append(removal) }
+    }
+
+    static func endRegistration() {
+        if let prior = registration { queueRemoval(prior) }
+        registration = nil
+    }
+
+    /// Keep monitoring while signed out, including the login screen after offline logout.
+    static func monitorCleanup(using session: SessionStore) async {
+        let monitor = NWPathMonitor()
+        let (paths, sender) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(2))
+        monitor.pathUpdateHandler = { path in sender.yield(path.status == .satisfied) }
+        monitor.start(queue: DispatchQueue(label: "app.sideseat.push.cleanup"))
+        defer {
+            monitor.cancel()
+            sender.finish()
+        }
+        var online: Bool?
+        for await connected in paths {
+            guard !Task.isCancelled else { break }
+            if connected, online != true {
+                await session.retryPushCleanup()
+                // Initial registration belongs to the sign-in/foreground flow.
+                // A later network recovery can repair a failed attempt silently.
+                if online == false, session.canMakeAuthenticatedRequests, !session.pushIsSynced {
+                    await requestAndRegister(using: session, prompt: false, recovering: true)
+                }
+            }
+            online = connected
+        }
+    }
+
+    static func clearRevoked(using client: APIClient) async {
+        guard !clearing else { return }
+        clearing = true
+        defer { clearing = false }
+        // A DELETE before the matching POST settles could remove nothing,
+        // report success and leave an orphaned registration.
+        while let entry = pending.first(where: { inFlight[$0.token] == nil }) {
+            do {
+                let _: APIEnvelope<NativePushDeviceRemoveResult> = try await client.send(
+                    "api/v1/push/devices", method: .delete,
+                    body: NativePushDeviceUnregisterRequest(token: entry.token, revocationKey: entry.revocationKey)
+                )
+                pending.removeAll { $0 == entry }
+            } catch { return }
+        }
+    }
+
+    static func requestAndRegister(using session: SessionStore, prompt: Bool = true, recovering: Bool = false) async {
         guard session.phase == .signedIn else { return }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
@@ -54,22 +135,33 @@ enum PushRegistration {
         }
         #endif
 
+        let epoch = session.authorizationGeneration
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
         let granted: Bool
         switch settings.authorizationStatus {
         case .authorized, .provisional, .ephemeral:
             granted = true
-        case .notDetermined:
+        case .notDetermined where prompt:
             granted = (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) ?? false
         default:
             granted = false
         }
-        guard granted else { return }
+        guard session.canMakeAuthenticatedRequests, epoch == session.authorizationGeneration else { return }
+        guard granted else {
+            if settings.authorizationStatus == .denied {
+                endRegistration()
+                session.pushIsSynced = false
+                await session.retryPushCleanup()
+            }
+            return
+        }
 
         await CalendarReminderScheduler.shared.rescheduleLatest()
+        guard epoch == session.authorizationGeneration else { return }
 
-        if let token = PushDeviceTokenStore.currentToken {
+        if let token = PushDeviceTokenStore.currentToken, !session.pushIsSynced {
+            if recovering, inFlight[token] != nil { resync.insert(token) }
             await syncToken(token, using: session)
         }
 
@@ -87,7 +179,25 @@ enum PushRegistration {
     }
 
     private static func syncToken(_ token: String, using session: SessionStore) async {
-        guard session.phase == .signedIn else { return }
+        guard session.canMakeAuthenticatedRequests, let user = session.currentUser?.id else { return }
+        let epoch = session.authorizationGeneration
+        let existing = registration
+        if session.pushIsSynced, existing?.user == user, existing?.token == token { return }
+        // Serialize account switches on the same APNs token. A late old
+        // response must never replace a newer owner's successful registration.
+        if let priorEpoch = inFlight[token] {
+            if priorEpoch != epoch || existing?.user != user || existing?.token != token {
+                resync.insert(token)
+            }
+            return
+        }
+        if existing?.user != user || existing?.token != token {
+            endRegistration()
+            registration = Registration(user: user, token: token, revocationKey: UUID())
+        }
+        guard let entry = registration else { return }
+        inFlight[token] = epoch
+        session.pushIsSynced = false
         do {
             let _: APIEnvelope<NativePushDeviceSaveResult> = try await session.sendAuthorized(
                 "api/v1/push/devices",
@@ -95,12 +205,22 @@ enum PushRegistration {
                 body: NativePushDeviceRegisterRequest(
                     token: token,
                     platform: "ios",
-                    environment: NativeAPNsEnvironment.current
+                    environment: NativeAPNsEnvironment.current,
+                    deviceId: session.pushDeviceID, revocationKey: entry.revocationKey
                 )
             )
+            if registration == entry && session.authorizationGeneration == epoch {
+                session.pushIsSynced = true
+            }
         } catch {
-            // Soft-fail: push is optional until APNs delivery is enabled server-side.
-            print("Push token sync failed: \(error.localizedDescription)")
+            // A lost response cannot prove that the server did not commit.
+        }
+        inFlight[token] = nil
+        if registration != entry { queueRemoval(entry) }
+        let retry = resync.remove(token) != nil
+        await session.retryPushCleanup()
+        if retry, session.canMakeAuthenticatedRequests, PushDeviceTokenStore.currentToken == token {
+            await syncToken(token, using: session)
         }
     }
 
@@ -350,10 +470,13 @@ struct NativePushDeviceRegisterRequest: Encodable, Sendable {
     let token: String
     let platform: String
     let environment: NativeAPNsEnvironment
+    let deviceId: String
+    let revocationKey: UUID
 }
 
 struct NativePushDeviceUnregisterRequest: Encodable, Sendable {
     let token: String
+    var revocationKey: UUID? = nil
 }
 
 struct NativePushDeviceSaveResult: Decodable, Sendable {

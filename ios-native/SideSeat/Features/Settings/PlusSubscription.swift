@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import Observation
@@ -22,12 +23,32 @@ struct PlusOffer: Decodable, Sendable {
 
     static let monthlyID = "app.sideseat.plus.monthly"
 
-    var hasActiveSubscription: Bool {
-        guard let subscriptionExpiresAt else { return false }
+    var subscriptionEnd: Date? {
+        guard let subscriptionExpiresAt else { return nil }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let end = formatter.date(from: subscriptionExpiresAt) ?? ISO8601DateFormatter().date(from: subscriptionExpiresAt)
-        return (end ?? .distantPast) > Date()
+        return formatter.date(from: subscriptionExpiresAt) ?? ISO8601DateFormatter().date(from: subscriptionExpiresAt)
+    }
+
+    var hasActiveSubscription: Bool { (subscriptionEnd ?? .distantPast) > Date() }
+
+    // One local hint per account and product. Never persist a receipt or grant access from it.
+    private var approvalKey: String {
+        let identity = appAccountToken.uuidString + "|" + productId
+        return "sideseat.plus.pending." + Data(SHA256.hash(data: Data(identity.utf8))).base64EncodedString()
+    }
+
+    func approvalPending(in defaults: UserDefaults = .standard) -> Bool {
+        !hasActiveSubscription && defaults.bool(forKey: approvalKey)
+    }
+
+    func setApprovalPending(_ pending: Bool, in defaults: UserDefaults = .standard) {
+        if pending { defaults.set(true, forKey: approvalKey) }
+        else { defaults.removeObject(forKey: approvalKey) }
+    }
+
+    func reconcileApproval(in defaults: UserDefaults = .standard) {
+        if hasActiveSubscription { setApprovalPending(false, in: defaults) }
     }
 
     var acceptsNewPurchase: Bool { purchasingEnabled && productId == Self.monthlyID }
@@ -127,6 +148,7 @@ enum PlusTransactionDelivery {
               response.data.storeKit?.appAccountToken == token else {
             throw SessionError.authenticationRequired
         }
+        response.data.storeKit?.reconcileApproval()
         await transaction.finish()
         guard epoch == session.authorizationGeneration else { throw SessionError.authenticationRequired }
         NotificationCenter.default.post(name: .sideSeatSubscriptionUpdated,
@@ -142,17 +164,32 @@ final class PlusSubscription {
     private(set) var working = false
     private(set) var message: String?
     private(set) var loadingProduct = false
+    private var pendingAccount: UUID?
+
+    func awaitingApproval(for offer: PlusOffer) -> Bool {
+        pendingAccount == offer.appAccountToken && offer.productId == PlusOffer.monthlyID && !offer.hasActiveSubscription
+    }
+
+    func clearDeclinedRequest(_ offer: PlusOffer) {
+        guard awaitingApproval(for: offer), !working else { return }
+        offer.setApprovalPending(false)
+        pendingAccount = nil
+        message = nil
+    }
 
     func receivedDelivery(_ event: PlusDeliveryUpdate) {
         if event.membership == nil {
             message = AppLocalization.string("Purchase verification is incomplete. Check your connection and restore purchases.")
         } else {
+            if event.membership?.storeKit?.hasActiveSubscription == true { pendingAccount = nil }
             message = nil
         }
     }
 
-    func refresh(_ offer: PlusOffer?) async {
-        guard let offer, offer.acceptsNewPurchase else { product = nil; return }
+    func refresh(_ offer: PlusOffer?, loadProduct: Bool = true) async {
+        offer?.reconcileApproval()
+        pendingAccount = offer?.approvalPending() == true ? offer?.appAccountToken : nil
+        guard let offer, loadProduct, offer.acceptsNewPurchase else { product = nil; return }
         guard !loadingProduct else { return }
         loadingProduct = true
         defer { loadingProduct = false }
@@ -169,7 +206,7 @@ final class PlusSubscription {
     }
 
     func purchase(offer: PlusOffer, using session: SessionStore, store: MembershipStore) async {
-        guard !working, offer.acceptsNewPurchase, let product, product.id == offer.productId else { return }
+        guard !working, !offer.approvalPending(), offer.acceptsNewPurchase, let product, product.id == offer.productId else { return }
         working = true
         message = nil
         defer { working = false }
@@ -229,7 +266,10 @@ final class PlusSubscription {
                 message = AppLocalization.string("Subscriptions are currently unavailable.")
                 return
             }
+            guard !fresh.approvalPending() else { return }
             let result = try await product.purchase(options: [.appAccountToken(fresh.appAccountToken)])
+            // A switch during the Apple sheet must not attach this request to a new login.
+            if case .pending = result { fresh.setApprovalPending(true) }
             guard epoch == session.authorizationGeneration else { return }
             switch result {
             case .success(let verification):
@@ -241,10 +281,12 @@ final class PlusSubscription {
                         message = AppLocalization.string("No active Plus subscription was found.")
                     }
                 } catch {
+                    guard epoch == session.authorizationGeneration else { return }
                     message = deliveryMessage(error)
                 }
             case .pending:
-                message = AppLocalization.string("Purchase is pending approval. We’ll finish it when StoreKit confirms.")
+                if store.membership?.storeKit?.hasActiveSubscription == true { fresh.setApprovalPending(false) }
+                else { pendingAccount = fresh.appAccountToken }
             case .userCancelled: break
             @unknown default:
                 message = AppLocalization.string("Purchase couldn’t be completed.")
@@ -252,6 +294,7 @@ final class PlusSubscription {
         } catch StoreKitError.userCancelled {
             return
         } catch {
+            guard epoch == session.authorizationGeneration else { return }
             message = AppLocalization.string("Purchase couldn’t be completed.")
         }
     }
@@ -264,20 +307,28 @@ final class PlusSubscription {
         let epoch = session.authorizationGeneration
         do {
             try await AppStore.sync()
+            var evidence = PlusRestoreEvidence()
             for await update in Transaction.currentEntitlements {
                 guard epoch == session.authorizationGeneration else { return }
+                if case .unverified(let transaction, _) = update {
+                    evidence.recordUnverified(productID: transaction.productID)
+                    continue
+                }
                 guard case .verified(let transaction) = update, transaction.productID == PlusOffer.monthlyID else { continue }
                 let confirmed = try await PlusTransactionDelivery.deliver(update, using: session)
                 guard session.authorizationGeneration == epoch else { return }
                 store.applyVerifiedMembership(confirmed)
-                message = AppLocalization.string(confirmed.storeKit?.hasActiveSubscription == true
-                    ? "Purchase restored." : "No active Plus subscription was found.")
-                return
+                if confirmed.storeKit?.hasActiveSubscription == true {
+                    message = AppLocalization.string("Purchase restored.")
+                    return
+                }
             }
-            message = AppLocalization.string("No active Plus subscription was found.")
+            guard epoch == session.authorizationGeneration else { return }
+            message = evidence.message(pending: store.membership?.storeKit?.approvalPending() == true)
         } catch StoreKitError.userCancelled {
             return
         } catch {
+            guard epoch == session.authorizationGeneration else { return }
             message = deliveryMessage(error)
         }
     }
@@ -287,5 +338,21 @@ final class PlusSubscription {
             return AppLocalization.string("Sign in to the SideSeat account you used to subscribe.")
         }
         return AppLocalization.string("Purchase verification is incomplete. Check your connection and restore purchases.")
+    }
+}
+
+struct PlusRestoreEvidence {
+    private(set) var inconclusive = false
+
+    mutating func recordUnverified(productID: String) {
+        if productID == PlusOffer.monthlyID { inconclusive = true }
+    }
+
+    func message(pending: Bool) -> String? {
+        if inconclusive {
+            return AppLocalization.string("Purchase verification is incomplete. Check your connection and restore purchases.")
+        }
+        if pending { return nil }
+        return AppLocalization.string("No active Plus subscription was found.")
     }
 }

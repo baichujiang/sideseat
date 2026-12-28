@@ -29,7 +29,7 @@ final class ProductTutorialController {
             ProductTutorialStep(
                 id: "together",
                 title: AppLocalization.string("Say what you want to do"),
-                body: AppLocalization.string("Set one private intention and receive a small number of concrete opportunities."),
+                body: AppLocalization.string("Matches at other schools may see your activity, time and course. Sharing notes at your school is optional."),
                 hint: AppLocalization.string("Your intention is not a public post or a people directory."),
                 tab: .discover,
                 systemImage: "person.2.fill"
@@ -95,6 +95,10 @@ final class ProductTutorialController {
             return
         }
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-product-tutorial") {
+            // An interrupted UI run may have left this synthetic account on a later page.
+            if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated"), !isPresented {
+                clearLocalStep(userID: user.id)
+            }
             present(restoringStepFor: user.id)
             return
         }

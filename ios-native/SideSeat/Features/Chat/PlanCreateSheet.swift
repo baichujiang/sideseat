@@ -37,32 +37,41 @@ struct PlanCreateSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: SideSeatTheme.spaceXL) {
-                    smartTimeEntry
-                    recipientSummary
-                    if counterOf != nil {
-                        timing
-                        planDetails
-                    } else {
-                        planDetails
-                        timing
-                    }
-                    calendarOutcome
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: SideSeatTheme.spaceXL) {
+                        smartTimeEntry
+                        recipientSummary
+                        if counterOf != nil {
+                            timing
+                            planDetails
+                        } else {
+                            planDetails
+                            timing
+                        }
+                        calendarOutcome
 
-                    if let issue {
-                        Label(issue, systemImage: "exclamationmark.circle")
-                            .font(.footnote)
-                            .foregroundStyle(SideSeatTheme.danger)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityIdentifier("plan-create-issue")
+                        if let issue {
+                            Label(issue, systemImage: "exclamationmark.circle")
+                                .font(.footnote)
+                                .foregroundStyle(SideSeatTheme.danger)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityIdentifier("plan-create-issue")
+                        }
                     }
+                    .padding(.horizontal, SideSeatTheme.screenHorizontal)
+                    .padding(.top, SideSeatTheme.spaceLG)
+                    .padding(.bottom, SideSeatTheme.spaceXL)
                 }
-                .padding(.horizontal, SideSeatTheme.screenHorizontal)
-                .padding(.top, SideSeatTheme.spaceLG)
-                .padding(.bottom, SideSeatTheme.spaceXL)
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: focusedField) { _, field in
+                    if let field { reader.scrollTo(field, anchor: .center) }
+                }
+                // The keyboard changes the viewport after focus has moved.
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in
+                    if let focusedField { reader.scrollTo(focusedField, anchor: .center) }
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
             .background(SideSeatTheme.bgGrouped)
             .navigationTitle(
                 draft?.isRepeat == true
@@ -231,7 +240,9 @@ struct PlanCreateSheet: View {
                         .focused($focusedField, equals: .title)
                         .submitLabel(.next)
                         .onSubmit { focusedField = .location }
+                        .frame(minHeight: 44)
                         .accessibilityIdentifier("plan-create-title")
+                        .id(Field.title)
                 }
                 .padding(.horizontal, SideSeatTheme.spaceMD)
                 .frame(minHeight: 50)
@@ -248,7 +259,9 @@ struct PlanCreateSheet: View {
                         .focused($focusedField, equals: .location)
                         .submitLabel(.next)
                         .onSubmit { focusedField = .note }
+                        .frame(minHeight: 44)
                         .accessibilityIdentifier("plan-create-location")
+                        .id(Field.location)
                 }
                 .padding(.horizontal, SideSeatTheme.spaceMD)
                 .frame(minHeight: 50)
@@ -265,7 +278,9 @@ struct PlanCreateSheet: View {
                     TextField("Note (optional)", text: $message, axis: .vertical)
                         .lineLimit(2...4)
                         .focused($focusedField, equals: .note)
+                        .frame(minHeight: 44)
                         .accessibilityIdentifier("plan-create-message")
+                        .id(Field.note)
                 }
                 .padding(SideSeatTheme.spaceMD)
                 .frame(minHeight: 58, alignment: .top)

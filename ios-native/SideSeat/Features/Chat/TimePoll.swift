@@ -54,6 +54,9 @@ struct NativeTimePoll: Decodable, Sendable {
         let finalized: Bool
         let activityType: String
     }
+    var linkJoinOpen: Bool? = nil
+    var needsLinkReview: Bool? = nil
+    var acceptsLinkReplies: Bool { linkJoinOpen ?? (planningMode == "FIXED") }
     var collaboration: Collaboration? = nil
     var supportReference: String? = nil
     var canReportOrganizer: Bool? = nil
@@ -71,9 +74,14 @@ struct NativeTimePoll: Decodable, Sendable {
     var invitees: [Participant]? = nil
     var sharedWithUserIds: [String]? = nil
     var invitationCandidates: [Participant] { invitees ?? participants }
-    /// A submitted timetable joins the invitation; sharing alone does not.
+    /// Response and invitation IDs differ. The server marks the response
+    /// identity that is actually selected for the latest invitation.
+    var selectedInviteeIDs: Set<String> {
+        Set(invitationCandidates.filter { !$0.isMe && $0.selected == true }.map(\.id))
+    }
     func invitationParticipantIDs(adding extraIDs: Set<String>) -> Set<String> {
-        Set(participants.map(\.id)).union(extraIDs.intersection(Set(invitationCandidates.map(\.id))))
+        let defaults = (invitationVersion ?? 0) > 0 ? selectedInviteeIDs : Set(participants.map(\.id))
+        return defaults.union(extraIDs.intersection(Set(invitationCandidates.map(\.id))))
     }
     var expirationDate: Date? {
         expiresAt ?? (phase == "INVITING" ? chosenStart : (phase == nil || phase == "COLLECTING") ? slots.last?.end : nil)
@@ -85,12 +93,12 @@ struct NativeTimePoll: Decodable, Sendable {
     var planningPhase: String { planningPhase(at: Date()) }
     var allInvitations: [Invitation] { invitations ?? [] }
     var occupiedCount: Int { allInvitations.filter(\.selected).count }
-    var hasUnlimitedLink: Bool { planningMode == "FIXED" && expectedCount == nil }
-    var targetCount: Int { planningMode == "FIXED" ? expectedCount ?? 2 : occupiedCount }
+    var hasUnlimitedLink: Bool { acceptsLinkReplies && expectedCount == nil }
+    var targetCount: Int { acceptsLinkReplies ? expectedCount ?? 2 : occupiedCount }
     var remainingCount: Int { max(0, targetCount - occupiedCount) }
     func canReplyToInvitation(at now: Date) -> Bool {
         ["INVITING", "CONFIRMED"].contains(planningPhase(at: now)) && (chosenStart ?? .distantPast) > now && !isOwner
-            && (allInvitations.first(where: \.isMe)?.selected == true || planningMode == "FIXED" && (hasUnlimitedLink || remainingCount > 0))
+            && (allInvitations.first(where: \.isMe)?.selected == true || acceptsLinkReplies && (hasUnlimitedLink || remainingCount > 0))
     }
     struct Invitation: Decodable, Sendable, Identifiable {
         let id: String
@@ -116,8 +124,18 @@ struct NativeTimePoll: Decodable, Sendable {
         let slotIds: [Int]
         let isMe: Bool
         let isGuest: Bool?
+        var selected: Bool? = nil
         var didRespond: Bool? = nil
         var needsGuestRecovery: Bool? = nil
+
+        // Older responses omit didRespond. A positive slot list is still
+        // meaningful, but an absent flag alone cannot establish unavailability.
+        var availabilityStatus: String {
+            if didRespond == false { return "Has not filled availability yet" }
+            if !slotIds.isEmpty { return "Availability submitted" }
+            return didRespond == true ? "No free time" : "Has not filled availability yet"
+        }
+        var hasAvailableSlots: Bool { didRespond != false && !slotIds.isEmpty }
     }
     struct Cell: Sendable, Identifiable {
         let slots: [Slot]
@@ -203,10 +221,12 @@ struct NativeTimePollList: Decodable, Sendable {
         let didRespond: Bool?
         let planningMode: String?
         var activitySelection: NativePlanActivity? = nil
+        var linkJoinOpen: Bool? = nil
+        var acceptsLinkReplies: Bool { linkJoinOpen ?? (planningMode == "FIXED") }
         var organizer: Person? = nil
         var peoplePreview: [Person]? = nil
-        var hasUnlimitedLink: Bool { planningMode == "FIXED" && expectedCount == nil }
-        var confirmationTarget: Int { planningMode == "FIXED" ? expectedCount ?? 2 : invitedCount ?? 0 }
+        var hasUnlimitedLink: Bool { acceptsLinkReplies && expectedCount == nil }
+        var confirmationTarget: Int { acceptsLinkReplies ? expectedCount ?? 2 : invitedCount ?? 0 }
 
         func nextStep(at now: Date) -> PlanNextStep {
             presentation(at: now).nextStep
@@ -248,6 +268,8 @@ struct SendPollInvitationsRequest: Encodable, Sendable {
     let attendeeIds: [String]
     let version: Int
     var linkParticipantCount: Int? = nil
+    var linkJoinOpen: Bool? = nil
+    var previousAttendeeIds: [String]? = nil
 }
 struct RespondPollInvitationRequest: Encodable, Sendable { let status: String; let version: Int }
 struct CancelPollPlanRequest: Encodable, Sendable { let version: Int }
@@ -337,6 +359,27 @@ struct TimePollFinalRange: Equatable, Sendable {
     }
 }
 
+/// A collection uses the same local minutes on each day, with no offset field.
+/// A fixed invitation instead keeps its precise UTC start and end.
+enum TimePollLocalBoundary: Equatable, Sendable {
+    case unique(Date), missing, repeated
+
+    static func resolve(day: Date, minute: Int, calendar: Calendar) -> Self {
+        guard (0...1440).contains(minute),
+              let target = calendar.date(byAdding: .day, value: minute / 1440, to: calendar.startOfDay(for: day))
+        else { return .missing }
+        func instant(_ policy: Calendar.RepeatedTimePolicy) -> Date? {
+            calendar.date(bySettingHour: minute % 1440 / 60, minute: minute % 60, second: 0, of: target,
+                          matchingPolicy: .strict, repeatedTimePolicy: policy)
+        }
+        // .strict may return the same wall time on a later day for a spring gap.
+        guard let first = instant(.first), let last = instant(.last),
+              calendar.isDate(first, inSameDayAs: target), calendar.isDate(last, inSameDayAs: target)
+        else { return .missing }
+        return first == last ? .unique(first) : .repeated
+    }
+}
+
 struct TimePollTimetable: Sendable {
     let dates: [String]
     let timeZone: String
@@ -401,6 +444,34 @@ extension NativeTimePoll {
     var finalTimeSlots: [Slot] { timetable.finalTimeSlots }
 }
 
+/// Link access and its limit are independent. Changing the roster never grants more places.
+struct PlanInvitationCapacity: Equatable, Sendable {
+    var isOpen = false
+    var limit = 20
+
+    var linkParticipantCount: Int? { isOpen ? limit : nil }
+
+    func canSend(friends: Int) -> Bool {
+        guard (0...19).contains(friends) else { return false }
+        return isOpen ? (2...20).contains(limit) && friends < limit : friends > 0
+    }
+
+    func warningKey(friends: Int) -> String.LocalizationValue? {
+        if friends >= 20 { return "Plans support up to 20 people, including you." }
+        guard isOpen, !canSend(friends: friends) else { return nil }
+        return "Reduce the guest list or increase the limit to include everyone, including you."
+    }
+}
+
+extension NativeTimePoll {
+    func invitationCapacity(friends: Int) -> PlanInvitationCapacity {
+        // Keep the first native invitation private when direct recipients are already selected.
+        let first = (invitationVersion ?? 0) == 0
+        let open = acceptsLinkReplies || (first && (hasFixedTime || friends == 0))
+        return .init(isOpen: open, limit: expectedCount ?? (first && !hasFixedTime && friends == 0 ? 2 : 20))
+    }
+}
+
 /// Local final-time edits never submit availability or create an invitation.
 struct TimePollFinalDraft: Codable {
     enum Next: String, Codable { case review, share }
@@ -409,8 +480,14 @@ struct TimePollFinalDraft: Codable {
     var invitationVersion: Int
     var next: Next? = nil
     var extraInviteeIDs: Set<String>? = nil
+    var originalInviteeIDs: Set<String>? = nil
     var activityID: String? = nil
     var linkParticipantCount: Int? = nil
+    var closedLinkLimit: Int? = nil
+
+    func invitationCapacity(expectedCount: Int?) -> PlanInvitationCapacity {
+        .init(isOpen: linkParticipantCount != nil, limit: linkParticipantCount ?? closedLinkLimit ?? expectedCount ?? 20)
+    }
 
     static func key(userID: String, token: String) -> String { "plan.final-time-draft.v1.\(userID).\(token)" }
     static func load(userID: String, token: String, defaults: UserDefaults = .standard) -> Self? {

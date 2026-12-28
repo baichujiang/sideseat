@@ -5,6 +5,42 @@ import UIKit
 
 @Suite("Profile stores")
 struct ProfileStoreTests {
+    @Test("Cancelling a picker keeps a proof but an invalid replacement clears it")
+    func replaceVerificationProof() {
+        let prior = NativeStudentProofDraft(fileName: "first.pdf", mimeType: "application/pdf", data: Data([1]))
+        let pdf = URL(fileURLWithPath: "/synthetic/new.pdf")
+        let unsupported = URL(fileURLWithPath: "/synthetic/new.txt")
+        let cancelled = StudentProofSelection.prepare(.failure(CocoaError(.userCancelled)), replacing: prior)
+        #expect(cancelled.proof?.fileName == prior.fileName)
+        #expect(cancelled.issue == nil)
+        let replacements = [
+            StudentProofSelection.prepare(.success([pdf]), replacing: prior) { _ in Data() },
+            StudentProofSelection.prepare(.success([pdf]), replacing: prior) { _ in Data(count: 4 * 1024 * 1024 + 1) },
+            StudentProofSelection.prepare(.success([unsupported]), replacing: prior) { _ in Data([2]) },
+            StudentProofSelection.prepare(.failure(CocoaError(.fileReadNoPermission)), replacing: prior)
+        ]
+        for result in replacements {
+            #expect(result.proof == nil)
+            #expect(result.issue != nil)
+        }
+        let usable = StudentProofSelection.prepare(.success([pdf]), replacing: prior) { _ in Data([2]) }
+        #expect(usable.proof?.fileName == pdf.lastPathComponent)
+    }
+
+    @Test("Only an explicit null recovery binding warrants a reminder before logout")
+    func recoveryEmailReminder() throws {
+        func binding(_ json: String) throws -> RecoveryEmailBinding {
+            try JSONDecoder().decode(APIEnvelope<RecoveryEmailBinding>.self, from: Data(json.utf8)).data
+        }
+        let missing = try binding(#"{"data":{"email":null}}"#)
+        let verified = try binding(#"{"data":{"email":"kept@example.invalid"}}"#)
+        #expect(missing.email == nil)
+        #expect(verified.email == "kept@example.invalid")
+        for invalid in [#"{"data":{}}"#, #"{"data":{"email":""}}"#, #"{"data":{"email":false}}"#, "{}"] {
+            #expect(throws: DecodingError.self) { _ = try binding(invalid) }
+        }
+    }
+
     @Test("Nickname edits leave unrelated academic details out of the PATCH")
     func profileDraftPatchesOnlyChangedFields() throws {
         let profile = NativeCurrentProfile.uiTestingFixture.applying(
@@ -89,7 +125,20 @@ struct ProfileStoreTests {
         await session.login(identifier: "test_001", password: "Password123")
         let current = CurrentProfileStore()
         await current.load(using: session)
-        #expect(await current.saveSystemAvatar("p05", using: session))
+        var choice = ProfileAvatarSelection(originalPreset: nil)
+        choice.choosePreset("p03")
+        choice.beginPhoto()
+        let stale = try #require(choice.requestID)
+        choice.choosePreset("p05")
+        choice.finishPhoto(nil, for: stale)
+        #expect(choice.presetID == "p05")
+        #expect(!choice.unreadable)
+        let saved = await choice.save(
+            upload: { await current.uploadAvatar($0, using: session) },
+            preset: { await current.saveSystemAvatar($0, using: session) }
+        )
+        #expect(saved)
+        #expect(await transport.uploadedAvatarPath == nil)
         #expect(current.profile?.avatarUrl == "p05")
         #expect(await transport.savedSystemAvatarID == "p05")
         #expect(await transport.systemAvatarAuthorization == "Bearer access-token")
@@ -229,6 +278,88 @@ struct ProfileStoreTests {
         #expect(current.profile?.id == cachedProfileID)
         #expect(current.issue != nil)
         #expect(!current.isLoading)
+    }
+
+    @Test("Photo replacements and cancellation invalidate older transfers including a reselected asset")
+    @MainActor
+    func avatarPhotoRace() throws {
+        let photo = NativeProfileAvatarDraft(id: UUID(), data: Data([1]), mimeType: "image/jpeg", fileName: "a.jpg")
+        var choice = ProfileAvatarSelection(originalPreset: "p02")
+        choice.choosePreset("p05")
+        choice.beginPhoto()
+        let a = try #require(choice.requestID)
+        #expect(!choice.canSave)
+        choice.beginPhoto()
+        let b = try #require(choice.requestID)
+        choice.beginPhoto()
+        let latest = try #require(choice.requestID)
+        choice.finishPhoto(photo, for: a)
+        choice.finishPhoto(nil, for: b)
+        #expect(choice.requestID == latest)
+        #expect(!choice.canSave && !choice.unreadable)
+        choice.finishPhoto(photo, for: latest)
+        #expect(choice.preview?.id == photo.id)
+        #expect(choice.presetID == nil)
+        choice.beginPhoto()
+        let broken = try #require(choice.requestID)
+        #expect(choice.preview == nil)
+        let unreadable = ProfileAvatarPreprocessor.makeDraft(from: Data([0, 1, 2]))
+        choice.finishPhoto(unreadable, for: broken)
+        #expect(choice.unreadable && !choice.canSave)
+        #expect(choice.presetID == "p02")
+        choice.beginPhoto()
+        let cancelled = try #require(choice.requestID)
+        choice.cancel()
+        choice.finishPhoto(photo, for: cancelled)
+        #expect(choice.preview == nil && choice.requestID == nil)
+        #expect(!choice.canSave && !choice.unreadable)
+    }
+
+    @Test("A photo is previewed locally, discarded on cancel and uploaded only on explicit save")
+    @MainActor
+    func previewAndSaveAvatar() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        let original = try #require(current.profile)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 24)).pngData { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
+        }
+        let photo = try #require(ProfileAvatarPreprocessor.makeDraft(from: image))
+        var choice = ProfileAvatarSelection(originalPreset: NativeSystemAvatar.presetID(for: original.avatarUrl))
+        func save(_ choice: ProfileAvatarSelection) async -> Bool {
+            await choice.save(
+                upload: { await current.uploadAvatar($0, using: session) },
+                preset: { await current.saveSystemAvatar($0, using: session) }
+            )
+        }
+        choice.beginPhoto()
+        let first = try #require(choice.requestID)
+        choice.finishPhoto(photo, for: first)
+        let preview = try #require(choice.preview)
+        #expect(UIImage(data: preview.data) != nil)
+        #expect(preview.mimeType == "image/jpeg")
+        #expect(choice.canSave)
+        #expect(current.profile?.avatarUrl == original.avatarUrl)
+        choice.cancel()
+        #expect(choice.preview == nil)
+        #expect(await save(choice) == false)
+        #expect(await transport.uploadedAvatarPath == nil)
+        #expect(await transport.savedSystemAvatarID == nil)
+        choice.beginPhoto()
+        let second = try #require(choice.requestID)
+        choice.finishPhoto(photo, for: second)
+        let failed = await choice.save(upload: { _ in false }, preset: { _ in false })
+        #expect(!failed && choice.canSave)
+        #expect(choice.preview?.id == preview.id)
+        #expect(await save(choice))
+        #expect(await transport.uploadedAvatarBody?.range(of: preview.data) != nil)
+        #expect(await transport.writeKeys.count == 1)
+        #expect(await transport.savedSystemAvatarID == nil)
+        #expect(current.profile?.avatarUrl == "https://cdn.sideseat.test/avatars/user-1/avatar.jpg")
     }
 
     @Test("Uploads the current profile avatar")
@@ -405,6 +536,7 @@ private actor ProfileTestTransport: APITransport {
     private(set) var systemAvatarAuthorization: String?
     private(set) var uploadedAvatarContentType: String?
     private(set) var uploadedAvatarBodyContainsFilename = false
+    private(set) var uploadedAvatarBody: Data?
     private(set) var updatedUsernamePath: String?
     private(set) var updatedUsername: String?
     private(set) var writeKeys: [String] = []
@@ -461,6 +593,7 @@ private actor ProfileTestTransport: APITransport {
                 .split(separator: ";")
                 .first
                 .map(String.init)
+            uploadedAvatarBody = request.httpBody
             uploadedAvatarBodyContainsFilename = request.httpBody.flatMap { body in
                 String(data: body, encoding: .utf8)?.contains(#"filename="avatar-test.jpg""#)
             } ?? false

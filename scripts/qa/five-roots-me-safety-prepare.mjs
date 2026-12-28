@@ -1,4 +1,4 @@
-// Only explicit owned local prerequisites. Every subsequent unblock/post/vote/comment mutation uses App UI.
+// Only explicit owned local prerequisites. Every subsequent unblock/private request/follow-up mutation uses App UI.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -74,6 +74,6 @@ try {
   const s = await snapshot(db, f); m.profileBaseline = s.users; m.preparedAt = new Date().toISOString();
   m.explicitPrerequisitesOnly = caseKind === 'unblock'
     ? 'Fresh local owned2, accepted contact/two TEXT, explicit blocked relationship before Me Unblock UI.'
-    : 'Fresh local owned2 and globally empty Feedback; no synthetic production post or API-created feedback.';
+    : 'Fresh local owned2 and empty private support inboxes; no synthetic production post or API-created feedback.';
   await persist(f); console.log('Prepared one owned local MeSafety case. No tested business UI was executed.');
 } finally { await db.$disconnect(); }

@@ -2,7 +2,6 @@ import SwiftUI
 
 struct BlockedUsersView: View {
     @Environment(SessionStore.self) private var session
-    @Environment(RouterPath.self) private var router
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var store = BlockedUsersStore()
     @State private var pendingUnblock: NativeBlockedUser?
@@ -36,24 +35,27 @@ struct BlockedUsersView: View {
                 List {
                     ForEach(store.blocks) { block in
                         rowLayout {
-                            Button {
-                                router.navigate(to: .profile(userID: block.blockedId))
-                            } label: {
-                                HStack(spacing: 12) {
-                                    InitialAvatar(name: block.displayName, url: block.avatarUrl, size: 44)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(block.displayName)
-                                            .font(.body.weight(.semibold))
-                                            .foregroundStyle(.primary)
-                                        Text(blockedRelativeLabel(for: block.createdAt))
+                            HStack(spacing: 12) {
+                                InitialAvatar(name: block.displayName, url: block.avatarUrl, size: 44)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(block.displayName)
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    if let handle = block.handle {
+                                        Text(verbatim: handle)
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
-                                            .accessibilityIdentifier("blocked-users-date-\(block.blockedId)")
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .accessibilityIdentifier("blocked-users-handle-\(block.blockedId)")
                                     }
+                                    Text(blockedRelativeLabel(for: block.createdAt))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityIdentifier("blocked-users-date-\(block.blockedId)")
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .buttonStyle(SSPressButtonStyle())
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("blocked-users-row-\(block.blockedId)")
 
                             if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
@@ -70,6 +72,7 @@ struct BlockedUsersView: View {
                             }
                             .buttonStyle(.bordered)
                             .disabled(store.isMutating)
+                            .accessibilityValue(Text(verbatim: block.identityLabel))
                             .accessibilityIdentifier("blocked-users-unblock-\(block.blockedId)")
                         }
                     }
@@ -89,7 +92,7 @@ struct BlockedUsersView: View {
             isPresented: $showsUnblockPrompt,
             title: String(
                 format: AppLocalization.string("Unblock %@?"),
-                pendingUnblock?.displayName ?? AppLocalization.string("user")
+                pendingUnblock?.identityLabel ?? AppLocalization.string("user")
             ),
             message: AppLocalization.string("They will be able to contact you again."),
             systemImage: "hand.raised.slash.fill",

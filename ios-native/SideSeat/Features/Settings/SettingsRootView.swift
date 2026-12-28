@@ -16,23 +16,26 @@ struct SettingsRootView: View {
     @State private var showDeleteAccount = false
     @State private var showAppShare = false
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
+    @State private var unboundGeneration: UInt64?
+    @State private var showLogoutWarning = false
+    @State private var showRecoveryEditor = false
+
+    private var needsRecoveryEmail: Bool {
+        session.phase == .signedIn && session.authorizationGeneration == unboundGeneration
+    }
 
     private var privacyURL: URL? {
-        url(from: clientConfiguration.configuration?.links?.privacyUrl) ?? URL(string: "https://sideseat.de/privacy")
+        (url(from: clientConfiguration.configuration?.links?.privacyUrl) ?? URL(string: "https://sideseat.de/privacy")).map { AppLocalization.localizedSupportURL($0) }
     }
 
     private var supportURL: URL? {
-        url(from: clientConfiguration.configuration?.links?.supportUrl) ?? URL(string: "https://sideseat.de/support")
+        (url(from: clientConfiguration.configuration?.links?.supportUrl) ?? URL(string: "https://sideseat.de/support")).map { AppLocalization.localizedSupportURL($0) }
     }
 
     var body: some View {
         List {
             Section("Preferences") {
-                Picker("App theme", selection: $colorScheme) {
-                    Text("Follow iPhone").tag("system")
-                    Text("Light").tag("light")
-                    Text("Dark").tag("dark")
-                }
+                AppThemePicker(selection: $colorScheme)
                 .accessibilityIdentifier("settings-app-theme")
 
                 if cityPreference.servedCities.count > 1 {
@@ -150,16 +153,59 @@ struct SettingsRootView: View {
             }
 
             Section("Account") {
+                NavigationLink {
+                    RecoveryEmailView().id(session.currentUser?.id)
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Recovery email")
+                            if needsRecoveryEmail {
+                                Text("No recovery email set.")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: "envelope.badge.shield.half.filled")
+                    }
+                }.accessibilityIdentifier("settings-recovery-email")
+
                 Button("Delete account", role: .destructive) {
                     showDeleteAccount = true
                 }
                 .accessibilityIdentifier("settings-delete-account")
 
                 Button("Log out", role: .destructive) {
-                    Task { await session.logout() }
+                    if needsRecoveryEmail {
+                        showLogoutWarning = true
+                    } else {
+                        logout(generation: session.authorizationGeneration)
+                    }
                 }
                 .accessibilityIdentifier("settings-logout")
             }
+        }
+        .navigationDestination(isPresented: $showRecoveryEditor) {
+            RecoveryEmailView().id(session.currentUser?.id)
+        }
+        .ssActionPrompt(
+            isPresented: $showLogoutWarning,
+            title: AppLocalization.string("No recovery email set."),
+            message: AppLocalization.string("If you forget your password, you won’t be able to reset it by email. You can add a recovery email before logging out."),
+            systemImage: "envelope.badge",
+            accessibilityIdentifier: "settings-logout-warning"
+        ) {
+            let generation = session.authorizationGeneration
+            return [
+                SSActionPromptAction(id: "settings-add-recovery", title: AppLocalization.string("Add recovery email")) {
+                    guard session.authorizationGeneration == generation else { return }
+                    showRecoveryEditor = true
+                },
+                SSActionPromptAction(id: "settings-confirm-logout", title: AppLocalization.string("Log out anyway"), role: .destructive) {
+                    logout(generation: generation)
+                },
+                SSActionPromptAction(id: "settings-cancel-logout", title: AppLocalization.string("Cancel"), role: .cancel) {}
+            ]
         }
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
@@ -168,6 +214,18 @@ struct SettingsRootView: View {
         }
         .sheet(isPresented: $showAppShare) {
             SideSeatAppSharePreview()
+        }
+        .task(id: scenePhase == .active ? session.authorizationGeneration : nil) {
+            unboundGeneration = nil
+            showLogoutWarning = false
+            guard scenePhase == .active, session.canMakeAuthenticatedRequests else { return }
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") { return }
+            #endif
+            let generation = session.authorizationGeneration
+            guard let result: APIEnvelope<RecoveryEmailBinding> = try? await session.sendAuthorized("api/profile/recovery-email"),
+                  !Task.isCancelled, generation == session.authorizationGeneration, result.data.email == nil else { return }
+            unboundGeneration = generation
         }
         .task {
             await cityPreference.refreshConfig(using: session)
@@ -178,6 +236,13 @@ struct SettingsRootView: View {
             Task { await refreshNotificationStatus() }
         }
         .accessibilityIdentifier("settings-root")
+    }
+
+    private func logout(generation: UInt64) {
+        Task {
+            guard generation == session.authorizationGeneration else { return }
+            await session.logout()
+        }
     }
 
     private func preferenceLabel(_ title: LocalizedStringKey, icon: String, value: String, id: String) -> some View {
@@ -212,7 +277,7 @@ struct SettingsRootView: View {
     private var notificationStatusLabel: String {
         switch notificationStatus {
         case .authorized, .provisional, .ephemeral:
-            return AppLocalization.string( "On")
+            return session.pushIsSynced ? AppLocalization.string("On") : AppLocalization.string("Allowed · sync pending")
         case .denied:
             return AppLocalization.string( "Off")
         case .notDetermined:
@@ -277,5 +342,23 @@ private struct AppLanguageSettingsView: View {
         }
         .accessibilityIdentifier("app-language-\(language.rawValue)")
         .accessibilityAddTraits(appLanguage.selection == language ? .isSelected : [])
+    }
+}
+
+struct AppThemePicker: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Binding var selection: String
+
+    var body: some View {
+        let picker = Picker("App theme", selection: $selection) {
+            Text("Follow iPhone").tag("system")
+            Text("Light").tag("light")
+            Text("Dark").tag("dark")
+        }
+        if dynamicTypeSize.isAccessibilitySize {
+            picker.pickerStyle(.inline)
+        } else {
+            picker
+        }
     }
 }

@@ -721,6 +721,11 @@ private struct CalendarExportYearSheet: View {
                         .calendarConnectionCard()
 
                     VStack(spacing: SideSeatTheme.spaceSM) {
+                        Text("The file includes titles, times, locations and notes. Store it privately. Exported copies cannot be revoked.")
+                            .font(.footnote)
+                            .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("calendar-export-privacy")
                         SSPrimaryButton(
                             title: AppLocalization.string("Export iCalendar"),
                             fill: .product,

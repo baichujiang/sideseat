@@ -133,6 +133,38 @@ struct CalendarDayTimelineTests {
         #expect(request.endAt == pastedStart.addingTimeInterval(75 * 60).ISO8601Format())
     }
 
+    @Test("Calendar edits retain the displayed occurrence revision across a background reload")
+    func staleCalendarEdit() throws {
+        func occurrence(hour: Int, revision: String?) throws -> NativeHomeStudyEntry {
+            var raw: [String: Any] = [
+                "id": "week-three", "title": "Weekly planning", "repeatRule": "WEEKLY",
+                "eventParticipants": [String](), "startISO": "2027-01-18T\(hour):00:00Z",
+                "endISO": "2027-01-18T\(hour + 1):00:00Z"
+            ]
+            if let revision { raw["editRevision"] = revision }
+            return try JSONDecoder().decode(NativeHomeStudyEntry.self, from: JSONSerialization.data(withJSONObject: raw))
+        }
+        let opened = String(repeating: "a", count: 64)
+        let refreshed = String(repeating: "b", count: 64)
+        let first = try occurrence(hour: 13, revision: opened)
+        let editor = CalendarEventEditorContext(proposedStart: Date(), event: first, schedule: nil)
+        let current = try occurrence(hour: 14, revision: refreshed)
+        let draft = try #require(editor.event)
+        for scope in ["this", "future", "all"] {
+            #expect(draft.calendarEditQuery(scope: scope) == [
+                URLQueryItem(name: "scope", value: scope),
+                URLQueryItem(name: "editRevision", value: opened)
+            ])
+            #expect(current.calendarEditQuery(scope: scope).last?.value == refreshed)
+        }
+        let legacy = try occurrence(hour: 13, revision: nil)
+        #expect(legacy.calendarEditQuery(scope: "all") == [URLQueryItem(name: "scope", value: "all")])
+        let precise = "2027-01-18T13:00:00.500Z"
+        let date = try Date(precise, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        #expect(CalendarEventTiming.editTimestamp(date, original: precise) == precise)
+        #expect(CalendarEventTiming.editTimestamp(date.addingTimeInterval(3600), original: precise) != precise)
+    }
+
     @Test("Move preserves recurrence metadata, details and duration")
     func eventMove() throws {
         let calendar = Calendar.sideSeatBerlin

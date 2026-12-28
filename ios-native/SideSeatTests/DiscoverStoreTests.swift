@@ -461,7 +461,8 @@ struct DiscoverStoreTests {
     func appShareContent() {
         #expect(SideSeatAppShareContent.url.absoluteString == "https://www.sideseat.de")
         #expect(SideSeatAppShareContent.text.contains("SideSeat"))
-        #expect(SideSeatAppShareContent.text.contains("#留学生社交"))
+        #expect(SideSeatAppShareContent.text.contains("#SideSeat"))
+        #expect(!SideSeatAppShareContent.text.contains("#留学生社交"))
         #expect(SideSeatAppShareContent.text.contains(SideSeatAppShareContent.url.absoluteString))
     }
 

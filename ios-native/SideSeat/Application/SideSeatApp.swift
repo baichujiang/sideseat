@@ -64,6 +64,16 @@ enum AppLocalization {
         return language
     }
 
+    static func localizedSupportURL(_ url: URL, language: AppLanguage = selectedLanguage) -> URL {
+        guard let host = url.host?.lowercased(),
+              host == "sideseat.de" || host.hasSuffix(".sideseat.de"),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        let locale = language == .system ? AppLanguage.supportedSystemLanguage() : language
+        let existing = (parts.queryItems ?? []).filter { $0.name != "lang" }
+        parts.queryItems = existing + [URLQueryItem(name: "lang", value: locale.rawValue)]
+        return parts.url ?? url
+    }
+
     static func string(_ keyAndValue: String.LocalizationValue) -> String {
         String(
             localized: keyAndValue,
@@ -171,12 +181,16 @@ struct SideSeatApp: App {
                 .task {
                     await container.clientConfiguration.refresh()
                 }
+                .task { await container.session.monitorPushCleanup() }
+                .task(id: container.session.canMakeAuthenticatedRequests) {
+                    if container.session.canMakeAuthenticatedRequests {
+                        await PushRegistration.requestAndRegister(using: container.session)
+                    }
+                }
                 .task(id: container.session.phase) {
                     switch container.session.phase {
                     case .signedIn:
-                        if container.session.canMakeAuthenticatedRequests {
-                            await PushRegistration.requestAndRegister(using: container.session)
-                        }
+                        break
                     case .signedOut:
                         PushBadgeController.update(0)
                         await CalendarReminderScheduler.shared.clear()
@@ -189,6 +203,12 @@ struct SideSeatApp: App {
                     guard newPhase == .active else { return }
                     if container.session.shouldAutomaticallyRetryConnection {
                         Task { await container.session.retryConnection() }
+                    }
+                    Task {
+                        await container.session.retryPushCleanup()
+                        if container.session.canMakeAuthenticatedRequests {
+                            await PushRegistration.requestAndRegister(using: container.session, prompt: false)
+                        }
                     }
                     Task { await container.clientConfiguration.refresh() }
                 }

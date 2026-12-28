@@ -23,7 +23,7 @@ struct SSActionButtonStyle: ButtonStyle {
             .font(compact ? .callout.weight(.semibold) : .subheadline.weight(prominent ? .semibold : .medium))
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            .dynamicTypeSize(...(compact || size == .icon ? DynamicTypeSize.xxxLarge : DynamicTypeSize.accessibility1))
+            .dynamicTypeSize(...(size == .icon || size == .toolbar ? DynamicTypeSize.xxxLarge : DynamicTypeSize.accessibility5))
             .foregroundStyle(destructive ? SideSeatTheme.statusDangerText : prominent && isEnabled ? SideSeatTheme.ProductAction.foreground : SideSeatTheme.textPrimary)
             .opacity(isEnabled ? 1 : 0.46)
             .padding(.horizontal, horizontalPadding)

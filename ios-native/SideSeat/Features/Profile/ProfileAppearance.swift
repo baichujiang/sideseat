@@ -150,13 +150,9 @@ struct ProfileAppearanceSheet: View {
                 } header: { Text("Profile preview") }
 
                 Section {
-                    Picker("App theme", selection: $colorScheme) {
-                        Text("Follow iPhone").tag("system")
-                        Text("Light").tag("light")
-                        Text("Dark").tag("dark")
-                    }
+                    AppThemePicker(selection: $colorScheme)
                     .accessibilityIdentifier("appearance-app-theme")
-                } footer: { Text("App theme applies immediately on this device.") }
+                } footer: { Text("The app theme changes immediately on this device. Save and Cancel only affect your profile style.") }
 
                 Section("Profile theme") {
                     options(NativeProfileAppearance.themes, selected: selection.theme, category: "theme") { selection.theme = $0 }

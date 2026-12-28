@@ -53,9 +53,9 @@ import Darwin
         try phase("peer-relaunched"); try phase("complete")
     }
 
-    func testOwnedFeedbackCreateVoteUndoCommentAndRelaunchWithMailDisabled() throws {
+    func testPrivateFeedbackOwnerFollowUpAndPeerIsolationWithMailDisabled() throws {
         try loadFixture(kind: "feedback"); try login("owner"); try openFeedback()
-        try require(!feedbackRows.firstMatch.exists, "The isolated local feedback board must start empty.")
+        try requireEmptyFeedback()
         try phase("empty")
         try compose()
         try writeEmpty("feedback-title", "Cancelled " + fixture.runID)
@@ -75,18 +75,9 @@ import Darwin
                     "Use the actual API post identity, never a UI placeholder.")
         try capture("feedback-01-created-owned-post"); try phase("created")
         try login("owner"); try openFeedback(); try openPost(postID)
-        try assertVotes(up: false, down: false); try phase("creator-reloaded")
-        try login("peer"); try openFeedback(); try openPost(postID)
-        try assertVotes(up: false, down: false)
-        try tap(app.buttons["feedback-upvote"]); try assertVotes(up: true, down: false)
-        try capture("feedback-02-peer-upvote"); try phase("upvoted")
-        try tap(app.buttons["feedback-upvote"]); try assertVotes(up: false, down: false)
-        try capture("feedback-03-upvote-removed"); try phase("upvote-removed")
-        try tap(app.buttons["feedback-downvote"]); try assertVotes(up: false, down: true)
-        try phase("downvoted")
-        try tap(app.buttons["feedback-downvote"]); try assertVotes(up: false, down: false)
-        try capture("feedback-04-downvote-removed"); try phase("downvote-removed")
-        let comment = input("feedback-comment-field"); try reveal(comment)
+        try assertPrivateDetail()
+        try capture("feedback-02-owner-private-detail"); try phase("creator-reloaded")
+        _ = try revealFeedbackElement(app.textFields.matching(identifier: "feedback-comment-field"), interactive: true, downFirst: false)
         try writeEmpty("feedback-comment-field", fixture.meSafety.commentBody)
         let send = try revealFeedbackElement(app.buttons.matching(identifier: "feedback-comment-submit"), interactive: true, downFirst: false)
         try tap(send)
@@ -96,19 +87,21 @@ import Darwin
         let postedComment = try revealFeedbackElement(app.staticTexts.matching(NSPredicate(format: "label == %@", fixture.meSafety.commentBody)), interactive: false, downFirst: true)
         try require(postedComment.exists && postedComment.label == fixture.meSafety.commentBody,
                     "The exact actual comment must be fully visible after its single submission.")
-        try capture("feedback-05-peer-comment"); try phase("comment-sent")
-        try login("peer"); try openFeedback(); try openPost(postID)
-        try assertVotes(up: false, down: false)
-        let peerComment = try revealFeedbackElement(app.staticTexts.matching(NSPredicate(format: "label == %@", fixture.meSafety.commentBody)), interactive: false, downFirst: false)
-        try require(peerComment.exists && peerComment.label == fixture.meSafety.commentBody,
-                    "The exact comment and removed vote must survive the author's relogin.")
-        try phase("peer-reloaded")
+        try requireNoVoting()
+        try capture("feedback-03-owner-follow-up"); try phase("comment-sent")
+        try login("peer"); try openFeedback()
+        try requireEmptyFeedback()
+        try require(!element("feedback-row-" + postID).exists
+                    && !app.staticTexts[fixture.meSafety.feedbackMessage].exists
+                    && !app.staticTexts[fixture.meSafety.commentBody].exists,
+                    "The second account must have no access to the request or follow-up.")
+        try capture("feedback-04-peer-private-inbox-empty"); try phase("peer-denied")
         try login("owner"); try openFeedback(); try openPost(postID)
-        try assertVotes(up: false, down: false)
+        try assertPrivateDetail()
         let ownerComment = try revealFeedbackElement(app.staticTexts.matching(NSPredicate(format: "label == %@", fixture.meSafety.commentBody)), interactive: false, downFirst: false)
         try require(ownerComment.exists && ownerComment.label == fixture.meSafety.commentBody,
-                    "The post creator must receive the other actor's actual comment without inheriting a vote.")
-        try capture("feedback-06-owner-received-comment"); try phase("owner-read-comment"); try phase("complete")
+                    "Only the author should see their own follow-up after relaunch.")
+        try capture("feedback-05-owner-follow-up-reloaded"); try phase("owner-read-comment"); try phase("complete")
     }
 
     private var feedbackRows: XCUIElementQuery {
@@ -171,15 +164,17 @@ import Darwin
     }
     private func openFeedback() throws {
         try openSettingsEntry("settings-feedback")
-        try require(element("feedback-root").waitForExistence(timeout: 20), "Open the actual Feedback board.")
+        try require(element("feedback-root").waitForExistence(timeout: 20), "Open the private support inbox.")
     }
     private func compose() throws {
         try tap(app.buttons["feedback-compose"])
         try require(element("feedback-compose-sheet").waitForExistence(timeout: 15), "Open the actual feedback form.")
+        try require(app.staticTexts[privacyNotice].firstMatch.waitForExistence(timeout: 10),
+                    "The composer must disclose the private audience before writing.")
         try require(!app.buttons["feedback-submit"].isEnabled, "An empty post cannot be submitted.")
     }
     private func openPost(_ id: String) throws {
-        try require(feedbackRows.count == 1, "Only this run's owned feedback post may be shown.")
+        try require(waitUntil { self.feedbackRows.count == 1 }, "Only this run's owned feedback post may be shown.")
         let rows = app.buttons.matching(identifier: "feedback-row-\(id)")
         try require(rows.count == 1, "There must be exactly one current owned row.")
         let row = rows.firstMatch
@@ -227,78 +222,30 @@ import Darwin
         print("ME_SAFETY_ROW_RIGHT_BLANK_TAP \(Int(point.x)) \(Int(point.y))"); fflush(stdout)
         row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: point.x - frame.minX, dy: point.y - frame.minY)).tap()
         try require(element("feedback-detail").waitForExistence(timeout: 20)
-                    && app.staticTexts[fixture.meSafety.feedbackMessage].firstMatch.exists,
+                    && app.staticTexts[fixture.meSafety.feedbackMessage].firstMatch.waitForExistence(timeout: 20),
                     "Open the same exact post and original body.")
     }
-    private func assertVotes(up: Bool, down: Bool) throws {
-        try revealDetailVotes()
-        let u = app.buttons["feedback-upvote"], d = app.buttons["feedback-downvote"]
-        try require(waitUntil { u.exists && d.exists && u.isEnabled && d.isEnabled
-            && (u.value as? String) == (up ? "Selected" : "Not selected")
-            && (d.value as? String) == (down ? "Selected" : "Not selected")
-            && !self.element("feedback-action-failed-prompt").exists }, "The two real vote buttons must show the exact current selection.")
+    private let privacyNotice = "Only you and authorized SideSeat support staff can read this conversation."
+
+    private func requireEmptyFeedback() throws {
+        try require(element("feedback-empty-compose").waitForExistence(timeout: 20) && !feedbackRows.firstMatch.exists,
+                    "Wait for a loaded empty private inbox. A pending or failed read is not proof of isolation.")
+        try requireNoVoting()
     }
-    private func revealDetailVotes() throws {
-        let lists = app.collectionViews.matching(identifier: "feedback-detail")
-        try require(lists.firstMatch.waitForExistence(timeout: 20) && lists.count == 1,
-                    "Use the unique actual Feedback detail collection.")
-        let list = lists.firstMatch
-        let ups = list.buttons.matching(identifier: "feedback-upvote"), downs = list.buttons.matching(identifier: "feedback-downvote")
-        let u = ups.firstMatch, d = downs.firstMatch
-        func viewport() -> CGRect {
-            let window = app.windows.firstMatch.frame
-            var rect = list.frame.intersection(window)
-            let navigation = app.navigationBars.firstMatch, tabs = app.tabBars.firstMatch
-            if navigation.exists { rect = rect.intersection(CGRect(x: window.minX, y: navigation.frame.maxY,
-                width: window.width, height: max(0, window.maxY - navigation.frame.maxY))) }
-            if tabs.exists { rect = rect.intersection(CGRect(x: window.minX, y: window.minY,
-                width: window.width, height: max(0, tabs.frame.minY - window.minY))) }
-            return rect
-        }
-        func inside() -> Bool {
-            let rect = viewport()
-            return ups.count == 1 && downs.count == 1 && !rect.isNull && !rect.isEmpty
-                && [u, d].allSatisfy { button in button.exists && !button.frame.isNull && !button.frame.isEmpty
-                    && [button.frame.minX, button.frame.minY, button.frame.width, button.frame.height].allSatisfy { $0.isFinite }
-                    && rect.contains(button.frame) }
-        }
-        func ready() -> Bool { inside() && u.isEnabled && d.isEnabled && u.isHittable && d.isHittable }
-        if inside() {
-            try require(waitUntil { ready() }, "The two fully visible real vote controls must be enabled and hittable.")
-            return
-        }
-        func record(_ stage: String, count: Int) throws {
-            try require(app.state == .runningForeground && !app.textFields["login-identifier"].exists
-                        && !app.secureTextFields["login-password"].exists && lists.count == 1,
-                        "Capture only the actual loaded Feedback detail, never authentication inputs.")
-            let ax = XCTAttachment(string: list.debugDescription)
-            ax.name = "feedback-detail-votes-scroll-\(stage)-AX"; ax.lifetime = .keepAlways; add(ax)
-            let geometry: [String: Any] = ["collectionID": list.identifier, "collectionFrame": NSCoder.string(for: list.frame),
-                "viewport": NSCoder.string(for: viewport()), "buttonIDs": ["feedback-upvote", "feedback-downvote"],
-                "buttonFrames": [u, d].map { $0.exists ? NSCoder.string(for: $0.frame) : "not-instantiated" },
-                "buttonCounts": [ups.count, downs.count], "normalScrollCount": count]
-            let attachment = XCTAttachment(string: String(data: try JSONSerialization.data(withJSONObject: geometry, options: [.sortedKeys]), encoding: .utf8)!)
-            attachment.name = "feedback-detail-votes-scroll-\(stage)-geometry"; attachment.lifetime = .keepAlways; add(attachment)
-            try capture("feedback-detail-votes-scroll-\(stage)")
-        }
-        try record("before", count: 0)
-        for count in 0...8 {
-            if inside() {
-                try require(waitUntil { ready() }, "After normal scrolling, both exact vote controls must be fully visible, enabled and hittable.")
-                try record("after", count: count)
-                print("ME_SAFETY_DETAIL_VOTES_SCROLL \(count)"); fflush(stdout)
-                return
-            }
-            if count == 8 { break }
-            let rect = viewport()
-            try require(!rect.isNull && !rect.isEmpty && [rect.minX, rect.minY, rect.width, rect.height].allSatisfy { $0.isFinite },
-                        "Scroll only the actual positive finite detail viewport.")
-            let frames = [u, d].filter { $0.exists }.map(\.frame)
-            if !frames.isEmpty && frames.allSatisfy({ $0.minY < rect.minY }) { list.swipeDown(velocity: .slow) }
-            else { list.swipeUp(velocity: .slow) }
-        }
-        try require(false, "Both real vote controls must fit the current Nav/Tab viewport after at most eight normal detail scrolls.")
+
+    private func requireNoVoting() throws {
+        try require(!app.buttons["feedback-upvote"].exists && !app.buttons["feedback-downvote"].exists
+                    && !element("feedback-action-failed-prompt").exists,
+                    "Private support requests must not expose the former voting controls.")
     }
+
+    private func assertPrivateDetail() throws {
+        try requireNoVoting()
+        _ = try revealFeedbackElement(app.staticTexts.matching(NSPredicate(format: "label == %@", privacyNotice)),
+                                      interactive: false, downFirst: false)
+        try requireNoVoting()
+    }
+
     private func feedbackViewport(_ list: XCUIElement) -> CGRect {
         let window = app.windows.firstMatch.frame
         var rect = list.frame.intersection(window)

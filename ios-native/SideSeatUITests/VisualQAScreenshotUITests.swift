@@ -15,49 +15,75 @@ final class VisualQAScreenshotUITests: XCTestCase {
     @MainActor
     func testExpiredIntentionRepublishesWithNewTime() {
         let app = togetherApp(["--ui-testing-expired-intention", "--ui-testing-language=zh-Hans"])
-        selectTogetherSection(1, in: app)
+        defer { app.terminate() }
+        func openHistory() {
+            let me = tabButton(in: app, labels: ["我"])
+            XCTAssertTrue(me.waitForExistence(timeout: 5)); me.tap()
+            let entry = app.buttons["me-intention-history"]
+            XCTAssertTrue(entry.waitForExistence(timeout: 8))
+            revealFlowElement(entry, in: app); entry.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["intention-history"].firstMatch.waitForExistence(timeout: 8))
+        }
         let repeatButton = app.buttons["weekly-intent-repeat-ui-intent-expired"].firstMatch
         XCTAssertFalse(repeatButton.exists)
-        let history = app.descendants(matching: .any)["weekly-intent-expired-history"].firstMatch
-        XCTAssertTrue(history.waitForExistence(timeout: 5))
-        history.tap()
-        XCTAssertTrue(repeatButton.waitForExistence(timeout: 3))
+        openHistory()
+        let oldTime = app.descendants(matching: .any)["weekly-intent-time-ui-intent-expired-0"].firstMatch
+        XCTAssertTrue(oldTime.waitForExistence(timeout: 5))
+        let originalTime = oldTime.label
+        XCTAssertFalse(originalTime.isEmpty)
+        XCTAssertTrue(repeatButton.waitForExistence(timeout: 5))
+        revealFlowElement(repeatButton, in: app)
         saveScreenshot(app: app, name: "repeat-intention-inline-button-zh")
         repeatButton.tap()
         let save = app.buttons["intent-editor-save"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 5))
-        XCTAssertEqual(app.textFields["intent-editor-activity"].value as? String, "Coffee after class")
+        XCTAssertEqual(app.descendants(matching: .any)["intent-editor-activity"].firstMatch.value as? String, "Coffee after class")
         XCTAssertTrue(save.isEnabled, "Repeating prefills a valid future time, ready to publish")
         let choose = app.buttons["intent-timing-choose"].firstMatch
-        XCTAssertTrue(choose.exists)
+        XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        revealFlowElement(choose, in: app)
         XCTAssertFalse(app.datePickers.firstMatch.exists, "The form shows a summary, not date controls")
         let originalSummary = choose.label
         choose.tap()
         let start = app.datePickers.matching(NSPredicate(format: "identifier BEGINSWITH %@", "intent-time-start-")).firstMatch
         XCTAssertTrue(start.waitForExistence(timeout: 3))
         let prefilledTime = exactTimeValue(start)
-        app.buttons["intent-time-add"].tap()
+        let addTime = app.buttons["intent-time-add"]
+        let done = app.buttons["intent-time-picker-done"]
+        let startPickers = app.datePickers.matching(NSPredicate(format: "identifier BEGINSWITH %@", "intent-time-start-"))
+        func addSecondTime() {
+            XCTAssertTrue(addTime.waitForExistence(timeout: 5))
+            revealFlowElement(addTime, in: app); addTime.tap()
+            XCTAssertTrue(startPickers.element(boundBy: 1).waitForExistence(timeout: 5))
+        }
+        addSecondTime()
         app.buttons["intent-time-picker-cancel"].tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
         XCTAssertEqual(choose.label, originalSummary, "Cancel must discard draft changes")
         choose.tap()
-        app.buttons["intent-time-add"].tap()
+        addSecondTime()
         let sheetBar = app.navigationBars["选择时间"]
         sheetBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92)),
                    withVelocity: .slow, thenHoldForDuration: 0.1)
-        XCTAssertTrue(app.buttons["intent-time-picker-done"].waitForNonExistence(timeout: 3))
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
         XCTAssertEqual(choose.label, originalSummary, "Swipe dismissal must also discard draft changes")
         choose.tap()
-        XCTAssertEqual(app.datePickers.matching(NSPredicate(format: "identifier BEGINSWITH %@", "intent-time-start-")).count, 1)
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertEqual(startPickers.count, 1)
         XCTAssertEqual(exactTimeValue(start), prefilledTime)
-        app.buttons["intent-time-picker-done"].tap()
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
         XCTAssertEqual(choose.label, originalSummary)
         saveScreenshot(app: app, name: "repeat-intention-new-time-zh")
         save.tap()
         XCTAssertTrue(app.buttons["weekly-intent-edit-ui-intent-created"].waitForExistence(timeout: 5))
-        XCTAssertTrue(history.exists, "The original stays in history")
+        XCTAssertTrue(app.tabBars.buttons["同行"].isSelected)
+        openHistory()
+        XCTAssertTrue(repeatButton.waitForExistence(timeout: 5), "The original stays in history")
+        XCTAssertTrue(oldTime.waitForExistence(timeout: 5))
+        XCTAssertEqual(oldTime.label, originalTime)
         saveScreenshot(app: app, name: "repeat-intention-history-zh")
-        app.terminate()
     }
 
     @MainActor
@@ -867,47 +893,88 @@ final class VisualQAScreenshotUITests: XCTestCase {
 
     @MainActor
     func testTogetherDraftRestoreAndClear() {
-        let args = ["--ui-testing-weekly-intent", "--ui-testing-language=zh-Hans"]
-        let app = togetherApp(args); selectTogetherSection(1, in: app)
-        app.buttons["together-add-first-intent"].tap()
-        let field = app.textFields["intent-editor-activity"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText("草稿咖啡")
-        let choose = app.buttons["intent-timing-choose"]; revealFlowElement(choose, in: app); choose.tap()
-        app.buttons["intent-time-picker-done"].tap()
+        let args = ["--ui-testing-language=zh-Hans"]
+        let app = togetherApp(args)
+        let first = app.buttons["together-add-first-intent"]
+        let field = app.descendants(matching: .any)["intent-editor-activity"].firstMatch
+        let sheet = app.descendants(matching: .any)["intent-editor"].firstMatch
+        let restored = app.staticTexts["intent-editor-draft-restored"].firstMatch
+        let cancel = app.navigationBars.buttons["取消"].firstMatch
+        func openFirstIntention() {
+            XCTAssertTrue(first.waitForExistence(timeout: 5)); first.tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+        }
+        openFirstIntention()
+        field.tap()
+        XCTAssertTrue(app.navigationBars.buttons["intent-editor-save"].firstMatch.waitForExistence(timeout: 5),
+            "One tap on the activity field must enter typing mode")
+        field.typeText("草稿咖啡")
+        let choose = app.buttons["intent-timing-choose"]
+        revealFlowElement(choose, in: app); choose.tap()
+        let done = app.buttons["intent-time-picker-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5)); done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
         let slot = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "intent-selected-time-")).firstMatch
-        XCTAssertTrue(slot.waitForExistence(timeout: 5)); let time = slot.label
-        app.buttons["取消"].firstMatch.tap()
-        app.buttons["together-add-first-intent"].tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 5)); XCTAssertEqual(field.value as? String, "草稿咖啡")
+        XCTAssertTrue(slot.waitForExistence(timeout: 5))
+        let time = slot.label
+        XCTAssertFalse(time.isEmpty)
+        cancel.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+        openFirstIntention()
+        XCTAssertTrue(restored.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "草稿咖啡")
+        XCTAssertTrue(slot.waitForExistence(timeout: 5))
         XCTAssertEqual(slot.label, time)
         saveScreenshot(app: app, name: "intention-draft-restored-zh")
-        let sheet = app.descendants(matching: .any)["intent-editor"].firstMatch
-        let cancel = app.buttons["取消"].firstMatch
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: cancel.frame.midY))
             .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
-        app.buttons["together-add-first-intent"].tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 5)); XCTAssertEqual(field.value as? String, "草稿咖啡")
+        openFirstIntention()
+        XCTAssertTrue(restored.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "草稿咖啡")
+        XCTAssertTrue(slot.waitForExistence(timeout: 5))
+        XCTAssertEqual(slot.label, time)
         app.buttons["intent-editor-save"].tap(); XCTAssertTrue(sheet.waitForNonExistence(timeout: 8))
-        let add = app.buttons["together-add-intent"]; revealFlowElement(add, in: app); add.tap()
+        XCTAssertTrue(app.buttons["weekly-intent-edit-ui-intent-created"].waitForExistence(timeout: 8))
+        let add = app.buttons["together-add-intent"]
+        revealFlowElement(add, in: app); add.tap()
         XCTAssertTrue(field.waitForExistence(timeout: 5)); XCTAssertNotEqual(field.value as? String, "草稿咖啡")
-        XCTAssertFalse(app.staticTexts["intent-editor-draft-restored"].exists); app.buttons["取消"].firstMatch.tap()
-        selectTogetherSection(0, in: app)
+        XCTAssertFalse(restored.exists)
+        XCTAssertFalse(slot.exists)
+        cancel.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+
         let greet = app.buttons["mutual-opportunity-message-cmutualui0000000000000001"]
         revealFlowElement(greet, in: app); greet.tap()
-        let body = app.textFields["opportunity-message-body"]
-        XCTAssertTrue(body.waitForExistence(timeout: 5)); body.tap(); body.typeText("草稿招呼")
-        app.buttons["取消"].firstMatch.tap(); greet.tap()
+        let body = app.descendants(matching: .any)["opportunity-message-body"].firstMatch
+        let submit = app.buttons["opportunity-message-submit"].firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        XCTAssertFalse(submit.isEnabled)
+        body.tap(); body.typeText("草稿招呼")
+        XCTAssertEqual(body.value as? String, "草稿招呼")
+        XCTAssertTrue(submit.isEnabled)
+        cancel.tap()
+        XCTAssertTrue(body.waitForNonExistence(timeout: 5)); greet.tap()
         XCTAssertTrue(body.waitForExistence(timeout: 5)); XCTAssertEqual(body.value as? String, "草稿招呼")
         saveScreenshot(app: app, name: "greeting-draft-restored-zh")
-        app.buttons["opportunity-message-submit"].tap()
-        XCTAssertTrue(app.staticTexts["intention-chat-first-message"].waitForExistence(timeout: 8)); app.terminate()
-        let fresh = togetherApp(args); selectTogetherSection(0, in: fresh)
+        XCTAssertTrue(submit.isEnabled); submit.tap()
+        XCTAssertTrue(body.waitForNonExistence(timeout: 8))
+        let sent = app.descendants(matching: .any)["intention-chat-first-message"].firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 8))
+        XCTAssertEqual(sent.label, "草稿招呼")
+        app.terminate()
+        let fresh = togetherApp(args)
+        defer { fresh.terminate() }
         let newGreet = fresh.buttons["mutual-opportunity-message-cmutualui0000000000000001"]
         revealFlowElement(newGreet, in: fresh); newGreet.tap()
-        XCTAssertTrue(fresh.textFields["opportunity-message-body"].waitForExistence(timeout: 5))
-        XCTAssertNotEqual(fresh.textFields["opportunity-message-body"].value as? String, "草稿招呼")
-        fresh.buttons["取消"].firstMatch.tap(); fresh.terminate()
+        let newBody = fresh.descendants(matching: .any)["opportunity-message-body"].firstMatch
+        XCTAssertTrue(newBody.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(newBody.value as? String, "草稿招呼")
+        let newSubmit = fresh.buttons["opportunity-message-submit"].firstMatch
+        XCTAssertTrue(newSubmit.waitForExistence(timeout: 5))
+        XCTAssertFalse(newSubmit.isEnabled, "A sent greeting must not be restored on relaunch")
+        fresh.navigationBars.buttons["取消"].firstMatch.tap()
     }
 
     @MainActor
@@ -929,15 +996,37 @@ final class VisualQAScreenshotUITests: XCTestCase {
     func testIntentionPauseResume() {
         for (language, pause, resume) in [("zh-Hans", "暂停寻找", "恢复寻找"), ("de", "Suche pausieren", "Suche fortsetzen")] {
             let app = togetherApp(["--ui-testing-intent-card-states", "--ui-testing-language=\(language)"] + (language == "de" ? ["--ui-testing-appearance=dark", "--ui-testing-dynamic-type-accessibility"] : []))
-            selectTogetherSection(1, in: app)
-            let toggle = app.buttons["weekly-intent-toggle-pause-ui-intent-coffee"]
-            revealFlowElement(toggle, in: app); XCTAssertTrue(toggle.label.contains(pause)); toggle.tap()
-            let resumeButton = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", toggle.identifier, resume)).firstMatch
-            XCTAssertTrue(resumeButton.waitForExistence(timeout: 5))
-            XCTAssertFalse(app.descendants(matching: .any)["intent-editor"].exists)
+            let menu = app.buttons["weekly-intent-menu-ui-intent-coffee"]
+            let toggle = app.buttons["weekly-intent-toggle-pause-ui-intent-coffee"].firstMatch
+            let active = language == "de" ? "Suche aktiv" : "正在寻找"
+            func assertStatus(_ title: String) {
+                let status = app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                    "weekly-intent-status-ui-intent-coffee", title)).firstMatch
+                XCTAssertTrue(status.waitForExistence(timeout: 8), app.debugDescription)
+                XCTAssertFalse(app.descendants(matching: .any)["intent-editor"].exists)
+            }
+            func changeStatus(_ title: String) {
+                XCTAssertTrue(menu.waitForExistence(timeout: 5))
+                revealFlowElement(menu, in: app)
+                XCTAssertTrue(menu.isHittable)
+                XCTAssertGreaterThanOrEqual(menu.frame.width, 44)
+                XCTAssertGreaterThanOrEqual(menu.frame.height, 44)
+                menu.tap()
+                XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+                let panel = app.descendants(matching: .any)["weekly-intent-actions-prompt-ui-intent-coffee"].firstMatch
+                if panel.exists {
+                    for _ in 0..<4 where !toggle.isHittable { panel.swipeUp(velocity: .slow) }
+                }
+                XCTAssertTrue(toggle.label.contains(title))
+                XCTAssertTrue(toggle.isHittable); toggle.tap()
+                XCTAssertTrue(toggle.waitForNonExistence(timeout: 5))
+            }
+            assertStatus(active)
+            changeStatus(pause)
+            assertStatus(language == "de" ? "Pausiert" : "已暂停")
             saveScreenshot(app: app, name: "intention-paused-\(language)")
-            revealFlowElement(resumeButton, in: app); resumeButton.tap()
-            XCTAssertTrue(toggle.label.contains(pause))
+            changeStatus(resume)
+            assertStatus(active)
             saveScreenshot(app: app, name: "intention-resumed-\(language)"); app.terminate()
         }
     }
@@ -1490,20 +1579,30 @@ final class VisualQAScreenshotUITests: XCTestCase {
         let app = togetherApp(["--ui-testing-language=en", "--ui-testing-appearance=light",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"])
         defer { app.terminate() }
-        selectTogetherSection(1, in: app)
-        addIntentionButton(in: app).tap()
+        let add = app.buttons["together-add-first-intent"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5)); add.tap()
         let input = app.descendants(matching: .any)["intent-editor-activity"].firstMatch
-        let save = app.buttons["intent-editor-save"]
+        let save = app.buttons["intent-editor-save"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
         revealFlowElement(input, in: app)
         input.tap()
+        XCTAssertTrue(app.navigationBars.buttons["intent-editor-save"].firstMatch.waitForExistence(timeout: 5),
+            "One tap on the activity field must enter typing mode")
         input.typeText(String(repeating: "📚", count: 41))
+        let error = app.staticTexts["intent-editor-issue"].firstMatch
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertEqual(error.label, "Use up to 80 characters.")
+        XCTAssertTrue(save.exists)
         XCTAssertFalse(save.isEnabled, "41 emoji exceed the API's 80 UTF-16-unit limit")
-        XCTAssertTrue(app.staticTexts["Use up to 80 characters."].isHittable)
+        XCTAssertTrue(error.isHittable)
         input.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(error.waitForNonExistence(timeout: 5))
         XCTAssertTrue(save.isEnabled)
         save.tap()
         XCTAssertTrue(app.descendants(matching: .any)["intent-editor"].waitForNonExistence(timeout: 5))
-        app.buttons["weekly-intent-edit-ui-intent-created"].tap()
+        let edit = app.buttons["weekly-intent-edit-ui-intent-created"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5)); edit.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
         revealFlowElement(input, in: app)
         XCTAssertEqual(input.value as? String, String(repeating: "📚", count: 40))
     }

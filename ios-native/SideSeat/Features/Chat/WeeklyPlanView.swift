@@ -15,10 +15,34 @@ struct WeeklyPlanDraft: Decodable, Identifiable, Sendable {
     let status: Status
     let isPlus: Bool
     let draftReady: Bool
+    var skippedLocalDate: String? = nil
+
+    func canSkip(on date: String) -> Bool {
+        draftReady && isPlus && status == .active && date == occurrenceDate
+    }
+
+    static func needsRefresh(after error: Error) -> Bool {
+        guard let status = (error as? APIClientError)?.statusCode else { return false }
+        return [401, 403, 404, 409].contains(status)
+    }
     var id: String { sourceId ?? sourceToken }
 
     var timeLabel: String {
         String(format: "%02d:%02d – %02d:%02d", startMinute / 60, startMinute % 60, endMinute / 60, endMinute % 60)
+    }
+
+    var skippedBoundaryRepeats: Bool {
+        guard let skippedLocalDate, let zone = TimeZone(identifier: timeZone) else { return false }
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = zone
+        parser.dateFormat = "yyyy-MM-dd"
+        guard let day = parser.date(from: skippedLocalDate) else { return false }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return [startMinute, endMinute].contains {
+            TimePollLocalBoundary.resolve(day: day, minute: $0, calendar: calendar) == .repeated
+        }
     }
 
     var dateSummary: String {
@@ -35,6 +59,7 @@ struct WeeklyPlanDraft: Decodable, Identifiable, Sendable {
 
     var statusLabel: String {
         if status == .paused { return AppLocalization.string("Paused") }
+        if status == .active && !isPlus { return AppLocalization.string("Plus expired · Weekly drafts paused") }
         if draftReady { return AppLocalization.string("Weekly draft ready") }
         if !isPlus { return AppLocalization.string("SideSeat Plus") }
         return AppLocalization.string("Next weekly plan")
@@ -106,12 +131,14 @@ struct WeeklyPlanSheet: View {
     @State private var membership = MembershipStore()
     @State private var draft: WeeklyPlanDraft?
     @State private var showingPlus = false
+    @State private var showingManualPlan = false
+    @State private var manualPlanToken: String?
     @State private var busy = false
     @State private var reloadAfterDelivery = false
     @State private var waitingForPlan = false
     @State private var issue: String?
     @State private var confirmStop = false
-    @State private var confirmSkip = false
+    @State private var skipDate: String?
     let token: String
     // Keep dismissal with the presenting sheet. Reading the navigation dismiss
     // action here can repeatedly invalidate the root when pushing Plus on iOS 17.
@@ -137,6 +164,14 @@ struct WeeklyPlanSheet: View {
                     Label(draft.dateSummary, systemImage: "calendar")
                     Label(draft.timeLabel, systemImage: "clock")
                     Text(draft.timeZone).font(.caption).foregroundStyle(.secondary)
+                    if let skipped = draft.skippedLocalDate {
+                        let message = draft.skippedBoundaryRepeats
+                            ? AppLocalization.string("The local time occurs twice on %@. This week was skipped. Next date: %@.")
+                            : AppLocalization.string("Clock change on %@. This local time does not exist. Next date: %@.")
+                        Text(String(format: message, skipped, draft.occurrenceDate))
+                            .font(.footnote).fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("weekly-plan-skipped-local-date")
+                    }
                 } header: { Text(draft.statusLabel) }
                 footer: {
                     Text("Each week starts with a new link. Nobody is invited and no replies are copied.")
@@ -147,7 +182,9 @@ struct WeeklyPlanSheet: View {
             if let issue {
                 Section {
                     Text(issue).foregroundStyle(SideSeatTheme.danger)
-                    Button("Refresh") { Task { await load() } }
+                    Button(waitingForPlan ? AppLocalization.string("Reload draft") : AppLocalization.string("Refresh")) {
+                        Task { await load() }
+                    }
                 }
             }
         }
@@ -155,6 +192,19 @@ struct WeeklyPlanSheet: View {
         .interactiveDismissDisabled(busy)
         .navigationTitle("Weekly plans")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingManualPlan, onDismiss: {
+            if let manualPlanToken {
+                self.manualPlanToken = nil
+                onCreate(manualPlanToken)
+            }
+        }) {
+            NavigationStack {
+                TimePollCreateView { poll in
+                    manualPlanToken = poll.token
+                    showingManualPlan = false
+                }
+            }.tint(SideSeatTheme.utilityAction)
+        }
         .navigationDestination(isPresented: $showingPlus) {
             MembershipView(store: membership, fromWeeklyPreview: true)
                 .onChange(of: membership.membership?.isPlus) { _, isPlus in
@@ -198,25 +248,33 @@ struct WeeklyPlanSheet: View {
         .confirmationDialog("Stop preparing future drafts?", isPresented: $confirmStop, titleVisibility: .visible) {
             Button("Stop weekly drafts", role: .destructive) { change("STOP") }
         } message: { Text("Shared plans and your subscription stay unchanged.") }
-        .confirmationDialog("Skip this week?", isPresented: $confirmSkip, titleVisibility: .visible) {
-            Button("Skip this week", role: .destructive) { change("SKIP") }
-        }
+        .confirmationDialog("Skip this week?", isPresented: Binding(
+            get: { skipDate != nil }, set: { if !$0 { skipDate = nil } }),
+            titleVisibility: .visible, presenting: skipDate) { date in
+            Button("Skip this week", role: .destructive) {
+                guard draft?.canSkip(on: date) == true else { return }
+                change("SKIP", date: date)
+            }
+        } message: { date in Text(date) }
     }
 
     @ViewBuilder private func actions(_ plan: WeeklyPlanDraft) -> some View {
         Section {
             if !plan.isPlus {
                 Button("Explore Plus membership") { showingPlus = true }.accessibilityIdentifier("weekly-plan-offer")
-                Text("You can always start a plan manually for free.").font(.footnote).foregroundStyle(.secondary)
             } else if plan.status == .preview || plan.status == .stopped {
                 Button("Prepare a draft every week") { change("ENABLE") }.accessibilityIdentifier("weekly-plan-enable")
             } else if plan.status == .paused {
                 Button("Resume weekly drafts") { change("RESUME") }.accessibilityIdentifier("weekly-plan-resume")
             } else if plan.draftReady {
                 Button("Create plan from draft") { change("CONFIRM") }.accessibilityIdentifier("weekly-plan-create")
-                Button("Skip this week") { confirmSkip = true }.accessibilityIdentifier("weekly-plan-skip")
+                Button("Skip this week") { skipDate = plan.occurrenceDate }.accessibilityIdentifier("weekly-plan-skip")
             } else {
                 Text("Your next draft will be ready a week in advance.")
+            }
+            if !plan.isPlus || plan.skippedLocalDate != nil {
+                Button("Start a plan manually for free") { showingManualPlan = true }
+                    .accessibilityIdentifier("weekly-plan-manual")
             }
         }
         if plan.status == .active || plan.status == .paused {
@@ -237,14 +295,19 @@ struct WeeklyPlanSheet: View {
         do {
             let result: APIEnvelope<WeeklyPlanDraft> = try await session.sendAuthorized(path)
             guard epoch == session.authorizationGeneration else { return }
+            if let skipDate, !result.data.canSkip(on: skipDate) { self.skipDate = nil }
             draft = result.data
             if !reloadAfterDelivery { waitingForPlan = false }
             issue = nil
-        } catch { issue = error.localizedDescription }
+        } catch {
+            guard epoch == session.authorizationGeneration else { return }
+            if WeeklyPlanDraft.needsRefresh(after: error) { draft = nil; skipDate = nil; confirmStop = false }
+            issue = error.localizedDescription
+        }
     }
 
-    private func change(_ action: String) {
-        guard let draft, !busy else { return }
+    private func change(_ action: String, date: String? = nil) {
+        guard let draft, !busy, !waitingForPlan else { return }
         let epoch = session.authorizationGeneration
         busy = true
         issue = nil
@@ -253,12 +316,22 @@ struct WeeklyPlanSheet: View {
             do {
                 guard epoch == session.authorizationGeneration else { return }
                 let response: APIEnvelope<Result> = try await session.sendAuthorized(
-                    path, method: .post, body: Change(action: action, occurrenceDate: draft.occurrenceDate))
+                    path, method: .post, body: Change(action: action, occurrenceDate: date ?? draft.occurrenceDate))
                 guard epoch == session.authorizationGeneration else { return }
                 self.draft = response.data.plan
                 if let token = response.data.createdPollToken { onCreate(token) }
                 else if action == "STOP" { dismiss() }
-            } catch { issue = error.localizedDescription }
+            } catch {
+                guard epoch == session.authorizationGeneration else { return }
+                if WeeklyPlanDraft.needsRefresh(after: error) {
+                    self.draft = nil; skipDate = nil; confirmStop = false
+                    busy = false
+                    await load()
+                    if self.draft != nil { issue = AppLocalization.string("The plan changed. Check the date before continuing.") }
+                } else {
+                    issue = error.localizedDescription
+                }
+            }
         }
     }
 }

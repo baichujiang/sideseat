@@ -50,6 +50,12 @@ struct DirectChatView: View {
     @State private var locationCapture = ChatLocationCapture()
     @State private var showLocationPicker = false
     @State private var showChatInfo = false
+    @State private var chatInfoResult: ChatInfoResult?
+
+    private enum ChatInfoResult {
+        case message(String)
+        case conversationClosed
+    }
     @State private var showParticipantContext = false
     @State private var showContextDetails = false
     @State private var showPlanCreate = false
@@ -428,27 +434,41 @@ struct DirectChatView: View {
             .navigationDestination(item: $openedScheduleShareToken) { item in
                 ScheduleShareRecipientView(token: item.id, onReturnToChat: { openedScheduleShareToken = nil })
             }
-            .navigationDestination(isPresented: $showChatInfo) {
-                DirectChatInfoView(
-                    store: store,
-                    searchRows: store.messages.map(ChatThreadSearchRow.from),
-                    onSelectMessage: { messageID in
-                        showChatInfo = false
-                        Task { @MainActor in
-                            await Task.yield()
-                            scrollToMessageID = messageID
+            // Keep the conversation mounted while inspecting its details.
+            // Pushing a new destination could stall layout on iOS 17 and
+            // restart the thread load on return, losing the search target.
+            .sheet(isPresented: $showChatInfo, onDismiss: applyChatInfoResult) {
+                NavigationStack {
+                    DirectChatInfoView(
+                        store: store,
+                        onSelectMessage: { messageID in
+                            chatInfoResult = .message(messageID)
+                            showChatInfo = false
+                        },
+                        onViewProfile: { _ in },
+                        onConversationClosed: {
+                            chatInfoResult = .conversationClosed
+                            showChatInfo = false
                         }
-                    },
-                    onViewProfile: { _ in },
-                    onConversationClosed: {
-                        showChatInfo = false
-                        Task { @MainActor in
-                            await Task.yield()
-                            closeChat()
-                        }
+                    )
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done", systemImage: "checkmark") { showChatInfo = false }
+                                .ssToolbarAction()
+                                .accessibilityIdentifier("direct-chat-info-done")
+                        }.ssStandaloneAction()
                     }
-                )
+                }
             }
+    }
+
+    private func applyChatInfoResult() {
+        defer { chatInfoResult = nil }
+        switch chatInfoResult {
+        case let .message(messageID): scrollToMessageID = messageID
+        case .conversationClosed: closeChat()
+        case nil: break
+        }
     }
 
     private func closeChat() {
@@ -635,6 +655,12 @@ struct DirectChatView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
+                    .background {
+                        ChatScrollPanObserver {
+                            releaseMessageListBottomPin()
+                            isNearBottom = false
+                        }
+                    }
                 }
                 .contentShape(Rectangle())
                 .simultaneousGesture(
@@ -746,7 +772,8 @@ struct DirectChatView: View {
             }
             .chatKeyboardBottomAnchor(
                 state: $keyboardBottomAnchor,
-                isNearBottom: $isNearBottom
+                isNearBottom: $isNearBottom,
+                observesScrollPan: true
             ) { animated in
                 Task {
                     await ChatScrollAnchor.scrollToBottom(
@@ -1813,6 +1840,57 @@ private enum MutualOpportunityPlanState: Equatable {
     case arranged
 }
 
+/// Observe the host's own pan instead of competing with it via an ancestor
+/// DragGesture. The latter can win even on the empty margin of a tall card.
+private struct ChatScrollPanObserver: UIViewRepresentable {
+    let onBegan: () -> Void
+
+    func makeUIView(context: Context) -> Marker {
+        let marker = Marker()
+        marker.isUserInteractionEnabled = false
+        marker.onBegan = onBegan
+        return marker
+    }
+
+    func updateUIView(_ marker: Marker, context: Context) {
+        marker.onBegan = onBegan
+    }
+
+    static func dismantleUIView(_ marker: Marker, coordinator: ()) {
+        marker.observe(nil)
+        marker.onBegan = nil
+    }
+
+    final class Marker: UIView {
+        var onBegan: (() -> Void)?
+        private weak var observedPan: UIPanGestureRecognizer?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var ancestor = window == nil ? nil : superview
+            while let view = ancestor {
+                if let scroll = view as? UIScrollView {
+                    observe(scroll.panGestureRecognizer)
+                    return
+                }
+                ancestor = view.superview
+            }
+            observe(nil)
+        }
+
+        func observe(_ pan: UIPanGestureRecognizer?) {
+            guard observedPan !== pan else { return }
+            observedPan?.removeTarget(self, action: #selector(panChanged(_:)))
+            observedPan = pan
+            pan?.addTarget(self, action: #selector(panChanged(_:)))
+        }
+
+        @objc private func panChanged(_ pan: UIPanGestureRecognizer) {
+            if pan.state == .began { onBegan?() }
+        }
+    }
+}
+
 private struct DirectMessageBubble: View {
     let message: NativeDirectMessage
     let isMine: Bool
@@ -1914,21 +1992,37 @@ private struct DirectMessageBubble: View {
     }
 
     private var contextualBubble: some View {
-        ChatMessageContextMenuTarget(
-            isEnabled: !message.isDeleted,
-            edge: isMine ? .trailing : .leading
-        ) {
-            bubbleBody
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("chat-bubble-\(message.id)")
-        } actions: {
-            messageContextMenuActions
+        let bubble = bubbleBody
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("chat-bubble-\(message.id)")
+        return Group {
+            if message.planRequest != nil && !message.isDeleted {
+                // A plan can fill several screens. Let the system coordinate
+                // scrolling, context-menu activation and its nested buttons.
+                bubble.contextMenu {
+                    ForEach(messageContextMenuActions) { item in
+                        Button(role: item.role == .destructive ? .destructive : nil, action: item.perform) {
+                            Label(item.title, systemImage: item.systemImage)
+                        }
+                        .accessibilityIdentifier(item.id)
+                    }
+                }
+            } else {
+                ChatMessageContextMenuTarget(
+                    isEnabled: !message.isDeleted,
+                    edge: isMine ? .trailing : .leading
+                ) {
+                    bubble
+                } actions: {
+                    messageContextMenuActions
+                }
+            }
         }
-        .accessibilityAction(named: Text(AppLocalization.string("Reply"))) {
-            if !message.isDeleted { onReply() }
-        }
-        .accessibilityAction(named: Text(AppLocalization.string("Report"))) {
-            if !isMine && !message.isDeleted { onReport() }
+        .accessibilityActions {
+            if !message.isDeleted {
+                Button(AppLocalization.string("Reply"), action: onReply)
+                if !isMine { Button(AppLocalization.string("Report"), action: onReport) }
+            }
         }
         .modifier(ChatDeleteAccessibilityAction(
             enabled: isMine && message.supportsUserDeletion && !message.isDeleted,

@@ -29,6 +29,15 @@ final class SessionStore {
     var accessTokenForStreaming: String? { accessToken }
     var canPresentAppShell: Bool { currentUser != nil && phase != .signedOut }
     var canMakeAuthenticatedRequests: Bool { phase == .signedIn && accessToken != nil }
+    var pushIsSynced = false
+    var pushDeviceID: String { device.id }
+    func retryPushCleanup() async { await PushRegistration.clearRevoked(using: apiClient) }
+    func monitorPushCleanup() async { await PushRegistration.monitorCleanup(using: self) }
+
+    private func endPushRegistration() {
+        PushRegistration.endRegistration()
+        pushIsSynced = false
+    }
     var authorizationGeneration: UInt64 { sessionEpoch }
     var shouldAutomaticallyRetryConnection: Bool {
         #if DEBUG
@@ -152,7 +161,8 @@ final class SessionStore {
         studentStatus: String,
         degreeLevel: String,
         semester: Int?,
-        graduationYear: Int?
+        graduationYear: Int?,
+        retryLogin: (String) -> Void = { _ in }
     ) async -> String? {
         guard !isWorking else { return AppLocalization.string( "Please wait…") }
         if let usernameIssue = AuthFieldValidation.usernameIssue(username) {
@@ -180,10 +190,19 @@ final class SessionStore {
                     graduationYear: graduationYear
                 )
             )
-            try await performLogin(identifier: normalized, password: password)
-            return nil
+            do {
+                try await performLogin(identifier: normalized, password: password)
+                return nil
+            } catch {
+                let message = AppLocalization.string("Account created. Sign in with your new username.")
+                issue = message
+                retryLogin(normalized)
+                return message
+            }
         } catch {
-            let message = AuthIssueMapper.message(for: error)
+            let message = (error as? APIClientError)?.shouldPreserveIdempotencyKey == true
+                ? AppLocalization.string("We couldn’t confirm account creation. Try signing in before registering again.")
+                : AuthIssueMapper.message(for: error)
             issue = message
             return message
         }
@@ -213,7 +232,8 @@ final class SessionStore {
         email: String,
         code: String,
         password: String,
-        confirmPassword: String
+        confirmPassword: String,
+        retryLogin: (String) -> Void = { _ in }
     ) async -> String? {
         guard !isWorking else { return AppLocalization.string( "Please wait…") }
         if let emailIssue = AuthFieldValidation.emailIssue(email) {
@@ -234,7 +254,7 @@ final class SessionStore {
         let normalizedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let normalizedCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            let _: APIEnvelope<ForgotPasswordResetData> = try await apiClient.send(
+            let reset: APIEnvelope<ForgotPasswordResetData> = try await apiClient.send(
                 "api/auth/forgot-password/reset",
                 method: .post,
                 body: ForgotPasswordResetRequest(
@@ -244,8 +264,17 @@ final class SessionStore {
                     confirmPassword: confirmPassword
                 )
             )
-            try await performLogin(identifier: normalizedEmail, password: password)
-            return nil
+            // The recovery address is private and may differ from every login alias.
+            let identifier = reset.data.username ?? normalizedEmail
+            do {
+                try await performLogin(identifier: identifier, password: password)
+                return nil
+            } catch {
+                let message = AppLocalization.string("Password changed. Sign in with your new password.")
+                issue = message
+                retryLogin(identifier)
+                return message
+            }
         } catch {
             let message = AuthIssueMapper.message(for: error)
             issue = message
@@ -275,6 +304,7 @@ final class SessionStore {
         refreshOperation = nil
         let refreshToken = try? await credentialStore.refreshToken()
         let pushToken = PushDeviceTokenStore.currentToken
+        endPushRegistration()
 
         // Local identity must disappear before any network wait. This also
         // prevents a stale screen or refresh response from surviving logout.
@@ -293,6 +323,7 @@ final class SessionStore {
                 body: LogoutRequest(refreshToken: refreshToken, pushToken: pushToken)
             )
         }
+        await retryPushCleanup()
     }
 
     @discardableResult
@@ -302,12 +333,14 @@ final class SessionStore {
             sessionEpoch &+= 1
             refreshOperation?.task.cancel()
             refreshOperation = nil
+            endPushRegistration()
             try? await credentialStore.clear()
             currentUser = nil
             accessToken = nil
             isOffline = false
             restorationIssue = nil
             phase = .signedOut
+            Task { await retryPushCleanup() }
             return nil
         }
         #endif
@@ -320,23 +353,32 @@ final class SessionStore {
         }
 
         do {
-            let _: APIEnvelope<DeletePayload> = try await sendAuthorized(
+            let epoch = authorizationGeneration
+            let result: APIEnvelope<DeletePayload> = try await sendAuthorized(
                 "api/v1/me",
                 method: .delete,
                 body: DeleteBody(confirmUsername: confirmUsername),
                 idempotencyKey: UUID().uuidString
             )
+            guard epoch == authorizationGeneration, result.data.deleted else {
+                return AppLocalization.string("Deletion could not be confirmed. Reconnect and check your account before trying again.")
+            }
             sessionEpoch &+= 1
             refreshOperation?.task.cancel()
             refreshOperation = nil
+            endPushRegistration()
             try? await credentialStore.clear()
             currentUser = nil
             accessToken = nil
             isOffline = false
             restorationIssue = nil
             phase = .signedOut
+            Task { await retryPushCleanup() }
             return nil
         } catch {
+            if (error as? APIClientError)?.shouldPreserveIdempotencyKey == true {
+                return AppLocalization.string("Deletion could not be confirmed. Reconnect and check your account before trying again.")
+            }
             return error.localizedDescription
         }
     }
@@ -499,6 +541,7 @@ final class SessionStore {
 
     private func invalidateLocalSession(expectedEpoch: UInt64) async {
         guard sessionEpoch == expectedEpoch else { return }
+        endPushRegistration()
         try? await credentialStore.clear()
         guard sessionEpoch == expectedEpoch else { return }
         currentUser = nil
@@ -506,6 +549,7 @@ final class SessionStore {
         isOffline = false
         restorationIssue = nil
         phase = .signedOut
+        await retryPushCleanup()
     }
 
     private nonisolated static func invalidatesCredentials(_ error: Error) -> Bool {

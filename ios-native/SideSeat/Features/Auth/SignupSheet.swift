@@ -169,14 +169,16 @@ struct SignupSheet: View {
                     .padding(22)
                     .padding(.top, SideSeatTheme.spaceSM)
                 }
+                .disabled(isWorking)
                 .scrollDismissesKeyboard(.interactively)
                 .accessibilityIdentifier("signup-form")
             }
+            .interactiveDismissDisabled(isWorking)
             .navigationTitle(AppLocalization.string(dynamicTypeSize.isAccessibilitySize ? "Account" : "Sign up"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(AppLocalization.string( "Cancel")) { dismiss() }
+                    Button(AppLocalization.string( "Cancel")) { dismiss() }.disabled(isWorking)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action: submit) {
@@ -323,7 +325,11 @@ struct SignupSheet: View {
                 studentStatus: studentStatus,
                 degreeLevel: degreeLevel,
                 semester: studentStatus == "ALUMNI" ? nil : semester,
-                graduationYear: studentStatus == "ALUMNI" ? graduationYear : nil
+                graduationYear: studentStatus == "ALUMNI" ? graduationYear : nil,
+                retryLogin: { identifier in
+                    onSignedUp(identifier, password)
+                    dismiss()
+                }
             ) {
                 issue = error
                 isWorking = false

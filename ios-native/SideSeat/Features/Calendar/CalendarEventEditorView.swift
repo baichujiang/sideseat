@@ -57,6 +57,13 @@ struct CalendarDeleteResult: Decodable, Sendable {
     let deleted: Int
 }
 
+private struct CalendarDetachReview: Identifiable {
+    let id: String
+    let message: String
+    let request: NativeCalendarEventRequest
+    let scope: String
+}
+
 private enum CalendarEventConfirmation {
     case update
     case delete
@@ -66,6 +73,13 @@ enum CalendarEventTiming {
     static let defaultDuration: TimeInterval = 60 * 60
     static let selectionStepMinutes = 5
     static let minimumSelectableDuration = TimeInterval(selectionStepMinutes * 60)
+
+    // ISO8601Format() drops fractional seconds. Preserve the exact timestamp
+    // of an untouched exception so a rename cannot look like a move.
+    static func editTimestamp(_ date: Date, original: String?) -> String {
+        if let original, Date.sideSeatEventISO8601(original) == date { return original }
+        return date.ISO8601Format()
+    }
 
     static func isAlignedToSelectionStep(
         _ date: Date,
@@ -587,6 +601,15 @@ private struct CalendarEventCompanionPicker: View {
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityIdentifier("event-companion-\(companion.id)")
         }
+        .safeAreaInset(edge: .top) {
+            Text("Only you can see these companions. No invitation or notification will be sent.")
+                .font(.footnote)
+                .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+                .background(SideSeatTheme.bgGrouped)
+                .accessibilityIdentifier("event-companion-privacy")
+        }
         .navigationTitle("Companions")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -625,6 +648,7 @@ struct CalendarEventEditorView: View {
     @State private var confirmation: CalendarEventConfirmation?
     @State private var showConfirmation = false
     @State private var pendingSaveRequest: NativeCalendarEventRequest?
+    @State private var detachReview: CalendarDetachReview?
     @State private var showsSmartFill = false
     @State private var smartFillDidSave = false
     @FocusState private var focusedTextField: CalendarEventFormField?
@@ -802,6 +826,24 @@ struct CalendarEventEditorView: View {
                 accessibilityIdentifier: "event-action-prompt",
                 actions: { eventConfirmationActions }
             )
+            .sheet(item: $detachReview) { review in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: SideSeatTheme.spaceLG) {
+                        Text(verbatim: review.message)
+                        Button("Keep as separate events") {
+                            detachReview = nil
+                            Task { await save(review.request, scope: review.scope, revision: review.id) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("event-confirm-detach")
+                        Button("Cancel", role: .cancel) { detachReview = nil }
+                            .buttonStyle(.bordered)
+                    }
+                    .padding(SideSeatTheme.spaceLG)
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
             .sheet(isPresented: $showsSmartFill, onDismiss: finishSmartFillIfNeeded) {
                 CalendarSmartAddView(categories: context.categories) {
                     smartFillDidSave = true
@@ -960,13 +1002,13 @@ struct CalendarEventEditorView: View {
             title: normalizedTitle,
             location: location.trimmingCharacters(in: .whitespacesAndNewlines),
             note: note.trimmingCharacters(in: .whitespacesAndNewlines),
-            startAt: startAt.ISO8601Format(),
-            endAt: endAt.ISO8601Format(),
+            startAt: CalendarEventTiming.editTimestamp(startAt, original: context.event?.startISO),
+            endAt: CalendarEventTiming.editTimestamp(endAt, original: context.event?.endISO),
             withUserIds: companionIDs.sorted(),
             repeatRule: repeatRule.rawValue,
             repeatUntil: repeatRule == .none || !repeatHasEnd
                 ? ""
-                : repeatUntil.ISO8601Format(),
+                : CalendarEventTiming.editTimestamp(repeatUntil, original: context.event?.repeatUntilISO),
             categoryId: categoryId
         )
 
@@ -988,7 +1030,7 @@ struct CalendarEventEditorView: View {
     }
 
     @MainActor
-    private func save(_ body: NativeCalendarEventRequest, scope: String) async {
+    private func save(_ body: NativeCalendarEventRequest, scope: String, revision: String? = nil) async {
         guard !isSaving else { return }
         isSaving = true
         issue = nil
@@ -996,11 +1038,16 @@ struct CalendarEventEditorView: View {
 
         do {
             if let event = context.event {
+                var query = event.calendarEditQuery(scope: scope)
+                if scope != "this" {
+                    query.append(URLQueryItem(name: "exceptions", value: revision == nil ? "review" : "detach"))
+                    if let revision { query.append(URLQueryItem(name: "revision", value: revision)) }
+                }
                 let _: APIEnvelope<CalendarUpdateResult> = try await session.sendAuthorized(
                     "api/v1/calendar/events/\(event.id)",
                     method: .patch,
                     body: body,
-                    queryItems: [URLQueryItem(name: "scope", value: scope)],
+                    queryItems: query,
                     idempotencyKey: UUID().uuidString
                 )
             } else {
@@ -1013,6 +1060,18 @@ struct CalendarEventEditorView: View {
             }
             await onSaved()
             dismiss()
+        } catch APIClientError.server(let status, let payload)
+            where status == 409 && payload.code == "STATE_CONFLICT" {
+            if revision == nil, let field = payload.field,
+               field.range(of: "^exceptions\\.[a-f0-9]{64}$", options: .regularExpression) != nil {
+                detachReview = CalendarDetachReview(
+                    id: String(field.dropFirst("exceptions.".count)),
+                    message: payload.message, request: body, scope: scope
+                )
+            } else {
+                issue = payload.message
+                if payload.field == "editRevision" { await onSaved() }
+            }
         } catch {
             issue = error.localizedDescription
         }

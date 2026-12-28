@@ -4,6 +4,18 @@ import Observation
 import Testing
 @testable import SideSeat
 
+@Test("Greeting display and submit use the same trimmed UTF-16 limit")
+func greetingLengthMatchesServer() {
+    let emoji = String(repeating: "🙂", count: 250)
+    let boundary = GreetingText(" \n" + emoji + " ")
+    #expect(boundary.value == emoji)
+    #expect(boundary.length == 500)
+    #expect(boundary.canSubmit)
+    #expect(!GreetingText(emoji + "a").canSubmit)
+    #expect(!GreetingText("   \n").canSubmit)
+    #expect(GreetingText("👩‍🎓").length == 5)
+}
+
 @Suite("Meet Again private state")
 struct MeetAgainPrivateStateTests {
     private func plan(available: Bool? = true) -> NativePlanRequest {
@@ -17,6 +29,24 @@ struct MeetAgainPrivateStateTests {
             meetAgainAvailable: available,
             createdAt: "2026-01-01T09:00:00Z", updatedAt: "2026-01-01T09:00:00Z"
         )
+    }
+
+    @Test("Search finds both plan titles and drops deleted content")
+    func visiblePlanTitles() {
+        let author = NativeChatAuthor(id: "p", username: "peer", nickname: "Peer", avatarUrl: nil)
+        for type in ["PLAN_REQUEST_CARD", "PLAN_CONFIRMED_CARD"] {
+            func card(deleted: Bool) -> ChatThreadSearchRow {
+                ChatThreadSearchRow.from(NativeDirectMessage(
+                    id: "m", connectionId: "c", sender: author, type: type, body: "old note",
+                    createdAt: "2026-07-17T12:00:00Z", planRequest: plan(),
+                    deletedAt: deleted ? "2026-07-17T12:05:00Z" : nil
+                ))
+            }
+            #expect(card(deleted: false).matches(query: "coffee"))
+            #expect(card(deleted: false).preview.contains("Coffee"))
+            #expect(!card(deleted: true).matches(query: "coffee"))
+            #expect(!card(deleted: true).matches(query: "old note"))
+        }
     }
 
     @Test("Only the viewer's own occurred answer opens the private prompt")

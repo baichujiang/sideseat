@@ -56,6 +56,8 @@ struct SSSectionPager<Section: Hashable, Content: View>: View {
                     ForEach(Array(sections.enumerated()), id: \.element) { index, section in
                         content(section)
                             .frame(width: width, height: geometry.size.height)
+                            // Oversized content on the neighboring page must not paint over this one.
+                            .clipped()
                             .offset(x: CGFloat(index - selectedIndex) * width + translation)
                             .allowsHitTesting(section == selection)
                             .accessibilityHidden(section != selection)

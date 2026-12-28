@@ -205,8 +205,15 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertTrue(result.waitForExistence(timeout: 3))
         result.tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.descendants(matching: .any)["thread-search-sheet"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["direct-chat-info"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["thread-search-sheet"].waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["direct-chat-info"].waitForNonExistence(timeout: 3))
+        XCTAssertTrue(info.isHittable)
+        info.tap()
+        let done = app.buttons["direct-chat-info-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 3))
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(info.isHittable)
     }
 
     func testEmptyMessagesOfferTogetherAndKeepRefreshFailureVisible() {
@@ -685,9 +692,9 @@ final class AuthenticationUITests: XCTestCase {
             NSPredicate(
                 format: "label IN %@",
                 [
-                    "Add private intentions and receive a concrete opportunity for each.",
-                    "Füge private Vorhaben hinzu und erhalte für jedes eine konkrete Möglichkeit.",
-                    "添加你的私密意愿，每件事都可以获得一个具体的同行机会。",
+                    "Matches at other schools may see your activity, time and course. Sharing notes at your school is optional.",
+                    "Auch Matches anderer Hochschulen sehen ggf. Aktivität, Zeit und Kurs. Notizen teilst du freiwillig an deiner Hochschule.",
+                    "外校匹配对象可能看到活动、时间和课程。你可以选择是否向同校同学分享备注。",
                 ]
             )
         ).firstMatch
@@ -1482,14 +1489,8 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Find classmates for algorithms"].exists)
     }
 
-    func testSettingsCanPrepareSideSeatInviteForXiaohongshu() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing-authenticated"]
-        app.launch()
-
-        let meTab = app.tabBars.buttons["我"]
-        XCTAssertTrue(meTab.waitForExistence(timeout: 5))
-        meTab.tap()
+    func testSettingsCanPrepareSideSeatInviteForXiaohongshu() throws {
+        let app = try openLocalFixtureTab(4, title: "我", language: "zh-Hans")
 
         let settings = app.buttons["me-settings"]
         if !settings.waitForExistence(timeout: 2) {
@@ -4451,34 +4452,36 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertTrue(latest.isHittable)
     }
 
-    func testDirectChatAttachmentMenuPreservesComposerAndDraft() {
+    func testDirectChatPlanSheetPreservesComposerAndDraft() {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-chats"]
+        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-skip-tutorial",
+            "--ui-testing-chats", "--ui-testing-language=en"]
         app.launch()
 
-        XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 5))
-        app.descendants(matching: .any)["inbox-row-ui-connection"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 3))
-
+        let row = app.buttons["inbox-row-ui-connection"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        row.tap()
         let field = app.descendants(matching: .any)["chat-composer-field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
-        field.typeText("保留附件草稿")
+        field.typeText("unsent draft")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
         let composerY = field.frame.midY
 
-        app.buttons["chat-composer-attach"].tap()
-        let location = app.descendants(matching: .any)["chat-composer-location"].firstMatch
-        XCTAssertTrue(location.waitForExistence(timeout: 3))
-        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        // The current composer opens a plan sheet and dismisses the keyboard.
+        // Returning to the conversation must keep the original unsent text.
+        XCTAssertFalse(app.buttons["chat-composer-attach"].exists)
+        app.buttons["chat-composer-plan"].tap()
+        let submit = app.buttons["plan-create-submit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        app.navigationBars.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(submit.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(field.value as? String, "unsent draft")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        field.typeText(" continued")
         XCTAssertLessThan(abs(field.frame.midY - composerY), 40)
-        XCTAssertEqual(field.value as? String, "保留附件草稿")
-
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
-        XCTAssertTrue(location.waitForNonExistence(timeout: 3))
-        field.typeText("继续")
-        XCTAssertTrue(app.keyboards.firstMatch.exists)
-        XCTAssertEqual(field.value as? String, "保留附件草稿继续")
+        XCTAssertEqual(field.value as? String, "unsent draft continued")
     }
 
     func testDirectChatComposerPreservesHistoryPosition() {
@@ -5146,7 +5149,7 @@ final class AuthenticationUITests: XCTestCase {
 
     func testMeSettingsAndFeedbackScaffold() {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing-authenticated"]
+        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-skip-tutorial", "--ui-testing-language=zh-Hans"]
         app.launch()
 
         func reveal(_ element: XCUIElement) {
@@ -5177,7 +5180,9 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["feedback-row-ui-feedback-1"].waitForExistence(timeout: 3))
         app.descendants(matching: .any)["feedback-row-ui-feedback-1"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["feedback-detail"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["feedback-upvote"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["只有你和获授权的 SideSeat 支持人员能看到这段对话。"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["feedback-upvote"].exists)
+        XCTAssertFalse(app.buttons["feedback-downvote"].exists)
         app.navigationBars.buttons.firstMatch.tap()
         app.navigationBars.buttons.firstMatch.tap()
 
@@ -5189,11 +5194,9 @@ final class AuthenticationUITests: XCTestCase {
         app.buttons["delete-account-cancel"].tap()
     }
 
-    func testFeedbackForumCreatesVotesAndCommentsWithoutStaleState() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-skip-tutorial",
-            "--ui-testing-language=zh-Hans"]
-        app.launch()
+    func testPrivateFeedbackCreatesAndFollowsUpWithoutVotes() throws {
+        let app = try openLocalFixtureTab(4, title: "我", language: "zh-Hans",
+                                          arguments: ["--ui-testing-feedback-comment-delay"])
 
         func reveal(_ element: XCUIElement) {
             for _ in 0..<5 where !element.isHittable {
@@ -5201,7 +5204,6 @@ final class AuthenticationUITests: XCTestCase {
             }
         }
 
-        app.tabBars.buttons["我"].tap()
         let settings = app.descendants(matching: .any)["me-settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.tap()
@@ -5212,12 +5214,16 @@ final class AuthenticationUITests: XCTestCase {
 
         app.buttons["feedback-compose"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["feedback-compose-sheet"].waitForExistence(timeout: 3))
+        let notice = app.staticTexts["只有你和获授权的 SideSeat 支持人员能看到这段对话。"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 3))
         let title = app.textFields["feedback-title"]
-        let message = app.textFields["feedback-message"]
+        let message = app.descendants(matching: .any)["feedback-message"].firstMatch
         let send = app.buttons["feedback-submit"]
         XCTAssertTrue(app.staticTexts["feedback-message-guidance"].exists)
         title.tap()
-        title.typeText("UI\n")
+        title.typeText("UI")
+        app.typeText("\n")
+        XCTAssertTrue(message.waitForExistence(timeout: 3))
         app.typeText("Too short")
         XCTAssertEqual(message.value as? String, "Too short")
         XCTAssertFalse(send.isEnabled)
@@ -5236,37 +5242,64 @@ final class AuthenticationUITests: XCTestCase {
             app.descendants(matching: .any)["feedback-compose-sheet"]
                 .waitForNonExistence(timeout: 3)
         )
-        XCTAssertTrue(app.staticTexts["UI feedback"].waitForExistence(timeout: 3))
+        let created = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'feedback-row-ui-feedback-created-' AND label CONTAINS 'UI feedback'")).firstMatch
+        XCTAssertTrue(created.waitForExistence(timeout: 3))
 
         let existing = app.descendants(matching: .any)["feedback-row-ui-feedback-1"]
         XCTAssertTrue(existing.waitForExistence(timeout: 3))
         existing.tap()
         XCTAssertTrue(app.descendants(matching: .any)["feedback-detail"].waitForExistence(timeout: 3))
 
-        let upvote = app.buttons["feedback-upvote"]
-        let downvote = app.buttons["feedback-downvote"]
-        XCTAssertTrue(upvote.waitForExistence(timeout: 3))
-        upvote.tap()
-        XCTAssertTrue(waitForValue(upvote, in: ["Selected", "已选择", "Ausgewählt"], timeout: 3))
-        upvote.tap()
-        XCTAssertTrue(waitForValue(upvote, in: ["Not selected", "未选择", "Nicht ausgewählt"], timeout: 3))
-        downvote.tap()
-        XCTAssertTrue(waitForValue(downvote, in: ["Selected", "已选择", "Ausgewählt"], timeout: 3))
-
-        let comment = app.textFields["feedback-comment-field"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["feedback-upvote"].exists)
+        XCTAssertFalse(app.buttons["feedback-downvote"].exists)
+        let comment = app.descendants(matching: .any)["feedback-comment-field"].firstMatch
+        reveal(comment)
         comment.tap()
-        comment.typeText("I can reproduce this issue consistently.")
+        let first = "I can reproduce this issue consistently."
+        comment.typeText(first)
         let submitComment = app.buttons["feedback-comment-submit"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 3))
         XCTAssertTrue(submitComment.isEnabled)
+        XCTAssertTrue(submitComment.isHittable)
+        XCTAssertGreaterThanOrEqual(submitComment.frame.height, 44)
+        XCTAssertLessThanOrEqual(submitComment.frame.maxY, keyboard.frame.minY + 1)
+        let ready = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        ready.name = "Private comment send control above keyboard"
+        ready.lifetime = .keepAlways
+        add(ready)
         submitComment.tap()
-        XCTAssertTrue(
-            app.staticTexts["I can reproduce this issue consistently."]
-                .waitForExistence(timeout: 3)
-        )
+        XCTAssertFalse(submitComment.isEnabled)
+        let posted = app.staticTexts[first]
+        XCTAssertTrue(posted.waitForExistence(timeout: 6))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 3))
+        XCTAssertLessThanOrEqual(posted.frame.maxY, comment.frame.minY + 1)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", first)).count, 1)
         XCTAssertTrue(waitForEnabled(submitComment, equals: false, timeout: 3))
 
+        let second = "More details"
+        comment.tap()
+        comment.typeText(second)
+        XCTAssertTrue(submitComment.isHittable && submitComment.isEnabled)
+        submitComment.tap()
+        XCTAssertFalse(submitComment.isEnabled)
+        app.typeText(" pending")
+        XCTAssertEqual(comment.value as? String, second + " pending")
+        XCTAssertFalse(submitComment.isEnabled, "An edit during delivery must not enable a second simultaneous send.")
+        let delivered = app.staticTexts[second]
+        XCTAssertTrue(delivered.waitForExistence(timeout: 6))
+        XCTAssertTrue(waitForEnabled(submitComment, equals: true, timeout: 3))
+        XCTAssertEqual(comment.value as? String, second + " pending")
+        XCTAssertTrue(keyboard.exists)
+        XCTAssertLessThanOrEqual(delivered.frame.maxY, comment.frame.minY + 1)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", second)).count, 1)
+        let followUp = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        followUp.name = "Private comment delivered once and newer draft retained"
+        followUp.lifetime = .keepAlways
+        add(followUp)
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["UI feedback"].waitForExistence(timeout: 3))
+        XCTAssertTrue(created.waitForExistence(timeout: 3))
     }
 
     func testBlockedUsersLoadFailureOffersRetryAndKeepsBlocksIntact() {
@@ -5302,7 +5335,8 @@ final class AuthenticationUITests: XCTestCase {
             errorScreenshot.lifetime = .keepAlways
             add(errorScreenshot)
             retry.tap()
-            let row = app.buttons["blocked-users-row-ui-blocked-user"]
+            let row = app.descendants(matching: .any)["blocked-users-row-ui-blocked-user"]
+            XCTAssertFalse(app.buttons["blocked-users-row-ui-blocked-user"].exists)
             XCTAssertTrue(row.waitForExistence(timeout: 3))
             XCTAssertFalse(failure.exists)
             let unblock = app.buttons["blocked-users-unblock-ui-blocked-user"]

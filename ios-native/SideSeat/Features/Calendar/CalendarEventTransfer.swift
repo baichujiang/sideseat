@@ -1,5 +1,17 @@
 import Foundation
 
+extension NativeHomeStudyEntry {
+    /// Keep the revision captured when editing began, including on a second
+    /// request that confirms how to preserve out-of-range exceptions.
+    func calendarEditQuery(scope: String) -> [URLQueryItem] {
+        var query = [URLQueryItem(name: "scope", value: scope)]
+        if let editRevision {
+            query.append(URLQueryItem(name: "editRevision", value: editRevision))
+        }
+        return query
+    }
+}
+
 struct NativeCalendarEventRequest: Encodable, Sendable {
     let title: String
     let location: String

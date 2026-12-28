@@ -256,9 +256,9 @@ struct PlanPeopleView: View {
                     if collecting {
                         ForEach(poll.invitationCandidates) { person in
                             row(name: person.displayName, isMe: person.isMe, guest: person.isGuest == true,
-                                status: person.didRespond == false ? "Has not filled availability yet" : "Availability submitted",
-                                symbol: person.didRespond == false ? "clock" : "checkmark.circle.fill",
-                                accepted: person.didRespond != false, identifier: "plan-response-person-\(person.id)")
+                                status: person.availabilityStatus,
+                                symbol: person.hasAvailableSlots ? "checkmark.circle.fill" : person.didRespond == true ? "minus.circle" : "clock",
+                                accepted: person.hasAvailableSlots, identifier: "plan-response-person-\(person.id)")
                             if poll.isOwner && person.needsGuestRecovery == true { recoveryButton(person.id) }
                         }
                     } else {

@@ -9,6 +9,7 @@ struct MembershipView: View {
     @State private var code = ""
     @State private var subscription = PlusSubscription()
     @State private var showingManagement = false
+    @State private var confirmDecline = false
     @FocusState private var codeFocused: Bool
 
     var body: some View {
@@ -23,6 +24,11 @@ struct MembershipView: View {
                             Text(expiry, format: .dateTime.year().month().day().hour().minute())
                         }
                         .accessibilityIdentifier("membership-expiry")
+                    }
+                    if membership.includesGift {
+                        Text("This date includes gifted access. Check Apple subscriptions for billing and renewal dates.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("membership-gift")
                     }
                 } else if store.isLoading {
                     ProgressView("Loading membership")
@@ -91,7 +97,7 @@ struct MembershipView: View {
 
     private func refresh() async {
         await store.load(using: session)
-        await subscription.refresh(fromWeeklyPreview ? store.membership?.storeKit : nil)
+        await subscription.refresh(store.membership?.storeKit, loadProduct: fromWeeklyPreview)
     }
 
     @ViewBuilder private var plusSection: some View {
@@ -101,7 +107,19 @@ struct MembershipView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text("Publish a plan and have someone else accept. Open that plan, choose Plan again next week, then turn on weekly drafts after subscribing.")
                 .font(.subheadline).fixedSize(horizontal: false, vertical: true)
-            if let membership = store.membership, !membership.isPlus && fromWeeklyPreview {
+            if let offer = store.membership?.storeKit, subscription.awaitingApproval(for: offer) {
+                Text("Purchase is pending approval. We’ll finish it when StoreKit confirms.")
+                    .accessibilityIdentifier("plus-pending")
+                Button("Check purchase status") {
+                    Task { await refresh() }
+                }.accessibilityIdentifier("plus-check-status")
+                Button("Request declined or withdrawn?") { confirmDecline = true }
+                    .confirmationDialog("Did Apple decline or cancel this request?", isPresented: $confirmDecline, titleVisibility: .visible) {
+                        Button("Yes, clear the reminder") { subscription.clearDeclinedRequest(offer) }
+                    } message: {
+                        Text("This only removes the reminder. It does not cancel a purchase.")
+                    }
+            } else if let membership = store.membership, !membership.isPlus && fromWeeklyPreview {
                 if let offer = membership.storeKit, offer.acceptsNewPurchase {
                     if let product = subscription.product {
                         Button {
@@ -135,8 +153,8 @@ struct MembershipView: View {
         }
         .disabled(subscription.working || store.isLoading)
         Section {
-            Link("Subscription help", destination: URL(string: "https://www.sideseat.de/support")!)
-            Link("Privacy policy", destination: URL(string: "https://www.sideseat.de/privacy")!)
+            Link("Subscription help", destination: AppLocalization.localizedSupportURL(URL(string: "https://www.sideseat.de/support")!))
+            Link("Privacy policy", destination: AppLocalization.localizedSupportURL(URL(string: "https://www.sideseat.de/privacy")!))
             Link("Terms of use", destination: URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!)
         }
     }

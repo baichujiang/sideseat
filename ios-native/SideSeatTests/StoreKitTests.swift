@@ -147,6 +147,8 @@ struct PlusSubscriptionTests {
         let data = Data(#"{"tier":"PLUS","plusExpiresAt":"2099-12-01T10:00:00.000Z","storeKit":{"productId":"app.sideseat.plus.monthly","appAccountToken":"ab42d674-130f-4684-8ddd-8bda43d2808e","purchasingEnabled":false,"subscriptionExpiresAt":null,"environment":null}}"#.utf8)
         let value = try decoder.decode(NativeMembership.self, from: data)
         #expect(value.isPlus)
+        #expect(value.includesGift)
+        #expect(!old.includesGift)
         #expect(value.storeKit?.acceptsNewPurchase == false)
         #expect(value.storeKit?.hasActiveSubscription == false, "A gift cannot confirm a restored purchase")
         #expect(!StoreKitProductIDs.all.contains(PlusOffer.monthlyID))
@@ -157,6 +159,46 @@ struct PlusSubscriptionTests {
         #expect(account.canUseHistory(account.appAccountToken))
         #expect(!account.canUseHistory(UUID()), "Another account's subscription cannot be restored directly")
         #expect(!account.canUseHistory(nil))
+    }
+
+    @Test("Pending approval survives reopening and stays scoped to an account and product")
+    func pendingApproval() throws {
+        let suite = "approval." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let owner = UUID()
+        func offer(_ id: UUID, _ item: String = PlusOffer.monthlyID, expires: String? = nil) -> PlusOffer {
+            PlusOffer(productId: item, appAccountToken: id, purchasingEnabled: true,
+                      subscriptionExpiresAt: expires, environment: nil)
+        }
+        let initial = offer(owner)
+        initial.setApprovalPending(true, in: defaults)
+        let reopened = offer(owner)
+        #expect(reopened.approvalPending(in: defaults))
+        #expect(!offer(UUID()).approvalPending(in: defaults))
+        #expect(!offer(owner, "other").approvalPending(in: defaults))
+        reopened.setApprovalPending(false, in: defaults)
+        #expect(!initial.approvalPending(in: defaults))
+        initial.setApprovalPending(true, in: defaults)
+        let active = offer(owner, expires: "2099-01-01T10:00:00Z")
+        active.reconcileApproval(in: defaults)
+        #expect(!initial.approvalPending(in: defaults))
+        let gifted = NativeMembership(tier: "PLUS", plusExpiresAt: "2099-01-05T10:00:00Z", alreadyRedeemed: nil, storeKit: active)
+        let subscribed = NativeMembership(tier: "PLUS", plusExpiresAt: active.subscriptionExpiresAt, alreadyRedeemed: nil, storeKit: active)
+        #expect(gifted.includesGift)
+        #expect(!subscribed.includesGift)
+    }
+
+    @Test("An unverifiable target purchase is distinct from a missing subscription")
+    func restoreEvidence() {
+        var evidence = PlusRestoreEvidence()
+        evidence.recordUnverified(productID: "other")
+        #expect(evidence.message(pending: false) == AppLocalization.string("No active Plus subscription was found."))
+        #expect(evidence.message(pending: true) == nil)
+        evidence.recordUnverified(productID: PlusOffer.monthlyID)
+        evidence.recordUnverified(productID: "other")
+        #expect(evidence.inconclusive)
+        #expect(evidence.message(pending: false) == AppLocalization.string("Purchase verification is incomplete. Check your connection and restore purchases."))
     }
 
     @Test("Recovery runs when active or reconnected without replaying duplicate path events")
@@ -290,6 +332,7 @@ struct PlusSubscriptionTests {
         #expect(WeeklyPlanList(plans: []).readyDraft(for: link.sourceID) == nil)
         #expect(list.readyDraft(for: "private-second-series") == nil)
         #expect(list.readyDraft(for: "expired") == nil)
+        #expect(draft("expired", plus: false).statusLabel == AppLocalization.string("Plus expired · Weekly drafts paused"))
         #expect(list.readyDraft(for: "done") == nil)
         router.finishWeeklyPlanLink(link)
         #expect(router.pendingWeeklyPlan == nil)

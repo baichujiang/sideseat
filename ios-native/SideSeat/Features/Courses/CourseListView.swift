@@ -9,6 +9,7 @@ struct CourseListView: View {
     @State private var selectedSchool: String?
     @State private var query = ""
     @State private var showsSemesterReview = false
+    @State private var showsScopePicker = false
     @State private var showsArchivedCourses = false
     @State private var showsScreenshotImport = false
     @State private var showsManualAdd = false
@@ -133,12 +134,8 @@ struct CourseListView: View {
             schoolContext
 
             if dynamicTypeSize.isAccessibilitySize {
-                Menu {
-                    Picker("Course list", selection: $scope) {
-                        ForEach(NativeCourseScope.primaryCases) { value in
-                            Text(value.title).tag(value)
-                        }
-                    }
+                Button {
+                    showsScopePicker = true
                 } label: {
                     HStack {
                         Text(scope.title)
@@ -151,10 +148,43 @@ struct CourseListView: View {
                     }
                     .frame(minHeight: 44)
                 }
-                .tint(SideSeatTheme.textPrimary)
+                .buttonStyle(SSPressButtonStyle())
+                .foregroundStyle(SideSeatTheme.textPrimary)
                 .accessibilityLabel("Course list")
                 .accessibilityValue(Text(scope.title))
                 .accessibilityIdentifier("course-scope")
+                .sheet(isPresented: $showsScopePicker) {
+                    NavigationStack {
+                        List(NativeCourseScope.primaryCases) { value in
+                            Button {
+                                scope = value
+                                showsScopePicker = false
+                            } label: {
+                                HStack {
+                                    Text(value.title)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 8)
+                                    if scope == value {
+                                        Image(systemName: "checkmark").accessibilityHidden(true)
+                                    }
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(SSPressButtonStyle())
+                            .accessibilityAddTraits(scope == value ? .isSelected : [])
+                            .accessibilityIdentifier("course-filter-\(value.rawValue)")
+                        }
+                        .navigationTitle("Course list")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Cancel") { showsScopePicker = false }
+                            }
+                        }
+                    }
+                    .dynamicTypeSize(dynamicTypeSize)
+                }
             } else {
                 Picker("Course list", selection: $scope) {
                     ForEach(NativeCourseScope.primaryCases) { value in
@@ -247,28 +277,30 @@ struct CourseListView: View {
                         Image(systemName: "archivebox.fill")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(SideSeatTheme.HubTint.courses)
-                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             .frame(width: 28, height: 28)
                             .accessibilityHidden(true)
                     }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Archived courses")
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(.primary)
-                        Text("Restore or remove inactive courses")
-                            .font(.caption)
-                            .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                        SSMeasuredListText(text: AppLocalization.string("Archived courses"), style: .title)
+                        SSMeasuredListText(
+                            text: AppLocalization.string("Restore or remove inactive courses")
+                        )
                     }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .accessibilityHidden(true)
+                    .lineLimit(nil)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if !dynamicTypeSize.isAccessibilitySize {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(SSPressButtonStyle())
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Archived courses")
+            .accessibilityHint("Restore or remove inactive courses")
             .accessibilityIdentifier("course-archived-entry")
         }
     }

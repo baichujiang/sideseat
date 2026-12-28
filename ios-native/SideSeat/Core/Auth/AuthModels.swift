@@ -75,6 +75,7 @@ struct ForgotPasswordResetRequest: Encodable, Sendable {
 
 struct ForgotPasswordResetData: Decodable, Sendable {
     let userId: String
+    let username: String?
 }
 
 struct RefreshRequest: Encodable, Sendable {

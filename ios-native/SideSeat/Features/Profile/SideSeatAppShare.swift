@@ -8,7 +8,7 @@ enum SideSeatAppShareContent {
         [
             AppLocalization.string( "Meet international students nearby on SideSeat."),
             AppLocalization.string( "Find buddies, join plans, and meet students from your school."),
-            "#SideSeat #留学生社交 #留学生活",
+            "#SideSeat",
             url.absoluteString,
         ].joined(separator: "\n")
     }

@@ -41,36 +41,20 @@ struct PlanInvitationSettingsView: View {
     let poll: NativeTimePoll
     @Bindable var store: TimePollStore
     @Binding var extraInviteeIDs: Set<String>
-    @Binding var linkParticipantCount: Int?
+    @Binding var capacity: PlanInvitationCapacity
     @State private var showsContacts = false
     private var currentPoll: NativeTimePoll { store.poll ?? poll }
 
     private var extras: [NativeTimePoll.Participant] {
-        let respondents = Set(currentPoll.participants.map(\.id))
-        return currentPoll.invitationCandidates.filter { !$0.isMe && !respondents.contains($0.id) }
+        currentPoll.invitationCandidates.filter { !$0.isMe }
     }
     private var selectedFriends: Int {
-        let ownIDs = Set((currentPoll.participants + currentPoll.invitationCandidates).filter(\.isMe).map(\.id))
-        return currentPoll.invitationParticipantIDs(adding: extraInviteeIDs).subtracting(ownIDs).count
+        extraInviteeIDs.intersection(extras.map(\.id)).count
     }
-    private var minimumLinkCount: Int { max(2, selectedFriends + 1) }
-    private var displayedLinkCount: Int { max(linkParticipantCount ?? minimumLinkCount, minimumLinkCount) }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    ForEach(currentPoll.participants) { person in
-                        HStack {
-                            Text(person.displayName)
-                            Spacer(minLength: SideSeatTheme.spaceSM)
-                            Image(systemName: "checkmark").foregroundStyle(SideSeatTheme.utilityAction)
-                                .accessibilityHidden(true)
-                        }.frame(minHeight: 44)
-                    }
-                    Text("Everyone who submitted availability is invited automatically.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } header: { Text("Timetable respondents") }
                 Section {
                     ForEach(extras) { person in
                         Button {
@@ -78,7 +62,18 @@ struct PlanInvitationSettingsView: View {
                             else { extraInviteeIDs.insert(person.id) }
                         } label: {
                             HStack {
-                                Text(person.displayName).foregroundStyle(SideSeatTheme.textPrimary)
+                                VStack(alignment: .leading) {
+                                    Text(person.displayName).foregroundStyle(SideSeatTheme.textPrimary)
+                                    if !currentPoll.hasFixedTime {
+                                        Text(LocalizedStringKey(person.availabilityStatus))
+                                            .font(.footnote).foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    if (currentPoll.invitationVersion ?? 0) > 0 && (person.selected == true) != extraInviteeIDs.contains(person.id) {
+                                        Text(extraInviteeIDs.contains(person.id) ? "Added to invitation" : "Not invited this time")
+                                            .font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                }
                                 Spacer(minLength: SideSeatTheme.spaceSM)
                                 Image(systemName: extraInviteeIDs.contains(person.id) ? "checkmark.circle.fill" : "circle")
                             }.frame(minHeight: 44)
@@ -91,22 +86,26 @@ struct PlanInvitationSettingsView: View {
                             .disabled(!store.canMutate)
                             .accessibilityIdentifier("unified-plan-add-contacts")
                     }
-                } header: { Text("Additional invitees") }
-                footer: { Text("Select extra invitees here after sending a plan card. Respondents join automatically.") }
+                } header: { Text("Review invitation list") }
+                footer: { Text("Only selected people will be invited. You are included automatically.") }
                 Section {
-                    if linkParticipantCount != nil || currentPoll.hasFixedTime || selectedFriends == 0 {
-                        Stepper(value: Binding(get: { displayedLinkCount },
-                                               set: { linkParticipantCount = $0 }), in: minimumLinkCount...max(20, minimumLinkCount)) {
-                            Text(String(format: AppLocalization.string("Plan for %d people, including you"), displayedLinkCount))
+                    if let warning = capacity.warningKey(friends: selectedFriends) {
+                        Text(AppLocalization.string(warning)).font(.footnote).foregroundStyle(SideSeatTheme.statusWarningText)
+                            .accessibilityIdentifier("unified-plan-link-limit-warning")
+                    }
+                    if capacity.isOpen {
+                        Stepper(value: $capacity.limit, in: 2...20) {
+                            Text(String(format: AppLocalization.string("Plan for %d people, including you"), capacity.limit))
                         }.accessibilityIdentifier("unified-plan-link-count")
                         Text("Friends can open this invitation link and confirm the selected time directly. They don't need to fill in availability first.")
                             .font(.footnote).foregroundStyle(.secondary)
-                        if !currentPoll.hasFixedTime && selectedFriends > 0 {
-                            Button("Only invite selected people") { linkParticipantCount = nil }
+                        if selectedFriends > 0 {
+                            Button("Only invite selected people") { capacity.isOpen = false }
                                 .accessibilityIdentifier("unified-plan-link-off")
                         }
                     } else {
-                        Button("Invite more friends by link") { linkParticipantCount = min(20, max(2, selectedFriends + 2)) }
+                        Text("Only invited people can participate. Anyone with the link can still view the plan.").font(.footnote)
+                        Button("Invite more friends by link") { capacity.isOpen = true }
                             .accessibilityIdentifier("unified-plan-link-on")
                     }
                 } header: { Text("Invitation link") }
@@ -136,6 +135,7 @@ struct UnifiedPlanConfirmationView: View {
     @Bindable var store: TimePollStore
     let chooseAnotherTime: () -> Void
     @State private var showsPublish = false
+    @State private var departureVersion: Int?
     private var mine: NativeTimePoll.Invitation? { poll.allInvitations.first(where: \.isMe) }
     private var accepted: Int { poll.allInvitations.filter { $0.selected && $0.status == "ACCEPTED" }.count }
     private var presentation: PlanPresentation { poll.presentation(at: Date()) }
@@ -167,7 +167,7 @@ struct UnifiedPlanConfirmationView: View {
                             .tint(SideSeatTheme.utilityAction).accessibilityHidden(true)
                     }
                     PlanPeopleView(poll: poll, isInline: true)
-                    if poll.planningMode == "FIXED", !poll.hasUnlimitedLink, poll.planningPhase == "INVITING", poll.remainingCount > 0 {
+                    if poll.acceptsLinkReplies, !poll.hasUnlimitedLink, poll.planningPhase == "INVITING", poll.remainingCount > 0 {
                         Text(String(format: AppLocalization.string("%d places still open"), poll.remainingCount))
                             .font(.subheadline).foregroundStyle(SideSeatTheme.textSecondaryStrong)
                     }
@@ -179,11 +179,14 @@ struct UnifiedPlanConfirmationView: View {
                     poll.allInvitations.contains(where: { !$0.isMe && $0.selected && $0.status == "ACCEPTED" }) {
                     WeeklyPlanButton(token: poll.token)
                 }
-                if !poll.isOwner && mine == nil && poll.planningMode != "FIXED" {
+                if poll.isOwner && poll.needsLinkReview == true {
+                    Text("Check link access. For now, only the current invitees can participate.").font(.footnote)
+                }
+                if !poll.isOwner && mine == nil && !poll.acceptsLinkReplies {
                     Text("You are not included in this invitation. Your availability is saved.")
                         .font(.footnote).foregroundStyle(SideSeatTheme.textSecondaryStrong).accessibilityIdentifier("unified-plan-not-included")
                 }
-                if poll.isOwner && poll.planningPhase == "INVITING" && poll.planningMode != "FIXED" {
+                if poll.isOwner && poll.planningPhase == "INVITING" {
                     if poll.allInvitations.contains(where: { $0.selected && $0.status == "DECLINED" }) {
                         Text("Someone declined. You can still send the final plan to the people who accepted.")
                             .font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
@@ -221,7 +224,10 @@ struct UnifiedPlanConfirmationView: View {
                         }
                     }
                     PlanActionButton(title: AppLocalization.string("I can't attend"), symbol: "xmark.circle", kind: .decline,
-                                     accessibilityID: "unified-plan-decline") { reply("DECLINED") }
+                                     accessibilityID: "unified-plan-decline") {
+                        if mine?.status == "ACCEPTED" && poll.acceptsLinkReplies { departureVersion = poll.invitationVersion }
+                        else { reply("DECLINED") }
+                    }
                         .disabled(mine?.status == "DECLINED")
                 } else if poll.planningPhase == "INVITING" && poll.isOwner {
                     Text("Send whenever you are ready. Pending replies and declines do not hold up this plan.")
@@ -240,6 +246,16 @@ struct UnifiedPlanConfirmationView: View {
             }.padding(SideSeatTheme.spaceMD).background(SideSeatTheme.surface)
                 .overlay(alignment: .top) { Divider() }.disabled(store.acting)
         }
+        .confirmationDialog("Release your place?", isPresented: Binding(
+            get: { departureVersion != nil }, set: { if !$0 { departureVersion = nil } }),
+            titleVisibility: .visible, presenting: departureVersion) { version in
+            Button("I can't attend", role: .destructive) {
+                if version == poll.invitationVersion { reply("DECLINED") }
+            }.accessibilityIdentifier("unified-plan-release-place")
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("You can only rejoin before the start if a place is available.")
+        }
         .ssActionPrompt(
             isPresented: $showsPublish,
             title: AppLocalization.string("Send final plan?"),
@@ -257,7 +273,7 @@ struct UnifiedPlanConfirmationView: View {
     }
     private var included: Bool { poll.isOwner || (mine?.selected == true && mine?.status == "ACCEPTED") }
     private var calendarExplanation: String {
-        if poll.planningMode == "FIXED", !poll.hasUnlimitedLink, !poll.isOwner, mine?.selected != true, poll.remainingCount == 0,
+        if poll.acceptsLinkReplies, !poll.hasUnlimitedLink, !poll.isOwner, mine?.selected != true, poll.remainingCount == 0,
            ["INVITING", "CONFIRMED"].contains(poll.planningPhase), (poll.chosenStart ?? .distantPast) > Date() {
             return AppLocalization.string("This plan is full. Contact the organizer.")
         }

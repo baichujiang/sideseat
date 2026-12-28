@@ -777,6 +777,8 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. The latter cannot read or create registrations.
+    ///
     /// - Remark: HTTP `DELETE /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/delete(unregisterNativePushDevice)`.
     internal func unregisterNativePushDevice(_ input: Operations.UnregisterNativePushDevice.Input) async throws -> Operations.UnregisterNativePushDevice.Output {
@@ -10819,6 +10821,27 @@ internal struct Client: APIProtocol {
                     in: &request.headerFields,
                     name: "Idempotency-Key",
                     value: input.headers.idempotencyKey
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "exceptions",
+                    value: input.query.exceptions
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "editRevision",
+                    value: input.query.editRevision
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "revision",
+                    value: input.query.revision
                 )
                 converter.setAcceptHeader(
                     in: &request.headerFields,

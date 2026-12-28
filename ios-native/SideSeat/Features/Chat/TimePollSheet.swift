@@ -154,6 +154,7 @@ struct TimePollCreateView: View {
         .disabled(creating)
         .toolbar { ToolbarItem(placement: .cancellationAction) {
             Button("Cancel", systemImage: "xmark") { dismiss() }.ssToolbarAction().disabled(creating)
+                .accessibilityIdentifier("time-poll-create-cancel")
         }.ssStandaloneAction() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !titleFocused && !locationFocused {
@@ -191,14 +192,18 @@ struct TimePollCreateView: View {
             VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
                 TextField("Activity name", text: $title, prompt: Text("Activity name").foregroundStyle(SideSeatTheme.placeholderText), axis: .vertical)
                     .font(SideSeatTheme.Text.title).foregroundStyle(SideSeatTheme.textPrimary).lineLimit(1...3)
+                    // The text view reports its own line height to accessibility.
+                    // Give it the actual user setting outside the compact schedule controls.
+                    .dynamicTypeSize(typeSize)
                     .focused($titleFocused).submitLabel(.done).onSubmit { titleFocused = false }
                     .onChange(of: title) { _, value in
                         guard value.contains(where: \.isNewline) else { return }
                         title = value.split(whereSeparator: \.isNewline).joined(separator: " ")
                         titleFocused = false
                     }
-                    .accessibilityLabel("Activity name").accessibilityIdentifier("time-poll-title")
                     .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel("Activity name").accessibilityIdentifier("time-poll-title")
                 Divider()
                 HStack(spacing: SideSeatTheme.spaceSM) {
                     Image(systemName: "mappin.and.ellipse").font(.system(size: 18)).frame(width: 20).foregroundStyle(.secondary).accessibilityHidden(true)
@@ -284,6 +289,21 @@ struct TimePollCreateView: View {
         if dates.isEmpty { return AppLocalization.string("Choose at least one date.") }
         if dates.count > 31 { return AppLocalization.string("Choose up to 31 dates.") }
         if endMinute <= startMinute { return AppLocalization.string("End time must be after start time.") }
+        let missing = AppLocalization.string("The selected time does not exist in this time zone. Choose another time.")
+        var deadline = Date.distantPast
+        for components in dates {
+            guard let day = calendar.date(from: components) else { return missing }
+            for minute in [startMinute, endMinute] {
+                switch TimePollLocalBoundary.resolve(day: day, minute: minute, calendar: calendar) {
+                case .missing: return missing
+                case .repeated: return AppLocalization.string("This local time occurs twice. Choose another start or end time.")
+                case .unique(let time): if minute == endMinute { deadline = max(deadline, time) }
+                }
+            }
+        }
+        if deadline <= Date() {
+            return AppLocalization.string("Choose a future end time for at least one candidate date.")
+        }
         return nil
     }
     private var canCreate: Bool {
@@ -330,8 +350,10 @@ struct TimePollDetailView: View {
         return TimePollFinalRange.selected(finalSelected, slots: poll.finalTimeSlots)
     }
     @State private var extraInviteeIDs = Set<String>()
+    @State private var originalInviteeIDs = Set<String>()
+    @State private var reviewRoster = false
     @State private var invitationActivityID: String?
-    @State private var invitationLinkCount: Int?
+    @State private var invitationCapacity = PlanInvitationCapacity()
     @State private var choosingAgain = false
     @State private var now = Date()
 
@@ -443,7 +465,7 @@ struct TimePollDetailView: View {
         .sheet(isPresented: $showsInvitationSettings) {
             if let poll = store.poll {
                 PlanInvitationSettingsView(poll: poll, store: store, extraInviteeIDs: $extraInviteeIDs,
-                    linkParticipantCount: $invitationLinkCount).dynamicTypeSize(typeSize)
+                    capacity: $invitationCapacity).dynamicTypeSize(typeSize)
             }
         }
         .sheet(isPresented: $showsPeople) {
@@ -461,11 +483,12 @@ struct TimePollDetailView: View {
             if value != nil, let poll = store.poll { prepareInvitation(poll) }
             persistFinalDraft()
         }
-        .onChange(of: invitationLinkCount) { _, _ in persistFinalDraft() }
+        .onChange(of: invitationCapacity) { _, _ in persistFinalDraft() }
         .onChange(of: store.poll?.invitationVersion) { previous, _ in
             guard previous != nil else { return }
             choosingAgain = false; pickingFinalTime = false; finalSelected = []; preparedInvitation = false
-            extraInviteeIDs = []; invitationActivityID = nil; invitationLinkCount = nil
+            extraInviteeIDs = []; invitationActivityID = nil; invitationCapacity = .init()
+            originalInviteeIDs = []; reviewRoster = false; showsInvitationSettings = false
             if let userID = session.currentUser?.id {
                 UserDefaults.standard.removeObject(forKey: TimePollFinalDraft.key(userID: userID, token: store.token))
             }
@@ -670,7 +693,8 @@ struct TimePollDetailView: View {
     }
 
     private func invitationIDs(_ poll: NativeTimePoll) -> Set<String> {
-        poll.invitationParticipantIDs(adding: extraInviteeIDs)
+        if !preparedInvitation { return poll.invitationParticipantIDs(adding: []) }
+        return extraInviteeIDs.intersection(Set(poll.invitationCandidates.filter { !$0.isMe }.map(\.id)))
     }
 
     private func invitationFriendCount(_ poll: NativeTimePoll) -> Int {
@@ -678,24 +702,35 @@ struct TimePollDetailView: View {
         return invitationIDs(poll).subtracting(ownIDs).count
     }
 
-    private func effectiveLinkCount(_ poll: NativeTimePoll) -> Int? {
-        let friends = invitationFriendCount(poll)
-        if let count = invitationLinkCount ?? (poll.hasFixedTime ? poll.expectedCount : nil) {
-            return max(count, friends + 1)
-        }
-        return friends == 0 ? 2 : nil
-    }
-
     private func invitationAction(_ poll: NativeTimePoll) -> some View {
         let friends = invitationFriendCount(poll)
+        let capacity = preparedInvitation ? invitationCapacity : poll.invitationCapacity(friends: friends)
+        let canSend = capacity.canSend(friends: friends)
         let needsActivity = poll.activitySelection?.isOpen == true
         let hasActivity = (poll.activitySelection?.ideas ?? []).contains { $0.id == invitationActivityID }
         return VStack(alignment: .leading, spacing: SideSeatTheme.spaceXS) {
-            Text(friends == 0 ? AppLocalization.string("Friends can confirm through the invitation link.")
+            if let warning = capacity.warningKey(friends: friends) {
+                Text(AppLocalization.string(warning)).font(.caption).foregroundStyle(SideSeatTheme.statusWarningText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("unified-plan-invitation-limit-warning")
+            }
+            if reviewRoster || !canSend {
+                Button("Review invitation list") {
+                    prepareInvitation(poll); reviewRoster = false; showsInvitationSettings = true
+                }.accessibilityIdentifier("unified-plan-review-changes")
+            }
+            Text(friends == 0 && capacity.isOpen ? AppLocalization.string("Friends can confirm through the invitation link.")
                  : String(format: AppLocalization.string("Send invitations to %d people"), friends))
                 .font(.caption).foregroundStyle(SideSeatTheme.textSecondaryStrong)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("unified-plan-invitation-summary")
+            if preparedInvitation && (poll.invitationVersion ?? 0) > 0 {
+                let changed = originalInviteeIDs.symmetricDifference(invitationIDs(poll))
+                ForEach(poll.invitationCandidates.filter { changed.contains($0.id) }) { person in
+                    Text((extraInviteeIDs.contains(person.id) ? AppLocalization.string("Added to invitation") : AppLocalization.string("Not invited this time")) + " · " + person.displayName)
+                        .font(.footnote).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if needsActivity && !hasActivity {
                 Text("Choose an activity above before sending invitations.")
                     .font(.caption).foregroundStyle(SideSeatTheme.statusWarningText)
@@ -706,18 +741,18 @@ struct TimePollDetailView: View {
                 symbol: "paperplane.fill", kind: .commit, isLoading: sendingInvitations || store.acting,
                 accessibilityID: "unified-plan-send-invitations") {
                 Task { await sendInvitations() }
-            }.disabled(finalRange == nil || sendingInvitations || !store.canMutate || (needsActivity && !hasActivity))
+            }.disabled(finalRange == nil || sendingInvitations || reviewRoster || !store.canMutate ||
+                !canSend || (needsActivity && !hasActivity))
         }
     }
 
     private func prepareInvitation(_ poll: NativeTimePoll) {
         guard !preparedInvitation else { return }
         preparedInvitation = true
-        // Preserve actual pending invitees when changing an existing invitation, never all shared contacts.
-        extraInviteeIDs.formUnion(Set(poll.allInvitations.filter(\.selected).map(\.id))
-            .intersection(Set(poll.invitationCandidates.map(\.id))))
+        originalInviteeIDs = poll.selectedInviteeIDs
+        extraInviteeIDs = poll.invitationParticipantIDs(adding: []).subtracting(poll.invitationCandidates.filter(\.isMe).map(\.id))
         invitationActivityID = invitationActivityID ?? poll.activitySelection?.selectedIdeaId
-        invitationLinkCount = invitationLinkCount ?? (poll.hasFixedTime ? poll.expectedCount : nil)
+        invitationCapacity = poll.invitationCapacity(friends: invitationFriendCount(poll))
         if finalSelected.isEmpty, let start = poll.chosenStart, let end = poll.chosenEnd {
             finalSelected = Set(poll.finalTimeSlots.filter { $0.start >= start && $0.end <= end }.map(\.id))
         }
@@ -731,6 +766,7 @@ struct TimePollDetailView: View {
     private func sendInvitations() async {
         guard let poll = store.poll, poll.isOwner, let range = finalRange, !sendingInvitations, store.canMutate else { return }
         prepareInvitation(poll)
+        guard !reviewRoster, invitationCapacity.canSend(friends: invitationFriendCount(poll)) else { return }
         let generation = session.authorizationGeneration
         sendingInvitations = true
         defer { sendingInvitations = false }
@@ -738,6 +774,14 @@ struct TimePollDetailView: View {
         guard await store.load(session: session), generation == session.authorizationGeneration,
               let fresh = store.poll, fresh.isOwner, fresh.invitationVersion == poll.invitationVersion,
               ["COLLECTING", "INVITING"].contains(fresh.planningPhase) else { return }
+        if fresh.selectedInviteeIDs != originalInviteeIDs || invitationIDs(fresh) != extraInviteeIDs {
+            // A new RSVP can change the roster without bumping the invitation version.
+            originalInviteeIDs = fresh.selectedInviteeIDs
+            extraInviteeIDs = fresh.selectedInviteeIDs
+            reviewRoster = true
+            return
+        }
+        guard invitationCapacity.canSend(friends: invitationFriendCount(fresh)) else { return }
         if fresh.activitySelection?.isOpen == true {
             guard let activityID = invitationActivityID,
                   fresh.activitySelection?.ideas?.contains(where: { $0.id == activityID }) == true else { return }
@@ -745,11 +789,13 @@ struct TimePollDetailView: View {
             guard store.error == nil, generation == session.authorizationGeneration else { return }
         }
         guard let current = store.poll, generation == session.authorizationGeneration, current.isOwner,
-              current.invitationVersion == poll.invitationVersion else { return }
+              current.invitationVersion == poll.invitationVersion,
+              invitationCapacity.canSend(friends: invitationFriendCount(current)) else { return }
         await store.mutate("invitations", body: SendPollInvitationsRequest(
             start: ISO8601DateFormatter().string(from: range.start), end: ISO8601DateFormatter().string(from: range.end),
             attendeeIds: invitationIDs(current).sorted(), version: current.invitationVersion ?? 0,
-            linkParticipantCount: effectiveLinkCount(current)), session: session)
+            linkParticipantCount: invitationCapacity.linkParticipantCount, linkJoinOpen: invitationCapacity.isOpen,
+            previousAttendeeIds: originalInviteeIDs.sorted()), session: session)
         if store.error == nil && store.poll?.planningPhase == "INVITING" {
             choosingAgain = false; pickingFinalTime = false
         }
@@ -770,8 +816,16 @@ struct TimePollDetailView: View {
         finalSelected = draft.selected.intersection(Set(poll.finalTimeSlots.map(\.id)))
         extraInviteeIDs = (draft.extraInviteeIDs ?? []).intersection(Set(poll.invitationCandidates.map(\.id)))
         invitationActivityID = draft.activityID
-        invitationLinkCount = draft.linkParticipantCount
-        preparedInvitation = draft.extraInviteeIDs != nil
+        invitationCapacity = draft.invitationCapacity(expectedCount: poll.expectedCount)
+        // Old drafts only stored additional contacts and once automatically
+        // merged all respondents. Do not recover that broader roster.
+        preparedInvitation = draft.extraInviteeIDs != nil && draft.originalInviteeIDs == poll.selectedInviteeIDs
+        originalInviteeIDs = poll.selectedInviteeIDs
+        if !preparedInvitation {
+            extraInviteeIDs = []
+            invitationCapacity = .init()
+            reviewRoster = draft.originalInviteeIDs != nil
+        }
         if draft.choosingFinal || draft.next == .review {
             choosingAgain = poll.planningPhase == "INVITING"
             beginFinalSelection(poll)
@@ -784,7 +838,9 @@ struct TimePollDetailView: View {
               ["COLLECTING", "INVITING"].contains(poll.planningPhase), let userID = session.currentUser?.id else { return }
         TimePollFinalDraft(selected: finalSelected, choosingFinal: pickingFinalTime,
             invitationVersion: poll.invitationVersion ?? 0, extraInviteeIDs: extraInviteeIDs,
-            activityID: invitationActivityID, linkParticipantCount: invitationLinkCount)
+            originalInviteeIDs: originalInviteeIDs, activityID: invitationActivityID,
+            linkParticipantCount: invitationCapacity.linkParticipantCount,
+            closedLinkLimit: invitationCapacity.isOpen ? nil : invitationCapacity.limit)
             .save(userID: userID, token: store.token)
     }
 
@@ -803,7 +859,7 @@ struct TimePollDetailView: View {
                 if store.saving { ProgressView().controlSize(.small) }
                 else { Image(systemName: failed ? "exclamationmark.circle" : store.saved ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(failed ? SideSeatTheme.danger : store.saved ? SideSeatTheme.statusSuccessText : SideSeatTheme.textSecondaryStrong) }
-                Text(store.saving ? "Submitting…" : failed ? "Couldn't submit" : store.saved ? "Availability submitted" : store.restoredDraft ? "Draft restored · not submitted" : "Not submitted")
+                Text(store.saving ? "Submitting…" : failed ? "Couldn't submit" : store.saved ? (poll.mySlotIds.isEmpty ? "No free time" : "Availability submitted") : store.restoredDraft ? "Draft restored · not submitted" : "Not submitted")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(store.saved ? SideSeatTheme.statusSuccessText : SideSeatTheme.textPrimary)
                     .accessibilityIdentifier(store.saved ? "time-poll-saved" : "time-poll-save-state")

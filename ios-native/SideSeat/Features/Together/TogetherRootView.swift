@@ -140,22 +140,34 @@ private struct TogetherAssignmentOfflineView: View {
     let onReconnect: () -> Void
 
     var body: some View {
-        ContentUnavailableView {
-            Label("Together is offline", systemImage: "wifi.slash")
-        } description: {
-            Text("Reconnect to load your latest Together opportunities.")
-        } actions: {
-            Button(action: onReconnect) {
-                if isReconnecting {
-                    ProgressView()
-                } else {
-                    Text("Reconnect")
+        ScrollView {
+            VStack(spacing: SideSeatTheme.spaceLG) {
+                Image(systemName: "wifi.slash")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("Together is offline")
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Button(action: onReconnect) {
+                    if isReconnecting {
+                        ProgressView()
+                    } else {
+                        Text("Reconnect")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .buttonStyle(.borderedProminent)
+                .disabled(isReconnecting)
+                .accessibilityLabel(AppLocalization.string("Reconnect"))
+                .accessibilityIdentifier("together-reconnect")
+                Text("Reconnect to load your latest Together opportunities.")
+                    .foregroundStyle(SideSeatTheme.textSecondaryStrong)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(isReconnecting)
-            .accessibilityLabel(AppLocalization.string("Reconnect"))
-            .accessibilityIdentifier("together-reconnect")
+            .frame(maxWidth: .infinity)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, SideSeatTheme.screenHorizontal)
+            .padding(.vertical, SideSeatTheme.spaceXL)
         }
         .background(SideSeatTheme.bgGrouped)
         .ssRootNavigationTitle("Together")
@@ -278,12 +290,14 @@ private struct TogetherHomeView: View {
                                 case .recommendations:
                                     intentSection(at: context.date)
                                         .id("together-intentions-top")
-                                    Text(AppLocalization.string("Together recommendations"))
-                                        .font(.headline)
-                                        .foregroundStyle(SideSeatTheme.Together.ink)
-                                        .accessibilityAddTraits(.isHeader)
-                                        .accessibilityIdentifier("together-recommendations-heading")
-                                    recommendationsSection(at: context.date)
+                                    if v2Store.isWeeklyIntentEnabled || v2Store.isMutualOpportunityEnabled {
+                                        Text(AppLocalization.string("Together recommendations"))
+                                            .font(.headline)
+                                            .foregroundStyle(SideSeatTheme.Together.ink)
+                                            .accessibilityAddTraits(.isHeader)
+                                            .accessibilityIdentifier("together-recommendations-heading")
+                                        recommendationsSection(at: context.date)
+                                    }
                                 case .bookmarks: savedOpportunitySection
                                 }
                             }
@@ -357,6 +371,15 @@ private struct TogetherHomeView: View {
         .onChange(of: PlanRebookingLaunch.shared.plan?.id) { consumeRebooking() }
         .onChange(of: IntentionPublicationLaunch.shared.intentID) { _, id in
             if id != nil { Task { await consumePublication() } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .sideSeatAudienceChanged)) { notification in
+            guard let userID = notification.object as? String, userID == session.currentUser?.id else { return }
+            // Drop old cards immediately. In-flight responses belong to the previous stores.
+            profileOpportunity = nil
+            messageOpportunity = nil
+            opportunityStore = MutualOpportunityStore()
+            exploreStore = ExploreIntentStore()
+            Task { await loadContent() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .sideSeatTogetherNeedsRefresh)) { _ in
             Task { await loadContent() }
@@ -661,6 +684,7 @@ private struct TogetherHomeView: View {
                             inlineInRecommendations: true,
                             opportunities: opportunityStore.opportunities,
                             renderOpportunity: { AnyView(opportunityCard($0)) }, store: exploreStore)
+                            .id(ObjectIdentifier(exploreStore))
                     }
                     if !showsInitialRecommendationEmptyState,
                        !hasRequestedMoreRecommendations || exploreStore.isLoading || exploreStore.issue != nil || exploreStore.hasMore {
@@ -668,7 +692,7 @@ private struct TogetherHomeView: View {
                             HStack(spacing: SideSeatTheme.spaceSM) {
                                 if exploreStore.isLoading { ProgressView() }
                                 else { Image(systemName: "sparkle.magnifyingglass") }
-                                Text(AppLocalization.string(exploreStore.isLoading ? "Loading recommendations…" : exploreStore.issue != nil ? "Try again" : hasRequestedMoreRecommendations ? "Search again" : "Find more recommendations"))
+                                Text(AppLocalization.string(exploreStore.isLoading ? "Loading recommendations…" : exploreStore.issue != nil ? "Try again" : hasRequestedMoreRecommendations ? "Refresh" : "Find more recommendations"))
                                     .font(.subheadline.weight(.semibold))
                             }
                             .foregroundStyle(SideSeatTheme.utilityAction)
@@ -914,18 +938,14 @@ private struct TogetherHomeView: View {
             } else if let issue = opportunityStore.issue, savedOpportunities.isEmpty {
                 loadFailure(issue: issue)
             } else if savedOpportunities.isEmpty {
-                ContentUnavailableView {
-                    Label(AppLocalization.string("No saved intentions"), systemImage: "heart")
-                } description: {
-                    Text("Save an intention to find it here later.")
-                } actions: {
-                    Button(AppLocalization.string("View recommendations")) {
-                        selectedSection = .recommendations
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("together-saved-empty-recommendations")
-                }
+                SSEmptyState(
+                    title: "No saved intentions",
+                    systemImage: "heart",
+                    description: "Save an intention to find it here later.",
+                    actionTitle: AppLocalization.string("View recommendations"),
+                    actionAccessibilityID: "together-saved-empty-recommendations",
+                    action: { selectedSection = .recommendations }
+                )
             } else {
                 ForEach(savedOpportunities) { opportunity in opportunityCard(opportunity, inRecommendations: false) }
                 if let issue = opportunityStore.issue { loadFailure(issue: issue) }
@@ -1318,6 +1338,16 @@ struct MutualOpportunityCard: View {
     }
 }
 
+/// Zod applies the limit to JavaScript string length after trimming.
+struct GreetingText {
+    static let limit = 500
+    let value: String
+    init(_ text: String) { value = text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var length: Int { value.utf16.count }
+    var exceedsLimit: Bool { length > Self.limit }
+    var canSubmit: Bool { !value.isEmpty && !exceedsLimit }
+}
+
 /// The same sheet introduces a first contact and accepts it with a written reply.
 struct OpportunityMessageComposer: View {
     @Environment(SessionStore.self) private var session
@@ -1336,7 +1366,7 @@ struct OpportunityMessageComposer: View {
         session.currentUser.map { "sideseat.together.draft.\($0.id).message.\(opportunity.id).\(isReply)" }
     }
     private var isReply: Bool { opportunity.messageRequest?.isIncoming == true }
-    private var trimmedText: String { bodyText.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var greeting: GreetingText { GreetingText(bodyText) }
 
     var body: some View {
         NavigationStack {
@@ -1374,12 +1404,14 @@ struct OpportunityMessageComposer: View {
                         .accessibilityIdentifier("opportunity-message-limit-notice")
                     }
                     TextField(isReply ? "Write a reply…" : "Say hello and share what you have in mind…", text: $bodyText, axis: .vertical)
-                        .lineLimit(4...8)
                         .focused($isFocused)
+                        .lineLimit(4...8)
                         .accessibilityIdentifier("opportunity-message-body")
+                        .contentShape(Rectangle())
+                        .onTapGesture { isFocused = true }
                     HStack {
                         Spacer()
-                        Text("\(bodyText.count)/500").font(.caption).foregroundStyle(bodyText.count > 500 ? .red : .secondary)
+                        Text(verbatim: "\(greeting.length)/\(GreetingText.limit)").font(.caption).foregroundStyle(greeting.exceedsLimit ? .red : .secondary)
                     }
                 } footer: {
                     Text(isReply ? "Replying opens a chat with this person." : "Your message includes this intention.")
@@ -1401,7 +1433,7 @@ struct OpportunityMessageComposer: View {
                         isSending = true
                         failed = false
                         Task {
-                            let result = await onSend(trimmedText)
+                            let result = await onSend(greeting.value)
                             isSending = false
                             if let result {
                                 didSend = true
@@ -1413,7 +1445,7 @@ struct OpportunityMessageComposer: View {
                     } label: {
                         if isSending { ProgressView() } else { Text("Send") }
                     }
-                    .disabled(isSending || trimmedText.isEmpty || bodyText.count > 500)
+                    .disabled(isSending || !greeting.canSubmit)
                     .accessibilityIdentifier("opportunity-message-submit")
                 }
             }
@@ -1722,7 +1754,9 @@ private struct WeeklyIntentCard: View {
 
     private var moreMenu: some View {
         Group {
-            if compact && dynamicTypeSize.isAccessibilitySize {
+            // The compact card lives inside a horizontal pager. On iOS 17 a
+            // nested Menu can expose an unreachable wrapper even at standard sizes.
+            if compact {
                 Button { showsActions = true } label: { moreLabel }
                     .ssActionPrompt(
                         isPresented: $showsActions,
@@ -1771,25 +1805,6 @@ private struct WeeklyIntentCard: View {
                 Label(AppLocalization.string("Edit"), systemImage: "pencil")
             }
             .accessibilityIdentifier("weekly-intent-menu-edit-\(intent.id)")
-            if compact {
-                if intent.status == "ACTIVE" {
-                    Button {
-                        Task { await shareIntention() }
-                    } label: {
-                        Label(AppLocalization.string("Share"), systemImage: "square.and.arrow.up")
-                    }
-                    .disabled(preparingShare)
-                    .accessibilityLabel(AppLocalization.string("Share intention"))
-                    .accessibilityIdentifier("weekly-intent-share-\(intent.id)")
-                }
-                if let onTogglePause {
-                    Button(action: onTogglePause) {
-                        Label(AppLocalization.string(intent.isPaused ? "Resume intention" : "Pause intention"),
-                              systemImage: intent.isPaused ? "play.fill" : "pause.fill")
-                    }
-                    .accessibilityIdentifier("weekly-intent-toggle-pause-\(intent.id)")
-                }
-            }
             Button(role: .destructive) { confirmsDelete = true } label: {
                 Label(AppLocalization.string("Delete"), systemImage: "trash")
             }
@@ -2133,7 +2148,7 @@ private struct WeeklyIntentEditorView: View {
         let source = intent ?? template
         _topic = State(initialValue: completedPlanDraft?.topic ?? source?.topic ?? (rebookingPlan.map { ["MEAL": NativeWeeklyIntentTopic.food, "STUDY": .study, "LANGUAGE": .study, "SPORTS": .sports][$0.planType] ?? .events } ?? .coffee))
         _hasChosenTopic = State(initialValue: completedPlanDraft == nil || completedPlanDraft?.topic != nil)
-        _exploreVisible = State(initialValue: intent == nil || intent?.exploreVisible == true)
+        _exploreVisible = State(initialValue: intent?.exploreVisible == true)
         _note = State(initialValue: source?.note ?? "")
         let initialActivity: String
         switch source?.topic {
@@ -2188,18 +2203,13 @@ private struct WeeklyIntentEditorView: View {
                                     .foregroundStyle(SideSeatTheme.textSecondaryStrong)
                             }
                         }
-                        if intent != nil && intent?.exploreVisible != true {
+                        if clientConfiguration.configuration?.isFeatureEnabled("v2ExploreIntents") == true {
                             Section {
                                 Toggle("Show in recommendations", isOn: $exploreVisible)
                                     .accessibilityIdentifier("intent-editor-visibility")
                             } footer: {
-                                Text("This older intention was not public. Turn this on to include it in more recommendations.")
-                            }
-                        } else if intent == nil {
-                            Section {
-                                Text("Your activity, time and description will appear in recommendations.")
-                                    .font(.footnote)
-                                    .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                                Text("Turn this on to share your intention and notes with eligible students at your school. Even when off, verified matches at other schools may see your activity, time and course.")
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
@@ -2209,9 +2219,8 @@ private struct WeeklyIntentEditorView: View {
                     .scrollDismissesKeyboard(.immediately)
                     .accessibilityIdentifier("intent-editor-fields")
                     .disabled(isSaving)
-                    .onChange(of: focusedInput) { _, field in
-                        if let field { scroll.scrollTo(field, anchor: .center) }
-                    }
+                    // Let the field become first responder before adjusting for the keyboard.
+                    // Scrolling the Form on focus itself can dismiss it immediately on iOS 17.
                     .onChange(of: inputLengthIssue) { _, _ in
                         if let focusedInput { scroll.scrollTo(focusedInput, anchor: .center) }
                     }
@@ -2270,7 +2279,11 @@ private struct WeeklyIntentEditorView: View {
             if let draft = TogetherDraftStorage.read(WeeklyIntentEditorDraft.self, key: intentionDraftKey) {
                 topic = draft.topic; hasChosenTopic = draft.hasChosenTopic; activityText = draft.activityText
                 timeWindows = draft.timeWindows; preservedTimePreference = draft.timePreference
-                timeIsUndecided = draft.timeIsUndecided; exploreVisible = draft.exploreVisible; note = draft.note
+                timeIsUndecided = draft.timeIsUndecided
+                // A draft may predate the visibility choice or a school change.
+                // Keep an explicit opt-out. Reconfirm any new audience on return.
+                exploreVisible = intent?.exploreVisible == true && draft.visibilityChosen == true && draft.exploreVisible
+                note = draft.note
                 restoredDraft = true
             }
             hasLoadedDraft = true
@@ -2353,11 +2366,13 @@ private struct WeeklyIntentEditorView: View {
                     TextField("Activity details (optional)", text: $activityText,
                         prompt: Text(AppLocalization.string(dynamicTypeSize.isAccessibilitySize ? "Optional" : "Describe what you'd like to do…")),
                         axis: .vertical)
-                        .lineLimit(1...3)
-                        .frame(minHeight: 64, alignment: .topLeading)
-                        .textInputAutocapitalization(.sentences)
                         .focused($focusedInput, equals: .activity)
+                        .lineLimit(1...3)
+                        .textInputAutocapitalization(.sentences)
                         .accessibilityIdentifier("intent-editor-activity")
+                        .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+                        .contentShape(Rectangle())
+                        .onTapGesture { focusedInput = .activity }
                 }
                 .id(InputField.activity)
                 .listRowInsets(EdgeInsets(top: 0, leading: SideSeatTheme.spaceLG,
@@ -2526,7 +2541,7 @@ private struct WeeklyIntentEditorView: View {
     private var draftSnapshot: WeeklyIntentEditorDraft {
         WeeklyIntentEditorDraft(topic: topic, hasChosenTopic: hasChosenTopic, activityText: activityText,
             timeWindows: timeWindows, timePreference: preservedTimePreference, timeIsUndecided: timeIsUndecided,
-            exploreVisible: exploreVisible, note: note)
+            exploreVisible: exploreVisible, visibilityChosen: true, note: note)
     }
 
     private var normalizedTimeWindows: [NativeWeeklyIntentTimeWindow] {
@@ -2883,6 +2898,7 @@ private struct WeeklyIntentEditorDraft: Codable, Equatable {
     let timePreference: NativeIntentTimePreference?
     let timeIsUndecided: Bool
     let exploreVisible: Bool
+    var visibilityChosen: Bool? = nil
     let note: String
 }
 

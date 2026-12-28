@@ -6,6 +6,7 @@ import Observation
 final class ExploreIntentStore {
     private(set) var intents: [NativeExploreIntent] = []
     private(set) var hasMore = false
+    private(set) var unavailableReason: String?
     private(set) var hasLoaded = false
     private(set) var isLoading = false
     private(set) var issue: String?
@@ -54,6 +55,7 @@ final class ExploreIntentStore {
             )
             intents = response.data.intents
             hasMore = response.data.hasMore
+            unavailableReason = response.data.unavailableReason
         } catch is CancellationError {
             return
         } catch {

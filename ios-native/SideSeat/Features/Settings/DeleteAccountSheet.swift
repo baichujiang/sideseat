@@ -47,6 +47,12 @@ struct DeleteAccountSheet: View {
                         .accessibilityIdentifier("delete-account-confirm")
                 }
 
+                if isDeleting {
+                    Section {
+                        ProgressView("Deleting account…")
+                            .accessibilityIdentifier("delete-account-progress")
+                    }
+                }
                 if let issue {
                     Section {
                         Text(issue)
@@ -55,12 +61,15 @@ struct DeleteAccountSheet: View {
                     }
                 }
             }
+            .disabled(isDeleting)
+            .interactiveDismissDisabled(isDeleting)
             .manageSubscriptionsSheet(isPresented: $managingSubscription)
             .navigationTitle("Delete account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark") { dismiss() }.ssToolbarAction()
+                        .disabled(isDeleting)
                         .accessibilityIdentifier("delete-account-cancel")
                 }.ssStandaloneAction()
                 ToolbarItem(placement: .confirmationAction) {
@@ -76,6 +85,7 @@ struct DeleteAccountSheet: View {
     }
 
     private func delete() async {
+        guard canSubmit else { return }
         isDeleting = true
         issue = nil
         defer { isDeleting = false }

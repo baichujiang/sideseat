@@ -8,6 +8,7 @@ final class DirectChatStore {
     private(set) var messages: [NativeDirectMessage] = []
     private(set) var isLoading = false
     private(set) var isLoadingOlder = false
+    private(set) var olderIssue: String?
     private(set) var isSending = false
     private(set) var hasMoreOlder = false
     private(set) var issue: String?
@@ -336,6 +337,7 @@ final class DirectChatStore {
     func loadOlder(using session: SessionStore) async {
         guard hasMoreOlder, let nextCursor, !isLoadingOlder else { return }
         isLoadingOlder = true
+        olderIssue = nil
         defer { isLoadingOlder = false }
         do {
             let page = try await fetchPage(cursor: nextCursor, using: session)
@@ -352,6 +354,7 @@ final class DirectChatStore {
             self.nextCursor = page.meta.nextCursor
             scheduleCachePersist()
         } catch {
+            olderIssue = error.localizedDescription
             issue = error.localizedDescription
             if Self.shouldDiscardCachedConversation(after: error) {
                 await discardCachedConversation()

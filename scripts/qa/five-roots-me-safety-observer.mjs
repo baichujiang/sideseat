@@ -8,6 +8,7 @@ import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { baseURL, privateDir, readFixture } from './five-roots-live.mjs';
 import { fetchQAGet, qaGETTransportPolicy } from './five-roots-get-transport.mjs';
+import { feedbackMethod, feedbackPhases, verifyFeedbackSnapshot, verifyPrivateInbox } from './five-roots-me-safety-feedback.mjs';
 import { createQAReadBarrier } from './five-roots-read-barrier.mjs';
 const P = process.env.SIDESEAT_ME_SAFETY_HARNESS_DIR;
 assert(typeof P === 'string' && path.isAbsolute(P) && path.resolve(P) === P, 'Provide one explicit absolute MeSafety harness directory.');
@@ -47,8 +48,7 @@ const serviceProof = JSON.parse(await fs.readFile(path.join(privateDir, 'local-s
 assert(Number.isSafeInteger(serviceProof.apiPID) && serviceProof.mailDeliveryConfigured === false && serviceProof.feedbackInboxConfigured === false);
 const phaseSets = {
   unblock: ['baseline', 'unblock-cancelled', 'unblock-confirmed', 'owner-relaunched', 'peer-relaunched', 'complete'],
-  feedback: ['empty', 'draft-cancelled', 'created', 'creator-reloaded', 'upvoted', 'upvote-removed', 'downvoted',
-    'downvote-removed', 'comment-sent', 'peer-reloaded', 'owner-read-comment', 'complete'],
+  feedback: feedbackPhases,
 };
 const phases = phaseSets[caseKind], sha = b => createHash('sha256').update(b).digest('hex');
 const readBarrier = await createQAReadBarrier({ expectedRunnerBundle: 'app.sideseat.fiverootsmeqa.xctrunner', outputDir: out });
@@ -56,6 +56,7 @@ const db = database(), checks = [], readAcknowledgements = [], readRetries = [];
 let current = 'starting', failed, completed = false;
 const privateJSON = (name, value) => fs.writeFile(path.join(out, name), JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
 const provenance = { observerSHA256: sha(await fs.readFile(new URL(import.meta.url))), dbHelperSHA256: sha(await fs.readFile(P + '/db.mjs')),
+  feedbackHelperSHA256: sha(await fs.readFile(new URL('./five-roots-me-safety-feedback.mjs', import.meta.url))),
   readBarrierHelperSHA256: sha(await fs.readFile(new URL('./five-roots-read-barrier.mjs', import.meta.url))),
   transportHelperSHA256: sha(await fs.readFile(new URL('./five-roots-get-transport.mjs', import.meta.url))) };
 async function get(endpoint, account, status = 200) {
@@ -66,12 +67,20 @@ async function get(endpoint, account, status = 200) {
       'x-sideseat-app-version': '1.0.0', 'x-sideseat-build': String(appBuild), 'x-sideseat-capabilities': 'action-coordination-v2', 'x-request-id': randomUUID() },
     onRetry: async record => { readRetries.push(record); await privateJSON('read-retries.private.json', readRetries); } });
   assert.equal(response.status, status, 'Passive reads never refresh auth, retry HTTP failures or advance business state.');
-  return (await response.json()).data;
+  const body = await response.json();
+  if (status === 404 && endpoint.startsWith('/api/v1/feedback/')) {
+    assert.deepEqual(Object.keys(body), ['error']);
+    assert.equal(body.error.code, 'NOT_FOUND');
+    for (const value of [m.feedbackTitle, m.feedbackMessage, m.commentBody, owner.id, owner.identifier]) {
+      assert(!JSON.stringify(body).includes(value), 'A denied response cannot disclose request or author details.');
+    }
+  }
+  return body.data;
 }
 const report = () => privateJSON('me-safety-real-flow.json', { passed: completed && !failed, selectedCase: caseKind, textSizeVariant, expectedBuild, appBuild, phases, checks,
   readAcknowledgements, runSHA256: sha(f.runID), simulatorUDID: 'AEBD816E-53A7-4012-B76A-FEF82CF02A6B', physicalDeviceTouched: false,
   scope: 'Independent local owned2 native UI. Feedback mail disabled in the actual listener environment and all persisted email fields remain null.',
-  explicitAPIPreconditions: caseKind === 'unblock' ? 'Accepted contact, two TEXT messages and one directed block only.' : 'Fresh owned2 and empty board; no API-created feedback.',
+  explicitAPIPreconditions: caseKind === 'unblock' ? 'Accepted contact, two TEXT messages and one directed block only.' : 'Fresh owned2 and empty private inboxes; no API-created feedback.',
   accountCleanupPending: true, completedCases: completed && !failed ? 1 : 0,
   failure: failed ? { phase: current, message: 'Local MeSafety boundary failed; private diagnostics retained.' } : null,
   ...provenance, readRetryCount: readRetries.length, readRetries, transportPolicy: qaGETTransportPolicy, at: new Date().toISOString() });
@@ -81,8 +90,6 @@ async function verify(phase) {
   const { stdout } = await execute('python3', [P + '/local_preflight.py', '--expected-pid', String(serviceProof.apiPID)], { timeout: 30_000, maxBuffer: 64 * 1024 });
   const live = JSON.parse(stdout); assert.deepEqual(live, serviceProof, 'Mail-disabled service identity must remain unchanged at every UI barrier.');
   const s = await snapshot(db, f); assert.deepEqual(byID(s.users), byID(m.profileBaseline), 'Me safety actions cannot mutate either profile.');
-  const created = caseKind === 'feedback' && atLeast('created'), commented = caseKind === 'feedback' && atLeast('comment-sent');
-  const vote = phase === 'upvoted' ? 'UP' : phase === 'downvoted' ? 'DOWN' : null;
   if (caseKind === 'unblock') {
     assert.deepEqual(canon(s.connections), [m.blockedConnectionSnapshot]); assert.equal(s.connections[0].status, 'BLOCKED');
     assert.deepEqual(byID(s.messages), byID(m.seedMessagesSnapshot), 'Original TEXT bytes and IDs must survive unblock and both relogins.');
@@ -91,13 +98,15 @@ async function verify(phase) {
     assert.equal(s.posts.length + s.votes.length + s.comments.length, 0);
   } else {
     assert.equal(s.connections.length + s.messages.length + s.links.length + s.blocks.length, 0);
-    assert.equal(s.posts.length, created ? 1 : 0); assert.equal(s.votes.length, vote ? 1 : 0); assert.equal(s.comments.length, commented ? 1 : 0);
-    if (created) {
-      const p = s.posts[0]; assert.equal(p.userId, owner.id); assert.equal(p.topic, 'IDEA'); assert.equal(p.title, m.feedbackTitle); assert.equal(p.message, m.feedbackMessage);
-      assert.equal(p.emailSentAt, null); assert.equal(p.emailProviderId, null);
-      if (vote) { assert.equal(s.votes[0].feedbackId, p.id); assert.equal(s.votes[0].userId, peer.id); assert.equal(s.votes[0].value, vote); }
-      if (commented) { const c = s.comments[0]; assert.equal(c.feedbackId, p.id); assert.equal(c.userId, peer.id); assert.equal(c.body, m.commentBody); assert.equal(c.isOfficial, false); }
+    // Existing private snapshot helpers may project only the pre-migration fields.
+    // Read the new column separately when needed, scoped to this run's owner.
+    if (s.posts.length === 1 && !Object.hasOwn(s.posts[0], 'audience')) {
+      const row = await db.productFeedback.findUniqueOrThrow({
+        where: { id: s.posts[0].id, userId: owner.id }, select: { audience: true },
+      });
+      s.posts[0].audience = row.audience;
     }
+    verifyFeedbackSnapshot(phase, s, owner, m);
   }
   const since = new Date(new Date(m.preparedAt).valueOf() - 86_400_000).toISOString(), until = new Date(new Date(m.preparedAt).valueOf() + 31 * 86_400_000).toISOString();
   for (const account of [owner, peer]) {
@@ -112,23 +121,11 @@ async function verify(phase) {
     if (blocks.blocks.length) { assert.equal(blocks.blocks[0].blockedId, peer.id); assert.equal(blocks.blocks[0].username, peer.identifier);
       assert.equal(blocks.blocks[0].id, m.initialBlockSnapshot.id); assert.equal(blocks.blocks[0].createdAt, m.initialBlockSnapshot.createdAt); }
     if (caseKind === 'unblock') await get('/api/v1/connections/' + m.connectionID + '/messages?limit=100', account, 404);
-    assert.equal(board.viewer.isAdmin, false); assert.equal(board.posts.length, created ? 1 : 0);
-    if (created) {
-      const p = s.posts[0], detail = (await get('/api/v1/feedback/' + p.id, account)).post;
-      for (const item of [board.posts[0], detail]) {
-        assert.equal(item.id, p.id); assert.equal(item.topic, 'idea'); assert.equal(item.title, m.feedbackTitle); assert.equal(item.message, m.feedbackMessage);
-        assert.equal(item.author.id, owner.id); assert.equal(item.author.username, owner.identifier);
-        assert.equal(item.up, vote === 'UP' ? 1 : 0); assert.equal(item.down, vote === 'DOWN' ? 1 : 0); assert.equal(item.score, vote === 'UP' ? 1 : vote === 'DOWN' ? -1 : 0);
-        assert.equal(item.myVote, account === peer ? vote : null); assert.equal(item.commentCount, commented ? 1 : 0);
-      }
-      assert.equal(detail.comments.length, commented ? 1 : 0);
-      if (commented) { const c = detail.comments[0]; assert.equal(c.id, s.comments[0].id); assert.equal(c.body, m.commentBody); assert.equal(c.isOfficial, false);
-        assert.equal(c.author.id, peer.id); assert.equal(c.author.username, peer.identifier); }
-    }
+    await verifyPrivateInbox({ board, account, owner, snapshot: s, get });
   }
   await privateJSON(`phase-${String(i + 1).padStart(2, '0')}-${phase}-db.private.json`, s);
   return { phase, directedBlockCount: s.blocks.length, feedbackPostCount: s.posts.length, voteCount: s.votes.length, commentCount: s.comments.length,
-    expectedVote: vote, bothActorsChecked: true, exactOwnedBodiesAndAuthors: true, originalMessagesRetained: caseKind === 'unblock' ? 2 : 0,
+    expectedVote: null, privateDetailDeniedToPeer: s.posts.length === 1, bothActorsChecked: true, exactOwnedBodiesAndAuthors: true, originalMessagesRetained: caseKind === 'unblock' ? 2 : 0,
     unrelatedRowsZero: true, emailSentAtAndProviderNull: true, actualListenerMailDisabled: true, readOnlyDB: true, at: new Date().toISOString() };
 }
 try {
@@ -144,7 +141,7 @@ try {
       && !/xcodebuild: error:/.test(log), 'The single selected native test cannot fail or skip.');
     if (log.includes('** TEST EXECUTE SUCCEEDED **')) {
       assert(/Executed 1 test, with 0 failures/.test(log)); assert.equal(checks.length, phases.length);
-      const method = caseKind === 'unblock' ? 'testUnblockCancelConfirmAndBothAccountsRelaunchWithoutRestoringChat' : 'testOwnedFeedbackCreateVoteUndoCommentAndRelaunchWithMailDisabled';
+      const method = caseKind === 'unblock' ? 'testUnblockCancelConfirmAndBothAccountsRelaunchWithoutRestoringChat' : feedbackMethod;
       assert(new RegExp('Test Case .*' + method + '.* passed').test(log));
       readAcknowledgements.push(...Array.from(log.matchAll(/FIVE_ROOT_READ_ACK ([a-z][a-z0-9-]*)/g), m => m[1]));
       assert.deepEqual(readAcknowledgements, phases); completed = true; break;

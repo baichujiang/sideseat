@@ -220,7 +220,7 @@ extension NativeTimePoll {
         let mine = allInvitations.first(where: \.isMe)
         return .manual(phase: planningPhase(at: now), isOwner: isOwner, didRespond: didRespond,
                        respondedCount: participants.count, myStatus: mine?.status,
-                       isIncluded: isOwner || mine?.selected == true, fixed: planningMode == "FIXED",
+                       isIncluded: isOwner || mine?.selected == true, fixed: phase == "COLLECTING" ? planningMode == "FIXED" : acceptsLinkReplies,
                        occupied: occupiedCount, target: hasUnlimitedLink ? nil : targetCount, start: chosenStart, end: chosenEnd, now: now, activity: activitySelection)
     }
 }
@@ -229,7 +229,7 @@ extension NativeTimePollList.Item {
     func presentation(at now: Date) -> PlanPresentation {
         .manual(phase: planningPhase(at: now), isOwner: isOwner == true, didRespond: didRespond == true,
                 respondedCount: respondedCount ?? 0, myStatus: myInvitationStatus,
-                isIncluded: isOwner == true || isIncluded != false, fixed: planningMode == "FIXED",
+                isIncluded: isOwner == true || isIncluded != false, fixed: phase == "COLLECTING" ? planningMode == "FIXED" : acceptsLinkReplies,
                 occupied: invitedCount ?? 0, target: hasUnlimitedLink ? nil : confirmationTarget,
                 start: chosenStart, end: chosenEnd, now: now, activity: activitySelection)
     }

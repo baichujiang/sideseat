@@ -390,7 +390,6 @@ struct DirectChatInfoView: View {
     @Environment(SessionStore.self) private var session
 
     let store: DirectChatStore
-    let searchRows: [ChatThreadSearchRow]
     let onSelectMessage: (String) -> Void
     /// Kept in the call contract so older callers remain source-compatible. MVP Chat Info
     /// deliberately does not expose a generic public-profile destination.
@@ -444,7 +443,7 @@ struct DirectChatInfoView: View {
         }) {
             ChatThreadSearchSheet(
                 title: AppLocalization.string("Search chat"),
-                rows: searchRows,
+                rows: [], directStore: store,
                 onSelect: { messageID in
                     selectedSearchMessageID = messageID
                     showThreadSearch = false

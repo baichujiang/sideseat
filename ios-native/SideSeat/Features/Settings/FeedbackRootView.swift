@@ -161,9 +161,9 @@ final class FeedbackStore {
                     title: "Dark mode for calendar",
                     message: "Would love a darker calendar view for late-night planning.",
                     createdAt: "2026-07-17T12:00:00.000Z",
-                    score: 3,
+                    score: 0,
                     commentCount: 1,
-                    up: 3,
+                    up: 0,
                     down: 0,
                     myVote: nil,
                     comments: nil,
@@ -203,21 +203,21 @@ final class FeedbackStore {
                 title: "Dark mode for calendar",
                 message: "Would love a darker calendar view for late-night planning.",
                 createdAt: "2026-07-17T12:00:00.000Z",
-                score: 3,
+                score: 0,
                 commentCount: 1,
-                up: 3,
+                up: 0,
                 down: 0,
                 myVote: nil,
                 comments: [
                     NativeFeedbackComment(
                         id: "ui-comment-1",
-                        body: "Yes please.",
-                        isOfficial: false,
+                        body: "Thanks for your feedback. We will review the calendar colors.",
+                        isOfficial: true,
                         createdAt: "2026-07-17T12:05:00.000Z",
                         author: NativeFeedbackAuthor(
-                            id: "ui-peer",
-                            username: "test_002",
-                            nickname: "Mina",
+                            id: "ui-support",
+                            username: "support",
+                            nickname: "SideSeat",
                             avatarUrl: nil
                         )
                     )
@@ -269,7 +269,7 @@ final class FeedbackStore {
         }
     }
 
-    func comment(id: String, body: String, using session: SessionStore) async -> Bool {
+    func comment(id: String, body: String, requestID: UUID, using session: SessionStore) async -> Bool {
         guard !isMutating else { return false }
         isMutating = true
         issue = nil
@@ -277,11 +277,14 @@ final class FeedbackStore {
 
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+            if ProcessInfo.processInfo.arguments.contains("--ui-testing-feedback-comment-delay") {
+                try? await Task.sleep(for: .seconds(3))
+            }
             if let post = detail {
                 let user = session.currentUser
                 detail = post.appending(
                     NativeFeedbackComment(
-                        id: "ui-comment-\(UUID().uuidString)",
+                        id: "ui-comment-\(requestID.uuidString)",
                         body: body,
                         isOfficial: false,
                         createdAt: Date().ISO8601Format(),
@@ -302,7 +305,7 @@ final class FeedbackStore {
                 "api/v1/feedback/\(id)/comments",
                 method: .post,
                 body: NativeFeedbackCommentRequest(body: body),
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: requestID.uuidString
             )
             if let post = detail {
                 detail = post.appending(response.data.comment)
@@ -385,7 +388,6 @@ struct FeedbackRootView: View {
                                     Text(post.topicLabel)
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
-                                    feedbackMetric(post.score, systemImage: "arrow.up.arrow.down", accessibilityLabel: "Score \(post.score)")
                                     feedbackMetric(post.commentCount, systemImage: "bubble.left", accessibilityLabel: "\(post.commentCount) comments")
                                 }
                             }
@@ -456,9 +458,64 @@ struct FeedbackDetailView: View {
     let feedbackID: String
     @State private var store = FeedbackStore()
     @State private var commentDraft = ""
+    @State private var draftID = UUID()
+    @State private var sendingComment = false
+    @FocusState private var commentFocused: Bool
+
+    private var commentBody: String {
+        commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func sendComment() {
+        guard !sendingComment, !store.isMutating, commentBody.count >= 2 else { return }
+        let body = commentBody
+        let requestID = draftID
+        sendingComment = true
+        Task {
+            defer { sendingComment = false }
+            guard await store.comment(id: feedbackID, body: body, requestID: requestID, using: session),
+                  requestID == draftID else { return }
+            commentDraft = ""
+            draftID = UUID()
+            commentFocused = false
+        }
+    }
+
+    private var commentComposer: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField("Write a comment", text: Binding(
+                get: { commentDraft },
+                set: { value in
+                    guard value != commentDraft else { return }
+                    // Retry an unchanged draft with its original idempotency key.
+                    // Even typing and reverting during a send creates a new draft.
+                    draftID = UUID()
+                    commentDraft = value
+                }
+            ), axis: .vertical)
+            .lineLimit(1...3)
+            .textFieldStyle(.roundedBorder)
+            .frame(minHeight: 44)
+            .focused($commentFocused)
+            .accessibilityLabel("Add comment")
+            .accessibilityIdentifier("feedback-comment-field")
+            Button(action: sendComment) {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 32))
+                    .ssIconButtonHitTarget()
+            }
+            .ssConfirmationActionStyle()
+            .disabled(commentBody.count < 2 || sendingComment || store.isMutating)
+            .accessibilityLabel("Post comment")
+            .accessibilityIdentifier("feedback-comment-submit")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
 
     var body: some View {
-        Group {
+        ScrollViewReader { reader in
             if let post = store.detail {
                 List {
                     Section {
@@ -473,39 +530,8 @@ struct FeedbackDetailView: View {
                             .font(.title3.weight(.semibold))
                         Text(post.message)
                             .font(.body)
-                        HStack(spacing: 10) {
-                            Button {
-                                let nextVote: String? = post.myVote == "UP" ? nil : "UP"
-                                Task { await store.vote(id: post.id, value: nextVote, using: session) }
-                            } label: {
-                                Label("\(post.up ?? 0)", systemImage: post.myVote == "UP" ? "hand.thumbsup.fill" : "hand.thumbsup")
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(post.myVote == "UP" ? SideSeatTheme.utilityAction : SideSeatTheme.textSecondary)
-                            .disabled(store.isMutating)
-                            .accessibilityLabel(post.myVote == "UP" ? "Remove upvote" : "Upvote")
-                            .accessibilityValue(post.myVote == "UP" ? "Selected" : "Not selected")
-                            .accessibilityIdentifier("feedback-upvote")
-                            Button {
-                                let nextVote: String? = post.myVote == "DOWN" ? nil : "DOWN"
-                                Task { await store.vote(id: post.id, value: nextVote, using: session) }
-                            } label: {
-                                Label("\(post.down ?? 0)", systemImage: post.myVote == "DOWN" ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(post.myVote == "DOWN" ? SideSeatTheme.utilityAction : SideSeatTheme.textSecondary)
-                            .disabled(store.isMutating)
-                            .accessibilityLabel(post.myVote == "DOWN" ? "Remove downvote" : "Downvote")
-                            .accessibilityValue(post.myVote == "DOWN" ? "Selected" : "Not selected")
-                            .accessibilityIdentifier("feedback-downvote")
-                            if store.isMutating {
-                                ProgressView()
-                                    .controlSize(.small)
-                            }
-                        }
-                        Text("Score \(post.score) · \(post.commentCount) comments")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        Text("Only you and authorized SideSeat support staff can read this conversation.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
 
                     Section("Comments") {
@@ -532,29 +558,19 @@ struct FeedbackDetailView: View {
                                 Text(comment.body)
                                     .font(.footnote)
                             }
+                            .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("feedback-comment-\(comment.id)")
+                            .id(comment.id)
                         }
                     }
-
-                    Section("Add comment") {
-                        TextField("Write a comment", text: $commentDraft, axis: .vertical)
-                            .lineLimit(2...5)
-                            .accessibilityIdentifier("feedback-comment-field")
-                        Button("Post comment") {
-                            Task {
-                                let body = commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                                if await store.comment(id: post.id, body: body, using: session) {
-                                    commentDraft = ""
-                                }
-                            }
-                        }
-                        .ssConfirmationActionStyle()
-                        .disabled(
-                            commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 ||
-                            store.isMutating
-                        )
-                        .accessibilityIdentifier("feedback-comment-submit")
-                    }
+                }
+                // Scope the list identifier to the list. On iOS 17 an identifier
+                // on the reader also replaces the field and button identifiers.
+                .accessibilityIdentifier("feedback-detail")
+                .scrollDismissesKeyboard(.interactively)
+                .safeAreaInset(edge: .bottom, spacing: 0) { commentComposer }
+                .onChange(of: post.comments?.last?.id) { _, latest in
+                    if let latest { reader.scrollTo(latest, anchor: .bottom) }
                 }
             } else if store.issue != nil {
                 ContentUnavailableView("Feedback unavailable", systemImage: "exclamationmark.bubble")
@@ -587,7 +603,6 @@ struct FeedbackDetailView: View {
                 }
             ]
         }
-        .accessibilityIdentifier("feedback-detail")
     }
 }
 
@@ -617,6 +632,11 @@ private struct FeedbackComposeSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Label("Only you and authorized SideSeat support staff can read this conversation.", systemImage: "lock")
+                    Text("Leave out passwords, verification codes, payment details and private links.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Section("Topic") {
                     Picker("Topic", selection: $topic) {
                         Text("Idea").tag("idea")

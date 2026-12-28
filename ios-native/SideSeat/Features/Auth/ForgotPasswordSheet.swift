@@ -54,20 +54,36 @@ struct ForgotPasswordSheet: View {
                             emailStep
                         case .reset:
                             resetStep
+                            Button("Change email address") {
+                                resendTickTask?.cancel()
+                                resendSecondsRemaining = 0
+                                code = ""
+                                password = ""
+                                confirmPassword = ""
+                                statusMessage = nil
+                                issue = nil
+                                step = .email
+                                focusedField = .email
+                            }.accessibilityIdentifier("forgot-edit-email")
                         }
+                        Link("No recovery email or lost access? Get help",
+                             destination: AppLocalization.localizedSupportURL(URL(string: "https://www.sideseat.de/support")!))
+                            .accessibilityIdentifier("forgot-recovery-help")
                     }
                     .padding(22)
                     .padding(.top, SideSeatTheme.spaceSM)
                     .animation(.easeInOut(duration: 0.22), value: step)
                 }
+                .disabled(isWorking)
                 .scrollDismissesKeyboard(.interactively)
                 .accessibilityIdentifier("forgot-form")
             }
+            .interactiveDismissDisabled(isWorking)
             .navigationTitle(AppLocalization.string( "Reset password"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(AppLocalization.string( "Cancel")) { dismiss() }
+                    Button(AppLocalization.string( "Cancel")) { dismiss() }.disabled(isWorking)
                         .accessibilityIdentifier("forgot-cancel")
                 }
             }
@@ -90,7 +106,7 @@ struct ForgotPasswordSheet: View {
     private var stepSubtitle: String {
         switch step {
         case .email:
-            AppLocalization.string( "We'll email a 6-digit code if an account exists for that address.")
+            AppLocalization.string("Enter your verified recovery email. A school email alone won’t work.")
         case .reset:
             AppLocalization.string( "Check your inbox, then choose a new password.")
         }
@@ -238,7 +254,7 @@ struct ForgotPasswordSheet: View {
                 isWorking = false
                 return
             }
-            statusMessage = AppLocalization.string( "If an account exists, a code is on its way.")
+            statusMessage = AppLocalization.string("If this is your verified recovery address, check your inbox for a code.")
             step = .reset
             startResendCooldown()
             focusedField = .code
@@ -257,7 +273,7 @@ struct ForgotPasswordSheet: View {
                 isWorking = false
                 return
             }
-            statusMessage = AppLocalization.string( "Code resent.")
+            statusMessage = AppLocalization.string("If this is your verified recovery address, check your inbox for a code.")
             startResendCooldown()
             isWorking = false
         }
@@ -286,13 +302,17 @@ struct ForgotPasswordSheet: View {
                 email: normalizedEmail,
                 code: code,
                 password: password,
-                confirmPassword: confirmPassword
+                confirmPassword: confirmPassword,
+                retryLogin: { identifier in
+                    onReset(identifier, password)
+                    dismiss()
+                }
             ) {
                 issue = error
                 isWorking = false
                 return
             }
-            onReset(normalizedEmail, password)
+            onReset(session.currentUser?.username ?? normalizedEmail, password)
             isWorking = false
             dismiss()
         }
@@ -306,6 +326,124 @@ struct ForgotPasswordSheet: View {
                 try? await Task.sleep(for: .seconds(1))
                 if Task.isCancelled { return }
                 resendSecondsRemaining -= 1
+            }
+        }
+    }
+}
+
+struct RecoveryEmailBinding: Decodable, Sendable {
+    let email: String?
+    private enum CodingKeys: String, CodingKey { case email }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        // Only an explicit null confirms there is no recovery address.
+        email = try fields.decode(String?.self, forKey: .email)
+        if let email, email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw DecodingError.dataCorruptedError(forKey: .email, in: fields, debugDescription: "Empty recovery address")
+        }
+    }
+}
+
+struct RecoveryEmailView: View {
+    @Environment(SessionStore.self) private var session
+    @State private var existing: String?
+    @State private var email = ""
+    @State private var password = ""
+    @State private var code = ""
+    @State private var sent = false
+    @State private var busy = false
+    @State private var loaded = false
+    @State private var issue: String?
+    private let path = "api/profile/recovery-email"
+
+    private struct SendCode: Encodable, Sendable { let email: String; let currentPassword: String }
+    private struct CheckCode: Encodable, Sendable { let email: String; let code: String }
+
+    var body: some View {
+        Form {
+            Section {
+                if let existing {
+                    LabeledContent("Verified recovery email", value: existing)
+                        .accessibilityIdentifier("recovery-confirmed")
+                } else if loaded {
+                    Text("No recovery email set.")
+                }
+            } footer: {
+                Text("Optional. Use an address you can keep after graduation. This does not change sign-in or school verification.")
+            }
+            if loaded {
+                Section {
+                    TextField("Recovery email", text: $email)
+                        .keyboardType(.emailAddress).textContentType(.emailAddress)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().disabled(sent)
+                        .accessibilityIdentifier("recovery-email")
+                    if sent {
+                        TextField("Verification code", text: $code)
+                            .keyboardType(.numberPad).textContentType(.oneTimeCode)
+                            .accessibilityIdentifier("recovery-code")
+                        Button("Verify recovery email") { Task { await perform(.patch) } }
+                            .disabled(AuthFieldValidation.otpIssue(code) != nil)
+                        Button("Edit address or request another code") {
+                            code = ""
+                            sent = false
+                            issue = nil
+                        }
+                    } else {
+                        SecureField("Current password", text: $password)
+                            .textContentType(.password)
+                            .accessibilityIdentifier("recovery-password")
+                        Button("Send code") { Task { await perform(.post) } }
+                            .disabled(password.isEmpty || AuthFieldValidation.emailIssue(email) != nil)
+                    }
+                } footer: {
+                    Text("The new address is used only after verification.")
+                }
+            }
+            if busy { ProgressView() }
+            if let issue {
+                Text(issue).foregroundStyle(SideSeatTheme.danger)
+                if !loaded { Button("Try again") { Task { await perform(.get) } } }
+            }
+        }
+        .navigationTitle("Recovery email")
+        .navigationBarTitleDisplayMode(.inline)
+        .disabled(busy)
+        .task { if !loaded { await perform(.get) } }
+    }
+
+    private func perform(_ method: HTTPMethod) async {
+        guard !busy else { return }
+        let epoch = session.authorizationGeneration
+        busy = true
+        issue = nil
+        defer { busy = false }
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        do {
+            if method == .post {
+                let sentCode: APIEnvelope<ForgotPasswordSendOtpData> = try await session.sendAuthorized(
+                    path, method: method, body: SendCode(email: address, currentPassword: password))
+                guard epoch == session.authorizationGeneration else { return }
+                password = ""
+                sent = sentCode.data.sent
+                return
+            }
+            let check = method == .patch ? CheckCode(email: address, code: code) : nil
+            let result: APIEnvelope<RecoveryEmailBinding> = try await session.sendAuthorized(path, method: method, body: check)
+            guard epoch == session.authorizationGeneration else { return }
+            loaded = true
+            existing = result.data.email
+            sent = false
+            email = ""
+            code = ""
+        } catch {
+            guard epoch == session.authorizationGeneration else { return }
+            switch (error as? APIClientError)?.statusCode {
+            case 403: issue = AppLocalization.string("Check your current password.")
+            case 400: issue = AppLocalization.string("Invalid or expired code. Request another code.")
+            case 409: issue = AppLocalization.string("This address is unavailable. Try another email.")
+            case 429: issue = AppLocalization.string("Too many attempts. Try again later.")
+            default: issue = AppLocalization.string("Couldn’t update recovery details. Check your connection and try again.")
             }
         }
     }

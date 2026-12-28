@@ -141,13 +141,13 @@ struct ProfilePrivacySheet: View {
                 Section("Profile visibility") {
                     ProfileEditToggleRow(
                         title: AppLocalization.string("Include me in Together suggestions"),
-                        subtitle: AppLocalization.string("SideSeat may use limited profile context for relevant opportunities."),
+                        subtitle: AppLocalization.string("Matches can include students at other schools. Turning this off pauses new matches and browsing. Existing conversations remain available."),
                         isOn: $isDiscoverable,
                         accessibilityID: "profile-privacy-discover"
                     )
                     ProfileEditToggleRow(
-                        title: AppLocalization.string("Use shared courses for matching"),
-                        subtitle: AppLocalization.string("A shared course can make an opportunity more relevant."),
+                        title: AppLocalization.string("Show my profile to course members"),
+                        subtitle: AppLocalization.string("Students enrolled in the same course can see your profile in the member list. This does not change matching."),
                         isOn: $isVisibleToCourseMembers,
                         accessibilityID: "profile-privacy-course-members"
                     )
@@ -211,9 +211,9 @@ struct ProfilePrivacySheet: View {
         issue = nil
 
         let request = NativeProfileUpdateRequest(
-            contactInfoOptIn: allowsContactExchange,
-            hideFromDiscovery: !isDiscoverable,
-            hideFromCourseMembers: !isVisibleToCourseMembers
+            contactInfoOptIn: allowsContactExchange == profile.privacy.contactInfoOptIn ? nil : allowsContactExchange,
+            hideFromDiscovery: !isDiscoverable == profile.privacy.hideFromDiscovery ? nil : !isDiscoverable,
+            hideFromCourseMembers: !isVisibleToCourseMembers == profile.privacy.hideFromCourseMembers ? nil : !isVisibleToCourseMembers
         )
         if await onSave(request) {
             dismiss()

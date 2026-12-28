@@ -19,6 +19,8 @@ struct ExploreIntentListView: View {
     @State private var interactionStore = MutualOpportunityStore()
     @State private var messageOpportunity: NativeMutualOpportunity?
     @State private var profileOpportunity: NativeMutualOpportunity?
+    @State private var privacyStore = CurrentProfileStore()
+    @State private var editingPrivacy: NativeCurrentProfile?
 
     private var effectiveLimit: Int { resultLimit ?? access.resultLimit }
     @State private var searchText = ""
@@ -47,6 +49,23 @@ struct ExploreIntentListView: View {
             }
         }
         .refreshable { if isEnabled { await store.load(using: session, limit: effectiveLimit) } }
+        .onReceive(NotificationCenter.default.publisher(for: .sideSeatAudienceChanged)) { notification in
+            guard !inlineInRecommendations, let userID = notification.object as? String,
+                  userID == session.currentUser?.id else { return }
+            profileOpportunity = nil
+            messageOpportunity = nil
+            store = ExploreIntentStore()
+            if isEnabled && isPageActive {
+                Task { await store.load(using: session, limit: effectiveLimit) }
+            }
+        }
+        .sheet(item: $editingPrivacy, onDismiss: {
+            Task { await store.load(using: session, limit: effectiveLimit) }
+        }) { profile in
+            ProfilePrivacySheet(profile: profile) { request in
+                await privacyStore.save(request, using: session)
+            }
+        }
         .sheet(item: $profileOpportunity) { opportunity in TogetherPeerPreview(opportunity: opportunity) }
         .sheet(item: $messageOpportunity) { opportunity in
             OpportunityMessageComposer(opportunity: opportunity, onSend: { body in
@@ -140,7 +159,34 @@ struct ExploreIntentListView: View {
                     .background(SSPageSwipeExclusion())
                 }
 
-                if inlineInRecommendations, store.intents.isEmpty {
+                if store.intents.isEmpty, store.issue == nil, !store.isLoading, store.unavailableReason == "HIDDEN" {
+                    VStack(spacing: SideSeatTheme.spaceSM) {
+                        Text("Recommendations are paused while your profile is hidden.")
+                            .font(.subheadline)
+                        Text("To browse again, let classmates discover you in Privacy.")
+                            .font(.footnote)
+                            .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                        Button("Privacy") {
+                            Task {
+                                await privacyStore.load(using: session)
+                                if privacyStore.issue == nil { editingPrivacy = privacyStore.profile }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(privacyStore.isLoading)
+                        .accessibilityIdentifier("explore-privacy")
+                        if let issue = privacyStore.issue {
+                            Text(issue).font(.footnote).foregroundStyle(SideSeatTheme.danger)
+                        }
+                    }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("explore-paused")
+                } else if store.intents.isEmpty, store.issue == nil, !store.isLoading, store.unavailableReason == "VERIFY" {
+                    Text("Finish your school details and student verification to browse recommendations.")
+                        .font(.subheadline)
+                        .accessibilityIdentifier("explore-verification-needed")
+                } else if inlineInRecommendations, store.intents.isEmpty {
                     if let issue = store.issue {
                         Text(issue).font(.footnote).foregroundStyle(SideSeatTheme.danger)
                     } else if store.hasLoaded && !store.isLoading {
@@ -240,17 +286,12 @@ struct ExploreIntentListView: View {
                     }
                 }
 
-                if !inlineInRecommendations, access == .free, store.hasMore {
-                    VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
-                        Label(AppLocalization.string("Explore more with SideSeat Plus"), systemImage: "sparkles")
-                            .font(.headline)
-                        Text(AppLocalization.string("Plus can unlock more Explore results, richer activity context, search and filters."))
-                            .font(.footnote)
-                            .foregroundStyle(SideSeatTheme.textSecondaryStrong)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.vertical, SideSeatTheme.spaceMD)
-                    .accessibilityIdentifier("explore-plus-preview")
+                if store.hasMore {
+                    Text("Up to 5 intentions appear here. Refresh after saving or contacting someone, or when new intentions are shared.")
+                        .font(.footnote)
+                        .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("explore-result-limit")
                 }
 
                 if let issue = interactionStore.issue ?? store.issue, !store.intents.isEmpty {
@@ -320,7 +361,7 @@ struct ExploreIntentListView: View {
         return candidates.filter { intent in
             if let selectedTopic, intent.topic != selectedTopic { return false }
             guard !query.isEmpty else { return true }
-            let haystack = [intent.activityTitle, intent.descriptionPreview ?? "", intent.course?.title ?? ""]
+            let haystack = [intent.activityTitle, intent.displayDescription ?? "", intent.course?.title ?? ""]
                 .joined(separator: " ")
                 .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
             return haystack.contains(query)
@@ -434,15 +475,15 @@ struct ExploreIntentCard: View {
                     .foregroundStyle(SideSeatTheme.textSecondaryStrong)
             }
 
-            if let description = intent.descriptionPreview, !description.isEmpty {
+            if let description = intent.displayDescription, !description.isEmpty {
                 Text(description)
                     .font(.subheadline)
                     .foregroundStyle(SideSeatTheme.textSecondaryStrong)
-                    .lineLimit(compact ? 1 : 4)
+                    .lineLimit(intent.isExample == true ? nil : (compact ? 1 : 4))
                     .fixedSize(horizontal: false, vertical: !compact)
             }
 
-            if !compact { interestAction }
+            if !compact && intent.isExample != true { interestAction }
 
             if showsPlusContext, !compact {
                 Divider()

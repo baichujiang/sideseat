@@ -142,14 +142,18 @@ struct ChatsRootView: View {
     }
 
     private var messageShortcuts: some View {
-        HStack(spacing: 0) {
+        let stacked = typeSize >= .xLarge
+        let layout = stacked
+            ? AnyLayout(VStackLayout(spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 0))
+        return layout {
             messageShortcut(title: "New greetings", symbol: "hand.wave.fill",
                 count: store.messageRequests.count, identifier: "inbox-message-requests") {
                 router.navigate(to: .messageRequests)
             }
             Divider()
                 .overlay(SideSeatTheme.separator)
-                .padding(.vertical, 16)
+                .padding(stacked ? .horizontal : .vertical, 16)
                 .accessibilityHidden(true)
             messageShortcut(title: "Notifications", symbol: "bell.fill",
                 count: notifications.unreadCount, identifier: "inbox-notifications") {
@@ -167,34 +171,33 @@ struct ChatsRootView: View {
     private func messageShortcut(title: LocalizedStringKey, symbol: String, count: Int,
                                  identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            let image = Image(systemName: symbol)
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(SideSeatTheme.Chat.greetingIcon)
-                .frame(width: 38, height: 38)
-                .background(SideSeatTheme.Chat.greetingTile,
-                    in: RoundedRectangle(cornerRadius: SideSeatTheme.controlRadius, style: .continuous))
-                .accessibilityHidden(true)
-            let copy = VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(SideSeatTheme.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(count, format: .number)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(SideSeatTheme.textSecondaryStrong)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    image
-                    copy.fixedSize(horizontal: true, vertical: false)
+            // Keep a single text subtree across size changes. The icon shares
+            // the label's Dynamic Type style and may grow beyond its minimum.
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                Image(systemName: symbol)
+                    .foregroundStyle(SideSeatTheme.surface)
+                    .padding(8)
+                    .frame(minWidth: 36, minHeight: 36)
+                    .background(SideSeatTheme.textPrimary,
+                        in: RoundedRectangle(cornerRadius: SideSeatTheme.controlRadius, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .foregroundStyle(SideSeatTheme.textPrimary)
+                    if count > 0 {
+                        Text(String(count))
+                            .monospacedDigit()
+                            .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                    }
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    image
-                    copy
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 16)
+            .font(.body.weight(.semibold))
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 56, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -223,7 +226,7 @@ struct ChatsRootView: View {
     }
 
     private func inboxRow(_ row: NativeInboxConversation, isFirst: Bool, isLast: Bool) -> some View {
-        Button {
+        InboxConversationButton(title: row.displayName, actions: inboxActions(row)) {
             if let route = row.route {
                 if row.unreadCount > 0 {
                     ChatUnreadLaunch.stage(conversationID: row.id, unreadCount: row.unreadCount)
@@ -269,16 +272,20 @@ struct ChatsRootView: View {
                                 .accessibilityIdentifier("inbox-date-visual-\(row.id)")
                         }
                     }
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(row.listPreview(currentUserID: session.currentUser?.id))
-                            .font(.subheadline)
-                            .foregroundStyle(SideSeatTheme.textSecondaryStrong)
-                            .lineLimit(2)
-                            .accessibilityIdentifier("inbox-preview-visual-\(row.id)")
-                        Spacer(minLength: 8)
+                    let previewLayout = typeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+                    previewLayout {
+                        InboxMessagePreview(
+                            text: row.listPreview(currentUserID: session.currentUser?.id),
+                            identifier: "inbox-preview-visual-\(row.id)"
+                        )
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         if row.unreadCount > 0 {
                             Text(row.unreadCount > 99 ? "99+" : "\(row.unreadCount)")
                                 .font(.caption.weight(.bold))
+                                .fixedSize()
                                 .foregroundStyle(SideSeatTheme.onAttention)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
@@ -297,7 +304,6 @@ struct ChatsRootView: View {
             .padding(.vertical, 18)
             .contentShape(Rectangle())
         }
-        .buttonStyle(SSPressButtonStyle())
         .disabled(row.route == nil)
         .opacity(row.route == nil ? 0.55 : 1)
         .accessibilityIdentifier("inbox-row-\(row.id)")
@@ -307,43 +313,6 @@ struct ChatsRootView: View {
         ].compactMap { $0 }.joined(separator: ", "))
         .listRowInsets(EdgeInsets(top: 0, leading: 36, bottom: 0, trailing: 36))
         .modifier(InboxListRowStyle(pinned: row.pinned, isFirst: isFirst, isLast: isLast, inset: 20))
-        .ssLongPressActionMenu(
-            isEnabled: row.route != nil,
-            title: row.displayName
-        ) {
-            var actions = [
-                SSLongPressAction(
-                    id: "inbox-row-\(row.id)-read-menu",
-                    title: AppLocalization.string(store.isUnread(row) ? "Mark as read" : "Mark as unread"),
-                    systemImage: store.isUnread(row) ? "envelope.open" : "envelope.badge",
-                    perform: { Task { await store.toggleUnread(row, using: session) } }
-                ),
-                SSLongPressAction(
-                    id: "inbox-row-\(row.id)-pin-menu",
-                    title: row.pinned
-                        ? AppLocalization.string("Unpin")
-                        : AppLocalization.string("Pin"),
-                    systemImage: row.pinned ? "pin.slash.fill" : "pin.fill",
-                    perform: {
-                        Task { await store.togglePin(row, using: session) }
-                    }
-                ),
-            ]
-            if row.supportsHide {
-                actions.append(
-                    SSLongPressAction(
-                        id: "inbox-row-\(row.id)-hide-menu",
-                        title: AppLocalization.string("Hide"),
-                        systemImage: "eye.slash",
-                        role: .destructive,
-                        perform: {
-                            Task { await store.hide(row, using: session) }
-                        }
-                    )
-                )
-            }
-            return actions
-        }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button {
                 Task { await store.toggleUnread(row, using: session) }
@@ -379,6 +348,99 @@ struct ChatsRootView: View {
                 .accessibilityIdentifier("inbox-row-\(row.id)-hide")
             }
         }
+    }
+
+    private func inboxActions(_ row: NativeInboxConversation) -> [SSLongPressAction] {
+        var actions = [
+            SSLongPressAction(
+                id: "inbox-row-\(row.id)-read-menu",
+                title: AppLocalization.string(store.isUnread(row) ? "Mark as read" : "Mark as unread"),
+                systemImage: store.isUnread(row) ? "envelope.open" : "envelope.badge",
+                perform: { Task { await store.toggleUnread(row, using: session) } }
+            ),
+            SSLongPressAction(
+                id: "inbox-row-\(row.id)-pin-menu",
+                title: row.pinned
+                    ? AppLocalization.string("Unpin")
+                    : AppLocalization.string("Pin"),
+                systemImage: row.pinned ? "pin.slash.fill" : "pin.fill",
+                perform: {
+                    Task { await store.togglePin(row, using: session) }
+                }
+            ),
+        ]
+        if row.supportsHide {
+            actions.append(
+                SSLongPressAction(
+                    id: "inbox-row-\(row.id)-hide-menu",
+                    title: AppLocalization.string("Hide"),
+                    systemImage: "eye.slash",
+                    role: .destructive,
+                    perform: {
+                        Task { await store.hide(row, using: session) }
+                    }
+                )
+            )
+        }
+        return actions
+    }
+}
+
+private struct InboxMessagePreview: View {
+    let text: String
+    let identifier: String
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let limit = dynamicTypeSize.isAccessibilitySize ? 48 : 80
+        SSMeasuredListText(
+            text: text.prefix(limit + 1).count > limit ? String(text.prefix(limit)) + "…" : text,
+            identifier: identifier
+        )
+    }
+}
+
+// A high-priority long press can swallow the List button's short tap on iOS 17.
+// Let Button keep its native activation and ignore the release that opened a menu.
+private struct InboxConversationButton<Content: View>: View {
+    let title: String
+    let actions: [SSLongPressAction]
+    let action: () -> Void
+    @ViewBuilder var label: () -> Content
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isEnabled) private var enabled
+    @State private var showsMenu = false
+
+    var body: some View {
+        let button = Button {
+            guard !showsMenu else { return }
+            action()
+        } label: { label() }
+        .buttonStyle(SSPressButtonStyle())
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.48, maximumDistance: 14)
+                .onEnded { completed in
+                    guard completed, enabled else { return }
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                    showsMenu = true
+                }
+        )
+
+        // Preserve the row and its accessibility elements when the preferred
+        // text size changes. Only the menu presentation needs to adapt.
+        SSAnchoredActionMenuTarget(
+            isPresented: menuBinding(accessible: false), sourceCornerRadius: 16, minimumMenuWidth: 180,
+            menuAccessibilityLabel: title, menuAccessibilityIdentifier: "long-press-action-menu"
+        ) { button } actions: { actions }
+        .ssLongPressActionMenu(isPresented: menuBinding(accessible: true), title: title, actions: actions)
+    }
+
+    private func menuBinding(accessible: Bool) -> Binding<Bool> {
+        Binding(
+            get: { showsMenu && typeSize.isAccessibilitySize == accessible },
+            set: { if typeSize.isAccessibilitySize == accessible { showsMenu = $0 } }
+        )
     }
 }
 
@@ -502,6 +564,7 @@ struct MessageRequestsView: View {
 /// Owns the search surface so its fill appears with the page, instead of the navigation
 /// drawer installing its glass background after the push or tab transition.
 private struct InboxSearchHeader: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var text: String
     @State private var isFocused = false
 
@@ -512,12 +575,20 @@ private struct InboxSearchHeader: View {
                 .background(SideSeatTheme.fillSubtle,
                     in: RoundedRectangle(cornerRadius: SideSeatTheme.controlRadius, style: .continuous))
             if isFocused {
-                Button("Cancel") {
+                Button {
                     text = ""
                     isFocused = false
+                } label: {
+                    if typeSize.isAccessibilitySize {
+                        Image(systemName: "xmark")
+                            .font(.title3)
+                            .frame(minWidth: 44, minHeight: 44)
+                    } else {
+                        Text("Cancel").frame(minHeight: 44)
+                    }
                 }
                 .foregroundStyle(SideSeatTheme.textPrimary)
-                .frame(minHeight: 44)
+                .accessibilityLabel("Cancel")
                 .accessibilityIdentifier("inbox-search-cancel")
             }
         }
@@ -535,9 +606,6 @@ private struct InboxSearchTextField: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UISearchTextField {
         let field = UISearchTextField()
-        field.attributedPlaceholder = NSAttributedString(
-            string: AppLocalization.string("Search messages"),
-            attributes: [.foregroundColor: UIColor.secondaryLabel])
         field.accessibilityIdentifier = "inbox-search-field"
         field.accessibilityTraits.insert(.searchField)
         field.borderStyle = .none
@@ -563,6 +631,15 @@ private struct InboxSearchTextField: UIViewRepresentable {
 
     func updateUIView(_ field: UISearchTextField, context: Context) {
         context.coordinator.parent = self
+        // A single short hint stays readable as the keyboard or Dynamic Type
+        // changes the width. VoiceOver also announces the scope of the search.
+        let purpose = AppLocalization.string("Search messages")
+        let placeholder = AppLocalization.string("Search")
+        if field.placeholder != placeholder {
+            field.attributedPlaceholder = NSAttributedString(
+                string: placeholder, attributes: [.foregroundColor: UIColor.secondaryLabel])
+        }
+        field.accessibilityLabel = purpose
         if field.text != text { field.text = text }
         if !isFocused && field.isFirstResponder { field.resignFirstResponder() }
     }

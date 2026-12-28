@@ -182,6 +182,9 @@ import Darwin
     func test03LogoutReloginCancelDeletionAndDeleteOwnedAccount() throws {
         try loadFixture(); try login(); try openMe(); try openSettings()
         try tapSettings("settings-logout")
+        if app.buttons["settings-confirm-logout"].firstMatch.waitForExistence(timeout: 2) {
+            try tapPrompt("settings-confirm-logout")
+        }
         try require(app.textFields["login-identifier"].waitForExistence(timeout: 20), "A real logout must return to the real login form.")
         try phase("logged-out")
         try enterCredentials(); try openMe()

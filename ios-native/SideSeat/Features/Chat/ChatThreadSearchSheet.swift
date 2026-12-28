@@ -3,25 +3,43 @@ import SwiftUI
 struct ChatThreadSearchSheet: View {
     let title: String
     let rows: [ChatThreadSearchRow]
+    var directStore: DirectChatStore? = nil
     var onSelect: ((String) -> Void)?
+    @Environment(SessionStore.self) private var session
     @State private var query = ""
     @State private var searchIsPresented = false
     @Environment(\.dismiss) private var dismiss
 
     private var filtered: [ChatThreadSearchRow] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return rows }
-        return rows.filter { $0.matches(query: needle) }
+        let loaded = directStore?.messages.map(ChatThreadSearchRow.from) ?? rows
+        guard !needle.isEmpty else { return loaded }
+        return loaded.filter { $0.matches(query: needle) }
     }
 
     var body: some View {
         NavigationStack {
             List {
+                if let store = directStore, store.hasMoreOlder {
+                    if store.isLoadingOlder {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else {
+                        Button("Load earlier messages") {
+                            Task { await store.loadOlder(using: session) }
+                        }
+                        .accessibilityIdentifier("thread-search-load-earlier")
+                    }
+                    if let issue = store.olderIssue {
+                        Text(issue).font(.footnote).foregroundStyle(SideSeatTheme.danger)
+                    }
+                }
                 if filtered.isEmpty {
                     SSEmptyState(
                         title: "No matches",
                         systemImage: "magnifyingglass",
-                        description: "Try a different word from the conversation."
+                        description: directStore?.hasMoreOlder == true
+                            ? "Only loaded messages were searched. Load earlier messages to keep looking."
+                            : "Try a different word from the conversation."
                     )
                     .ssListPageStateRow()
                     .accessibilityIdentifier("thread-search-empty")
@@ -104,13 +122,14 @@ struct ChatThreadSearchRow: Identifiable, Hashable, Sendable {
             case "LOCATION": preview = message.location?.name?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? AppLocalization.string( "Location")
             case "SCHEDULE_SHARE_CARD": preview = AppLocalization.string("Shared availability")
             case "AVAILABILITY_CARD": preview = AppLocalization.string( "Shared availability")
-            case "PLAN_REQUEST_CARD": preview = AppLocalization.string( "Plan invite")
-            case "PLAN_CONFIRMED_CARD": preview = AppLocalization.string( "Plan confirmed")
+            case "PLAN_REQUEST_CARD", "PLAN_CONFIRMED_CARD":
+                let label = message.type == "PLAN_REQUEST_CARD" ? AppLocalization.string("Plan invite") : AppLocalization.string("Plan confirmed")
+                preview = message.planRequest?.title.nilIfEmpty.map { "\(label) · \($0)" } ?? label
             default: preview = message.body?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? AppLocalization.string( "Message")
             }
         }
         var parts = [message.sender.displayName, message.sender.username, preview]
-        if let body = message.body { parts.append(body) }
+        if !message.isDeleted, let body = message.body { parts.append(body) }
         return ChatThreadSearchRow(
             id: message.id,
             senderName: message.sender.displayName,
@@ -125,7 +144,7 @@ struct ChatThreadSearchRow: Identifiable, Hashable, Sendable {
             ? AppLocalization.string( "Message deleted")
             : (message.body?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? AppLocalization.string( "Message"))
         var parts = [message.sender.displayName, message.sender.username, preview]
-        if let body = message.body { parts.append(body) }
+        if !message.isDeleted, let body = message.body { parts.append(body) }
         return ChatThreadSearchRow(
             id: message.id,
             senderName: message.sender.displayName,

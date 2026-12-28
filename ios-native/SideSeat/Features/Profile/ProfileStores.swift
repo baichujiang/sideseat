@@ -1,6 +1,10 @@
 import Foundation
 import Observation
 
+extension Notification.Name {
+    static let sideSeatAudienceChanged = Notification.Name("sideSeatAudienceChanged")
+}
+
 enum MVPReadinessCache {
     private static let keyPrefix = "sideseat.mvp-readiness.ready."
     private static let appKeyPrefix = "sideseat.mvp-readiness.app-access."
@@ -358,7 +362,13 @@ final class CurrentProfileStore {
     }
 
     private func install(_ nextProfile: NativeCurrentProfile) {
+        let previous = profile
         profile = nextProfile
+        if let previous, previous.id == nextProfile.id,
+           previous.school != nextProfile.school || previous.verifiedStudent != nextProfile.verifiedStudent ||
+           previous.privacy.hideFromDiscovery != nextProfile.privacy.hideFromDiscovery {
+            NotificationCenter.default.post(name: .sideSeatAudienceChanged, object: nextProfile.id)
+        }
         if let readiness = nextProfile.readiness {
             MVPReadinessCache.store(readiness, userID: nextProfile.id)
         }

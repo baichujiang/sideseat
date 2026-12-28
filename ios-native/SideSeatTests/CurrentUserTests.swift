@@ -536,7 +536,7 @@ struct AppLanguageTests {
         #expect(ProductTutorialController.steps[0].title == "Say what you want to do")
         defaults.set(AppLanguage.german.rawValue, forKey: AppLocalization.preferenceKey)
         #expect(ProductTutorialController.steps[0].title == "Sag, was du machen möchtest")
-        #expect(ProductTutorialController.steps[0].body == "Füge private Vorhaben hinzu und erhalte für jedes eine konkrete Möglichkeit.")
+        #expect(ProductTutorialController.steps[0].body == "Auch Matches anderer Hochschulen sehen ggf. Aktivität, Zeit und Kurs. Notizen teilst du freiwillig an deiner Hochschule.")
     }
 
     @Test("Persists an in-app language selection")

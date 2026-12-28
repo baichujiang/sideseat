@@ -85,7 +85,7 @@ final class CalendarTransferStore {
                 format: AppLocalization.string( "Imported %lld events. Skipped %lld."),
                 response.data.imported,
                 response.data.skipped
-            )
+            ) + (response.data.skipped > 0 ? "\n" + AppLocalization.string("Check the file for cancelled or unsupported events and entries beyond the 200-event limit.") : "")
             return true
         } catch {
             message = error.localizedDescription

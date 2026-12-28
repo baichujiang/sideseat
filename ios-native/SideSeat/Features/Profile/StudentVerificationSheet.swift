@@ -182,7 +182,7 @@ struct StudentVerificationSheet: View {
         self.onRequest = onRequest
         self.onManualReview = onManualReview
         self.onRefresh = onRefresh
-        _email = State(initialValue: profile.email ?? "")
+        _email = State(initialValue: "")
         _showsManualReview = State(
             initialValue: ["MANUAL_REVIEW_REQUIRED", "REJECTED"]
                 .contains(profile.studentVerificationStatus.uppercased())
@@ -504,37 +504,9 @@ struct StudentVerificationSheet: View {
     }
 
     private func prepareProof(_ selection: Result<[URL], Error>) {
-        issue = nil
-        do {
-            guard let url = try selection.get().first else { return }
-            let accessed = url.startAccessingSecurityScopedResource()
-            defer {
-                if accessed { url.stopAccessingSecurityScopedResource() }
-            }
-            let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            guard !data.isEmpty else {
-                issue = AppLocalization.string( "The selected file is empty.")
-                return
-            }
-            guard data.count <= 4 * 1024 * 1024 else {
-                issue = AppLocalization.string( "The selected file is larger than 4 MB.")
-                return
-            }
-            let contentType = UTType(filenameExtension: url.pathExtension)
-            let mimeType = contentType?.preferredMIMEType ?? "application/octet-stream"
-            let allowedMIMETypes = Set(["application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic"])
-            guard allowedMIMETypes.contains(mimeType) else {
-                issue = AppLocalization.string( "Choose a PDF, JPG, PNG, WEBP, or HEIC file.")
-                return
-            }
-            proof = NativeStudentProofDraft(
-                fileName: url.lastPathComponent,
-                mimeType: mimeType,
-                data: data
-            )
-        } catch {
-            issue = AppLocalization.string( "The selected document could not be read.")
-        }
+        let replacement = StudentProofSelection.prepare(selection, replacing: proof)
+        proof = replacement.proof
+        issue = replacement.issue
     }
 
     private func submitProof() async {
@@ -568,6 +540,36 @@ struct StudentVerificationSheet: View {
             )
         } catch {
             issue = AppLocalization.string( "The verification link could not be opened. Try again in a moment.")
+        }
+    }
+}
+
+enum StudentProofSelection {
+    // Cancellation retains the current choice. Every new selection supersedes
+    // the old proof, including when a file provider fails to read it.
+    static func prepare(
+        _ selection: Result<[URL], Error>,
+        replacing previous: NativeStudentProofDraft?,
+        read: (URL) throws -> Data = { try Data(contentsOf: $0, options: .mappedIfSafe) }
+    ) -> (proof: NativeStudentProofDraft?, issue: String?) {
+        do {
+            guard let url = try selection.get().first else { return (previous, nil) }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            let data = try read(url)
+            guard !data.isEmpty else { return (nil, AppLocalization.string("The selected file is empty.")) }
+            guard data.count <= 4 * 1024 * 1024 else {
+                return (nil, AppLocalization.string("The selected file is larger than 4 MB."))
+            }
+            let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? ""
+            let allowed = ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic"]
+            guard allowed.contains(mimeType) else {
+                return (nil, AppLocalization.string("Choose a PDF, JPG, PNG, WEBP, or HEIC file."))
+            }
+            return (NativeStudentProofDraft(fileName: url.lastPathComponent, mimeType: mimeType, data: data), nil)
+        } catch {
+            if error is CancellationError || (error as? CocoaError)?.code == .userCancelled { return (previous, nil) }
+            return (nil, AppLocalization.string("The selected document could not be read."))
         }
     }
 }

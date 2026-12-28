@@ -2138,6 +2138,8 @@ final class SocialLiveUITests: XCTestCase {
         }
         XCTAssertTrue(logout.waitForExistence(timeout: 5))
         logout.tap()
+        let confirmLogout = app.buttons["settings-confirm-logout"].firstMatch
+        if confirmLogout.waitForExistence(timeout: 2) { confirmLogout.tap() }
 
         let identifier = app.textFields["login-identifier"]
         XCTAssertTrue(identifier.waitForExistence(timeout: 8))
@@ -2173,10 +2175,10 @@ final class SocialLiveUITests: XCTestCase {
         XCTAssertFalse(creator.descendants(matching: .any)["inbox-toolbar-new-group"].exists)
     }
 
-    func testFeedbackPostVoteCommentAndCrossAccountVisibility() {
+    func testPrivateFeedbackAuthorFollowUpHiddenFromOtherAccount() {
         let timestamp = Int(Date().timeIntervalSince1970)
         let title = "[live-ui] Feedback \(timestamp)"
-        let message = "Please make this real feedback journey reliable across accounts."
+        let message = "Please help me troubleshoot this private test request."
         let comment = "[live-ui] Reproduced and confirmed \(timestamp)"
         let author = launchAndLogin(username: "test_001")
 
@@ -2194,16 +2196,16 @@ final class SocialLiveUITests: XCTestCase {
             author.descendants(matching: .any)["feedback-compose-sheet"]
                 .waitForNonExistence(timeout: 12)
         )
-        let createdTitle = author.staticTexts[title].firstMatch
+        let createdTitle = author.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'feedback-row-' AND label CONTAINS %@", title)).firstMatch
         XCTAssertTrue(createdTitle.waitForExistence(timeout: 10))
         createdTitle.tap()
         XCTAssertTrue(author.descendants(matching: .any)["feedback-detail"].waitForExistence(timeout: 8))
 
-        let upvote = author.buttons["feedback-upvote"]
-        XCTAssertTrue(upvote.waitForExistence(timeout: 5))
-        upvote.tap()
-        XCTAssertTrue(waitForValue(upvote, values: ["Selected", "已选择", "Ausgewählt"], timeout: 6))
+        XCTAssertTrue(author.staticTexts[message].waitForExistence(timeout: 8))
+        XCTAssertFalse(author.buttons["feedback-upvote"].exists)
+        XCTAssertFalse(author.buttons["feedback-downvote"].exists)
         let commentField = author.textFields["feedback-comment-field"]
+        for _ in 0..<4 where !commentField.isHittable { author.swipeUp() }
         commentField.tap()
         commentField.typeText(comment)
         let submitComment = author.buttons["feedback-comment-submit"]
@@ -2214,11 +2216,13 @@ final class SocialLiveUITests: XCTestCase {
 
         let reader = launchAndLogin(username: "test_002")
         openFeedback(in: reader)
-        let sharedTitle = reader.staticTexts[title].firstMatch
-        XCTAssertTrue(sharedTitle.waitForExistence(timeout: 12))
-        sharedTitle.tap()
-        XCTAssertTrue(reader.descendants(matching: .any)["feedback-detail"].waitForExistence(timeout: 8))
-        XCTAssertTrue(reader.staticTexts[comment].waitForExistence(timeout: 10))
+        let empty = reader.descendants(matching: .any)["feedback-empty-compose"]
+        let rows = reader.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'feedback-row-'"))
+        XCTAssertTrue(empty.waitForExistence(timeout: 8) || rows.firstMatch.waitForExistence(timeout: 8),
+                      "Verify the other account reached a loaded inbox before checking isolation.")
+        XCTAssertFalse(rows.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch.exists)
+        XCTAssertFalse(reader.staticTexts[message].exists)
+        XCTAssertFalse(reader.staticTexts[comment].exists)
     }
 
     private func launchAndLogin(
