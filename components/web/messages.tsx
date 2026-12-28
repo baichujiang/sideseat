@@ -2,7 +2,8 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { readMessageWindow, type MessageWindow } from "@/lib/web/direct-history";
 import {
   ArrowLeft,
   ArrowRight,
@@ -26,6 +27,7 @@ import {
   prettyDate,
   refreshWebData,
   useWebResource,
+  WebApiError,
   webEnvelope,
   webRequest,
 } from "@/lib/web/client";
@@ -179,6 +181,7 @@ function CreateDirectPlan({
   );
 }
 export function MessagesPage() {
+  const viewer = useWebUser();
   const params = useSearchParams();
   const selected = params.get("chat");
   const inbox = useWebResource<{
@@ -309,7 +312,7 @@ export function MessagesPage() {
         <section className="sw-chat-panel">
           {selected ? (
             <ChatThread
-              key={selected}
+              key={viewer.id + ":" + selected}
               connectionId={selected}
               refreshInbox={inbox.reload}
             />
@@ -348,10 +351,13 @@ function ChatThread({
 }) {
   const user = useWebUser(),
     router = useRouter();
-  const chat = useWebResource<ChatData>(
-    `/api/v1/connections/${encodeURIComponent(connectionId)}/messages?limit=50`,
-    5000,
-  );
+  const [data, setData] = useState<ChatData | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const windowRef = useRef<MessageWindow<ChatMessage> | null>(null);
+  const activeRequest = useRef<AbortController | null>(null);
+  const followLatest = useRef(true);
+  const scrollAnchor = useRef<{ node: HTMLElement; top: number } | null>(null);
+  const draftRevision = useRef(0);
   const [text, setText] = useState(""),
     [error, setError] = useState(""),
     [sending, setSending] = useState(false),
@@ -360,28 +366,100 @@ function ChatThread({
     [menu, setMenu] = useState(false),
     [blocking, setBlocking] = useState(false),
     [remark, setRemark] = useState(false),
-    [earlier, setEarlier] = useState<ChatMessage[]>([]),
     [olderAvailable, setOlderAvailable] = useState(true),
     [loadingEarlier, setLoadingEarlier] = useState(false);
   const scroll = useRef<HTMLDivElement>(null),
     file = useRef<HTMLInputElement>(null),
     lastID = useRef<string | null>(null);
-  const data = chat.data;
-  const messages = [...earlier, ...(data?.messages ?? [])].filter(
-    (row, index, rows) =>
-      rows.findIndex((item) => item.id === row.id) === index,
-  );
+  const messages = data?.messages ?? [];
+
+  const load = useCallback(async (older = false) => {
+    if (older) {
+      activeRequest.current?.abort();
+      setLoadingEarlier(true);
+    } else if (activeRequest.current) return;
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    const previous = windowRef.current;
+    const path = `/api/v1/connections/${encodeURIComponent(connectionId)}/messages?limit=50`;
+    const fetchPage = async (before?: string) => {
+      const result = await webEnvelope<ChatData>(
+        path + (before ? "&cursor=" + encodeURIComponent(before) : ""), "GET", undefined, controller.signal,
+      );
+      return {
+        connection: result.data.connection,
+        messages: result.data.messages,
+        hasMore: !!result.meta?.hasMore,
+        revision: result.meta?.realtimeCursor,
+      };
+    };
+    try {
+      const page = await fetchPage(older ? previous?.messages[0]?.id : undefined);
+      const next = older && previous
+        ? { ...page, messages: [...page.messages, ...previous.messages], revision: previous.revision }
+        : await readMessageWindow(page, previous, fetchPage);
+      if (controller.signal.aborted) return;
+      if (older && scroll.current) {
+        const node = scroll.current.querySelector<HTMLElement>("[data-chat-row]");
+        if (node) scrollAnchor.current = { node, top: node.getBoundingClientRect().top };
+      }
+      windowRef.current = next;
+      setData({ connection: page.connection, messages: next.messages });
+      setOlderAvailable(next.hasMore);
+      setLoadError("");
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      if (cause instanceof WebApiError && [401, 403, 404].includes(cause.status)) {
+        windowRef.current = null;
+        setData(null);
+        setDirect(null);
+        setText("");
+        if (cause.status === 401) window.location.assign("/web/login");
+      }
+      setLoadError(messageOf(cause));
+    } finally {
+      if (activeRequest.current === controller) {
+        activeRequest.current = null;
+        if (older) setLoadingEarlier(false);
+      }
+    }
+  }, [connectionId]);
+
+  useEffect(() => {
+    const reload = () => { if (document.visibilityState === "visible") void load(); };
+    void load();
+    const timer = window.setInterval(reload, 5000);
+    window.addEventListener("focus", reload);
+    window.addEventListener("sideseat:web-refresh", reload);
+    return () => {
+      activeRequest.current?.abort();
+      activeRequest.current = null;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", reload);
+      window.removeEventListener("sideseat:web-refresh", reload);
+    };
+  }, [load]);
+
+  useLayoutEffect(() => {
+    const anchor = scrollAnchor.current;
+    if (anchor && scroll.current) {
+      scroll.current.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top;
+      scrollAnchor.current = null;
+    } else if (followLatest.current && scroll.current) {
+      scroll.current.scrollTop = scroll.current.scrollHeight;
+    }
+  }, [data?.messages]);
   useEffect(() => {
     const id = data?.messages.at(-1)?.id;
     if (!id || id === lastID.current) return;
     lastID.current = id;
-    if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
     if (document.visibilityState === "visible")
       void webRequest(`/api/v1/connections/${connectionId}/read`, "POST")
         .then(() => refreshInbox())
         .catch((cause) => setError(messageOf(cause)));
   }, [data?.messages, connectionId, refreshInbox]);
-  async function send(body: unknown) {
+  async function send(body: { type: "TEXT"; body: string } | { type: "IMAGE"; imageUrl: string }) {
+    const revision = draftRevision.current;
     setSending(true);
     setError("");
     try {
@@ -390,8 +468,8 @@ function ChatThread({
         "POST",
         body,
       );
-      setText("");
-      chat.reload();
+      if (body.type === "TEXT" && revision === draftRevision.current) setText("");
+      followLatest.current = true;
       refreshWebData();
       return true;
     } catch (cause) {
@@ -506,9 +584,12 @@ function ChatThread({
           ) : null}
         </div>
       </header>
-      <ErrorNotice message={error || chat.error} retry={chat.reload} />
-      <div className="sw-chat-scroll" ref={scroll}>
-        {chat.loading && !data ? (
+      <ErrorNotice message={error || loadError} retry={() => void load()} />
+      <div className="sw-chat-scroll" ref={scroll} onScroll={event => {
+        const view = event.currentTarget;
+        followLatest.current = view.scrollHeight - view.scrollTop - view.clientHeight < 48;
+      }}>
+        {!data && !loadError ? (
           <Loading />
         ) : !messages.length ? (
           <Empty icon={MessageCircle} title="好久不见，或初次见面。">
@@ -516,24 +597,11 @@ function ChatThread({
           </Empty>
         ) : (
           <>
-            {olderAvailable && messages.length >= 50 ? (
+            {olderAvailable ? (
               <button
                 className="sw-load-earlier"
                 disabled={loadingEarlier}
-                onClick={async () => {
-                  setLoadingEarlier(true);
-                  try {
-                    const result = await webEnvelope<ChatData>(
-                      `/api/v1/connections/${connectionId}/messages?limit=50&cursor=${messages[0].id}`,
-                    );
-                    setEarlier((rows) => [...result.data.messages, ...rows]);
-                    setOlderAvailable(!!result.meta?.hasMore);
-                  } catch (cause) {
-                    setError(messageOf(cause));
-                  } finally {
-                    setLoadingEarlier(false);
-                  }
-                }}
+                onClick={() => void load(true)}
               >
                 {loadingEarlier ? "加载中…" : "查看更早的消息"}
                 <ChevronDown size={12} />
@@ -546,7 +614,7 @@ function ChatThread({
                 new Date(messages[index - 1].createdAt).toDateString() !==
                   new Date(message.createdAt).toDateString();
               return (
-                <div key={message.id}>
+                <div key={message.id} data-chat-row>
                   {newDay ? (
                     <div className="sw-chat-day">
                       {prettyDate(message.createdAt)}
@@ -631,7 +699,7 @@ function ChatThread({
         className="sw-chat-composer"
         onSubmit={(event) => {
           event.preventDefault();
-          if (text.trim()) void send({ type: "TEXT", body: text.trim() });
+          if (!sending && text.trim()) void send({ type: "TEXT", body: text.trim() });
         }}
       >
         <div className="sw-chat-tools">
@@ -668,7 +736,7 @@ function ChatThread({
           placeholder="从一句话开始…"
           value={text}
           maxLength={500}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => { draftRevision.current++; setText(event.target.value); }}
           onKeyDown={(event) => {
             if (
               event.key === "Enter" &&
@@ -696,14 +764,14 @@ function ChatThread({
         <CreateDirectPlan
           connectionId={connectionId}
           close={() => setPlan(false)}
-          done={chat.reload}
+          done={() => void load()}
         />
       ) : null}
       {direct ? (
         <DirectPlanModal
           plan={direct}
           close={() => setDirect(null)}
-          changed={chat.reload}
+          changed={() => void load()}
         />
       ) : null}
       {remark ? (
@@ -718,7 +786,7 @@ function ChatThread({
                   "PATCH",
                   { remark: String(form.get("remark")).trim() || null },
                 );
-                chat.reload();
+                void load();
                 refreshInbox();
                 setRemark(false);
               } catch (cause) {

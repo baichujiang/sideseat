@@ -279,10 +279,10 @@
       },
       "delete": {
         "operationId": "unregisterNativePushDevice",
+        "description": "Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. The latter cannot read or create registrations.",
         "security": [
-          {
-            "bearerAuth": []
-          }
+          { "bearerAuth": [] },
+          {}
         ],
         "requestBody": {
           "required": true,
@@ -3384,6 +3384,36 @@
               "type": "string",
               "minLength": 8,
               "maxLength": 128
+            }
+          },
+          {
+            "name": "exceptions",
+            "in": "query",
+            "required": false,
+            "description": "Optional for future or all. Review saves normally unless exceptions need detaching. If the server can keep changes as independent events, a 409 returns exceptions.<revision> in error.field. Ask the user before retrying with detach and the exact revision.",
+            "schema": {
+              "type": "string",
+              "enum": ["review", "detach"]
+            }
+          },
+          {
+            "name": "editRevision",
+            "in": "query",
+            "required": false,
+            "description": "Echo the revision shown when the editor opened. A stale edit returns 409 and must be reopened before saving.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "description": "Required with exceptions=detach. A stale revision cannot confirm new changes.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
             }
           }
         ],
@@ -14948,6 +14978,10 @@
                   "$ref": "#/components/schemas/ExploreIntent"
                 }
               },
+              "unavailableReason": {
+                "type": "string",
+                "enum": ["VERIFY", "HIDDEN"]
+              },
               "hasMore": {
                 "type": "boolean"
               }
@@ -20402,6 +20436,11 @@
       "HomeStudyEntry": {
         "type": "object",
         "properties": {
+          "editRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Opaque editor baseline for an editable calendar entry. Send unchanged when saving."
+          },
           "id": {
             "type": "string"
           },
@@ -21668,6 +21707,8 @@
       "NativePushDeviceRegisterRequest": {
         "type": "object",
         "properties": {
+          "deviceId": { "type": "string", "maxLength": 256 },
+          "revocationKey": { "type": "string", "format": "uuid" },
           "token": {
             "type": "string",
             "minLength": 1,
@@ -21701,6 +21742,7 @@
       "NativePushDeviceUnregisterRequest": {
         "type": "object",
         "properties": {
+          "revocationKey": { "type": "string", "format": "uuid" },
           "token": {
             "type": "string",
             "minLength": 1,
@@ -24151,6 +24193,14 @@
               "FIXED"
             ]
           },
+          "linkJoinOpen": {
+            "type": "boolean",
+            "description": "Whether holders of a plan link can claim an available place without being on the current invitation list. Independent of the scheduling mode."
+          },
+          "needsLinkReview": {
+            "type": "boolean",
+            "description": "Organizer only. Previous link access is ambiguous. Until explicitly reopened, only the saved invitees can reply."
+          },
           "phase": {
             "type": "string",
             "enum": [
@@ -24346,6 +24396,10 @@
               "COLLECT",
               "FIXED"
             ]
+          },
+          "linkJoinOpen": {
+            "type": "boolean",
+            "description": "Whether holders of a plan link can claim an available place without being on the current invitation list. Independent of the scheduling mode."
           },
           "activitySelection": {
             "$ref": "#/components/schemas/TimePollActivitySummary"
@@ -24650,11 +24704,25 @@
             "format": "date-time",
             "description": "Explicit end chosen by the creator; supports half-day/full-day ranges. If omitted, older clients keep the stored duration or 60-minute fallback."
           },
+          "linkJoinOpen": {
+            "type": "boolean",
+            "description": "Set explicitly when editing access. True requires a limit. False requires a closed roster and no limit."
+          },
+          "previousAttendeeIds": {
+            "type": "array",
+            "description": "Current selected invitee IDs excluding the creator, as seen before editing. A changed roster returns 409.",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
           "linkParticipantCount": {
             "type": "integer",
             "minimum": 2,
             "maximum": 20,
-            "description": "Optional total including the organizer. Generates an open fixed-time invitation on the same plan/link so friends can confirm without an availability response. When omitted, attendeeIds remains a closed roster with at least one other person."
+            "description": "Total including the organizer for open invitations. A limit alone cannot reopen a closed or ambiguous roster on revision."
           },
           "arrangement": {
             "type": "object",
@@ -25144,6 +25212,11 @@
             "type": "string",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
             "description": "Local calendar date in the organizer’s plan time zone."
+          },
+          "skippedLocalDate": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Date skipped because a local boundary does not exist due to a clock change."
           },
           "status": {
             "type": "string",

@@ -41,9 +41,30 @@ test("Berlin spring and autumn transitions retain wall-clock hours", () => {
 test("nonexistent local boundary skips the affected week, 24:00 remains next midnight", () => {
   const next = weeklyWindow({ ...schedule, startMinute: 150 }, null, new Date("2027-03-21T00:00:00Z"));
   assert.equal(next.occurrenceDate, "2027-04-04");
+  assert.equal(next.skippedLocalDate, "2027-03-28");
+  const afterRefresh = weeklyWindow({ ...schedule, startMinute: 150 }, next.occurrenceDate, new Date("2027-03-22T00:00:00Z"));
+  assert.equal(afterRefresh.skippedLocalDate, next.skippedLocalDate);
   const midnight = weeklyWindow({ ...schedule, endMinute: 1440 }, null, new Date("2027-03-21T00:00:00Z"));
   assert.equal(midnight.occurrenceDate, "2027-03-28");
   assert.equal(minuteLabel(1440), "24:00");
+});
+
+test("a repeated start or end skips the whole week and still explains the skipped date after refresh", () => {
+  const now = new Date("2027-10-23T00:00Z");
+  for (const boundary of [{ startMinute: 135, endMinute: 180 }, { startMinute: 60, endMinute: 165 }]) {
+    const input = { ...schedule, ...boundary, dates: ["2027-10-23", "2027-10-24"] };
+    const next = weeklyWindow(input, null, now);
+    assert.deepEqual(next.dates, ["2027-11-06", "2027-11-07"]);
+    assert.equal(next.skippedLocalDate, "2027-10-31");
+    assert.equal(weeklyWindow(input, next.occurrenceDate, now).skippedLocalDate, next.skippedLocalDate);
+  }
+  const spansFold = weeklyWindow({ ...schedule, dates: ["2027-10-24"], startMinute: 60, endMinute: 180 }, null, now);
+  assert.equal(spansFold.occurrenceDate, "2027-10-31");
+  assert.equal(spansFold.skippedLocalDate, undefined);
+  const fixed = weeklyWindow({ ...schedule, dates: ["2027-10-24"], planningMode: "FIXED",
+    chosenStart: new Date("2027-10-24T00:15:00Z"), chosenEnd: new Date("2027-10-24T01:15:00Z") }, null, now);
+  assert.equal(fixed.occurrenceDate, "2027-11-07");
+  assert.equal(fixed.skippedLocalDate, "2027-10-31");
 });
 
 test("an old source advances to the next unstarted week, deduplicating repeated weekdays", () => {

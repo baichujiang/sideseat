@@ -21,7 +21,6 @@ export async function PATCH(
       select: {
         school: true,
         manualReviewProofUrl: true,
-        email: true,
       },
     });
     if (!existing?.school) {
@@ -35,7 +34,6 @@ export async function PATCH(
 
     await prisma.$transaction(async (tx) => {
       await upsertSchoolVerificationState(tx, userId, existing.school!, {
-        email: existing.email ?? null,
         verifiedStudent: status === StudentVerificationStatus.VERIFIED,
         studentVerificationStatus: status,
         studentVerificationMethod: verifiedAt ? "MANUAL_DOCUMENT" : null,

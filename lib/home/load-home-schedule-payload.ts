@@ -9,6 +9,7 @@ import {
   type HomeStudyEntry,
 } from "@/lib/home/home-schedule-dto";
 import { isCalendarCourseMirrorRow } from "@/lib/calendar/calendar-course-mirror";
+import { calendarEditRevision } from "@/lib/calendar/calendar-edit-revision";
 import { loadCalendarEntryOccurrences } from "@/lib/calendar/load-calendar-entry-occurrences";
 import { ensureUserCalendarCategories } from "@/lib/calendar/default-user-calendar-categories";
 import { activeCourseMembershipWhere } from "@/lib/courses/active-membership";
@@ -99,6 +100,7 @@ export async function loadHomeSchedulePayload(args: {
     const mirrorCourse = isCalendarCourseMirrorRow(e);
     return {
       id: e.id,
+      editRevision: calendarEditRevision(e.id, e),
       title: e.title,
       location: e.location,
       note: e.note,

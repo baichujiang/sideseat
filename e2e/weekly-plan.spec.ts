@@ -60,9 +60,13 @@ test("organizer previews a real plan and confirms a separate private Plus draft 
     expect(sent.status()).toBe(200);
     expect((await sent.json()).data.expectedCount).toBe(20);
     const publish = async () => {
+      await button(page, "发布最终计划").click();
+      await button(page, "返回检查").click();
+      expect((await db.timePoll.findUniqueOrThrow({ where: { token } })).phase).toBe("INVITING");
+      await button(page, "发布最终计划").click();
       const [published] = await Promise.all([
         page.waitForResponse(r => r.url().endsWith(prefix + "/publish")),
-        button(page, "发布最终计划").click(),
+        button(page, "确认发布计划").click(),
       ]);
       expect(published.status()).toBe(200);
     };
@@ -104,6 +108,45 @@ test("organizer previews a real plan and confirms a separate private Plus draft 
     const denied = await page.request.post(endpoint, { headers, data: { action: "ENABLE", occurrenceDate: preview.occurrenceDate } });
     expect(denied.status()).toBe(403);
     expect((await denied.json()).error.code).toBe("PLUS_REQUIRED");
+
+    // A free organizer can cancel without starting a draft and still reach the source plan.
+    await button(page, "免费手动发起").click();
+    const editor = page.getByTestId("activity-create-editor");
+    await expect(editor).toBeVisible();
+    await button(page, "返回计划").click();
+    await expect(page).toHaveURL(baseURL + "/web/plans");
+    await expect(editor).toHaveCount(0);
+    expect(await db.timePoll.count({ where: { creatorId: ownerId } })).toBe(1);
+    await button(page, "已确定").click();
+    const sourceCard = page.locator('a[href="/web/plans/' + source + '"]');
+    await expect(sourceCard).toContainText("周末羽毛球");
+    await sourceCard.click();
+    await button(page, "下周再办").click();
+    await button(page, "免费手动发起").click();
+    const manualTitle = "免费手动发起的球局";
+    await editor.getByPlaceholder("想约大家做什么？").fill(manualTitle);
+    const [manualResponse] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith("/api/v1/time-polls") && r.request().method() === "POST"),
+      page.getByTestId("activity-create-submit").click(),
+    ]);
+    expect(manualResponse.status()).toBe(201);
+    const manualToken: string = (await manualResponse.json()).data.token;
+    expect(manualToken).toBeTruthy();
+    expect(manualToken).not.toBe(source);
+    await expect(page).toHaveURL(baseURL + "/web/plans/" + manualToken);
+    await expect(page.getByRole("dialog").getByRole("textbox").first()).toHaveValue(new RegExp(manualToken + "$"));
+    await button(page, "关闭").click();
+    await expect(page.getByRole("heading", { name: manualTitle, exact: true }).first()).toBeVisible();
+    const manual = await db.timePoll.findUniqueOrThrow({ where: { token: manualToken }, include: { _count: true } });
+    expect(manual).toMatchObject({ creatorId: ownerId, title: manualTitle, phase: "COLLECTING", firstSharedAt: null });
+    expect(manual._count.invitations + manual._count.responses + manual._count.guests + manual._count.calendarEntries).toBe(0);
+    expect(await db.weeklyPlan.count({ where: { source: { creatorId: ownerId } } })).toBe(0);
+    expect(await db.timePoll.count({ where: { creatorId: ownerId } })).toBe(2);
+    // Keep the original two-week assertions independent of the additional free plan.
+    await page.goto("/web/plans/" + source);
+    await expect(button(page, "下周再办")).toBeVisible();
+    await db.timePoll.delete({ where: { id: manual.id, creatorId: ownerId } });
+
     // Isolated fixture exercises entitlement consumption, not an Apple purchase.
     await db.userMembership.create({ data: { userId: ownerId, plusExpiresAt: new Date(Date.now() + 30 * 86_400_000) } });
     await page.reload();
@@ -160,9 +203,14 @@ test("organizer previews a real plan and confirms a separate private Plus draft 
     // Both invitees withdraw from week one only. The second invitation and
     // calendar entries must still qualify this organizer on both API paths.
     await guest.goto("/time-polls/" + source);
+    guest.once("dialog", dialog => dialog.dismiss());
+    await button(guest, "取消参加").click();
+    await expect(button(guest, "取消参加")).toBeVisible();
+    guest.once("dialog", dialog => dialog.accept());
     await button(guest, "取消参加").click();
     await expect(button(guest, "已婉拒")).toBeDisabled();
     await peer.goto("/web/plans/" + source);
+    peer.once("dialog", dialog => dialog.accept());
     const [withdrawal] = await Promise.all([
       peer.waitForResponse(r => r.url().endsWith("/invitation-response") && r.request().method() === "PUT"),
       button(peer, "这次不参加").click(),

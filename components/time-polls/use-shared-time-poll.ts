@@ -26,7 +26,9 @@ export function useSharedTimePoll(token: string) {
   const [edited, setEdited] = useState(false);
   const [restoredDraft, setRestoredDraft] = useState(false);
   const [storageFailed, setStorageFailed] = useState(false);
-  const [error, setError] = useState("");
+  const [actionError, setError] = useState("");
+  const [refreshError, setRefreshError] = useState("");
+  const [failedReply, setFailedReply] = useState<{ status: string; version: number; key: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [submissionFailed, setSubmissionFailed] = useState(false);
@@ -61,7 +63,8 @@ export function useSharedTimePoll(token: string) {
     const key = draftKey(token, switchingRef.current ? pendingViewer : data.viewerId ?? pendingViewer);
     const keep = key === identity.current && preserveDraft && dirty.current;
     if (key !== identity.current) setRecoveryLink(null);
-    identity.current = key; setPoll(data);
+    identity.current = key; setPoll(data); setRefreshError("");
+    setFailedReply(previous => previous?.key === key && previous.version === data.invitationVersion ? previous : null);
     if (keep) return;
     let draft: Draft | null = null;
     try { if (key) draft = readDraft(key, data); setStorageFailed(false); }
@@ -81,7 +84,7 @@ export function useSharedTimePoll(token: string) {
       try {
         const data = await call();
         if (alive && request === refreshRequest.current && !pauseRefresh.current && !running.current) adopt(data, dirty.current || current !== revision.current);
-      } catch (cause) { if (alive && request === refreshRequest.current && !running.current && current === revision.current) setError((cause as Error).message); }
+      } catch (cause) { if (alive && request === refreshRequest.current && !running.current && current === revision.current) setRefreshError((cause as Error).message); }
     };
     const restoreFromLink = () => {
       const recovery = new URLSearchParams(window.location.hash.slice(1)).get("recover");
@@ -124,13 +127,14 @@ export function useSharedTimePoll(token: string) {
     running.current = true; setSaving(true); setSubmissionFailed(false); setError("");
     refreshRequest.current += 1;
     const submittedRevision = revision.current, slots = [...selected];
-    let key = draftKey(token, poll.viewerId ?? pendingViewer);
+    let key = draftKey(token, switchingParticipant ? pendingViewer : poll.viewerId ?? pendingViewer);
     try {
       let current = poll;
       if (!current.viewerId || switchingParticipant) {
         if (!displayName.trim()) return false;
         const pendingKey = draftKey(token, pendingViewer);
         const guest = await call("/participant", "POST", { displayName: displayName.trim(), newParticipant: switchingParticipant });
+        if (identity.current !== key) return false;
         current = guest;
         if (!current.viewerId) throw new Error("The participant could not be created.");
         key = draftKey(token, current.viewerId);
@@ -152,7 +156,7 @@ export function useSharedTimePoll(token: string) {
     finally { running.current = false; setSaving(false); }
   };
   const saveSelection = (slots: number[]) => {
-    if (!poll) return;
+    if (!poll || (running.current && (!poll.viewerId || switchingParticipant))) return;
     revision.current += 1;
     const next = [...new Set(slots)].sort((a, b) => a - b);
     dirty.current = true;
@@ -165,7 +169,7 @@ export function useSharedTimePoll(token: string) {
     } catch { storageError(); }
   };
   const saveOptionSelection = (ids: string[]) => {
-    if (!poll?.collaboration) return;
+    if (!poll?.collaboration || running.current) return;
     revision.current += 1;
     const next = [...new Set(ids)].sort();
     setOptionIds(next); setSubmissionFailed(false); setError(""); dirty.current = true;
@@ -184,6 +188,7 @@ export function useSharedTimePoll(token: string) {
         if (!displayName.trim()) return false;
         const guest = await call("/participant", "POST", { displayName: displayName.trim(), newParticipant: switchingParticipant });
         if (!guest.viewerId) throw new Error("The participant could not be created.");
+        if (identity.current !== key) return false;
         current = guest; key = draftKey(token, guest.viewerId); identity.current = key;
         setPoll(guest); changeSwitching(false); setResumed(guest.resumed === true);
         try { localStorage.setItem(key, JSON.stringify(draft)); localStorage.removeItem(draftKey(token, pendingViewer)); } catch { storageError(); }
@@ -196,12 +201,14 @@ export function useSharedTimePoll(token: string) {
         try { localStorage.removeItem(key); setStorageFailed(false); } catch { storageError(); }
       }
       return true;
-    } catch (cause) { setSubmissionFailed(true); setError((cause as Error).message); return false; }
+    } catch (cause) { if (identity.current === key) { setSubmissionFailed(true); setError((cause as Error).message); } return false; }
     finally { running.current = false; setSaving(false); }
   };
   const act = async (suffix: string, method: string, body: Record<string, unknown>, displayName = "") => {
     if (acting.current || running.current) return false;
     acting.current = true;
+    setFailedReply(null);
+    let actingKey = identity.current;
     revision.current += 1; refreshRequest.current += 1; setBusy(true); setError("");
     try {
       let requestBody = body;
@@ -209,12 +216,14 @@ export function useSharedTimePoll(token: string) {
         if (!displayName.trim()) return false;
         const guest = await call("/participant", "POST", { displayName: displayName.trim(), newParticipant: switchingParticipant });
         if (!guest.viewerId) throw new Error("The participant could not be created.");
+        if (identity.current !== actingKey) return false;
         const pendingKey = draftKey(token, pendingViewer), guestKey = draftKey(token, guest.viewerId);
         try { const draft = localStorage.getItem(pendingKey); if (draft) { localStorage.setItem(guestKey, draft); localStorage.removeItem(pendingKey); } } catch { storageError(); }
-        changeSwitching(false); adopt(guest, false); setResumed(guest.resumed === true);
+        changeSwitching(false); adopt(guest, false); actingKey = identity.current; setResumed(guest.resumed === true);
         requestBody = { ...body, participantId: guest.viewerId };
       }
       const data = await call(suffix, method, requestBody);
+      if (identity.current !== actingKey) return false;
       if (suffix === "/options" && dirty.current) {
         const added = data.collaboration?.options.find(option => option.value === body.value && option.kind === body.kind && option.isMine);
         if (added) {
@@ -226,7 +235,14 @@ export function useSharedTimePoll(token: string) {
       if (suffix === "/participant" && method === "POST") setResumed(data.resumed === true);
       return true;
     }
-    catch (cause) { setError((cause as Error).message); return false; }
+    catch (cause) {
+      if (identity.current === actingKey) {
+        setError((cause as Error).message);
+        if (suffix === "/invitation-response" && typeof body.version === "number" && typeof body.status === "string")
+          setFailedReply({ key: actingKey, version: body.version, status: body.status });
+      }
+      return false;
+    }
     finally { acting.current = false; setBusy(false); }
   };
   const loadRecoveryLink = async () => {
@@ -243,13 +259,16 @@ export function useSharedTimePoll(token: string) {
     } catch (cause) { setError((cause as Error).message); return null; }
     finally { setBusy(false); }
   };
-  return { poll, selected, optionIds, preferencesDirty, preferencesSaved, saveOptionSelection, submitPreferences, error, busy, saving, saved, hasChanges, submissionFailed, restoredDraft, editingName, setEditingName, switchingParticipant, setSwitchingParticipant, resumed, recoveryLink, loadRecoveryLink, setEditingAvailability, saveSelection, submit, retry: submit,
+  const reply = (status: string, displayName = "") => act("/invitation-response", "PUT", { participantId: poll?.viewerId, status, version: poll?.invitationVersion }, displayName);
+  return { poll, selected, optionIds, preferencesDirty, preferencesSaved, saveOptionSelection, submitPreferences, error: actionError || refreshError, busy, saving, saved, hasChanges, submissionFailed, restoredDraft, editingName, setEditingName, switchingParticipant, setSwitchingParticipant, resumed, recoveryLink, loadRecoveryLink, setEditingAvailability, saveSelection, submit, reply,
+    retryReply: failedReply && failedReply.version === poll?.invitationVersion && failedReply.key === identity.current
+      ? (displayName: string) => reply(failedReply.status, displayName) : null,
     cancelNameEditing: () => { setEditingName(false); changeSwitching(false); if (switchingParticipant) { try { localStorage.removeItem(draftKey(token, pendingViewer)); } catch { storageError(); } } if (switchingParticipant && poll) adopt(poll, false); setError(""); },
-    startSwitchingParticipant: () => { changeSwitching(true); setResumed(false); identity.current = draftKey(token, pendingViewer); let draft: Draft | null = null; try { if (poll) draft = readDraft(identity.current, poll); } catch { storageError(); } setSelected(draft?.slotIds ?? []); setOptionIds(draft?.optionIds ?? []); const availabilityDirty = !!draft && (draft.availabilityEdited ?? true); setEdited(availabilityDirty); setRestoredDraft(availabilityDirty); dirty.current = !!draft; },
+    startSwitchingParticipant: () => { setError(""); setFailedReply(null); changeSwitching(true); setResumed(false); identity.current = draftKey(token, pendingViewer); let draft: Draft | null = null; try { if (poll) draft = readDraft(identity.current, poll); } catch { storageError(); } setSelected(draft?.slotIds ?? []); setOptionIds(draft?.optionIds ?? []); const availabilityDirty = !!draft && (draft.availabilityEdited ?? true); setEdited(availabilityDirty); setRestoredDraft(availabilityDirty); dirty.current = !!draft; },
     join: (displayName: string) => act("/participant", "POST", { displayName, newParticipant: switchingParticipant }),
     rename: (displayName: string) => act("/participant", "PATCH", { participantId: poll?.viewerId, displayName }),
     suggestActivity: (title: string, location: string, displayName = "") => act("/activities", "POST", { participantId: poll?.viewerId, title, location }, displayName),
     suggestOption: (kind: "ACTIVITY" | "LOCATION", value: string, displayName = "") => act("/options", "POST", { participantId: poll?.viewerId, kind, value }, displayName),
     setActivityInterest: (ideaId: string, interested: boolean, displayName = "") => act("/activities/interest", "PUT", { participantId: poll?.viewerId, ideaId, interested }, displayName),
-    reply: (status: string, displayName = "") => act("/invitation-response", "PUT", { participantId: poll?.viewerId, status, version: poll?.invitationVersion }, displayName) };
+  };
 }

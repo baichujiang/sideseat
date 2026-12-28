@@ -20,12 +20,33 @@ export type SharedTimePoll = {
   mySlotIds: number[]; myDisplayName: string; didRespond: boolean; viewerId: string | null;
   legacyGuestNeedsRecovery?: boolean;
   location: string | null; durationMinutes: number | null; expectedCount: number | null;
+  linkJoinOpen?: boolean;
+  needsLinkReview?: boolean;
   expiresAt?: string | null; planningMode: string; phase: string; invitationVersion: number; chosenStart: string | null; chosenEnd: string | null;
   summary: { counts: number[]; participantCount: number; maximum: number; common: boolean; windows: PollWindow[] };
   activitySelection?: PollActivitySelection | null;
   collaboration?: PollCollaboration | null;
   preferenceSubmitted?: boolean;
 };
+/** A collection or a temporarily closed invitation may already have a smaller limit. */
+export function invitationEditorDefaults(poll: Pick<SharedTimePoll, "phase" | "expectedCount" | "linkJoinOpen" | "planningMode">) {
+  return {
+    open: poll.phase === "COLLECTING" || (poll.linkJoinOpen ?? poll.planningMode === "FIXED"),
+    limit: poll.expectedCount !== null && poll.expectedCount < 20 ? poll.expectedCount : null,
+  };
+}
+
+/** A reserved seat can still reply when a link is full. A new viewer cannot. */
+export function invitationAccess(poll: Pick<SharedTimePoll, "invitations" | "expectedCount" | "linkJoinOpen" | "planningMode">, switching = false) {
+  const mine = switching ? undefined : poll.invitations.find(person => person.isMe);
+  const open = poll.linkJoinOpen ?? poll.planningMode === "FIXED";
+  const occupied = poll.invitations.filter(person => person.selected).length;
+  const target = open ? poll.expectedCount : occupied;
+  const remaining = target === null ? null : Math.max(0, target - occupied);
+  const full = open && !mine?.selected && remaining === 0;
+  return { mine, open, target, remaining, full, included: !!mine?.selected || (open && !full) };
+}
+
 export type AvailabilityCell = PollSlot & { slotIds: number[] };
 // Keep persisted 15-minute IDs intact, including a legacy trailing quarter-hour.
 export function availabilityCells(slots: PollSlot[]): AvailabilityCell[] {

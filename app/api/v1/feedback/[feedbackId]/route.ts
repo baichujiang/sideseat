@@ -21,7 +21,7 @@ export async function GET(
 
   try {
     const payload = await getFeedbackPost({
-      userId: auth.user.id,
+      viewer: auth.user,
       feedbackId,
     });
     return v1Success(payload, { request });

@@ -16,6 +16,14 @@ export const blockNotice = "屏蔽会结束双方的互动，也可能取消共�
 export function SafetyActions({ target, onBlocked }: {
   target: Target; onBlocked?: () => void;
 }) {
+  const identity = target.kind === "plan" ? target.token : target.kind === "message"
+    ? target.messageId : target.id;
+  return <SafetyDialog key={target.kind + ":" + identity} target={target} onBlocked={onBlocked} />;
+}
+
+function SafetyDialog({ target, onBlocked }: { target: Target; onBlocked?: () => void }) {
+  const [reasonDraft, setReason] = useState("");
+  const [detailsDraft, setDetails] = useState("");
   const [dialog, setDialog] = useState<"report" | "sent" | "block" | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -25,6 +33,8 @@ export function SafetyActions({ target, onBlocked }: {
   function close() {
     if (busy) return;
     setError("");
+    setReason("");
+    setDetails("");
     setDialog(null);
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -53,6 +63,8 @@ export function SafetyActions({ target, onBlocked }: {
           : target;
         await webRequest(`/api/v1/me/mutual-opportunities/${opportunity.id}/safety`, "POST", action);
       }
+      setReason("");
+      setDetails("");
       if (block) {
         if (plan) {
           // Drop the old detail subscription and any prefetched calendar data.
@@ -72,16 +84,19 @@ export function SafetyActions({ target, onBlocked }: {
       title={label} aria-label={label} onClick={() => setDialog("report")}>
       <Flag size={message ? 12 : 16} aria-hidden />{message ? "举报" : plan ? label : null}
     </button>
-    {dialog ? <Modal title={dialog === "block" ? "屏蔽这位同学？" : dialog === "sent" ? "已提交举报" : label} onClose={close}>
+    {dialog ? <Modal title={dialog === "block" ? "屏蔽这位同学？" : dialog === "sent" ? "已提交举报" : label} onClose={() => {
+      if (dialog === "block" && !busy) { setError(""); setDialog("report"); }
+      else close();
+    }}>
       {dialog === "sent" ? <>
         <p role="status">举报已送交审核。对方不会收到举报通知。</p>
         <div className="sw-form-actions">
           <button type="button" className="sw-button sw-primary" onClick={close}>完成</button>
         </div>
       </> : <form onSubmit={submit}>
-        {dialog === "block" ? <p>{blockNotice}</p> : <>
+        {dialog === "block" ? <p>{blockNotice} 屏蔽不会提交刚才填写的举报。</p> : <>
           <Field label="举报原因">
-            <select name="reason" required defaultValue="">
+            <select name="reason" required value={reasonDraft} onChange={event => setReason(event.target.value)}>
               <option value="" disabled>请选择原因</option>
               <option value="HARASSMENT">骚扰或威胁</option>
               <option value="REPEATED_UNWANTED_CONTACT">反复打扰</option>
@@ -92,14 +107,17 @@ export function SafetyActions({ target, onBlocked }: {
             </select>
           </Field>
           <Field label="补充说明（选填）" hint="最多 500 字。请勿填写私人链接、密码或联系方式。">
-            <textarea name="details" maxLength={500} rows={3} />
+            <textarea name="details" maxLength={500} rows={3} value={detailsDraft} onChange={event => setDetails(event.target.value)} />
           </Field>
         </>}
         <ErrorNotice message={error} />
         <div className="sw-form-actions">
           {!message && dialog === "report" ? <button className="sw-button" type="button" disabled={busy}
             onClick={() => { setError(""); setDialog("block"); }}>屏蔽这位同学</button> : null}
-          <button className="sw-button" type="button" disabled={busy} onClick={close}>取消</button>
+          {dialog === "block" ? (
+            <button type="button" className="sw-button" disabled={busy}
+              onClick={() => { setError(""); setDialog("report"); }}>返回举报</button>
+          ) : <button className="sw-button" type="button" disabled={busy} onClick={close}>取消</button>}
           <button className={dialog === "block" ? "sw-button sw-danger" : "sw-button sw-primary"} disabled={busy}>
             {busy ? "提交中…" : dialog === "block" ? "确认屏蔽" : "提交举报"}
           </button>

@@ -16,11 +16,24 @@ type VerificationStateLike = Pick<
 
 type SchoolVerificationStateInput = Partial<VerificationStateLike>;
 
+export async function schoolAddressTaken(
+  tx: Prisma.TransactionClient | PrismaClient, email: string, userId: string,
+) {
+  const match = await tx.user.findFirst({
+    where: { id: { not: userId }, OR: [
+      { email },
+      { schoolVerificationStates: { some: { email, emailVerifiedAt: { not: null } } } },
+    ] },
+    select: { id: true },
+  });
+  return !!match;
+}
+
 export function userVerificationFieldsFromState(
   state: VerificationStateLike | null | undefined,
 ): Prisma.UserUpdateInput {
   return {
-    email: state?.email ?? null,
+    // School mail belongs to the per-school record. It never grants sign-in or recovery.
     verifiedStudent: state?.verifiedStudent ?? false,
     studentVerificationStatus: state?.studentVerificationStatus ?? "UNVERIFIED",
     studentVerificationMethod: state?.studentVerificationMethod ?? null,

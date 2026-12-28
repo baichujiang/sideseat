@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { v1Error } from "@/lib/api/v1/http";
-import { buildPollSlots, isPollInvitationWindow, createTimePollSchema, saveTimePollResponseSchema, summarizePoll, sendPollInvitationsSchema, respondPollInvitationSchema, suggestPollActivitySchema, updateTimePollDetailsSchema, pollActivityInterestSchema, suggestPollOptionSchema, pollOptionInterestSchema, pollPreferencesSchema, type PollSlot } from "@/lib/time-polls/domain";
+import { collectionTimeError, buildPollSlots, isPollInvitationWindow, createTimePollSchema, saveTimePollResponseSchema, summarizePoll, sendPollInvitationsSchema, respondPollInvitationSchema, suggestPollActivitySchema, updateTimePollDetailsSchema, pollActivityInterestSchema, suggestPollOptionSchema, pollOptionInterestSchema, pollPreferencesSchema, type PollSlot } from "@/lib/time-polls/domain";
 import { readPollCollaboration, pollOptionIsOpen, type PollOptionKind } from "@/lib/time-polls/collaboration";
 import { hasPlanningBlock, lockPollPlan } from "@/lib/time-polls/planning";
 import { timePollExpiresAt, timePollPhase } from "@/lib/time-polls/lifecycle";
@@ -93,6 +93,8 @@ export async function getTimePoll(token: string, actor: TimePollActor | null, ap
     updatedAt: poll.updatedAt.toISOString(), shareUrl: `${appOrigin}/time-polls/${poll.token}`,
     summary: summarizePoll(slots, participants, poll.durationMinutes, poll.expectedCount),
     location: poll.location, durationMinutes: poll.durationMinutes, expectedCount: poll.expectedCount,
+    linkJoinOpen: poll.linkJoinOpen === true,
+    ...(poll.creatorId === userId && poll.linkJoinOpen === null ? { needsLinkReview: true } : {}),
     planningMode: poll.planningMode, phase: timePollPhase(poll), expiresAt: timePollExpiresAt(poll)?.toISOString() ?? null, invitationVersion: poll.invitationVersion,
     chosenStart: poll.chosenStart?.toISOString() ?? null, chosenEnd: poll.chosenEnd?.toISOString() ?? null,
     invitations: currentInvitations.filter(i => i.status !== "SHARED").map((i) => ({ id: i.id, displayName: i.displayName, status: i.status, selected: i.selected, isMe: isActor(i, actor), isGuest: i.guestId !== null, ...recoveryStatus(i.guestId) })),
@@ -113,7 +115,7 @@ export async function listTimePolls(userId: string, appOrigin: string) {
     where: { creatorId: { notIn: hidden }, OR: [{ creatorId: userId }, { responses: { some: { userId } } }, { invitations: { some: { userId } } },
       { activityIdeas: { some: { OR: [{ userId }, { interests: { some: { userId } } }] } } }] },
     orderBy: { updatedAt: "desc" }, take: 50,
-    select: { creatorId: true, invitationVersion: true, token: true, title: true, timeZone: true, dates: true, endMinute: true, updatedAt: true, phase: true, planningMode: true, chosenStart: true, chosenEnd: true, expectedCount: true,
+    select: { creatorId: true, invitationVersion: true, token: true, title: true, timeZone: true, dates: true, endMinute: true, updatedAt: true, phase: true, planningMode: true, linkJoinOpen: true, chosenStart: true, chosenEnd: true, expectedCount: true,
       creator: { select: { nickname: true, username: true, avatarUrl: true } },
       responses: { where: { OR: [{ userId: null }, { userId: { notIn: hidden } }] }, orderBy: { id: "asc" },
         select: { userId: true, guestId: true, displayName: true, user: { select: { avatarUrl: true } } } },
@@ -125,7 +127,7 @@ export async function listTimePolls(userId: string, appOrigin: string) {
   });
   return { polls: polls.map(({ invitations: deliveries, invitationVersion, responses, creator, creatorId, endMinute, activityIdeas, activityTopic, activityChosenAt, activitySelectedId, ...poll }) => {
     const invitations = deliveries.filter(i => i.version === invitationVersion);
-    return { ...poll, updatedAt: poll.updatedAt.toISOString(),
+    return { ...poll, linkJoinOpen: poll.linkJoinOpen === true, updatedAt: poll.updatedAt.toISOString(),
     organizer: { displayName: responses.find(person => person.userId === creatorId)?.displayName
       ?? invitations.find(person => person.userId === creatorId)?.displayName ?? (creator.nickname?.trim() || creator.username), avatarUrl: creator.avatarUrl },
     peoplePreview: (["INVITING", "CONFIRMED"].includes(poll.phase) ? invitations.filter(person => person.selected && (poll.phase !== "CONFIRMED" || person.status === "ACCEPTED")) : responses)
@@ -145,10 +147,15 @@ export async function listTimePolls(userId: string, appOrigin: string) {
 
 export async function createTimePoll(userId: string, input: z.infer<typeof createTimePollSchema>, appOrigin: string) {
   const { fixedStart, chooseActivityTogether, collaboration, ...values } = input;
-  const slots = buildPollSlots(input);
-  if (!slots.length) throw new TimePollError(422, "Choose a time range with available time slots.");
   const fixed = collaboration ? !collaboration.time : input.planningMode === "FIXED";
-  const start = fixedStart ? new Date(fixedStart) : null;
+  const start = fixed && fixedStart ? new Date(fixedStart) : null;
+  const instants = start && input.durationMinutes ? { start, end: new Date(+start + input.durationMinutes * 60_000) } : undefined;
+  const invalidWindow = collectionTimeError(input, new Date(), instants);
+  if (invalidWindow === "AMBIGUOUS_LOCAL_TIME") throw new TimePollError(422, "This local time occurs twice. Choose another start or end time.");
+  if (invalidWindow === "EXPIRED") throw new TimePollError(422, "Choose a future end time for at least one candidate date.");
+  if (invalidWindow) throw new TimePollError(422, "The selected time does not exist in this time zone. Choose another time.");
+  const slots = buildPollSlots(input, instants);
+  if (!slots.length) throw new TimePollError(422, "Choose a time range with available time slots.");
   const expectedCount = input.expectedCount ?? (collaboration && fixed ? 20 : undefined);
   if (fixed && (!start || start <= new Date() || !input.durationMinutes || !expectedCount)) throw new TimePollError(422, "Choose a future time, duration and participant count.");
   if (collaboration && !collaboration.activity && !collaboration.activityType?.trim()) throw new TimePollError(422, "Enter the activity type or let friends suggest one.");
@@ -157,14 +164,14 @@ export async function createTimePoll(userId: string, input: z.infer<typeof creat
   const poll = await prisma.timePoll.create({ data: {
     ...values, ...(expectedCount === undefined ? {} : { expectedCount }), planningMode: collaboration ? fixed ? "FIXED" : "COLLECT" : input.planningMode ?? "COLLECT",
     dates: [...new Set(input.dates)].sort(), slots, token: randomBytes(24).toString("base64url"), creatorId: userId,
-    phase: inviting ? "INVITING" : "COLLECTING", invitationVersion: inviting ? 1 : 0,
+    linkJoinOpen: inviting, phase: inviting ? "INVITING" : "COLLECTING", invitationVersion: inviting ? 1 : 0,
     activityTopic: (collaboration ? collaboration.activity : chooseActivityTogether) ? input.title : null,
     ...(collaboration ? { collaboration: { version: 1, activity: collaboration.activity, location: collaboration.location, time: collaboration.time,
       activityType: collaboration.activityType ?? "", finalized: inviting }, activityIdeas: { create: [
       ...(collaboration.activity ? [...new Set(collaboration.activityOptions)].map(title => ({ title, kind: "ACTIVITY" })) : []),
       ...(collaboration.location ? [...new Set(collaboration.locationOptions)].map(title => ({ title, kind: "LOCATION" })) : []),
     ].map(idea => ({ ...idea, userId, displayName: (viewer.nickname?.trim() || viewer.username).slice(0, 60) })) } } : {}),
-    chosenStart: fixed ? start : null, chosenEnd: fixed ? new Date(start!.getTime() + input.durationMinutes! * 60_000) : null,
+    chosenStart: instants?.start ?? null, chosenEnd: instants?.end ?? null,
     ...(inviting ? { invitations: { create: { userId, displayName: viewer.nickname?.trim() || viewer.username, status: "ACCEPTED", version: 1 } } } : {}),
   } });
   return getTimePoll(poll.token, userId, appOrigin);
@@ -206,7 +213,7 @@ export async function sendPollInvitations(token: string, userId: string, input: 
     if (input.arrangement && !collaboration) throw new TimePollError(422, "This plan does not use collaborative activity options.");
     if (collaboration && !collaboration.finalized && !input.arrangement) throw new TimePollError(409, "Confirm the activity and location in the web editor before sending invitations.");
     if (poll.activityTopic && !poll.activityChosenAt && !input.arrangement) throw new TimePollError(409, "Choose the activity before sending invitations.");
-    if (!["COLLECTING", "INVITING"].includes(timePollPhase(poll)) || poll.invitationVersion !== input.version || (!collaboration && poll.planningMode === "FIXED" && poll.phase !== "COLLECTING")) throw new TimePollError(409, "This plan changed or expired. Reopen it before sending an invitation.");
+    if (!["COLLECTING", "INVITING"].includes(timePollPhase(poll)) || poll.invitationVersion !== input.version) throw new TimePollError(409, "This plan changed or expired. Reopen it before sending an invitation.");
     const start = new Date(input.start), end = input.end ? new Date(input.end) : new Date(start.getTime() + (poll.durationMinutes ?? 60) * 60_000);
     if (start <= new Date()) throw new TimePollError(422, "Choose a future start time.");
     if (poll.planningMode === "FIXED" && !collaboration) {
@@ -218,6 +225,19 @@ export async function sendPollInvitations(token: string, userId: string, input: 
     const responders = new Set(poll.responses.map(identity));
     const candidates = [...poll.responses, ...poll.invitations.filter(person => !responders.has(identity(person)))];
     const selected = candidates.filter((r) => ids.has(r.id));
+    if (input.previousAttendeeIds) {
+      // Responses and invitations use different IDs for the same person.
+      const current = new Set(poll.invitations.filter(i => i.version === input.version && i.selected && i.userId !== userId).map(identity));
+      const prior = new Set(input.previousAttendeeIds);
+      const effective = candidates.filter(person => current.has(identity(person)));
+      if (effective.length !== prior.size || effective.some(person => !prior.has(person.id))) {
+        throw new TimePollError(409, "The invitation list changed. Reopen it before sending.");
+      }
+    }
+    const linkJoinOpen = input.linkJoinOpen ?? input.linkParticipantCount !== undefined;
+    if (input.version > 0 && linkJoinOpen && input.linkJoinOpen === undefined && poll.linkJoinOpen !== true) {
+      throw new TimePollError(409, "Confirm link access in the latest invitation editor before reopening this plan.");
+    }
     if (selected.length !== ids.size) throw new TimePollError(422, "Choose participants from this plan.");
     const roster = new Map(selected.map((person) => [identity(person), { userId: person.userId, guestId: person.guestId, displayName: person.displayName }]));
     const owner = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { nickname: true, username: true } });
@@ -244,7 +264,7 @@ export async function sendPollInvitations(token: string, userId: string, input: 
       ...(roster.size > 1 && !poll.firstSharedAt ? { firstSharedAt: new Date() } : {}),
       ...(input.arrangement && collaboration ? { title: input.arrangement.title, location: input.arrangement.location || null,
         collaboration: { ...collaboration, activityType: input.arrangement.activityType, finalized: true }, activityChosenAt: new Date(), activitySelectedId: null } : {}),
-      ...(input.linkParticipantCount !== undefined ? { planningMode: "FIXED", expectedCount: input.linkParticipantCount } : {}) } });
+      linkJoinOpen, ...(input.linkParticipantCount !== undefined ? { expectedCount: input.linkParticipantCount } : {}) } });
   });
   if (recipients.length) schedulePollInvitationNotification(token, input.version + 1, recipients);
   return getTimePoll(token, userId, appOrigin);
@@ -260,20 +280,20 @@ export async function respondPollInvitation(token: string, actor: TimePollActor,
     if (poll.invitationVersion !== input.version) throw new TimePollError(409, "The invitation time changed. Reopen the plan.");
     if (!["INVITING", "CONFIRMED"].includes(poll.phase) || !poll.chosenStart || !poll.chosenEnd || poll.chosenStart <= new Date()) throw new TimePollError(409, "This invitation is no longer awaiting confirmation.");
     if (accountId(actor) === poll.creatorId) throw new TimePollError(409, "The organizer participates in this plan. Cancel the plan if you cannot attend.");
-    const fixed = poll.planningMode === "FIXED";
+    const open = poll.linkJoinOpen === true;
     const selected = poll.invitations.filter((i) => i.version === poll.invitationVersion && i.selected);
-    if ((!mine || !mine.selected) && !fixed) throw new TimePollError(403, "You are not included in this invitation.");
+    if ((!mine || !mine.selected) && !open) throw new TimePollError(403, "You are not included in this invitation.");
     const wantsSeat = input.status === "ACCEPTED";
-    if (mine?.status === input.status && mine.selected === (!fixed || wantsSeat)) return;
-    if (fixed && wantsSeat && !mine?.selected && selected.length >= (poll.expectedCount ?? 20)) throw new TimePollError(409, "This plan's participant list is full.");
+    if (mine?.status === input.status && mine.selected === (!open || wantsSeat)) return;
+    if (open && wantsSeat && !mine?.selected && selected.length >= (poll.expectedCount ?? 20)) throw new TimePollError(409, "This plan's participant list is full.");
     const userIds = [accountId(actor), ...selected.map((i) => i.userId)].filter((id): id is string => id !== null);
     if (await hasPlanningBlock(tx, userIds)) throw new TimePollError(404, "Plan unavailable.");
     const viewer = typeof actor === "string" ? await tx.user.findUniqueOrThrow({ where: { id: actor }, select: { nickname: true, username: true } }) : null;
     const guest = typeof actor !== "string" ? await tx.timePollGuest.findUniqueOrThrow({ where: { id: actor.guestId } }) : null;
     await tx.timePollInvitation.upsert({
       where: typeof actor === "string" ? { pollId_userId: { pollId: poll.id, userId: actor } } : { pollId_guestId: { pollId: poll.id, guestId: actor.guestId } },
-      create: { pollId: poll.id, ...(typeof actor === "string" ? { userId: actor } : { guestId: actor.guestId }), displayName: guest?.displayName ?? (viewer ? viewer.nickname?.trim() || viewer.username : ""), status: input.status, version: input.version, selected: fixed ? wantsSeat : true },
-      update: { status: input.status, version: input.version, selected: fixed ? wantsSeat : true } });
+      create: { pollId: poll.id, ...(typeof actor === "string" ? { userId: actor } : { guestId: actor.guestId }), displayName: guest?.displayName ?? (viewer ? viewer.nickname?.trim() || viewer.username : ""), status: input.status, version: input.version, selected: open ? wantsSeat : true },
+      update: { status: input.status, version: input.version, selected: open ? wantsSeat : true } });
     await tx.timePoll.update({ where: { id: poll.id }, data: { updatedAt: new Date() } });
     if (poll.phase === "CONFIRMED") {
       await syncPublishedPollCalendars(tx, { ...poll, chosenStart: poll.chosenStart, chosenEnd: poll.chosenEnd });

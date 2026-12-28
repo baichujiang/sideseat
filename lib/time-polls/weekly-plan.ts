@@ -1,4 +1,5 @@
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { pollEndpoint as endpoint } from "./local-time";
 import { z } from "zod";
 
 export const weeklyPlanChange = z.object({
@@ -21,6 +22,7 @@ export type WeeklyPlan = {
   status: "PREVIEW" | "ACTIVE" | "PAUSED" | "STOPPED";
   isPlus: boolean;
   draftReady: boolean;
+  skippedLocalDate?: string;
 };
 export type WeeklyPlanResult = { plan: WeeklyPlan; createdPollToken: string | null };
 
@@ -60,14 +62,8 @@ export function minuteLabel(minute: number) {
   return [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, "0")).join(":");
 }
 
-function endpoint(date: string, minute: number, zone: string) {
-  const local = minute === 1440 ? moveDate(date, 1) + "T00:00" : date + "T" + minuteLabel(minute);
-  const instant = fromZonedTime(local, zone);
-  return formatInTimeZone(instant, zone, "yyyy-MM-dd'T'HH:mm") === local ? instant : null;
-}
-
-/** One weekly timetable per distinct weekday. Skip an impossible spring-forward
- * boundary instead of quietly moving a 02:30 activity to a different time. */
+/** One weekly timetable per distinct weekday. Skip any week with a missing
+ * or repeated boundary. An unambiguous range may still span a clock change. */
 export function weeklyWindow(source: Schedule, firstAllowed: string | null, now: Date) {
   const schedule = weeklySchedule(source);
   if (!schedule) throw new UnsupportedWeeklyTime("This time cannot be repeated as a weekly poll. Please create the next plan manually.");
@@ -94,7 +90,12 @@ export function weeklyWindow(source: Schedule, firstAllowed: string | null, now:
     if (!startsAt || startsAt <= now) continue;
     if (dates.some(date => !endpoint(date, startMinute, timeZone) || !endpoint(date, endMinute, timeZone))) continue;
     const prepareAt = fromZonedTime(moveDate(occurrenceDate, -7) + "T00:00", timeZone);
-    return { occurrenceDate, dates, startsAt, prepareAt, startMinute, endMinute };
+    // The series row already points to the valid week after a scheduler run.
+    // Reconstruct a skipped local boundary so the reason survives a refresh.
+    const previous = moveDate(occurrenceDate, -7);
+    const skippedLocalDate = previous >= earliest ? offsets.map(day => moveDate(previous, day))
+      .find(date => !endpoint(date, startMinute, timeZone) || !endpoint(date, endMinute, timeZone)) : undefined;
+    return { occurrenceDate, dates, startsAt, prepareAt, startMinute, endMinute, ...(skippedLocalDate && { skippedLocalDate }) };
   }
   throw new Error("Unable to find valid local dates in the next three weeks.");
 }

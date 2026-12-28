@@ -87,6 +87,7 @@ function present(source: Source, isPlus: boolean, now: Date): WeeklyPlan {
   const ready = (row?.occurrenceDate === window.occurrenceDate && row.readyAt !== null) || window.prepareAt <= now;
   return {
     sourceId: source.id, sourceToken: source.token, title, location: source.location, timeZone: source.timeZone,
+    ...(window.skippedLocalDate ? { skippedLocalDate: window.skippedLocalDate } : {}),
     dates: window.dates, startMinute: window.startMinute, endMinute: window.endMinute,
     occurrenceDate: window.occurrenceDate, status: (row?.status ?? "PREVIEW") as WeeklyPlan["status"],
     isPlus, draftReady: isPlus && row?.status === "ACTIVE" && ready,

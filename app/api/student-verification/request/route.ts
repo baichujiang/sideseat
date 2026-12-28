@@ -19,7 +19,7 @@ import {
 import { error, ok, parseJson } from "@/lib/http";
 import { deleteVerificationProof } from "@/lib/media/verification-proof-storage";
 import { consumeV1RateLimit, rateLimitSubject } from "@/lib/api/v1/rate-limit";
-import { mirrorSchoolVerificationToUser, upsertSchoolVerificationState } from "@/lib/verification/school-state";
+import { schoolAddressTaken, mirrorSchoolVerificationToUser, upsertSchoolVerificationState } from "@/lib/verification/school-state";
 import { verifyEmailRequestSchema } from "@/lib/validators/verification";
 
 /**
@@ -74,8 +74,7 @@ export async function POST(request: Request) {
       });
     }
 
-    const emailOwner = await prisma.user.findUnique({ where: { email } });
-    if (emailOwner && emailOwner.id !== user.id) {
+    if (await schoolAddressTaken(prisma, email, user.id)) {
       return error("That email is already linked to another account.", 409);
     }
 

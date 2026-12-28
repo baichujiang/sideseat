@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { User } from "@prisma/client";
+import { Prisma, type User } from "@prisma/client";
 import { INTERNAL_ACCOUNT_PREFIXES, INTERNAL_ACCOUNT_USERNAMES } from "@/lib/analytics/layer2-outcome-pilot";
 import { isConfiguredAdmin } from "@/lib/constants/app";
 import { prisma } from "@/lib/db/prisma";
@@ -11,6 +11,10 @@ type Viewer = Pick<User, "id" | "email" | "username" | "onboardingComplete" | "i
 export function canViewSubscriptions(user: Viewer | null) {
   return !!user && !user.isGuest && user.onboardingComplete && isConfiguredAdmin(user);
 }
+
+// DateTime columns store UTC wall time. Prisma binds Date parameters as
+// timestamptz, so normalize explicitly even on a non-UTC PostgreSQL server.
+const utc = (date: Date) => Prisma.sql`(${date}::timestamptz AT TIME ZONE 'UTC')`;
 
 type Cohort = {
   shared: number; confirmed: number; previewed: number; paid: number;
@@ -26,6 +30,8 @@ type Ledger = {
 export async function subscriptionReport(viewer: Viewer, days: 30 | 90, now = new Date()) {
   if (!canViewSubscriptions(viewer)) throw new Error("Administrator required");
   const since = new Date(now.getTime() - days * 86_400_000);
+  // Count shares whose full observation window ends within the selected period.
+  const maturity = { from: new Date(+since - 30 * 86_400_000), to: new Date(+now - 30 * 86_400_000) };
   const sandboxIds = (process.env.STOREKIT_PLUS_SANDBOX_USER_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean);
 
   // The cohort follows each organizer's first observable share, even if the
@@ -42,18 +48,22 @@ export async function subscriptionReport(viewer: Viewer, days: 30 | 90, now = ne
           AND NOT (LOWER(u.username) = ANY(${Array.from(INTERNAL_ACCOUNT_USERNAMES)}::text[]))
           AND NOT EXISTS (SELECT 1 FROM unnest(${[...INTERNAL_ACCOUNT_PREFIXES]}::text[]) prefix
                           WHERE starts_with(LOWER(u.username), prefix))
-      ), cohort AS (
+      ), first_shares AS (
         SELECT p."creatorId" AS uid, MIN(p."firstSharedAt") AS shared
         FROM "TimePoll" p JOIN eligible_users u ON u.id = p."creatorId"
-        WHERE p."firstSharedAt" IS NOT NULL AND p."firstSharedAt" <= ${now}
-        GROUP BY p."creatorId" HAVING MIN(p."firstSharedAt") >= ${since}
+        WHERE p."firstSharedAt" IS NOT NULL AND p."firstSharedAt" <= ${utc(now)}
+        GROUP BY p."creatorId" HAVING MIN(p."firstSharedAt") >= ${utc(maturity.from)}
+      ), cohort AS (
+        SELECT * FROM first_shares WHERE shared >= ${utc(since)}
+      ), mature AS (
+        SELECT * FROM first_shares WHERE shared BETWEEN ${utc(maturity.from)} AND ${utc(maturity.to)}
       ), qualified AS (
         SELECT c.uid, p.id, p."firstWeeklyPreviewAt" AS preview,
           GREATEST(p."confirmedAt", MIN(i."updatedAt")) AS booked
         FROM cohort c JOIN "TimePoll" p ON p."creatorId" = c.uid
         JOIN "TimePollInvitation" i ON i."pollId" = p.id AND i.version = p."invitationVersion"
         WHERE p.phase = 'CONFIRMED' AND p."canceledAt" IS NULL AND p."confirmedAt" IS NOT NULL
-          AND p."firstSharedAt" <= ${now} AND i.selected AND i.status = 'ACCEPTED'
+          AND p."firstSharedAt" <= ${utc(now)} AND i.selected AND i.status = 'ACCEPTED'
           AND (i."guestId" IS NOT NULL OR (i."userId" <> c.uid AND i."userId" IN (SELECT id FROM eligible_users)))
         GROUP BY c.uid, p.id
         HAVING GREATEST(p."confirmedAt", MIN(i."updatedAt")) >= p."firstSharedAt"
@@ -63,16 +73,16 @@ export async function subscriptionReport(viewer: Viewer, days: 30 | 90, now = ne
         JOIN "StoreKitPlusSubscription" s USING (environment, "originalTransactionId")
         JOIN "StoreKitPlusAccount" a USING ("appAccountToken")
         WHERE t.environment = 'Production' AND t."revokedAt" IS NULL
-          AND t."priceMilliunits" > 0 AND t."purchaseDate" <= ${now}
+          AND t."priceMilliunits" > 0 AND t."purchaseDate" <= ${utc(now)}
       ), people AS (
         SELECT c.uid, c.shared, COUNT(q.id) AS plans,
           COUNT(q.id) FILTER (WHERE q.booked <= c.shared + INTERVAL '14 days') AS early_plans,
-          MIN(q.preview) FILTER (WHERE q.preview >= q.booked AND q.preview <= ${now}) AS preview,
+          MIN(q.preview) FILTER (WHERE q.preview >= q.booked AND q.preview <= ${utc(now)}) AS preview,
           NOT EXISTS (SELECT 1 FROM "StoreKitPlusAccount" a JOIN "StoreKitPlusSubscription" s USING ("appAccountToken")
                       WHERE a."userId" = c.uid)
           AND NOT EXISTS (SELECT 1 FROM "UserMembership" m WHERE m."userId" = c.uid AND m."plusExpiresAt" >= c.shared)
           AS free
-        FROM cohort c LEFT JOIN qualified q ON c.uid = q.uid AND q.booked <= ${now}
+        FROM cohort c LEFT JOIN qualified q ON c.uid = q.uid AND q.booked <= ${utc(now)}
         GROUP BY c.uid, c.shared
       ), buyers AS (
         SELECT people.*, (SELECT MIN(purchased) FROM paid
@@ -80,7 +90,7 @@ export async function subscriptionReport(viewer: Viewer, days: 30 | 90, now = ne
         FROM people
       ), repeats AS (
         SELECT buyers.*, (SELECT MIN(booked) FROM qualified
-          WHERE uid = buyers.uid AND booked > buyers.bought AND booked <= ${now}) AS repeated
+          WHERE uid = buyers.uid AND booked > buyers.bought AND booked <= ${utc(now)}) AS repeated
         FROM buyers
       )
       SELECT COUNT(*)::int AS shared, COUNT(*) FILTER (WHERE plans >= 1)::int AS confirmed,
@@ -89,12 +99,12 @@ export async function subscriptionReport(viewer: Viewer, days: 30 | 90, now = ne
           WHERE uid = repeats.uid AND reason = 'RENEWAL' AND purchased > repeats.repeated))::int AS renewed,
         COUNT(*) FILTER (WHERE free AND plans >= 1)::int AS free,
         COUNT(*) FILTER (WHERE free AND plans >= 2)::int AS "freeRepeated",
-        COUNT(*) FILTER (WHERE shared + INTERVAL '14 days' <= ${now})::int AS "eligible14",
-        COUNT(*) FILTER (WHERE shared + INTERVAL '14 days' <= ${now} AND early_plans >= 2)::int AS "repeated14",
-        COUNT(*) FILTER (WHERE shared + INTERVAL '30 days' <= ${now})::int AS "eligible30",
-        COUNT(*) FILTER (WHERE shared + INTERVAL '30 days' <= ${now} AND EXISTS (SELECT 1 FROM paid
-          WHERE uid = repeats.uid AND reason = 'PURCHASE'
-            AND purchased BETWEEN repeats.shared AND repeats.shared + INTERVAL '30 days'))::int AS "paid30"
+        COUNT(*) FILTER (WHERE shared + INTERVAL '14 days' <= ${utc(now)})::int AS "eligible14",
+        COUNT(*) FILTER (WHERE shared + INTERVAL '14 days' <= ${utc(now)} AND early_plans >= 2)::int AS "repeated14",
+        (SELECT COUNT(*)::int FROM mature) AS "eligible30",
+        (SELECT COUNT(*)::int FROM mature WHERE EXISTS (SELECT 1 FROM paid
+          WHERE uid = mature.uid AND reason = 'PURCHASE'
+            AND purchased BETWEEN mature.shared AND mature.shared + INTERVAL '30 days')) AS "paid30"
       FROM repeats`,
     prisma.$queryRaw<Ledger[]>`
       SELECT COUNT(*) FILTER (WHERE t.environment = 'Production' AND t."priceMilliunits" > 0)::int AS charged,
@@ -105,17 +115,17 @@ export async function subscriptionReport(viewer: Viewer, days: 30 | 90, now = ne
           AND t."revokedAt" IS NULL)::int AS "otherCurrency",
         COUNT(*) FILTER (WHERE t.environment = 'Production' AND (t.currency IS NULL OR t."priceMilliunits" IS NULL))::int AS "unknownPrice",
         COUNT(*) FILTER (WHERE t.environment = 'Sandbox')::int AS sandbox,
-        COUNT(*) FILTER (WHERE t.environment = 'Production' AND t."revokedAt" IS NULL AND t."expiresAt" > ${now}
+        COUNT(*) FILTER (WHERE t.environment = 'Production' AND t."revokedAt" IS NULL AND t."expiresAt" > ${utc(now)}
           AND (m."subscriptionEnvironment" IS DISTINCT FROM 'Production' OR m."subscriptionExpiresAt" IS NULL
             OR m."subscriptionExpiresAt" < t."expiresAt" OR m."plusExpiresAt" < t."expiresAt"))::int AS mismatches
       FROM "StoreKitPlusTransaction" t
       JOIN "StoreKitPlusSubscription" s USING (environment, "originalTransactionId")
       JOIN "StoreKitPlusAccount" a USING ("appAccountToken")
       LEFT JOIN "UserMembership" m ON m."userId" = a."userId"
-      WHERE t."purchaseDate" BETWEEN ${since} AND ${now}`,
+      WHERE t."purchaseDate" BETWEEN ${utc(since)} AND ${utc(now)}`,
     prisma.membershipRedemption.count({ where: { createdAt: { gte: since, lte: now } } }),
   ]);
-  return { cohort: cohortRows[0], ledger: ledgerRows[0], gifted, selling: plusSalesEnabled() };
+  return { maturity, cohort: cohortRows[0], ledger: ledgerRows[0], gifted, selling: plusSalesEnabled() };
 }
 
 export async function lookupSubscription(viewer: Viewer, environment: string, transactionId: string, now = new Date()) {

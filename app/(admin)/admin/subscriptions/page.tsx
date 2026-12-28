@@ -24,7 +24,7 @@ export default async function SubscriptionsPage({ searchParams }: { searchParams
     </main>
   );
   const days = (await searchParams).days === "30" ? 30 : 90;
-  const { cohort, ledger, gifted, selling } = await subscriptionReport(user, days);
+  const { cohort, ledger, gifted, selling, maturity } = await subscriptionReport(user, days);
   const stages = [
     ["首次分享", cohort.shared], ["首次约成", cohort.confirmed], ["查看下周草稿", cohort.previewed],
     ["正式付费", cohort.paid], ["再次约成", cohort.repeated], ["自动续订", cohort.renewed],
@@ -92,7 +92,11 @@ export default async function SubscriptionsPage({ searchParams }: { searchParams
             按首次记录的分享时间入组，排除内部测试和指定沙盒账号。发送给其他人或其他已识别参与者打开链接才算分享。
             正式发布后至少一名受邀者接受当前安排才算约成。按顺序统计，排除取消、退款和撤销。
             免费复用率只看无付费及赠期的组织者中，约成后再次约成的比例。
-            14 天和 30 天指标从首次分享起分别统计，只看已观察满相应天数的人，不要求按顺序完成以上步骤。
+            14 天指标只统计本期内首次分享且已观察满 14 天的人。
+            30 天首次付费率统计本期观察满 30 天的人，首次分享时间为
+            {" "}{maturity.from.toISOString().slice(0, 16).replace("T", " ")} 至 {maturity.to.toISOString().slice(0, 16).replace("T", " ")} UTC。
+            {!cohort.eligible30 && "暂无观察满 30 天的样本。"}
+            两项指标均从首次分享起算，无需按顺序完成以上步骤。
           </p>
         </section>
         <section className={panel}>

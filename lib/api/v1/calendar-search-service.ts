@@ -3,6 +3,7 @@ import "server-only";
 import type { CalendarRepeatRule, Prisma, PrismaClient } from "@prisma/client";
 
 import { calendarOccurrenceId } from "@/lib/calendar/calendar-occurrence-id";
+import { calendarEditRevision } from "@/lib/calendar/calendar-edit-revision";
 import {
   calendarSearchMatchRank,
   compareCalendarSearchSortKeys,
@@ -49,6 +50,7 @@ type SearchEntry = Prisma.CalendarEntryGetPayload<{
 export type NativeCalendarSearchResult = {
   timePollToken?: string;
   id: string;
+  editRevision: string;
   title: string;
   location: string | null;
   withLabel: string | null;
@@ -193,6 +195,7 @@ function toNativeResult(
   const participantNames = entry.companions.map((companion) => companion.displayName);
   return {
     id: presentation.id,
+    editRevision: calendarEditRevision(presentation.id, entry, presentation, repeatSource),
     title: entry.title,
     location: entry.location,
     withLabel: formatWithLabel(participantNames),

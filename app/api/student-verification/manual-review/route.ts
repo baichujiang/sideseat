@@ -12,7 +12,7 @@ import {
   isVerificationProofStorageConfigured,
   uploadVerificationProof,
 } from "@/lib/media/verification-proof-storage";
-import { mirrorSchoolVerificationToUser, upsertSchoolVerificationState } from "@/lib/verification/school-state";
+import { schoolAddressTaken, mirrorSchoolVerificationToUser, upsertSchoolVerificationState } from "@/lib/verification/school-state";
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const ALLOWED_TYPES = new Set([
@@ -111,8 +111,7 @@ export async function POST(request: Request) {
     // Guard against accidentally linking an email that belongs to a different
     // account — consistent with the email verification path.
     if (email) {
-      const owner = await prisma.user.findUnique({ where: { email } });
-      if (owner && owner.id !== user.id) {
+      if (await schoolAddressTaken(prisma, email, user.id)) {
         return error("That email is already linked to another account.", 409);
       }
     }

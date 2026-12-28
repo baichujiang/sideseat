@@ -1,5 +1,7 @@
 import "server-only";
 import { createHash, randomInt } from "crypto";
+import type { User } from "@prisma/client";
+import { consumeV1RateLimit, rateLimitSubject } from "@/lib/api/v1/rate-limit";
 
 import { EMAIL_OTP_ERROR_CODES } from "@/lib/auth/email-otp-error-codes";
 import { emailDeliveryConfigured } from "@/lib/email/resend";
@@ -15,29 +17,34 @@ function otpPepper(): string {
   return process.env.SESSION_SECRET ?? process.env.ACCESS_TOKEN_SECRET ?? "dev-otp-pepper-change-me";
 }
 
-export function hashEmailOtp(email: string, code: string): string {
-  return createHash("sha256").update(`${otpPepper()}|email|${email}|${code}`).digest("hex");
+// A code belongs to a single purpose and a specific account binding, even if an
+// address is later reused or moved back to the same account.
+type Binding = Pick<User, "id" | "recoveryEmailVerifiedAt" | "hashedPassword">;
+export function hashEmailOtp(email: string, code: string, purpose: EmailOtpPurpose, owner?: Binding): string {
+  const values = [otpPepper(), purpose, email, code, owner?.id, owner?.recoveryEmailVerifiedAt, owner?.hashedPassword];
+  return createHash("sha256").update(JSON.stringify(values)).digest("hex");
+}
+
+// Keep an abandoned challenge from retaining a user's mailbox after deletion.
+export function emailOtpKey(email: string): string {
+  return createHash("sha256").update(JSON.stringify([otpPepper(), "email-otp", email])).digest("hex");
 }
 
 function sixDigitCode(): string {
   return String(randomInt(0, 1_000_000)).padStart(6, "0");
 }
 
-export type EmailOtpPurpose = "signup" | "change_email" | "reset_password";
+export type EmailOtpPurpose = "signup" | "change_email" | "bind_recovery" | "reset_password";
 
 export async function sendEmailOtp(
   email: string,
   purpose: EmailOtpPurpose,
+  owner?: Binding,
 ): Promise<{ ok: true } | { ok: false; error: string; status?: number; code: string }> {
-  const since = new Date(Date.now() - 60 * 60 * 1000);
-  const recent = await prisma.emailOtpChallenge.count({
-    where: {
-      email,
-      purpose,
-      createdAt: { gte: since },
-    },
-  });
-  if (recent >= MAX_SENDS_PER_HOUR) {
+  if (purpose !== "signup" && !owner) throw new Error("Missing code owner");
+  const recent = await consumeV1RateLimit({ scope: "email-send-" + purpose, subject: rateLimitSubject(email),
+    limit: MAX_SENDS_PER_HOUR, windowMs: 60 * 60 * 1000 });
+  if (!recent.allowed) {
     return {
       ok: false,
       error: "Too many codes sent. Try again in an hour.",
@@ -46,15 +53,16 @@ export async function sendEmailOtp(
     };
   }
 
-  await prisma.emailOtpChallenge.deleteMany({ where: { email, purpose } });
+  const key = emailOtpKey(email);
+  await prisma.emailOtpChallenge.deleteMany({ where: { email: key, purpose } });
 
   const code = sixDigitCode();
-  const codeHash = hashEmailOtp(email, code);
+  const codeHash = hashEmailOtp(email, code, purpose, owner);
   const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 
-  await prisma.emailOtpChallenge.create({
+  const issued = await prisma.emailOtpChallenge.create({
     data: {
-      email,
+      email: key,
       codeHash,
       purpose,
       expiresAt,
@@ -64,15 +72,15 @@ export async function sendEmailOtp(
   const mailed =
     purpose === "signup"
       ? await sendSignupVerificationCodeEmail({ email, code })
-      : purpose === "change_email"
-        ? await sendLoginEmailChangeCodeEmail({ email, code })
+      : purpose === "change_email" || purpose === "bind_recovery"
+        ? await sendLoginEmailChangeCodeEmail({ email, code, recovery: purpose === "bind_recovery" })
         : await sendPasswordResetCodeEmail({ email, code });
   if (mailed.sent) {
     return { ok: true };
   }
 
-  console.error(`[email OTP] send failed purpose=${purpose} to=${email}: ${mailed.reason}`);
-  await prisma.emailOtpChallenge.deleteMany({ where: { email, purpose } });
+  console.error("[email OTP] delivery failed", purpose);
+  await prisma.emailOtpChallenge.deleteMany({ where: { id: issued.id } });
   const configured = emailDeliveryConfigured();
   return {
     ok: false,
@@ -94,17 +102,20 @@ export async function verifyEmailOtp(
   email: string,
   code: string,
   purpose: EmailOtpPurpose,
+  owner?: Binding,
 ): Promise<boolean> {
+  if (purpose !== "signup" && !owner) return false;
+  const attempts = await consumeV1RateLimit({ scope: "email-check-" + purpose, subject: rateLimitSubject(email),
+    limit: 10, windowMs: OTP_TTL_MS });
+  if (!attempts.allowed) return false;
   const row = await prisma.emailOtpChallenge.findFirst({
-    where: { email, purpose, expiresAt: { gt: new Date() } },
+    where: { email: emailOtpKey(email), purpose, expiresAt: { gt: new Date() } },
     orderBy: { createdAt: "desc" },
   });
   if (!row) return false;
-  const ok = hashEmailOtp(email, code) === row.codeHash;
-  if (ok) {
-    await prisma.emailOtpChallenge.deleteMany({ where: { email, purpose } });
-  }
-  return ok;
+  if (hashEmailOtp(email, code, purpose, owner) !== row.codeHash) return false;
+  const used = await prisma.emailOtpChallenge.deleteMany({ where: { id: row.id, expiresAt: { gt: new Date() } } });
+  return used.count === 1;
 }
 
 export async function verifyEmailSignupOtp(email: string, code: string): Promise<boolean> {

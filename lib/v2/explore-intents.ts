@@ -3,7 +3,7 @@ import "server-only";
 import { type Prisma } from "@prisma/client";
 
 import { formatInTimeZone } from "date-fns-tz";
-import { realExploreIntentWhere } from "@/lib/v2/explore-intent-access";
+import { canBrowseExplore, exploreAudienceSelect, realExploreIntentWhere } from "@/lib/v2/explore-intent-access";
 import { prisma } from "@/lib/db/prisma";
 import { EXPLORE_EXAMPLE_AUTHORS, EXPLORE_EXAMPLE_CASES, EXPLORE_EXAMPLE_MARKER, EXPLORE_EXAMPLE_NOTE, exploreExampleIntentId } from "@/lib/v2/explore-example-catalog";
 import { readTimePreference } from "@/lib/v2/intent-timing";
@@ -59,9 +59,10 @@ export async function listExploreIntents(userId: string, requestedLimit = 3) {
   const limit = Math.max(1, Math.min(MAX_FREE_EXPLORE_RESULTS, requestedLimit));
   const viewer = await prisma.user.findUnique({
     where: { id: userId },
-    select: { username: true, school: true, verifiedStudent: true, hideFromDiscovery: true },
+    select: exploreAudienceSelect,
   });
-  if (!viewer?.verifiedStudent || viewer.hideFromDiscovery || !viewer.school) return { intents: [], hasMore: false };
+  if (!viewer?.school || !viewer.verifiedStudent || !viewer.onboardingComplete || viewer.isGuest) return { intents: [], hasMore: false, unavailableReason: "VERIFY" };
+  if (!canBrowseExplore(viewer)) return { intents: [], hasMore: false, unavailableReason: "HIDDEN" };
   const now = new Date();
   // Remove saved/contacted intentions before selecting the limited feed, so new cards fill the slots.
   const handled: Prisma.MutualOpportunityWhereInput = {

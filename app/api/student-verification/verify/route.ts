@@ -4,7 +4,7 @@ import { StudentVerificationStatus } from "@prisma/client";
 
 import { prisma } from "@/lib/db/prisma";
 import { deleteVerificationProof } from "@/lib/media/verification-proof-storage";
-import { mirrorSchoolVerificationToUser, upsertSchoolVerificationState } from "@/lib/verification/school-state";
+import { schoolAddressTaken, mirrorSchoolVerificationToUser, upsertSchoolVerificationState } from "@/lib/verification/school-state";
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -53,15 +53,19 @@ export async function GET(request: Request) {
     select: { manualReviewProofUrl: true },
   });
 
-  await prisma.$transaction(async (tx) => {
-    await tx.schoolEmailVerification.update({
-      where: { id: verification.id },
+  const verified = await prisma.$transaction(async (tx) => {
+    // Preserve one verified owner even if two pending links are used together.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${verification.email}))`;
+    if (await schoolAddressTaken(tx, verification.email, verification.userId)) return false;
+    const updated = await tx.schoolEmailVerification.updateMany({
+      where: { id: verification.id, status: "PENDING", expiresAt: { gt: verifiedAt } },
       data: {
         status: "VERIFIED",
         verifiedAt,
       },
     });
 
+    if (!updated.count) return false;
     await upsertSchoolVerificationState(tx, verification.userId, verification.school, {
       email: verification.email,
       verifiedStudent: true,
@@ -75,10 +79,13 @@ export async function GET(request: Request) {
       manualReviewRequestedAt: null,
     });
 
-    if (verification.user.school === verification.school) {
+    const account = await tx.user.findUnique({ where: { id: verification.userId }, select: { school: true } });
+    if (account?.school === verification.school) {
       await mirrorSchoolVerificationToUser(tx, verification.userId, verification.school);
     }
+    return true;
   });
+  if (!verified) return NextResponse.redirect(new URL("/profile?verification=expired", request.url));
 
   if (existingState?.manualReviewProofUrl) {
     try {

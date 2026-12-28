@@ -28,10 +28,10 @@ export async function sharePollWithContacts(token: string, userId: string,
       ...activeDirectConnectionWhere("", userId), id: { in: ids }, friendLink: { is: { status: "ACCEPTED" } },
     }, include: { userA: { select: { id: true, nickname: true, username: true } }, userB: { select: { id: true, nickname: true, username: true } } }, orderBy: { id: "asc" } });
     if (current.length !== ids.length || await hasPlanningBlock(tx, [userId, ...peers])) throw new TimePollError(404, "One of these contacts is unavailable. Refresh your contacts.");
-    const members = new Set((phase === "COLLECTING" ? [...poll.responses, ...poll.invitations] : poll.invitations.filter(i => i.selected))
+    const members = new Set((phase === "COLLECTING" ? [...poll.responses, ...poll.invitations] : poll.invitations.filter(i => i.version === input.version && i.selected))
       .filter(person => person.userId !== userId).map(person => person.userId ? `user:${person.userId}` : `guest:${person.guestId}`));
     for (const peerId of peers) members.add(`user:${peerId}`);
-    const capacity = phase === "COLLECTING" || poll.planningMode === "FIXED" ? poll.expectedCount ?? 20 : 20;
+    const capacity = phase === "COLLECTING" || poll.linkJoinOpen === true ? poll.expectedCount ?? 20 : 20;
     if (members.size + 1 > capacity) throw new TimePollError(409, "This plan's participant list is full. Choose fewer contacts.");
     const sent: { connectionId: string; messageId: string }[] = [];
     for (const contact of current) {

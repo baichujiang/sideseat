@@ -4,7 +4,8 @@ import { EMAIL_OTP_ERROR_CODES } from "@/lib/auth/email-otp-error-codes";
 import { sendEmailOtp } from "@/lib/auth/email-otp";
 import { normalizeSignupEmail } from "@/lib/auth/normalize-email";
 import { isDatabaseUnreachable, warnDatabaseUnreachableThrottled } from "@/lib/db/prisma-errors";
-import { prisma } from "@/lib/db/prisma";
+import { recoveryAccount } from "@/lib/auth/recovery-email";
+import { after } from "next/server";
 import { error, ok, parseBody } from "@/lib/http";
 import { forgotPasswordSendOtpSchema } from "@/lib/validators/auth";
 
@@ -28,20 +29,15 @@ export async function POST(request: Request) {
       return error("Enter a valid email address.", 422, EMAIL_OTP_ERROR_CODES.EMAIL_INVALID);
     }
 
-    const account = await prisma.user.findUnique({
-      where: { email },
-      select: { id: true, isGuest: true },
+    // Keep the response and timing independent of whether the address is bound.
+    after(async () => {
+      try {
+        const account = await recoveryAccount(email);
+        if (account) await sendEmailOtp(email, "reset_password", account);
+      } catch {
+        console.error("[password reset] delivery unavailable");
+      }
     });
-
-    if (!account || account.isGuest) {
-      return ok({ sent: true as const });
-    }
-
-    const sent = await sendEmailOtp(email, "reset_password");
-    if (!sent.ok) {
-      return error(sent.error, sent.status ?? 503, sent.code);
-    }
-
     return ok({ sent: true as const });
   } catch (cause) {
     console.error(cause);

@@ -2,9 +2,8 @@ import { Prisma } from "@prisma/client";
 
 import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { PASSWORD_CHANGE_ERROR_CODES } from "@/lib/auth/password-change-error-codes";
-import { getSessionUser, revokeOtherSessions } from "@/lib/auth/session";
+import { changePasswordAndRevokeOtherSessions, getSessionUser } from "@/lib/auth/session";
 import { isDatabaseUnreachable, warnDatabaseUnreachableThrottled } from "@/lib/db/prisma-errors";
-import { prisma } from "@/lib/db/prisma";
 import { error, ok, parseBody } from "@/lib/http";
 import { changePasswordSchema } from "@/lib/validators/profile";
 
@@ -38,15 +37,13 @@ export async function PATCH(request: Request) {
 
     const hashedPassword = await hashPassword(parsed.data.password);
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { hashedPassword },
-    });
-
-    await revokeOtherSessions(user.id);
+    await changePasswordAndRevokeOtherSessions(user.id, user.hashedPassword, hashedPassword);
 
     return ok({ saved: true as const });
   } catch (cause) {
+    if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === "P2025") {
+      return error("Current password is incorrect.", 401, PASSWORD_CHANGE_ERROR_CODES.CURRENT_INVALID);
+    }
     if (isDatabaseUnreachable(cause)) {
       warnDatabaseUnreachableThrottled("PATCH /api/profile/password");
       return error(

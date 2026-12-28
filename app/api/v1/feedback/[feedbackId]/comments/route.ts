@@ -33,7 +33,7 @@ export async function POST(
     return await runIdempotentV1Mutation({
       request,
       actorId: auth.user.id,
-      scope: `native-feedback-comment:${feedbackId}`,
+      scope: `private-support-comment:${feedbackId}`,
       requestBody: parsed.data,
       execute: async () => ({
         status: 201,

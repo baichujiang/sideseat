@@ -14,6 +14,10 @@ export function pollLanguage(cookie?: string, accept?: string | null): PollLangu
 }
 
 const german = {
+  "Cancel attendance? Your place will be released. You can only rejoin before the start if a place is available.": "Teilnahme absagen? Dein Platz wird frei. Du kannst nur vor Beginn erneut zusagen, wenn noch ein Platz frei ist.",
+  "Rejoining depends on availability before the start.": "Eine neue Zusage ist vor Beginn möglich, wenn noch Platz ist.",
+  "Only invited people can participate.": "Nur eingeladene Personen können teilnehmen.",
+  "Creating your response. Wait before editing.": "Deine Antwort wird angelegt. Warte kurz, bevor du sie änderst.",
   "SideSeat plan feedback ": "Hilfe zum SideSeat-Plan ",
   "Get help with this plan": "Hilfe zu diesem Plan",
   "This plan is full. Contact the organizer.": "Dieser Plan ist voll. Wende dich an die organisierende Person.",

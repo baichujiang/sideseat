@@ -4,6 +4,7 @@ import Module from "node:module";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { PrismaClient } from "@prisma/client";
+import { invitationEditorDefaults } from "../../lib/time-polls/browser-types";
 
 const resolver = Module as typeof Module & { _resolveFilename: (request: string, ...args: unknown[]) => string };
 const original = resolver._resolveFilename;
@@ -15,6 +16,72 @@ resolver._resolveFilename = function(request, ...args) {
 const url = process.env.DATABASE_URL;
 const local = !!url && ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
 const origin = "http://localhost";
+
+test("closing link admission and moving a poll preserve the roster and its original survey window", { skip: !local }, async t => {
+  const { createTimePoll, getTimePoll, sendPollInvitations, respondPollInvitation, publishPollPlan } = await import("../../lib/api/v1/time-poll-service");
+  const { getWeeklyPlan } = await import("../../lib/api/v1/weekly-plan-service");
+  const db = new PrismaClient();
+  const ids: string[] = [];
+  t.after(async () => {
+    await db.user.deleteMany({ where: { id: { in: ids } } });
+    await db.$disconnect();
+  });
+  for (const role of ["creator", "peer", "other"]) {
+    const row = await db.user.create({ data: {
+      username: "test_roster_" + role + "_" + randomUUID().slice(0, 8), hashedPassword: "unused", onboardingComplete: true,
+    } });
+    ids.push(row.id);
+  }
+  const [creatorId, peerId, otherId] = ids;
+  const day = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+  const input = { title: "Study", timeZone: "UTC", dates: [day], startMinute: 540, endMinute: 720 };
+  await assert.rejects(createTimePoll(creatorId, { ...input, dates: ["2020-01-01"] }, origin), { status: 422 });
+  assert.equal(await db.timePoll.count({ where: { creatorId } }), 0);
+  const collecting = await createTimePoll(creatorId, { ...input, expectedCount: 3 }, origin);
+  const { token } = collecting;
+  const editor = invitationEditorDefaults(collecting);
+  assert.deepEqual(editor, { open: true, limit: 3 });
+  const { id: pollId } = await db.timePoll.findUniqueOrThrow({ where: { token } });
+  const guestId = (await db.timePollGuest.create({ data: { pollId, credentialHash: randomUUID(), displayName: "Guest" } })).id;
+  const attendeeIds = [];
+  for (const userId of [peerId, otherId]) {
+    const { id } = await db.timePollResponse.create({ data: { pollId, userId, slotIds: [0], displayName: "Peer" } });
+    attendeeIds.push(id);
+  }
+  const schedule = { start: day + "T10:00:00Z", end: day + "T11:00:00Z" };
+  const invited = await sendPollInvitations(token, creatorId, {
+    ...schedule, version: 0, attendeeIds, linkJoinOpen: editor.open, linkParticipantCount: editor.limit ?? 20,
+  }, origin);
+  assert.equal(invited.linkJoinOpen, true);
+  assert.equal(invited.expectedCount, 3);
+  await assert.rejects(respondPollInvitation(token, { guestId }, { status: "ACCEPTED", version: 1 }, origin), { status: 409 });
+  assert.equal(invited.planningMode, "COLLECT");
+  const one = [attendeeIds[0]];
+  const revision = { ...schedule, version: 1, attendeeIds: one, linkJoinOpen: false };
+  await assert.rejects(sendPollInvitations(token, creatorId, { ...revision, previousAttendeeIds: one }, origin), { status: 409 });
+  await sendPollInvitations(token, creatorId, { ...revision, previousAttendeeIds: attendeeIds }, origin);
+  const snapshot = await getTimePoll(token, creatorId, origin);
+  assert.equal(snapshot.linkJoinOpen, false);
+  assert.deepEqual(invitationEditorDefaults(snapshot), { open: false, limit: 3 });
+  assert.deepEqual(snapshot.invitees?.filter(p => !p.isMe && p.selected).map(p => p.id), one);
+  const accept = (actor: string | { guestId: string }, version: number) =>
+    respondPollInvitation(token, actor, { status: "ACCEPTED", version }, origin);
+  await assert.rejects(accept(otherId, 1), { status: 409 });
+  await assert.rejects(accept(otherId, 2), { status: 403 });
+  await assert.rejects(accept({ guestId }, 2), { status: 403 });
+  await accept(peerId, 2);
+  await assert.rejects(sendPollInvitations(token, creatorId, { ...schedule, version: 2, attendeeIds: one, linkParticipantCount: 6 }, origin), { status: 409 });
+  const moved = await sendPollInvitations(token, creatorId, { ...revision, start: day + "T10:30:00Z", version: 2, previousAttendeeIds: one }, origin);
+  assert.equal(moved.invitations.find(p => !p.isMe)?.status, "INVITED");
+  assert.deepEqual(moved.invitees?.filter(p => !p.isMe && p.selected).map(p => p.id), one);
+  await assert.rejects(accept(otherId, 3), { status: 403 });
+  await accept(peerId, 3);
+  await publishPollPlan(token, creatorId, 3, origin);
+  const weekly = await getWeeklyPlan(creatorId, token);
+  assert.deepEqual([weekly.startMinute, weekly.endMinute], [540, 720]);
+  await assert.rejects(accept({ guestId }, 3), { status: 403 });
+  assert.deepEqual((await db.calendarEntry.findMany({ where: { timePollId: pollId } })).map(row => row.userId).sort(), [creatorId, peerId].sort());
+});
 
 test("Current invitations alone reserve seats, join Calendar and qualify a repeat, even after stale acceptance and retries", { skip: !local }, async t => {
   const { getTimePoll, listTimePolls, publishPollPlan, cancelPollPlan, renameTimePollParticipant, respondPollInvitation } = await import("../../lib/api/v1/time-poll-service");
@@ -39,7 +106,7 @@ test("Current invitations alone reserve seats, join Calendar and qualify a repea
   chosenStart.setUTCHours(9, 0, 0, 0);
   const poll = await db.timePoll.create({ data: {
     creatorId, token, title: "Coffee", timeZone: "Europe/Berlin", dates: [chosenStart.toISOString().slice(0, 10)],
-    startMinute: 600, endMinute: 720, slots: [], phase: "INVITING", planningMode: "FIXED", expectedCount: 2,
+    startMinute: 600, endMinute: 720, slots: [], phase: "INVITING", planningMode: "FIXED", linkJoinOpen: true, expectedCount: 2,
     chosenStart, chosenEnd: new Date(+chosenStart + 3_600_000), invitationVersion: 2,
     invitations: { create: [
       { displayName: "Owner", userId: creatorId, selected: true, status: "ACCEPTED", version: 2 },
@@ -79,6 +146,21 @@ test("Current invitations alone reserve seats, join Calendar and qualify a repea
   assert.deepEqual(await calendars(), [creatorId, peerId].sort());
   assert.equal((await db.timePollInvitation.findFirstOrThrow({ where: { pollId: poll.id, userId: peerId } })).version, 2);
   await assert.rejects(accept({ guestId }), { status: 409 });
+
+  const leave = () => respondPollInvitation(token, peerId, { status: "DECLINED", version: 2 }, origin);
+  await leave();
+  assert.deepEqual(await calendars(), [creatorId]);
+  await accept(peerId);
+  assert.deepEqual(await calendars(), [creatorId, peerId].sort());
+  await leave();
+  const contenders = await Promise.allSettled([accept(peerId), accept({ guestId })]);
+  assert.equal(contenders.filter(r => r.status === "fulfilled").length, 1);
+  const rejected = contenders.find(r => r.status === "rejected");
+  assert.equal(rejected?.reason.status, 409);
+  assert.deepEqual(await calendars(), contenders[0].status === "fulfilled" ? [creatorId, peerId].sort() : [creatorId]);
+  assert.equal(await db.timePollInvitation.count({
+    where: { pollId: poll.id, selected: true, version: 2, status: "ACCEPTED" },
+  }), 2);
   await cancelPollPlan(token, creatorId, 2, origin);
   assert.deepEqual(await calendars(), []);
   await assert.rejects(accept(peerId), { status: 409 });

@@ -344,12 +344,12 @@ function IntentForm({
           <input
             type="checkbox"
             name="visible"
-            defaultChecked={intent?.exploreVisible ?? true}
+            defaultChecked={intent?.exploreVisible ?? false}
           />
-          让同校同学在「主动寻找」里发现这个意愿
+          允许符合条件的同校同学在「主动寻找」里看到活动、时间和说明
         </label>
         <p className="sw-muted">
-          发布意愿不代表接受邀请，见面前仍需双方明确确认。
+          关闭推荐后仍可匹配，已认证的外校匹配对象也可能看到活动、时间和课程。见面前仍需双方明确确认。
         </p>
         <ErrorNotice message={error} />
         <div className="sw-form-actions">
@@ -491,7 +491,8 @@ export function TogetherPage() {
   const explore = useWebResource<{
     intents: Explore[];
     hasMore: boolean;
-  }>("/api/v1/explore/intents?limit=12", 30000);
+    unavailableReason?: "HIDDEN" | "VERIFY";
+  }>("/api/v1/explore/intents?limit=5", 30000);
   const [tab, setTab] = useState("recommended"),
     [topic, setTopic] = useState("ALL"),
     [editing, setEditing] = useState<Intention | true | null>(null),
@@ -654,11 +655,13 @@ export function TogetherPage() {
                         <Clock3 size={11} />
                         {timingLabel(row.time)}
                       </span>
-                      {row.descriptionPreview ? (
+                      {row.isExample ? (
+                        <p>这是官方示例，不是真实邀约，不会收到回复。</p>
+                      ) : row.descriptionPreview ? (
                         <p>{row.descriptionPreview}</p>
                       ) : null}
                       <div className="sw-intent-actions">
-                        <span className="sw-muted">先聊意愿，再认识彼此</span>
+                        {!row.isExample ? <span className="sw-muted">先聊意愿，再认识彼此</span> : null}
                         {!row.isExample ? (
                           <button
                             className="sw-text-button"
@@ -809,12 +812,26 @@ export function TogetherPage() {
                   : "完成学生认证后，就能发现同校同学和共同意愿。"}
             </Empty>
           ) : null}
-          {!explore.loading &&
+          {tab === "explore" && explore.data?.hasMore && !explore.error ? (
+            <p className="sw-muted">最多显示 5 条意愿。收藏、联系同学或有新意愿发布后，刷新可查看变化。
+              <button type="button" className="sw-text-button" onClick={explore.reload}>刷新</button>
+            </p>
+          ) : null}
+          {!explore.loading && !explore.error &&
           tab === "explore" &&
           !(explore.data?.intents ?? []).some(
             (row) => topic === "ALL" || row.topic === topic,
           ) ? (
-            <Empty icon={Compass} title="这里还没有新的意愿。">
+            explore.data?.unavailableReason === "HIDDEN" ? (
+              <Empty icon={Compass} title="你已暂停同行推荐。">
+                在「我 → 隐私与屏蔽」关闭「在发现中隐藏我」，同校同学也能再次发现你。
+                <Link href="/web/me" className="sw-text-button">前往我的设置</Link>
+              </Empty>
+            ) : explore.data?.unavailableReason === "VERIFY" ? (
+              <Empty icon={Compass} title="请先完成学校资料和学生认证。">
+                <Link href="/web/me" className="sw-text-button">前往我的资料</Link>
+              </Empty>
+            ) : <Empty icon={Compass} title="这里还没有新的意愿。">
               换个分类看看，也可以先发布你的想法。
             </Empty>
           ) : null}

@@ -85,9 +85,11 @@ export function Empty({
 export function ErrorNotice({
   message,
   retry,
+  retryLabel = "重试",
 }: {
   message?: string;
   retry?: () => void;
+  retryLabel?: string;
 }) {
   return message ? (
     <div className="sw-error" role="alert">
@@ -95,7 +97,7 @@ export function ErrorNotice({
       <span>{message}</span>
       {retry ? (
         <button type="button" onClick={retry}>
-          重试
+          {retryLabel}
         </button>
       ) : null}
     </div>

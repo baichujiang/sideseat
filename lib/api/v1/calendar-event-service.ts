@@ -1,13 +1,18 @@
 import "server-only";
+import { createHash } from "node:crypto";
+import { fromZonedTime } from "date-fns-tz";
+import { scheduleDateKeyInBerlin, SCHEDULE_DISPLAY_TZ } from "@/lib/calendar/schedule-berlin";
 
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { isCalendarCourseMirrorRow } from "@/lib/calendar/calendar-course-mirror";
+import { calendarEditRevision } from "@/lib/calendar/calendar-edit-revision";
 import {
   calendarOccurrenceId,
   parseCalendarOccurrenceId,
 } from "@/lib/calendar/calendar-occurrence-id";
 import {
+  calendarOccurrenceAtOrAfter,
   calendarOccurrenceBefore,
   expandCalendarRecurrenceInWindow,
 } from "@/lib/calendar/calendar-recurrence";
@@ -36,6 +41,8 @@ const entrySelect = {
   startAt: true,
   endAt: true,
   categoryId: true,
+  reminder15mSentAt: true,
+  companions: { orderBy: { id: "asc" }, select: { userId: true, displayName: true } },
 } satisfies Prisma.CalendarEntrySelect;
 
 type ExistingCalendarEntry = Prisma.CalendarEntryGetPayload<{
@@ -154,6 +161,14 @@ async function promoteLegacySeries(
     (occurrence) => !actualStarts.has(occurrence.startAt.getTime()),
   );
 
+  // Legacy groups can contain independently edited rows. Never drop one
+  // whose original occurrence cannot be identified without guessing.
+  const expectedStarts = new Set(expected.map(row => +row.startAt));
+  const unknown = group.filter(row => !expectedStarts.has(+row.startAt));
+  if (unknown.length || group.length !== actualStarts.size) {
+    throw new CalendarSeriesConflict((unknown.length ? unknown : group).map(row => row.startAt));
+  }
+
   const promoted = await db.calendarEntry.update({
     where: { id: anchor.id },
     data: { isRecurrenceMaster: true },
@@ -169,13 +184,25 @@ async function promoteLegacySeries(
       skipDuplicates: true,
     });
   }
-  await db.calendarEntry.deleteMany({
-    where: {
-      userId,
-      recurrenceGroupId: selected.recurrenceGroupId,
-      id: { not: anchor.id },
-    },
-  });
+  const duplicates: string[] = [];
+  for (const row of group.slice(1)) {
+    if (row.title === anchor.title && row.location === anchor.location && row.note === anchor.note &&
+        row.categoryId === anchor.categoryId && sameCompanions(row.companions, anchor.companions) &&
+        +row.endAt - +row.startAt === +anchor.endAt - +anchor.startAt) {
+      duplicates.push(row.id);
+    } else {
+      await db.calendarEntry.update({
+        where: { id: row.id },
+        data: { recurrenceMasterId: anchor.id, recurrenceOriginalStartAt: row.startAt,
+          recurrenceGroupId: null, repeatRule: "NONE", repeatUntil: null },
+      });
+    }
+  }
+  const sent = group.flatMap(row => row.reminder15mSentAt ? [{
+    recurrenceMasterId: anchor.id, userId, originalStartAt: row.startAt, sentAt: row.reminder15mSentAt,
+  }] : []);
+  if (sent.length) await db.calendarRecurrenceReminderReceipt.createMany({ data: sent, skipDuplicates: true });
+  if (duplicates.length) await db.calendarEntry.deleteMany({ where: { userId, id: { in: duplicates } } });
   return promoted;
 }
 
@@ -193,11 +220,21 @@ async function resolveTarget(
   eventId: string,
 ): Promise<ResolvedTarget | null> {
   const occurrenceReference = parseCalendarOccurrenceId(eventId);
+  // Serialize updates and deletes to the same series before reading its exceptions.
+  const targetID = occurrenceReference?.seriesId ?? eventId;
+  await db.$queryRaw`SELECT id FROM "CalendarEntry"
+    WHERE "userId" = ${userId} AND id = (
+      SELECT COALESCE("recurrenceMasterId", id) FROM "CalendarEntry"
+      WHERE id = ${targetID} AND "userId" = ${userId}
+    ) FOR UPDATE`;
   if (occurrenceReference) {
     const rawSeries = await db.calendarEntry.findFirst({
       where: {
         id: occurrenceReference.seriesId,
         userId,
+        timePollId: null,
+        recurrenceMasterId: null,
+        repeatRule: { not: "NONE" },
         projectionStatus: "ACTIVE",
       },
       select: entrySelect,
@@ -242,15 +279,45 @@ async function resolveTarget(
   return { kind: "single", entry };
 }
 
-async function clearSeriesExceptions(db: CalendarDb, masterId: string) {
-  const [overrides, cancellations] = await Promise.all([
-    db.calendarEntry.deleteMany({ where: { recurrenceMasterId: masterId } }),
-    db.calendarRecurrenceCancellation.deleteMany({ where: { recurrenceMasterId: masterId } }),
-  ]);
-  await db.calendarRecurrenceReminderReceipt.deleteMany({
-    where: { recurrenceMasterId: masterId },
-  });
-  return overrides.count + cancellations.count;
+function sameCompanions(
+  left: { userId: string | null; displayName: string }[],
+  right: { userId: string | null; displayName: string }[],
+) {
+  const identities = (people: typeof left) => people.map(p => p.userId ?? "guest:" + p.displayName).sort();
+  return JSON.stringify(identities(left)) === JSON.stringify(identities(right));
+}
+
+export type CalendarExceptionChoice = { mode: "review" } | { mode: "detach"; revision: string };
+
+export class CalendarSeriesConflict extends Error {
+  readonly dates: string[];
+  constructor(affected: Date[], readonly review?: {
+    revision: string; separate: string[]; cancelled: string[];
+  }, readonly stale = false) {
+    super("This change would remove exceptions from the series.");
+    this.dates = affected.map(scheduleDateKeyInBerlin).sort();
+  }
+
+  description(language: string | null) {
+    if (this.stale) {
+      if (language?.startsWith("zh")) return "日程已更改，未保存。请重新打开日程，核对最新内容后再确认。";
+      if (language?.startsWith("de")) return "Der Termin hat sich geändert. Nichts gespeichert. Öffne ihn erneut und prüfe die Änderungen vor der Bestätigung.";
+      return "The event changed. Nothing was saved. Reopen it and review the latest changes before confirming.";
+    }
+    if (this.review) {
+      const { separate, cancelled } = this.review;
+      const changes = separate.join(", ") || "—";
+      const skipped = cancelled.join(", ") || "—";
+      if (language?.startsWith("zh")) return `新规则无法覆盖以下原定日期。另存为独立日程（${separate.length}）：${changes}。保留取消（${cancelled.length}）：${skipped}。独立日程保留原内容、时间和提醒，之后不随系列更新。取消操作将保留原系列。`;
+      if (language?.startsWith("de")) return `Diese ursprünglichen Termine entfallen. Als einzelne Termine behalten (${separate.length}): ${changes}. Abgesagt lassen (${cancelled.length}): ${skipped}. Einzeltermine behalten Inhalt, Zeit und Erinnerung und folgen der Serie nicht mehr. Bei Abbruch bleibt die Serie unverändert.`;
+      return `The new schedule excludes these original dates. Keep as separate events (${separate.length}): ${changes}. Keep cancelled (${cancelled.length}): ${skipped}. Separate events keep their details, time and reminders and will no longer follow the series. Cancel to leave the series unchanged.`;
+    }
+    const dates = this.dates.slice(0, 5).join(", ") + (this.dates.length > 5 ? "…" : "");
+    const count = this.dates.length;
+    if (language?.startsWith("zh")) return `修改将影响 ${count} 次已单独调整或取消的日程（${dates}）。未保存，请保留原重复规则或仅改这一次。`;
+    if (language?.startsWith("de")) return `${count} Ausnahmen betroffen (${dates}). Nicht gespeichert. Behalte das Wiederholungsmuster oder ändere nur diesen Termin.`;
+    return `${count} exceptions affected (${dates}). Changes not saved. Keep the repeat schedule or edit only this event.`;
+  }
 }
 
 function normalizedRepeatUntil(values: CalendarEventInput) {
@@ -266,11 +333,24 @@ export async function updateCalendarEventForUser(
     userId: string;
     values: CalendarEventInput;
     scope: CalendarUpdateScope;
+    editRevision?: string;
+    exceptions?: CalendarExceptionChoice;
   },
 ) {
   const target = await resolveTarget(db, options.userId, options.eventId);
   if (!target) return null;
   const base = target.kind === "series" ? target.master : target.entry;
+  // Compare under the same row lock as the write, before inferring which
+  // fields the editor changed. A stale full form could otherwise move every
+  // occurrence even when the editor only typed a new title.
+  const checkRevision = (override?: ExistingCalendarEntry | null) => {
+    if (!options.editRevision) return;
+    const startAt = target.kind === "series" ? target.originalStartAt : base.startAt;
+    const timing = override ?? { startAt, endAt: new Date(+startAt + (+base.endAt - +base.startAt)) };
+    if (options.editRevision !== calendarEditRevision(options.eventId, override ?? base, timing, base)) {
+      throw new CalendarSeriesConflict([startAt], undefined, true);
+    }
+  };
   const mirrorCourse = isCalendarCourseMirrorRow(base);
   const values: CalendarEventInput = mirrorCourse
     ? { ...options.values, repeat: "NONE", repeatUntil: "" }
@@ -281,7 +361,30 @@ export async function updateCalendarEventForUser(
   ]);
 
   if (target.kind === "single") {
+    checkRevision();
+    if (options.exceptions?.mode === "detach") throw new CalendarSeriesConflict([target.entry.startAt], undefined, true);
     const recurring = values.repeat !== "NONE";
+    const nextStart = new Date(values.startAt);
+    // A series that was stopped may still own cancellation tombstones.
+    // Re-enabling it must not resurrect one at a different clock time.
+    const cancelled = await db.calendarRecurrenceCancellation.findMany({
+      where: { userId: options.userId, recurrenceMasterId: target.entry.id },
+    });
+    for (const row of cancelled) {
+      const day = scheduleDateKeyInBerlin(row.originalStartAt);
+      if (day === scheduleDateKeyInBerlin(nextStart)) throw new CalendarSeriesConflict([row.originalStartAt]);
+      if (!recurring) continue;
+      const match = calendarOccurrenceAtOrAfter({
+        startAt: nextStart, endAt: new Date(values.endAt), repeat: values.repeat,
+        repeatUntil: normalizedRepeatUntil(values),
+      }, fromZonedTime(day + "T00:00:00", SCHEDULE_DISPLAY_TZ));
+      if (match && scheduleDateKeyInBerlin(match.startAt) === day && +row.originalStartAt !== +match.startAt) {
+        await db.calendarRecurrenceCancellation.update({
+          where: { id: row.id }, data: { originalStartAt: match.startAt },
+        });
+      }
+    }
+    const alreadySent = +nextStart === +target.entry.startAt ? target.entry.reminder15mSentAt : null;
     const updated = await db.calendarEntry.update({
       where: { id: target.entry.id },
       data: {
@@ -293,13 +396,19 @@ export async function updateCalendarEventForUser(
         repeatUntil: normalizedRepeatUntil(values),
         recurrenceGroupId: recurring ? crypto.randomUUID() : null,
         isRecurrenceMaster: recurring,
-        startAt: new Date(values.startAt),
+        startAt: nextStart,
         endAt: new Date(values.endAt),
-        reminder15mSentAt: null,
+        reminder15mSentAt: recurring ? null : alreadySent,
         companions: { deleteMany: {}, create: companions },
       },
       select: { id: true },
     });
+    if (recurring && alreadySent) {
+      await db.calendarRecurrenceReminderReceipt.createMany({
+        data: [{ userId: options.userId, recurrenceMasterId: updated.id, originalStartAt: nextStart, sentAt: alreadySent }],
+        skipDuplicates: true,
+      });
+    }
     return {
       id: updated.id,
       scope: options.scope,
@@ -311,14 +420,22 @@ export async function updateCalendarEventForUser(
 
   const { master, originalStartAt } = target;
   if (options.scope === "this") {
+    // Another client may already have cancelled this occurrence while the
+    // editor was open. A stale PATCH must not undo the deletion.
+    const cancelled = await db.calendarRecurrenceCancellation.findUnique({
+      where: { recurrenceMasterId_originalStartAt: { recurrenceMasterId: master.id, originalStartAt } },
+      select: { id: true },
+    });
+    if (cancelled) return null;
     const existingOverride = await db.calendarEntry.findFirst({
       where: {
         recurrenceMasterId: master.id,
         recurrenceOriginalStartAt: originalStartAt,
         projectionStatus: "ACTIVE",
       },
-      select: { id: true },
+      select: entrySelect,
     });
+    checkRevision(existingOverride);
     const override = existingOverride
       ? await db.calendarEntry.update({
           where: { id: existingOverride.id },
@@ -351,9 +468,6 @@ export async function updateCalendarEventForUser(
           },
           select: { id: true },
         });
-    await db.calendarRecurrenceCancellation.deleteMany({
-      where: { recurrenceMasterId: master.id, originalStartAt },
-    });
     return {
       id: calendarOccurrenceId(master.id, originalStartAt),
       scope: options.scope,
@@ -364,88 +478,183 @@ export async function updateCalendarEventForUser(
     };
   }
 
-  if (options.scope === "future" && originalStartAt > master.startAt) {
-    const previous = calendarOccurrenceBefore(recurrenceSeed(master), originalStartAt);
-    if (!previous) return null;
-    await db.calendarEntry.update({
-      where: { id: master.id },
-      data: { repeatUntil: previous, reminder15mSentAt: null },
-    });
-    const [removedOverrides, removedCancellations] = await Promise.all([
-      db.calendarEntry.deleteMany({
-        where: {
-          recurrenceMasterId: master.id,
-          recurrenceOriginalStartAt: { gte: originalStartAt },
-        },
-      }),
-      db.calendarRecurrenceCancellation.deleteMany({
-        where: { recurrenceMasterId: master.id, originalStartAt: { gte: originalStartAt } },
-      }),
-      db.calendarRecurrenceReminderReceipt.deleteMany({
-        where: { recurrenceMasterId: master.id, originalStartAt: { gte: originalStartAt } },
-      }),
-    ]);
-    const recurring = values.repeat !== "NONE";
-    const created = await db.calendarEntry.create({
-      data: {
-        userId: options.userId,
-        title: values.title.trim(),
-        eventType: master.eventType,
-        source: master.source,
-        location: values.location?.trim() || null,
-        note: values.note?.trim() || null,
-        categoryId,
-        repeatRule: values.repeat,
-        repeatUntil: normalizedRepeatUntil(values),
-        recurrenceGroupId: recurring ? crypto.randomUUID() : null,
-        isRecurrenceMaster: recurring,
-        startAt: new Date(values.startAt),
-        endAt: new Date(values.endAt),
-        companions: companions.length ? { create: companions } : undefined,
-      },
-      select: { id: true },
-    });
-    return {
-      id: created.id,
-      scope: options.scope,
-      updated: 1,
-      created: 1,
-      deleted: removedOverrides.count + removedCancellations.count,
-    };
-  }
-
+  // A full form is a snapshot of the *displayed* occurrence. Unchanged
+  // occurrence-only values must never become defaults for the entire series.
+  const split = options.scope === "future" && originalStartAt > master.startAt;
+  const previous = split && calendarOccurrenceBefore(recurrenceSeed(master), originalStartAt);
+  if (split && !previous) return null;
+  const where = { userId: options.userId, recurrenceMasterId: master.id };
+  const lowerBound = split ? { gte: originalStartAt } : undefined;
+  const [overrides, cancellations, receipts] = await Promise.all([
+    db.calendarEntry.findMany({
+      where: { ...where, recurrenceOriginalStartAt: lowerBound },
+      orderBy: { id: "asc" }, select: entrySelect,
+    }),
+    db.calendarRecurrenceCancellation.findMany({
+      where: { ...where, originalStartAt: lowerBound }, orderBy: { originalStartAt: "asc" },
+    }),
+    db.calendarRecurrenceReminderReceipt.findMany({ where: { ...where, originalStartAt: lowerBound } }),
+  ]);
+  if (cancellations.some(row => +row.originalStartAt === +originalStartAt)) return null;
+  const selected = overrides.find(row => Number(row.recurrenceOriginalStartAt) === +originalStartAt);
+  checkRevision(selected);
+  const local = selected ?? master;
+  const oldDuration = +master.endAt - +master.startAt;
   const requestedStart = new Date(values.startAt);
   const requestedEnd = new Date(values.endAt);
-  const durationMs = requestedEnd.getTime() - requestedStart.getTime();
-  const anchorStart = new Date(
-    master.startAt.getTime() + requestedStart.getTime() - originalStartAt.getTime(),
-  );
-  const deleted = await clearSeriesExceptions(db, master.id);
+  const moved = +requestedStart !== +(selected?.startAt ?? originalStartAt);
+  // An old client has no baseline to distinguish a stale exception from a
+  // deliberate series-wide time edit. Allow renames and edits from a regular
+  // date, but do not promote ambiguous timing from an exception.
+  if (!options.editRevision && selected && (moved || +requestedEnd !== +selected.endAt)) {
+    throw new CalendarSeriesConflict([originalStartAt], undefined, true);
+  }
+  const duration = moved || +requestedEnd !== (selected ? +selected.endAt : +originalStartAt + oldDuration)
+    ? +requestedEnd - +requestedStart : oldDuration;
+  const anchor = split ? originalStartAt : master.startAt;
+  const startAt = moved ? new Date(+anchor + +requestedStart - +originalStartAt) : anchor;
+  const endAt = new Date(+startAt + duration);
+  const repeatUntil = normalizedRepeatUntil(values);
   const recurring = values.repeat !== "NONE";
-  await db.calendarEntry.update({
-    where: { id: master.id },
-    data: {
-      title: values.title.trim(),
-      location: values.location?.trim() || null,
-      note: values.note?.trim() || null,
-      categoryId,
-      repeatRule: values.repeat,
-      repeatUntil: normalizedRepeatUntil(values),
-      recurrenceGroupId: recurring ? master.recurrenceGroupId ?? crypto.randomUUID() : null,
-      isRecurrenceMaster: recurring,
-      startAt: anchorStart,
-      endAt: new Date(anchorStart.getTime() + durationMs),
-      reminder15mSentAt: null,
-      companions: { deleteMany: {}, create: companions },
-    },
-  });
-  return {
-    id: master.id,
-    scope: options.scope,
-    updated: 1,
-    created: 0,
-    deleted,
+  const seed = { startAt, endAt, repeat: values.repeat, repeatUntil };
+  const sameSchedule = !split && !moved && values.repeat === master.repeatRule &&
+    Number(repeatUntil) === Number(master.repeatUntil);
+
+  // Match by the original Berlin day, never by a nearest date or by the
+  // position in a potentially different rule. Refuse ambiguous losses atomically.
+  const remap = (date: Date) => {
+    if (!recurring) return null;
+    if (sameSchedule) return date;
+    const day = scheduleDateKeyInBerlin(date);
+    const midnight = fromZonedTime(day + "T00:00:00", SCHEDULE_DISPLAY_TZ);
+    const match = calendarOccurrenceAtOrAfter(seed, midnight);
+    return match && scheduleDateKeyInBerlin(match.startAt) === day ? match.startAt : null;
   };
+  const detached = overrides.filter(row => !remap(row.recurrenceOriginalStartAt!));
+  const skipped = cancellations.filter(row => !remap(row.originalStartAt));
+  const conflicts = [...detached.map(row => row.recurrenceOriginalStartAt!), ...skipped.map(row => row.originalStartAt)];
+  const choice = options.exceptions;
+  if (conflicts.length) {
+    // A detached event must not duplicate a new occurrence or reintroduce a
+    // cancelled first event when turning repetition off.
+    const sameDayAsSingle = (date: Date) => !recurring &&
+      scheduleDateKeyInBerlin(date) === scheduleDateKeyInBerlin(startAt);
+    const ambiguous = skipped.some(row => sameDayAsSingle(row.originalStartAt)) ||
+      detached.some(row => sameDayAsSingle(row.recurrenceOriginalStartAt!) || sameDayAsSingle(row.startAt) ||
+        Number(remap(row.startAt)) === +row.startAt);
+    if (!choice || ambiguous) throw new CalendarSeriesConflict(conflicts);
+    // Bind consent to both the exact form and the state reviewed under the
+    // series lock. Generated IDs from a rolled-back legacy promotion are omitted.
+    const revision = createHash("sha256").update(JSON.stringify({
+      eventId: options.eventId, scope: options.scope, values, master, overrides,
+      cancelled: cancellations.map(row => row.originalStartAt),
+    })).digest("hex");
+    if (choice.mode === "review") {
+      throw new CalendarSeriesConflict(conflicts, {
+        revision, separate: detached.map(row => scheduleDateKeyInBerlin(row.recurrenceOriginalStartAt!)).sort(),
+        cancelled: skipped.map(row => scheduleDateKeyInBerlin(row.originalStartAt)),
+      });
+    }
+    if (choice.revision !== revision) throw new CalendarSeriesConflict(conflicts, undefined, true);
+  } else if (choice?.mode === "detach") {
+    throw new CalendarSeriesConflict([originalStartAt], undefined, true);
+  }
+  const sent = new Map(receipts.map(row => [+row.originalStartAt, row.sentAt]));
+
+  const incoming = {
+    title: values.title.trim(),
+    location: values.location?.trim() || null,
+    note: values.note?.trim() || null,
+    categoryId,
+  };
+  const fields = {
+    title: incoming.title === local.title ? master.title : incoming.title,
+    location: incoming.location === local.location ? master.location : incoming.location,
+    note: incoming.note === local.note ? master.note : incoming.note,
+    categoryId: categoryId === local.categoryId ? master.categoryId : categoryId,
+  };
+  const changedCompanions = !sameCompanions(companions, local.companions);
+  const nextCompanions = changedCompanions ? companions : master.companions;
+  const data = {
+    ...fields, startAt, endAt, repeatRule: values.repeat, repeatUntil,
+    recurrenceGroupId: recurring ? (split ? crypto.randomUUID() : master.recurrenceGroupId ?? crypto.randomUUID()) : null,
+    isRecurrenceMaster: recurring,
+    ...(!recurring ? { reminder15mSentAt: sent.get(+startAt) ?? null } : {}),
+  };
+  let newID = master.id;
+  if (previous) {
+    await db.calendarEntry.update({ where: { id: master.id }, data: { repeatUntil: previous } });
+    const tail = await db.calendarEntry.create({
+      data: { ...data, userId: master.userId, source: master.source, eventType: master.eventType,
+        companions: { create: nextCompanions } },
+      select: { id: true },
+    });
+    newID = tail.id;
+  } else {
+    await db.calendarEntry.update({
+      where: { id: master.id },
+      data: { ...data, ...(moved ? { reminder15mSentAt: null } : {}),
+        ...(changedCompanions ? { companions: { deleteMany: {}, create: companions } } : {}) },
+    });
+  }
+
+  for (const row of overrides) {
+    const original = row.recurrenceOriginalStartAt!;
+    const mapped = remap(original);
+    if (!mapped) {
+      // Detach the existing row in place: keep notes, companions, the actual
+      // start/end and the reminder claim. Suppress this original date if a
+      // later edit expands the series again.
+      await db.calendarEntry.update({
+        where: { id: row.id },
+        data: { recurrenceMasterId: null, recurrenceOriginalStartAt: null, recurrenceGroupId: null,
+          isRecurrenceMaster: false, repeatRule: "NONE", repeatUntil: null,
+          reminder15mSentAt: sent.get(+original) ?? row.reminder15mSentAt },
+      });
+      await db.calendarRecurrenceCancellation.create({
+        data: { userId: master.userId, recurrenceMasterId: newID, originalStartAt: original },
+      });
+      continue;
+    }
+    const inheritsTime = +row.startAt === +original;
+    const rowStart = inheritsTime ? mapped : row.startAt;
+    const rowDuration = +row.endAt - +row.startAt;
+    const rowEnd = new Date(+rowStart + (rowDuration === oldDuration ? duration : rowDuration));
+    await db.calendarEntry.update({
+      where: { id: row.id },
+      data: {
+        recurrenceMasterId: newID, recurrenceOriginalStartAt: mapped,
+        title: row.title === master.title ? fields.title : row.title,
+        location: row.location === master.location ? fields.location : row.location,
+        note: row.note === master.note ? fields.note : row.note,
+        categoryId: row.categoryId === master.categoryId ? fields.categoryId : row.categoryId,
+        startAt: rowStart, endAt: rowEnd,
+        ...(+rowStart !== +row.startAt ? { reminder15mSentAt: null } : {}),
+        ...(changedCompanions && sameCompanions(row.companions, master.companions)
+          ? { companions: { deleteMany: {}, create: companions } } : {}),
+      },
+    });
+  }
+  if (!sameSchedule) {
+    for (const row of cancellations) {
+      await db.calendarRecurrenceCancellation.update({
+        where: { id: row.id }, data: { recurrenceMasterId: newID, originalStartAt: remap(row.originalStartAt) ?? row.originalStartAt },
+      });
+    }
+    for (const row of receipts) {
+      const mapped = remap(row.originalStartAt);
+      const independentTime = overrides.some(item => Number(item.recurrenceOriginalStartAt) === +row.originalStartAt &&
+        +item.startAt !== +row.originalStartAt);
+      if (mapped && (+mapped === +row.originalStartAt || independentTime)) {
+        if (split || +mapped !== +row.originalStartAt) await db.calendarRecurrenceReminderReceipt.update({
+          where: { id: row.id }, data: { recurrenceMasterId: newID, originalStartAt: mapped },
+        });
+      } else {
+        await db.calendarRecurrenceReminderReceipt.delete({ where: { id: row.id } });
+      }
+    }
+  }
+  return { id: newID, scope: options.scope, updated: 1, created: split ? 1 : 0, deleted: 0 };
 }
 
 export type CalendarUpdateScope = "this" | "future" | "all";

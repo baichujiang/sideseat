@@ -588,6 +588,9 @@ model User {
   id                                 String                              @id @default(cuid())
   username                           String                              @unique
   email                              String?                             @unique
+  /// Set only after an account email OTP. School verification never authorizes recovery.
+  recoveryEmail                      String?                             @unique
+  recoveryEmailVerifiedAt            DateTime?
   /// E.164, e.g. +8613800138000 — used for login when set.
   phone                              String?                             @unique
   usernameUpdatedAt                  DateTime?
@@ -869,7 +872,12 @@ model EmailOtpChallenge {
   @@index([email, purpose, createdAt])
 }
 
+enum FeedbackAudience {
+  SUPPORT_ONLY
+}
+
 model ProductFeedback {
+  audience        FeedbackAudience         @default(SUPPORT_ONLY)
   id              String                   @id @default(cuid())
   userId          String
   user            User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -2595,6 +2603,7 @@ model PushSubscription {
 /// APNs / FCM device token from the Capacitor or native SwiftUI app.
 /// Server delivery via APNs is env-gated (`APNS_*`); see `lib/push/apns-send.ts`.
 model NativePushDevice {
+  revocationHash String? @unique
   id          String   @id @default(cuid())
   userId      String
   token       String   @unique
@@ -2838,6 +2847,8 @@ model TimePoll {
   durationMinutes Int?
   expectedCount Int?
   planningMode String @default("COLLECT")
+  /// Null on ambiguous historical invitations. Never admit new link attendees without an explicit grant.
+  linkJoinOpen Boolean? @default(false)
   phase String @default("COLLECTING")
   invitationVersion Int @default(0)
   chosenStart DateTime?

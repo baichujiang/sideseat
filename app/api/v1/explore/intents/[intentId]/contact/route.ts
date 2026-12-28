@@ -5,7 +5,7 @@ import { v1Error } from "@/lib/api/v1/http";
 import { runIdempotentV1Mutation } from "@/lib/api/v1/idempotent-mutation";
 import { requirePersistentIntentSupport } from "@/lib/api/v1/persistent-intents";
 import { isV2FeatureEnabled } from "@/lib/v2/feature-flags";
-import { prepareExploreOpportunity, MutualOpportunityError } from "@/lib/v2/mutual-opportunities";
+import { prepareExploreOpportunity, MutualOpportunityError, replayOpportunity } from "@/lib/v2/mutual-opportunities";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +24,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ int
   try {
     return await runIdempotentV1Mutation({ request, actorId: auth.user.id,
       scope: `explore-intent-contact:${intentId}`, requestBody: { intentId },
+      onReplay: body => replayOpportunity(auth.user.id, body),
       execute: async () => {
         const opportunity = await prepareExploreOpportunity(auth.user.id, intentId);
         return { status: 200, body: opportunity as unknown as Prisma.InputJsonValue };

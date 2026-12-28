@@ -205,7 +205,8 @@ describe("production readiness guard", () => {
     assert.equal(enabled.status, 0, enabled.stderr);
     for (const alternate of [{ ADMIN_USERNAMES: "operator" }, { ADMIN_EMAILS: "ops@sideseat.example" }]) {
       const byAlias = commercial({ ...sales, ADMIN_USER_IDS: "", ...alternate });
-      assert.equal(byAlias.status, 0, byAlias.stderr);
+      assert.notEqual(byAlias.status, 0);
+      assert.match(byAlias.stderr, /ADMIN_USER_IDS/);
     }
     const delivery = (overrides: Partial<NodeJS.ProcessEnv>) => spawnSync(process.execPath, ["scripts/check-production-readiness.mjs", "--plus-delivery"], {
       cwd: repoRoot, env: validProductionEnv({ ...sales, STOREKIT_PLUS_SALES_ENABLED: "0", ...overrides }), encoding: "utf8",

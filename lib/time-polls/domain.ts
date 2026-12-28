@@ -1,6 +1,8 @@
 import { checkPublishedText } from "@/lib/validators/published-text";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { z } from "zod";
+import type { FixedPollInstants } from "./local-time";
+export { collectionTimeError } from "./local-time";
 
 const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const date = new Date(value + "T12:00:00Z");
@@ -64,14 +66,19 @@ export const sendPollInvitationsSchema = z.object({
   end: z.string().datetime().optional(),
   attendeeIds: z.array(z.string().min(1).max(100)).max(20),
   version: z.number().int().min(0),
-  // Omitted keeps a closed roster. Older clients need an explicit limit for open links.
+  // A limit alone is the legacy first-invitation contract. Rescheduling must
+  // never infer access from the time mode or reopen a previously closed roster.
+  linkJoinOpen: z.boolean().optional(),
+  previousAttendeeIds: z.array(z.string().min(1).max(100)).max(20).optional(),
   linkParticipantCount: z.number().int().min(2).max(20).optional(),
   arrangement: z.object({
     title: z.string().trim().min(1).max(120).superRefine(checkPublishedText),
     activityType: z.string().trim().min(1).max(120).superRefine(checkPublishedText),
     location: z.string().trim().max(200).superRefine(checkPublishedText),
   }).strict().optional(),
-}).strict().refine((value) => value.attendeeIds.length > 0 || value.linkParticipantCount !== undefined, { path: ["attendeeIds"], message: "Choose invitees or a participant count for the invitation link." })
+}).strict().refine(value => value.linkJoinOpen === undefined || value.linkJoinOpen === (value.linkParticipantCount !== undefined),
+  { path: ["linkJoinOpen"], message: "Choose a participant limit only for open invitations." })
+  .refine((value) => value.attendeeIds.length > 0 || value.linkParticipantCount !== undefined, { path: ["attendeeIds"], message: "Choose invitees or a participant count for the invitation link." })
   .refine((value) => !value.end || new Date(value.end) > new Date(value.start), { path: ["end"], message: "End time must follow start time." });
 export const respondPollInvitationSchema = z.object({
   status: z.enum(["ACCEPTED", "DECLINED"]),
@@ -79,13 +86,17 @@ export const respondPollInvitationSchema = z.object({
 }).strict();
 export const cancelPollPlanSchema = z.object({ version: z.number().int().min(1) }).strict();
 
-export function buildPollSlots(input: Pick<z.infer<typeof createTimePollSchema>, "dates" | "timeZone" | "startMinute" | "endMinute">): PollSlot[] {
+export function buildPollSlots(input: Pick<z.infer<typeof createTimePollSchema>, "dates" | "timeZone" | "startMinute" | "endMinute">, fixed?: FixedPollInstants): PollSlot[] {
   const slots: PollSlot[] = [];
   const clock = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
   for (const date of [...new Set(input.dates)].sort()) {
     const nextDay = new Date(date + "T12:00:00Z"); nextDay.setUTCDate(nextDay.getUTCDate() + 1);
-    const start = fromZonedTime(`${date}T${clock(input.startMinute)}:00`, input.timeZone);
-    const end = fromZonedTime(input.endMinute === 1440 ? `${nextDay.toISOString().slice(0, 10)}T00:00:00` : `${date}T${clock(input.endMinute)}:00`, input.timeZone);
+    // Respect explicit fixed-time choices without narrowing a legacy, wider survey window.
+    const boundary = (local: string, chosen?: Date) =>
+      chosen && formatInTimeZone(chosen, input.timeZone, "yyyy-MM-dd'T'HH:mm:ss.SSS") === local + ".000"
+        ? chosen : fromZonedTime(local, input.timeZone);
+    const start = boundary(`${date}T${clock(input.startMinute)}:00`, fixed?.start);
+    const end = boundary(input.endMinute === 1440 ? `${nextDay.toISOString().slice(0, 10)}T00:00:00` : `${date}T${clock(input.endMinute)}:00`, fixed?.end);
     const occurrences = new Map<string, number>();
     for (let instant = start.getTime(); instant < end.getTime(); instant += 900_000) {
       const label = formatInTimeZone(instant, input.timeZone, "HH:mm");

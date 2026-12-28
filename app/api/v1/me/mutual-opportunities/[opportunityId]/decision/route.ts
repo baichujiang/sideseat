@@ -10,6 +10,7 @@ import { isV2FeatureEnabled } from "@/lib/v2/feature-flags";
 import { matchAndNotifyForUser } from "@/lib/v2/mutual-opportunity-auto-match";
 import {
   decideMutualOpportunity,
+  replayOpportunity,
   MutualOpportunityError,
   withdrawMutualOpportunityDecision,
 } from "@/lib/v2/mutual-opportunities";
@@ -76,6 +77,7 @@ export async function POST(
       actorId: auth.user.id,
       scope: `mutual-opportunity-decision:${id.value}`,
       requestBody: parsed.data,
+      onReplay: body => replayOpportunity(auth.user.id, body),
       execute: async () => {
         const result = await decideMutualOpportunity({
           userId: auth.user.id,
@@ -138,6 +140,7 @@ export async function DELETE(
       actorId: auth.user.id,
       scope: `mutual-opportunity-withdraw:${id.value}`,
       requestBody: { opportunityId: id.value },
+      onReplay: body => replayOpportunity(auth.user.id, body),
       execute: async () => {
         const result = await withdrawMutualOpportunityDecision({
           userId: auth.user.id,

@@ -205,6 +205,25 @@ test("location choices remain separate from legacy activity lists, and adding on
   assert.equal(suggested?.interestedBy[0].isMe, true);
 });
 
+test("ambiguous collection boundaries cannot be written; explicit fixed times keep the selected occurrence", async () => {
+  const input = { title: "Coffee", timeZone: "Europe/Berlin", dates: ["2099-10-25"], startMinute: 135, endMinute: 165,
+    durationMinutes: 30, expectedCount: 2, fixedStart: "2099-10-25T00:15:00.000Z" };
+  const f = fixture();
+  for (const override of [{ planningMode: "COLLECT" }, { planningMode: "FIXED", collaboration: config }]) {
+    await assert.rejects(f.service.createTimePoll("owner", { ...input, ...override }, "https://example.test"), /occurs twice/);
+    assert.equal(f.poll.token, "token");
+  }
+  for (const hour of ["00", "01"]) {
+    const fixedStart = `2099-10-25T${hour}:15:00.000Z`, fixedEnd = `2099-10-25T${hour}:45:00.000Z`;
+    const g = fixture();
+    await g.service.createTimePoll("owner", { ...input, fixedStart, planningMode: "FIXED" }, "https://example.test");
+    assert.equal(g.poll.chosenStart?.toISOString(), fixedStart);
+    assert.equal(g.poll.chosenEnd?.toISOString(), fixedEnd);
+    assert.equal(g.poll.slots[0].start, fixedStart);
+    assert.equal(g.poll.slots.at(-1)?.end, fixedEnd);
+  }
+});
+
 test("fixed time with an open location stays collecting; a fully specified plan can invite directly", async () => {
   const base = { title: "喝咖啡", timeZone: "Europe/Berlin", dates: ["2099-11-01"], startMinute: 540, endMinute: 720,
     durationMinutes: 60, fixedStart: "2099-11-01T08:00:00.000Z", planningMode: "FIXED",
@@ -221,7 +240,7 @@ test("the organizer's final arrangement is stored with a new invitation version 
   f.poll.collaboration.finalized = true; f.poll.activityChosenAt = new Date();
   f.poll.chosenStart = new Date("2099-11-01T08:00:00Z"); f.poll.chosenEnd = new Date("2099-11-01T09:00:00Z");
   f.poll.invitations.push({ id: "peer-invite", userId: "peer", guestId: null, displayName: "Peer", selected: true, status: "ACCEPTED", version: 2 });
-  await f.service.sendPollInvitations("token", "owner", { version: 2, attendeeIds: ["peer-invite"], linkParticipantCount: 3,
+  await f.service.sendPollInvitations("token", "owner", { version: 2, attendeeIds: ["peer-invite"], linkJoinOpen: true, linkParticipantCount: 3,
     start: "2099-11-01T09:00:00Z", end: "2099-11-01T10:00:00Z", arrangement: { title: "一起吃饭", activityType: "晚饭", location: "新地点" } }, "https://example.test");
   assert.equal(f.poll.title, "一起吃饭"); assert.equal(f.poll.location, "新地点"); assert.equal(f.poll.collaboration.activityType, "晚饭");
   assert.equal(f.poll.invitationVersion, 3); assert.equal(f.poll.invitations.find(person => person.userId === "peer")?.status, "INVITED");

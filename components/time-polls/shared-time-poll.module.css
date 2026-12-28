@@ -84,7 +84,8 @@
 
 .mine { box-shadow: inset 0 0 0 2px var(--poll-selected); border-color: var(--poll-selected); }
 .minePartial { box-shadow: inset 0 0 0 2px var(--poll-on-partial); border-color: var(--poll-on-partial); }
-.mineMark, .partialMark { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 50%; font-size: 11px; font-weight: 700; }
+/* A hold can remove a mark mid-drag. Keep touch events on the stable cell. */
+.mineMark, .partialMark { pointer-events: none; display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border-radius: 50%; font-size: 11px; font-weight: 700; }
 .mineMark { background: var(--poll-selected); color: var(--poll-on-selected); }
 .partialMark { background: var(--poll-partial); color: var(--poll-on-partial); }
 

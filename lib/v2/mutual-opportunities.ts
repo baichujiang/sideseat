@@ -22,7 +22,7 @@ import { repeatEligibility } from "@/lib/plans/repeat-eligibility";
 import { isV2FeatureEnabled } from "@/lib/v2/feature-flags";
 import { activityFit, activityFitProjection } from "@/lib/v2/activity-fit";
 import { discoveryFit } from "@/lib/v2/discovery-fit";
-import { realExploreIntentWhere } from "@/lib/v2/explore-intent-access";
+import { canBrowseExplore, exploreAudienceSelect, realExploreIntentWhere, sharesExploreAudience } from "@/lib/v2/explore-intent-access";
 import { compatibleIntentTiming, type OpportunityTimeContext } from "@/lib/v2/intent-timing";
 import {
   classifyActivityMatch,
@@ -58,7 +58,7 @@ const intentionCardSelect = {
   status: true, expiresAt: true,
   topic: true, activityText: true, studyGoal: true, sportTag: true,
   sportOtherNote: true, timePreference: true, timeWindows: true,
-  note: true, exploreVisible: true, course: { select: { code: true, name: true } },
+  note: true, exploreVisible: true, exploreResponseToId: true, course: { select: { code: true, name: true } },
 } satisfies Prisma.WeeklyIntentSelect;
 
 const opportunityInclude = {
@@ -67,13 +67,11 @@ const opportunityInclude = {
   userA: {
     select: {
       id: true,
-      username: true,
+      ...exploreAudienceSelect,
       nickname: true,
       avatarUrl: true,
       major: true,
       semester: true,
-      verifiedStudent: true,
-      school: true,
       membership: { select: membershipSelect },
       userLanguages: { select: { tag: true } },
     },
@@ -81,13 +79,11 @@ const opportunityInclude = {
   userB: {
     select: {
       id: true,
-      username: true,
+      ...exploreAudienceSelect,
       nickname: true,
       avatarUrl: true,
       major: true,
       semester: true,
-      verifiedStudent: true,
-      school: true,
       membership: { select: membershipSelect },
       userLanguages: { select: { tag: true } },
     },
@@ -214,6 +210,46 @@ function sharedLanguages(first: LimitedUser, second: LimitedUser): string[] {
   return first.userLanguages.map((row) => row.tag).filter((tag) => secondTags.has(tag));
 }
 
+function canViewExploreContent(row: OpportunityRow, viewerId: string) {
+  const viewerIsA = row.userAId === viewerId;
+  const peerIntent = viewerIsA ? row.intentB : row.intentA;
+  return peerIntent.exploreVisible && !peerIntent.exploreResponseToId && sharesExploreAudience(
+    viewerIsA ? row.userA : row.userB, viewerIsA ? row.userB : row.userA,
+  );
+}
+
+function canReadSavedOpportunity(row: OpportunityRow, viewerId: string) {
+  // A prepared Explore card is not a conversation. Retain the bookmark
+  // itself, but stop serving the card when its audience changes.
+  const preparedBy = (row.contextSnapshot as Prisma.JsonObject)?.explorePreparedBy;
+  return preparedBy !== viewerId || !!row.messageRequest || canViewExploreContent(row, viewerId);
+}
+
+function unblockedOpportunityAccess(userId: string): Prisma.MutualOpportunityWhereInput {
+  const peer = {
+    blocksInitiated: { none: { blockedId: userId } }, blocksReceived: { none: { blockerId: userId } },
+  };
+  return { OR: [{ userAId: userId, userB: peer }, { userBId: userId, userA: peer }] };
+}
+
+/** Keep the receipt of the original action, never a superseded grant to read notes. */
+export async function replayOpportunity(userId: string, cached: Prisma.JsonValue): Promise<Prisma.JsonValue> {
+  if (!cached || typeof cached !== "object" || Array.isArray(cached) || typeof cached.id !== "string") {
+    throw new MutualOpportunityError("NOT_FOUND");
+  }
+  const row = await prisma.mutualOpportunity.findFirst({
+    where: { ...unblockedOpportunityAccess(userId), id: cached.id },
+    include: opportunityInclude,
+  });
+  if (!row || !canReadSavedOpportunity(row, userId)) throw new MutualOpportunityError("NOT_FOUND");
+  const original = cached.peerIntention;
+  if (!original || typeof original !== "object" || Array.isArray(original)) return cached;
+  const current = viewerProjection(row, userId).peerIntention;
+  if (!current) return { ...cached, peerIntention: null };
+  if (original.descriptionPreview === current.descriptionPreview) return cached;
+  return { ...cached, peerIntention: { ...original, descriptionPreview: null } };
+}
+
 function viewerProjection(row: OpportunityRow, viewerId: string) {
   const viewerIsA = row.userAId === viewerId;
   const peer = viewerIsA ? row.userB : row.userA;
@@ -231,6 +267,7 @@ function viewerProjection(row: OpportunityRow, viewerId: string) {
         : ownDecision === MutualOpportunityDecisionValue.YES
           ? "DECIDED"
           : "CLOSED";
+  const mayReadNote = !isExpired && peerIntention.status === "ACTIVE" && canViewExploreContent(row, viewerId);
   const hideExploreIdentity = state !== "READY_TO_COORDINATE" && !row.messageRequest &&
     typeof (row.contextSnapshot as Prisma.JsonObject)?.exploreIntentId === "string";
 
@@ -273,7 +310,8 @@ function viewerProjection(row: OpportunityRow, viewerId: string) {
       campus: peer.school,
       languages: peer.userLanguages.slice(0, 1).map(language => language.tag),
     },
-    peerIntention: state === "CLOSED" || peerIntention.status === "ENDED" || (state === "UNAVAILABLE" && !isExpired) ? null : {
+    peerIntention: state === "CLOSED" || peerIntention.status === "ENDED" || (state === "UNAVAILABLE" && !isExpired) ||
+      !canReadSavedOpportunity(row, viewerId) ? null : {
       activity: {
         topic: peerIntention.topic,
         activityText: peerIntention.activityText,
@@ -284,7 +322,7 @@ function viewerProjection(row: OpportunityRow, viewerId: string) {
       timePreference: peerIntention.timePreference ?? { kind: "EXACT" },
       timeWindows: peerIntention.timeWindows,
       course: peerIntention.course,
-      descriptionPreview: peerIntention.exploreVisible ? peerIntention.note?.trim().slice(0, 96) || null : null,
+      descriptionPreview: mayReadNote ? peerIntention.note?.trim().slice(0, 96) || null : null,
     },
     isBookmarked: row.bookmarks.some(bookmark => bookmark.userId === viewerId),
     messageRequest: row.messageRequest ? {
@@ -997,7 +1035,8 @@ export async function listMutualOpportunities(userId: string, generate: boolean)
   ]);
   const blockedIds = new Set(blocks.map(block => block.blockerId === userId ? block.blockedId : block.blockerId));
   const rows = [...new Map([...current, ...saved].map(row => [row.id, row])).values()]
-    .filter(row => !blockedIds.has(row.userAId) && !blockedIds.has(row.userBId));
+    .filter(row => !blockedIds.has(row.userAId) && !blockedIds.has(row.userBId))
+    .filter(row => canReadSavedOpportunity(row, userId));
   const hasDiscovery = rows.some(row => activityFitProjection(row.contextSnapshot, true)?.policyVersion === "DISCOVERY_FIT_V1");
   return {
     opportunities: rows
@@ -1380,7 +1419,7 @@ export async function listOpportunityMessageRequests(userId: string) {
   const rows = await prisma.mutualOpportunity.findMany({
     where: {
       AND: [
-        { OR: [{ userAId: userId }, { userBId: userId }] },
+        unblockedOpportunityAccess(userId),
         { OR: [
           { messageRequest: { is: { senderId: userId, status: { in: ["PENDING", "IGNORED"] } } } },
           { status: "PENDING", expiresAt: { gt: new Date() }, messageRequest: { is: { status: "PENDING" } } },
@@ -1398,7 +1437,7 @@ export async function getOpportunityConversation(userId: string, opportunityId: 
   await expireStaleForUser(userId, new Date());
   const row = await prisma.mutualOpportunity.findFirst({
     where: { id: opportunityId, AND: [
-      { OR: [{ userAId: userId }, { userBId: userId }] },
+      unblockedOpportunityAccess(userId),
       { OR: [{ messageRequest: { isNot: null } }, { status: "MUTUAL" }] },
     ] },
     include: opportunityInclude,
@@ -1428,6 +1467,9 @@ export async function interactWithOpportunity(options: {
       throw new MutualOpportunityError("NOT_FOUND");
     }
     if (options.action === "UNBOOKMARK") {
+      if (!await tx.mutualOpportunity.count({ where: { ...unblockedOpportunityAccess(options.userId), id: row.id } })) {
+        throw new MutualOpportunityError("NOT_FOUND");
+      }
       await tx.mutualOpportunityBookmark.deleteMany({ where: { opportunityId: row.id, userId: options.userId } });
     } else {
       const now = new Date();
@@ -1452,7 +1494,7 @@ export async function interactWithOpportunity(options: {
       if (isDraft) {
         const viewer = row.userAId === options.userId ? row.userA : row.userB;
         const targetId = row.userAId === options.userId ? row.intentBId : row.intentAId;
-        const stillPublic = viewer.school && await tx.weeklyIntent.count({ where: {
+        const stillPublic = canBrowseExplore(viewer) && viewer.school && await tx.weeklyIntent.count({ where: {
           ...realExploreIntentWhere(options.userId, { username: viewer.username, school: viewer.school }, now), id: targetId,
         } });
         if (!stillPublic) throw new MutualOpportunityError("NO_LONGER_AVAILABLE");

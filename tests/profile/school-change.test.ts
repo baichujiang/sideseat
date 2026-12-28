@@ -38,6 +38,12 @@ describe("school change social state", () => {
           return { count: 2 };
         },
       },
+      weeklyIntent: {
+        updateMany: async (args: unknown) => {
+          calls.revokeOldAudience = args;
+          return { count: 1 };
+        },
+      },
       invitation: {
         updateMany: async (args: unknown) => {
           calls.expireInvitations = args;
@@ -93,6 +99,10 @@ describe("school change social state", () => {
         closureReason: "SCHOOL_CHANGED",
         closedAt: now,
       },
+    });
+    assert.deepEqual(calls.revokeOldAudience, {
+      where: { userId: "user-1", exploreVisible: true },
+      data: { exploreVisible: false, version: { increment: 1 } },
     });
     assert.deepEqual(calls.expireInvitations, {
       where: {

@@ -9,7 +9,6 @@ import {
 describe("school-scoped verification state", () => {
   test("a school without a saved state resets the mirrored user identity", () => {
     assert.deepEqual(userVerificationFieldsFromState(null), {
-      email: null,
       verifiedStudent: false,
       studentVerificationStatus: "UNVERIFIED",
       studentVerificationMethod: null,
@@ -58,7 +57,6 @@ describe("school-scoped verification state", () => {
     assert.deepEqual(updateCall, {
       where: { id: "user-1" },
       data: {
-        email: "student@tum.de",
         verifiedStudent: true,
         studentVerificationStatus: "VERIFIED",
         studentVerificationMethod: "SCHOOL_EMAIL",

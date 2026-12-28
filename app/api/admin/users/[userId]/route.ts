@@ -106,7 +106,6 @@ export async function PATCH(
 
       const targetSchool = values.school ?? target.school;
       const verificationTouched =
-        values.email !== undefined ||
         values.studentVerificationStatus !== undefined ||
         values.verifiedStudent !== undefined ||
         values.studentVerificationNotes !== undefined;
@@ -114,7 +113,6 @@ export async function PATCH(
 
       if (targetSchool && verificationTouched) {
         await upsertSchoolVerificationState(tx, userId, targetSchool, {
-          email: result.email ?? null,
           verifiedStudent: result.verifiedStudent,
           studentVerificationStatus: result.studentVerificationStatus,
           studentVerificationMethod: result.studentVerificationMethod,

@@ -18,6 +18,8 @@ export async function runIdempotentV1Mutation<T extends Prisma.InputJsonValue>(o
   scope: string;
   requestBody: unknown;
   execute: () => Promise<{ status: number; body: T }>;
+  /** Re-check audience-dependent data without re-running a completed write. */
+  onReplay?: (body: Prisma.JsonValue) => Promise<Prisma.JsonValue>;
 }): Promise<NextResponse> {
   const key = readIdempotencyKey(options.request);
   if (!key) {
@@ -56,7 +58,8 @@ export async function runIdempotentV1Mutation<T extends Prisma.InputJsonValue>(o
     });
   }
   if (claim.kind === "replay") {
-    return v1Success(claim.body, {
+    const body = options.onReplay ? await options.onReplay(claim.body) : claim.body;
+    return v1Success(body, {
       request: options.request,
       status: claim.status,
       headers: { "Idempotency-Replayed": "true" },

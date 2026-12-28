@@ -7,7 +7,7 @@ import { parseV1Json, v1Error } from "@/lib/api/v1/http";
 import { runIdempotentV1Mutation } from "@/lib/api/v1/idempotent-mutation";
 import { opportunityInteractionSchema } from "@/lib/validators/mutual-opportunity";
 import { matchAndNotifyForUser } from "@/lib/v2/mutual-opportunity-auto-match";
-import { interactWithOpportunity, MutualOpportunityError } from "@/lib/v2/mutual-opportunities";
+import { interactWithOpportunity, MutualOpportunityError, replayOpportunity } from "@/lib/v2/mutual-opportunities";
 import { isV2FeatureEnabled } from "@/lib/v2/feature-flags";
 import { notifyUserPush, scheduleNewDirectChatMessageNotification } from "@/lib/push/notify-user";
 
@@ -28,6 +28,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ opp
     return await runIdempotentV1Mutation({
       request, actorId: auth.user.id, scope: `opportunity-interaction:${opportunityId}`,
       requestBody: parsed.data,
+      onReplay: body => replayOpportunity(auth.user.id, body),
       execute: async () => {
         const result = await interactWithOpportunity({ userId: auth.user.id, opportunityId, ...parsed.data });
         if (parsed.data.action === "IGNORE") {

@@ -42,7 +42,7 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const otpOk = await verifyEmailOtp(email, parsed.data.code, "change_email");
+    const otpOk = await verifyEmailOtp(email, parsed.data.code, "change_email", user);
     if (!otpOk) {
       return error(
         "Invalid or expired verification code.",
@@ -61,12 +61,18 @@ export async function PATCH(request: Request) {
     }
 
     await prisma.user.update({
-      where: { id: user.id },
+      where: { id: user.id, AND: { email: user.email }, hashedPassword: user.hashedPassword,
+        recoveryEmailVerifiedAt: user.recoveryEmailVerifiedAt },
+      // Changing a login alias is not permission to change recovery.
+      // That requires the current password and the separate recovery challenge.
       data: { email },
     });
 
     return ok({ email });
   } catch (cause) {
+    if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === "P2002") {
+      return error("That email is unavailable.", 409, LOGIN_EMAIL_CHANGE_ERROR_CODES.EMAIL_ALREADY_REGISTERED);
+    }
     if (isDatabaseUnreachable(cause)) {
       warnDatabaseUnreachableThrottled("PATCH /api/profile/login-email");
       return error(

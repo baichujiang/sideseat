@@ -6,12 +6,16 @@ import styles from "./password-field.module.css";
 
 type PasswordFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & {
   label: string;
+  language?: "en" | "de" | "zh-CN";
 };
 
-export function PasswordField({ label, id, ...props }: PasswordFieldProps) {
+export function PasswordField({ label, id, language, ...props }: PasswordFieldProps) {
   const generatedId = useId();
   const inputId = id ?? generatedId;
   const [visible, setVisible] = useState(false);
+  const action = language === "en" ? (visible ? "Hide " : "Show ") + label
+    : language === "de" ? label + (visible ? " ausblenden" : " anzeigen")
+      : (visible ? "隐藏" : "显示") + label;
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const form = input.current?.form;
@@ -28,10 +32,10 @@ export function PasswordField({ label, id, ...props }: PasswordFieldProps) {
         <button
           type="button"
           className={styles.toggle}
-          aria-label={`${visible ? "隐藏" : "显示"}${label}`}
+          aria-label={action}
           aria-controls={inputId}
           aria-pressed={visible}
-          title={visible ? "隐藏密码" : "显示密码"}
+          title={action}
           disabled={props.disabled}
           onClick={() => setVisible((current) => !current)}
         >

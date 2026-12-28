@@ -600,8 +600,18 @@ html:has(.sideseat-web .sw-dialog[open]) {
 }
 .sw-form-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 15px;
+}
+.sw-form-row > .sw-field,
+.sw-form-row input[type="datetime-local"] {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 540px) {
+  .sw-form-row:has(input[type="datetime-local"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .sw-form-actions {
   display: flex;
@@ -1305,4 +1315,39 @@ html:has(.sideseat-web .sw-dialog[open]) {
     transition: none !important;
     scroll-behavior: auto !important;
   }
+}
+
+.sw-language {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 20px;
+}
+.sw-language button,
+.sw-login .sw-forgot {
+  color: #48553e !important;
+  font-size: 13px;
+  min-height: 44px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sw-language button { padding: 0 10px; }
+.sw-language button[aria-pressed="true"] {
+  background: #e7eddc;
+  text-decoration: none;
+  border-radius: 10px;
+  font-weight: 600;
+}
+.sw-login .sw-login-links { flex-wrap: wrap; gap: 8px 18px; }
+.sw-login .sw-login-links,
+.sw-login .sw-login-trust,
+.sw-login .sw-auth-switch { font-size: 13px; color: #526047; }
+.sw-login .sw-login-links a { min-height: 44px; display: inline-flex; align-items: center; }
+.sw-login :is(.sw-login-form, .sw-login-story) { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .sw-login .sw-login-illustration { display: none; }
+  .sw-login .sw-login-story { min-height: auto; }
+  .sw-login .sw-login-copy { padding-top: 20px; }
+  .sw-login .sw-login-form { padding-top: 12px; }
+  .sw-signup .sw-form-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }

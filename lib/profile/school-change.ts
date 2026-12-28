@@ -89,6 +89,13 @@ export async function archivePreviousSchoolSocialState(
     },
   });
 
+  // Consent to show an intention at the previous school cannot be carried
+  // into a new audience. Keep the activity and invalidate old edit forms.
+  await tx.weeklyIntent.updateMany({
+    where: { userId: options.userId, exploreVisible: true },
+    data: { exploreVisible: false, version: { increment: 1 } },
+  });
+
   const expiredInvitations = await tx.invitation.updateMany({
     where: {
       status: InvitationStatus.PENDING,

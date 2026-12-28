@@ -36,7 +36,7 @@ export async function POST(request: Request) {
       return error("Invalid or expired verification code.", 400, SIGNUP_EMAIL_ERROR_CODES.CODE_INVALID);
     }
 
-    const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    const existing = await prisma.user.findFirst({ where: { OR: [{ email }, { recoveryEmail: email }] }, select: { id: true } });
     if (existing) {
       return error(
         "That email is already registered.",
@@ -70,6 +70,8 @@ export async function POST(request: Request) {
       data: {
         username,
         email,
+        recoveryEmail: email,
+        recoveryEmailVerifiedAt: new Date(),
         hashedPassword: await hashPassword(values.password),
         avatarUrl: randomAvatarId(),
         nickname: nicknameCheck.nickname,

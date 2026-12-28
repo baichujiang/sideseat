@@ -91,17 +91,25 @@ export async function createSession(userId: string) {
   return { accessToken, expiresIn };
 }
 
-/** Signs out other devices; keeps the refresh cookie used for this request when present. */
-export async function revokeOtherSessions(userId: string) {
+/** Compare the password hash again at commit time, so an in-flight change
+ * cannot overwrite a concurrent reset or leave previous devices signed in. */
+export async function changePasswordAndRevokeOtherSessions(userId: string, previousHash: string, hashedPassword: string) {
   const cookieStore = await cookies();
   const token = readRefreshRaw(cookieStore);
   const currentHash = token ? hashToken(token) : null;
 
-  await prisma.session.deleteMany({
-    where: currentHash
-      ? { userId, tokenHash: { not: currentHash } }
-      : { userId },
-  });
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: userId, hashedPassword: previousHash, isGuest: false },
+      data: { hashedPassword },
+      select: { id: true },
+    }),
+    prisma.session.deleteMany({
+      where: currentHash ? { userId, NOT: { tokenHash: currentHash, clientKind: "WEB" } } : { userId },
+    }),
+    // This web flow keeps only its browser cookie. No iOS registration belongs to it.
+    prisma.nativePushDevice.deleteMany({ where: { userId } }),
+  ]);
 }
 
 export async function destroySession() {

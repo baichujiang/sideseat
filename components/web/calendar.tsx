@@ -32,6 +32,7 @@ import {
   messageOf,
   refreshWebData,
   useWebResource,
+  WebApiError,
   webRequest,
 } from "@/lib/web/client";
 import { Empty, ErrorNotice, Field, Loading, Modal, PageHeading } from "./ui";
@@ -66,6 +67,7 @@ function EventForm({
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [review, setReview] = useState<{ message: string; confirm: () => void } | null>(null);
   const [scope, setScope] = useState("this"),
     [repeat, setRepeat] = useState(event?.repeatRule ?? "NONE"),
     [deleting, setDeleting] = useState(false);
@@ -81,35 +83,55 @@ function EventForm({
       : null;
   async function submit(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
-    setBusy(true);
-    setError("");
+    if (busy || review) return;
     const form = new FormData(formEvent.currentTarget);
-    try {
-      await webRequest(
-        `/api/v1/calendar/events${event ? `/${encodeURIComponent(event.id)}?scope=${scope}` : ""}`,
-        event ? "PATCH" : "POST",
-        {
-          title: form.get("title"),
-          location: form.get("location"),
-          note: form.get("note"),
-          startAt: fromZonedTime(String(form.get("start")), zone).toISOString(),
-          endAt: fromZonedTime(String(form.get("end")), zone).toISOString(),
-          repeat,
-          repeatUntil: form.get("until")
-            ? fromZonedTime(`${form.get("until")}T23:59:59`, zone).toISOString()
-            : "",
-          categoryId: form.get("category") || null,
-          withUserIds: companions,
-        },
-      );
-      refreshWebData();
-      saved();
-      close();
-    } catch (cause) {
-      setError(messageOf(cause));
-    } finally {
-      setBusy(false);
+    async function apply(revision?: string) {
+      setBusy(true);
+      setError("");
+      setReview(null);
+      const choice = !event || scope === "this" ? ""
+        : revision ? "&exceptions=detach&revision=" + revision : "&exceptions=review";
+      const baseline = event?.editRevision ? "&editRevision=" + encodeURIComponent(event.editRevision) : "";
+      try {
+        await webRequest(
+          `/api/v1/calendar/events${event ? `/${encodeURIComponent(event.id)}?scope=${scope}${choice}${baseline}` : ""}`,
+          event ? "PATCH" : "POST",
+          {
+            title: form.get("title"),
+            location: form.get("location"),
+            note: form.get("note"),
+            startAt: event && zonedInput(event.startISO) === form.get("start")
+              ? event.startISO : fromZonedTime(String(form.get("start")), zone).toISOString(),
+            endAt: event && zonedInput(event.endISO) === form.get("end")
+              ? event.endISO : fromZonedTime(String(form.get("end")), zone).toISOString(),
+            repeat,
+            repeatUntil: event?.repeatUntilISO && dayID(event.repeatUntilISO) === form.get("until")
+              ? event.repeatUntilISO
+              : form.get("until") ? fromZonedTime(`${form.get("until")}T23:59:59`, zone).toISOString()
+              : "",
+            categoryId: form.get("category") || null,
+            withUserIds: companions,
+          },
+        );
+        refreshWebData();
+        saved();
+        close();
+      } catch (cause) {
+        const match = cause instanceof WebApiError && cause.status === 409 && cause.code === "STATE_CONFLICT"
+          ? cause.field?.match(/^exceptions\.([a-f0-9]{64})$/) : null;
+        if (match && !revision) {
+          setReview({ message: messageOf(cause), confirm: () => void apply(match[1]) });
+        } else {
+          setError(messageOf(cause));
+          // Keep the draft open, but refresh the calendar behind it so reopening
+          // starts from the version that actually won the concurrent edit.
+          if (cause instanceof WebApiError && cause.status === 409 && cause.field === "editRevision") saved();
+        }
+      } finally {
+        setBusy(false);
+      }
     }
+    await apply();
   }
   return (
     <Modal title={event ? event.title : "给生活，留一点时间。"} onClose={close}>
@@ -132,7 +154,8 @@ function EventForm({
           这是课程安排，请在「我 → 我的课程」中管理课表。
         </p>
       ) : (
-        <form onSubmit={(formEvent) => void submit(formEvent)}>
+        <form onSubmit={(formEvent) => void submit(formEvent)}
+          onChange={() => { setReview(null); setDeleting(false); setError(""); }}>
           <Field label="日程名称">
             <input
               name="title"
@@ -230,7 +253,7 @@ function EventForm({
           {payload.companionOptions.length ? (
             <details>
               <summary className="sw-muted">
-                一起的人（个人日历关联，不会代替对方接受邀请）
+                一起的人（仅自己可见，不发送邀请或通知）
               </summary>
               {payload.companionOptions.map((person) => (
                 <label className="sw-check" key={person.id}>
@@ -251,7 +274,17 @@ function EventForm({
             </details>
           ) : null}
           <ErrorNotice message={error} />
-          {deleting ? (
+          {review ? (
+            <div role="alert">
+              <p className="sw-error">{review.message}</p>
+              <div className="sw-form-actions" style={{ flexWrap: "wrap" }}>
+                <button className="sw-button" type="button" onClick={() => setReview(null)}>返回编辑</button>
+                <button className="sw-button sw-primary" type="button" disabled={busy} onClick={review.confirm}>
+                  保留为独立日程并保存
+                </button>
+              </div>
+            </div>
+          ) : deleting ? (
             <div className="sw-error">
               <span>
                 确定删除
@@ -291,6 +324,7 @@ function EventForm({
               <button
                 className="sw-button sw-danger"
                 type="button"
+                disabled={busy || !!review}
                 onClick={() => setDeleting(true)}
               >
                 <X size={14} />
@@ -300,7 +334,7 @@ function EventForm({
             <button className="sw-button" type="button" onClick={close}>
               取消
             </button>
-            <button className="sw-button sw-primary" disabled={busy}>
+            <button className="sw-button sw-primary" disabled={busy || !!review}>
               {busy ? "保存中…" : "保存日程"}
               <Check size={15} />
             </button>
@@ -320,8 +354,11 @@ function SmartCalendar({
   const [result, setResult] = useState<ParsedScheduleDraft[] | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const sourceRevision = useRef(0);
   async function parse(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const parsing = ++sourceRevision.current;
+    setResult(null);
     setBusy(true);
     setError("");
     const form = new FormData(event.currentTarget);
@@ -333,9 +370,9 @@ function SmartCalendar({
         "POST",
         { text: form.get("text"), locale: "zh-CN", allowDashScope: form.has("allowDashScope") },
       );
-      setResult(data.events);
+      if (parsing === sourceRevision.current) setResult(data.events);
     } catch (cause) {
-      setError(messageOf(cause));
+      if (parsing === sourceRevision.current) setError(messageOf(cause));
     } finally {
       setBusy(false);
     }
@@ -346,6 +383,11 @@ function SmartCalendar({
         <Field label="告诉我你的安排">
           <textarea
             name="text"
+            onChange={() => {
+              sourceRevision.current++;
+              setResult(null);
+              setError("");
+            }}
             required
             placeholder="例如：明天下午三点在图书馆复习两小时"
             maxLength={2000}
@@ -500,6 +542,7 @@ function CalendarSettings({
   const file = useRef<HTMLInputElement>(null);
   async function run(work: () => Promise<void>) {
     setBusy(true);
+    setNotice("");
     setError("");
     try {
       await work();
@@ -605,13 +648,17 @@ function CalendarSettings({
           accept=".ics,text/calendar"
           onChange={(event) => {
             const selected = event.target.files?.[0];
+            event.target.value = "";
             if (selected)
               void run(async () => {
                 const ics = await selected.text();
-                await webRequest("/api/v1/calendar/import", "POST", { ics });
+                const { imported, skipped } = await webRequest<{ imported: number; skipped: number }>(
+                  "/api/v1/calendar/import", "POST", { ics },
+                );
                 saved();
                 refreshWebData();
-                setNotice("日历已导入。");
+                setNotice(`日历已导入 ${imported} 项，跳过 ${skipped} 项。` +
+                  (skipped ? "请核对原文件。已取消、格式不支持或超过单次 200 项上限的日程可能被跳过。" : ""));
               });
           }}
         />
@@ -989,6 +1036,7 @@ export function CalendarPage() {
               <button
                 className="sw-icon-button"
                 aria-label="日历设置"
+                disabled={!schedule.data}
                 onClick={() => setSettings(true)}
               >
                 <Settings2 size={16} />

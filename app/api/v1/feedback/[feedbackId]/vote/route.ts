@@ -33,12 +33,12 @@ export async function POST(
     return await runIdempotentV1Mutation({
       request,
       actorId: auth.user.id,
-      scope: `native-feedback-vote:${feedbackId}`,
+      scope: `private-support-vote:${feedbackId}`,
       requestBody: parsed.data,
       execute: async () => ({
         status: 200,
         body: await voteFeedbackPost({
-          userId: auth.user.id,
+          viewer: auth.user,
           feedbackId,
           value: parsed.data.value,
         }),

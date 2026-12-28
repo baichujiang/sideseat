@@ -3,10 +3,12 @@ import { z } from "zod";
 
 import { requireV1User } from "@/lib/api/v1/auth";
 import {
+  CalendarSeriesConflict,
   deleteCalendarEventForUser,
   InvalidCalendarCategoryError,
   InvalidCalendarCompanionsError,
   type CalendarDeleteScope,
+  type CalendarExceptionChoice,
   type CalendarUpdateScope,
   updateCalendarEventForUser,
 } from "@/lib/api/v1/calendar-event-service";
@@ -99,6 +101,25 @@ export async function PATCH(
     });
   }
   const scope: CalendarUpdateScope = parsedScope.data;
+  const query = new URL(request.url).searchParams;
+  const editRevision = query.get("editRevision") ?? undefined;
+  if (editRevision !== undefined && !/^[a-f0-9]{64}$/.test(editRevision)) {
+    return v1Error(request, { status: 422, code: "INVALID_REQUEST", field: "editRevision",
+      message: "Use the edit revision of the event you opened." });
+  }
+  const mode = query.get("exceptions");
+  const revision = query.get("revision");
+  let exceptions: CalendarExceptionChoice | undefined;
+  if (mode !== null || revision !== null) {
+    if (scope !== "this" && mode === "review" && revision === null) {
+      exceptions = { mode };
+    } else if (scope !== "this" && mode === "detach" && revision && /^[a-f0-9]{64}$/.test(revision)) {
+      exceptions = { mode, revision };
+    } else {
+      return v1Error(request, { status: 422, code: "INVALID_REQUEST", field: "exceptions",
+        message: "Choose review, or detach with the reviewed revision, for a recurring series." });
+    }
+  }
 
   try {
     const result = await prisma.$transaction(async (tx) => {
@@ -106,7 +127,9 @@ export async function PATCH(
         scope: `native-calendar-event-update:${eventId}`,
         actorId: auth.user.id,
         key: idempotencyKey,
-        requestHash: hashIdempotencyRequest({ values, scope }),
+        requestHash: hashIdempotencyRequest({
+          values, scope, ...(exceptions && { exceptions }), ...(editRevision && { editRevision }),
+        }),
       });
       if (claim.kind !== "owner") return claim;
       const updated = await updateCalendarEventForUser(tx, {
@@ -114,6 +137,8 @@ export async function PATCH(
         userId: auth.user.id,
         values,
         scope,
+        editRevision,
+        exceptions,
       });
       if (!updated) {
         await tx.apiIdempotencyRecord.delete({ where: { id: claim.recordId } });
@@ -136,6 +161,11 @@ export async function PATCH(
     if (result.kind !== "updated") return claimResponse(request, result);
     return v1Success(result.body, { request });
   } catch (cause) {
+    if (cause instanceof CalendarSeriesConflict) {
+      return v1Error(request, { status: 409, code: "STATE_CONFLICT",
+        field: cause.review ? "exceptions." + cause.review.revision : cause.stale ? "editRevision" : "repeat",
+        message: cause.description(request.headers.get("Accept-Language")) });
+    }
     if (cause instanceof InvalidCalendarCompanionsError) {
       return v1Error(request, {
         code: "INVALID_REQUEST",
@@ -225,6 +255,10 @@ export async function DELETE(
     if (result.kind !== "deleted") return claimResponse(request, result);
     return v1Success(result.body, { request });
   } catch (cause) {
+    if (cause instanceof CalendarSeriesConflict) {
+      return v1Error(request, { status: 409, code: "STATE_CONFLICT", field: "repeat",
+        message: cause.description(request.headers.get("Accept-Language")) });
+    }
     console.error("DELETE /api/v1/calendar/events/[eventId]", cause);
     return v1Error(request, {
       code: "INTERNAL_ERROR",

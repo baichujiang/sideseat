@@ -106,7 +106,12 @@ test("Cohort follows confirmed, current-version acceptances and separates real c
     eligible14: 2, repeated14: 0, eligible30: 1, paid30: 1 });
   assert.deepEqual(current.ledger, { charged: 3, revoked: 1, euroMilliunits: 5980, otherCurrency: 0, unknownPrice: 0, sandbox: 1, mismatches: 1 });
   assert.equal(current.gifted, 1);
-  assert.equal((await subscriptionReport(admin, 30, now)).cohort.shared, 1);
+  const month = await subscriptionReport(admin, 30, now);
+  assert.equal(month.cohort.shared, 1);
+  assert.deepEqual(month.maturity, { from: ago(60), to: ago(30) });
+  assert.equal(month.cohort.eligible30, 1);
+  assert.equal(month.cohort.paid30, 1);
+  assert.equal(month.ledger.charged, 2);
   // A migration cannot backfill when an invitation was first shared.
   // Reopening two old bookings adds an observable share, not two bookings.
   const returning = await person("returning");
@@ -127,6 +132,11 @@ test("Cohort follows confirmed, current-version acceptances and separates real c
   assert.equal(updated.ledger.mismatches, 0);
   assert.equal(updated.cohort.freeRepeated, 1);
   assert.equal(updated.cohort.repeated14, 1);
+  for (const days of [29, 30, 31, 60, 61]) await plan(await person("boundary_" + days), days);
+  const boundaries = await subscriptionReport(admin, 30, now);
+  assert.equal(boundaries.cohort.eligible30, 4); // 30, 31, 48, 60
+  assert.equal(boundaries.cohort.paid30, 1);
+  assert.equal((await subscriptionReport(admin, 90, now)).cohort.eligible30, 5);
   const result = await lookupSubscription(admin, "Production", chain + "1", now);
   assert("status" in result && result.status === "已开通");
   const refunded = await lookupSubscription(admin, "Production", chain + "2", now);

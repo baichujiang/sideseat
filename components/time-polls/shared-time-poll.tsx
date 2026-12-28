@@ -13,7 +13,7 @@ import { useSharedTimePoll } from "@/components/time-polls/use-shared-time-poll"
 import { CollaborativeSharedPlan } from "@/components/time-polls/collaborative-shared-plan";
 import { PlanSafety, useHiddenPlan } from "./plan-safety";
 import styles from "./shared-time-poll.module.css";
-import { pollClock, pollDate } from "@/lib/time-polls/browser-types";
+import { invitationAccess, pollClock, pollDate } from "@/lib/time-polls/browser-types";
 
 export function SharedTimePoll({ token, language: initialLanguage, recoveryPage = false }: { token: string; language: PollLanguage; recoveryPage?: boolean }) {
   const [language, setLanguage] = useState(initialLanguage);
@@ -30,13 +30,9 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
   const fixedTime = poll?.planningMode === "FIXED" && !!poll.chosenStart && !!poll.chosenEnd;
   const choosingActivity = collecting && poll?.activitySelection?.isOpen === true;
   const closed = poll?.phase === "CANCELLED" || poll?.phase === "EXPIRED" || (poll?.phase === "CONFIRMED" && !!poll.chosenStart && Date.parse(poll.chosenStart) <= Date.now());
-  const mine = switchingParticipant ? undefined : poll?.invitations.find((person) => person.isMe);
+  const { mine, open, target, remaining, full: fullForViewer, included } = poll ? invitationAccess(poll, switchingParticipant)
+    : { mine: undefined, open: false, target: null, remaining: null, full: false, included: false };
   const accepted = poll?.invitations.filter((person) => person.selected && person.status === "ACCEPTED").length ?? 0;
-  const occupied = poll?.invitations.filter((person) => person.selected).length ?? 0;
-  const target = poll?.planningMode === "FIXED" ? poll.expectedCount : occupied;
-  const remaining = target == null ? null : Math.max(0, target - occupied);
-  const fullForViewer = poll?.planningMode === "FIXED" && !mine?.selected && remaining === 0;
-  const included = mine?.selected || (poll?.planningMode === "FIXED" && (remaining === null || remaining > 0));
   const fullMessage = t("当前名额已满，请联系发起人。", "This plan is full. Contact the organizer.");
   const people = collecting || (poll?.phase === "EXPIRED" && !poll.chosenStart) ? poll.participants : poll?.invitations;
   const editorPoll = poll && switchingParticipant ? { ...poll, viewerId: null, mySlotIds: [], didRespond: false, participants: poll.participants.map((person) => ({ ...person, isMe: false })) } : poll;
@@ -108,7 +104,7 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
         </section>
 
         {fullForViewer && !closed ? <p className="mb-4 text-sm text-muted-foreground" role="status" data-testid="plan-invitation-full">{fullMessage}</p> : null}
-        {error ? <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-stone-900">{errorText}{!saved && !editing ? <button type="button" disabled={saving} onClick={() => { if (requireName()) void state.retry(name); }} className="ml-3 min-h-11 underline">{t("重试保存", "Retry save")}</button> : null}</div> : null}
+        {error ? <div role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-stone-900">{errorText}{state.retryReply && replying ? <button type="button" disabled={disabled} onClick={() => { if (requireName()) void state.retryReply?.(name); }} className="ml-3 min-h-11 underline">{t("重试保存", "Retry save")}</button> : null}</div> : null}
         <div className={"grid grid-cols-1 items-start gap-5 " + (compactEntry || (collecting && fixedTime) ? "" : "md:grid-cols-[minmax(0,1fr)_minmax(240px,0.7fr)] lg:grid-cols-[minmax(0,1fr)_224px]")}>
           <div className="min-w-0 space-y-4">
             {!closed ? needsName || editingName ? <section className="border-b pb-3">
@@ -116,7 +112,7 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
                 <label htmlFor="poll-nickname" className="block text-sm font-medium">{t("你的名字", "Your name")}</label>
                 <div className="flex flex-wrap items-center gap-2"><input ref={nameInput} id="poll-nickname" autoComplete="nickname" maxLength={60} required value={name} onChange={(event) => { setName(event.target.value); setNameRequired(false); }} aria-invalid={nameRequired} aria-describedby={nameRequired ? "poll-name-error" : undefined} placeholder={t("例如：小林", "For example: Lin")} className="min-h-12 w-full max-w-sm rounded-xl border bg-background px-3 text-base" />
                 {editingName ? <Button type="submit" disabled={disabled || !name.trim()} className={"min-h-12 rounded-xl " + styles.finishButton}>{busy ? t("保存中…", "Saving…") : t("保存名字", "Save name")}</Button> : null}
-                {poll.viewerId ? <Button type="button" variant="ghost" onClick={state.cancelNameEditing}>{t("取消", "Cancel")}</Button> : null}</div>
+                {poll.viewerId ? <Button type="button" variant="ghost" disabled={disabled} onClick={state.cancelNameEditing}>{t("取消", "Cancel")}</Button> : null}</div>
                 {nameRequired ? <p id="poll-name-error" role="alert" className="text-sm text-amber-700">{t("请先填写名字。", "Please enter your name first.")}</p> : null}
                 {poll.legacyGuestNeedsRecovery ? <p role="status" className="text-sm leading-6" data-testid="legacy-guest-recovery">{t("恢复旧记录，请向发起人索取个人恢复链接。", "Ask the organizer for your personal recovery link to restore your earlier response.")}</p> : null}
                 {!editingName ? <details className="text-xs leading-5 text-muted-foreground"><summary className="min-h-11 cursor-pointer py-3">{t("恢复之前的填写", "Restore an earlier response")}</summary><p className="pb-1">{t("使用个人恢复链接继续填写；没有链接请联系发起人。同名不会恢复原记录。", "Use your personal recovery link, or ask the organizer for one. Entering the same name will not restore your response.")}</p></details> : null}
@@ -149,7 +145,8 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
                   <p className="text-xs text-muted-foreground">{poll.summary.participantCount} {zh ? "人已提交" : language === "de" ? (poll.summary.participantCount === 1 ? "Antwort" : "Antworten") : poll.summary.participantCount === 1 ? "response submitted" : "responses submitted"}</p>
                 </div>
               </div>
-              <AvailabilityEditor poll={editorPoll!} selected={selected} onChange={state.saveSelection} onEditingChange={state.setEditingAvailability} disabled={busy || editingName} language={language} />
+              {saving && needsName ? <p role="status">{t("正在创建填写记录，请稍候再修改。", "Creating your response. Wait before editing.")}</p> : null}
+              <AvailabilityEditor poll={editorPoll!} selected={selected} onChange={state.saveSelection} onEditingChange={state.setEditingAvailability} disabled={busy || (saving && needsName) || editingName} language={language} />
             </section> : null}
 
             {!collecting ? <section className="space-y-4 rounded-2xl border bg-background p-5 sm:p-6" data-testid="plan-invitation">
@@ -159,7 +156,9 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
               </section> : null}
               {["EXPIRED", "CANCELLED"].includes(poll.phase) ? null : <>
                 <p className={"inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium " + styles.phase}><Users className="h-4 w-4" aria-hidden />{target === null ? accepted : `${accepted}/${target}`} {t("人确认参加", "attending")}</p>
-                {poll.planningMode === "FIXED" && remaining !== null && remaining > 0 ? <p className="text-sm leading-6 text-muted-foreground" data-testid="plan-invitation-remaining">{zh ? `还有 ${remaining} 个名额` : language === "de" ? (remaining === 1 ? "1 Platz frei" : `${remaining} Plätze frei`) : remaining === 1 ? "1 place available" : `${remaining} places available`}</p> : null}
+                {open && remaining !== null && remaining > 0 ? <p className="text-sm leading-6 text-muted-foreground" data-testid="plan-invitation-remaining">{zh ? `还有 ${remaining} 个名额` : language === "de" ? (remaining === 1 ? "1 Platz frei" : `${remaining} Plätze frei`) : remaining === 1 ? "1 place available" : `${remaining} places available`}</p> : null}
+                {open && mine?.status === "DECLINED" ? <p className="text-sm">{t("开始前有余位时才能重新加入。", "Rejoining depends on availability before the start.")}</p> : null}
+                {!open && !included && !poll.viewerId ? <p className="text-sm">{t("仅限获邀者参加。", "Only invited people can participate.")}</p> : null}
                 {!fullForViewer && poll.viewerId && !included ? <p className="text-sm leading-6 text-muted-foreground">{t("你不在本次邀请名单中，已提交的空闲仍保留。", "You are not on this invitation list. Your submitted availability is saved.")}</p> : null}
               </>}
             </section> : null}
@@ -188,7 +187,7 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
             {deferred ? <div className="flex flex-wrap items-center justify-between gap-2"><p role="status" className="text-sm">{t("尚未回复", "Not replied yet")}</p><Button variant="ghost" onClick={() => setDeferred(false)}>{t("回复邀请", "Reply to invitation")}</Button></div> : <>
               {mine?.status === "ACCEPTED" ? <p role="status" className="mb-2 flex items-center gap-2 text-sm font-semibold">{poll.phase === "CONFIRMED" ? <CheckCircle2 className="h-5 w-5" aria-hidden /> : <Clock3 className="h-5 w-5" aria-hidden />}{poll.phase === "CONFIRMED" ? t("已确认参加", "You're attending") : t("已确认参加，待发起人发布计划", "You're attending · awaiting the organizer's final plan")}</p> : null}
               <div className={mine?.status === "ACCEPTED" ? "flex justify-end" : "grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-3"}>
-                <Button variant="outline" disabled={disabled || mine?.status === "DECLINED"} onClick={() => { if (requireName()) void state.reply("DECLINED", name); }} className="h-auto min-h-12 min-w-0 whitespace-normal rounded-xl px-3 py-2 leading-snug">{mine?.status === "DECLINED" ? t("已婉拒", "Declined") : mine?.status === "ACCEPTED" ? t("取消参加", "Cancel attendance") : t("不参加", "Decline")}</Button>
+                <Button variant="outline" disabled={disabled || mine?.status === "DECLINED"} onClick={() => { if (requireName() && (mine?.status !== "ACCEPTED" || !open || window.confirm(t("取消参加将释放名额。开始前如有余位才能重新加入，确定取消吗？", "Cancel attendance? Your place will be released. You can only rejoin before the start if a place is available.")))) void state.reply("DECLINED", name); }} className="h-auto min-h-12 min-w-0 whitespace-normal rounded-xl px-3 py-2 leading-snug">{mine?.status === "DECLINED" ? t("已婉拒", "Declined") : mine?.status === "ACCEPTED" ? t("取消参加", "Cancel attendance") : t("不参加", "Decline")}</Button>
                 {mine?.status !== "ACCEPTED" ? <Button disabled={disabled} onClick={() => { if (requireName()) void state.reply("ACCEPTED", name); }} className={"h-auto min-h-12 min-w-0 whitespace-normal rounded-xl px-3 py-2 leading-snug " + styles.finishButton}>{t("确认参加", "Confirm participation")}</Button> : null}
               </div>
               {!mine || mine.status === "INVITED" ? <Button variant="ghost" className="mt-1 min-h-11 w-full" onClick={() => setDeferred(true)}>{t("暂不回复", "Reply later")}</Button> : null}

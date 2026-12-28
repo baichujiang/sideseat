@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
+import { supportScope } from "@/lib/feedback/access";
 import { format } from "date-fns";
 import { ProductFeedbackTopic } from "@prisma/client";
 
@@ -24,7 +26,8 @@ export default async function AdminFeedbackPage({
 }: {
   searchParams?: Promise<{ topic?: string; q?: string }>;
 }) {
-  await requireAdminUser();
+  const admin = await requireAdminUser();
+  if (!supportScope(admin).support) notFound();
   const params = (await searchParams) ?? {};
   const topicParam = Object.values(ProductFeedbackTopic).includes(params.topic as ProductFeedbackTopic)
     ? (params.topic as ProductFeedbackTopic)

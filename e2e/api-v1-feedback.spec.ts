@@ -176,8 +176,8 @@ test("list and create product feedback", async ({ request }) => {
     },
     data: {
       topic: "other",
-      title: "Untouched ranking comparison",
-      message: "This post remains untouched to verify comprehensive ordering behavior.",
+      title: "New support conversation",
+      message: "Private conversations should be ordered by activity, even without votes.",
     },
   });
   expect(untouched.status()).toBe(201);
@@ -191,5 +191,7 @@ test("list and create product feedback", async ({ request }) => {
   const rankedIDs = ((await ranked.json()) as { data: { posts: Array<{ id: string }> } }).data.posts.map(
     (post) => post.id,
   );
-  expect(rankedIDs.indexOf(created.data.id)).toBeLessThan(rankedIDs.indexOf(untouchedID));
+  expect(rankedIDs).toContain(created.data.id);
+  expect(rankedIDs).toContain(untouchedID);
+  expect(rankedIDs.indexOf(untouchedID)).toBeLessThan(rankedIDs.indexOf(created.data.id));
 });

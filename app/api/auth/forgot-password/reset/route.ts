@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 
 import { verifyEmailOtp } from "@/lib/auth/email-otp";
+import { recoveryAccount } from "@/lib/auth/recovery-email";
 import { hashPassword } from "@/lib/auth/password";
 import { PASSWORD_RESET_ERROR_CODES } from "@/lib/auth/password-reset-error-codes";
 import { normalizeSignupEmail } from "@/lib/auth/normalize-email";
@@ -29,21 +30,8 @@ export async function POST(request: Request) {
       return error("Enter a valid email address.", 422, PASSWORD_RESET_ERROR_CODES.INVALID_REQUEST);
     }
 
-    const otpOk = await verifyEmailOtp(email, parsed.data.code, "reset_password");
-    if (!otpOk) {
-      return error(
-        "Invalid or expired verification code.",
-        400,
-        PASSWORD_RESET_ERROR_CODES.CODE_INVALID,
-      );
-    }
-
-    const user = await prisma.user.findUnique({
-      where: { email },
-      select: { id: true, isGuest: true, onboardingComplete: true },
-    });
-
-    if (!user || user.isGuest) {
+    const user = await recoveryAccount(email);
+    if (!user || !await verifyEmailOtp(email, parsed.data.code, "reset_password", user)) {
       return error(
         "Invalid or expired verification code.",
         400,
@@ -55,21 +43,27 @@ export async function POST(request: Request) {
 
     await prisma.$transaction([
       prisma.user.update({
-        where: { id: user.id },
+        where: { id: user.id, recoveryEmail: email, recoveryEmailVerifiedAt: user.recoveryEmailVerifiedAt,
+          hashedPassword: user.hashedPassword, isGuest: false },
         data: { hashedPassword },
       }),
       prisma.session.deleteMany({ where: { userId: user.id } }),
+      prisma.nativePushDevice.deleteMany({ where: { userId: user.id } }),
     ]);
 
     const { accessToken, expiresIn } = await createSession(user.id);
 
     return ok({
       userId: user.id,
+      username: user.username,
       onboardingComplete: user.onboardingComplete,
       accessToken,
       expiresIn,
     });
   } catch (cause) {
+    if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === "P2025") {
+      return error("Invalid or expired verification code.", 400, PASSWORD_RESET_ERROR_CODES.CODE_INVALID);
+    }
     if (isDatabaseUnreachable(cause)) {
       warnDatabaseUnreachableThrottled("POST /api/auth/forgot-password/reset");
       return error(

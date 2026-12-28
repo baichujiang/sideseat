@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { formatInTimeZone } from "date-fns-tz";
+import { RepeatedPollTime, resolvePollTime } from "./poll-local-time";
 import {
   ArrowLeft,
   ArrowRight,
@@ -25,7 +26,7 @@ import { WeeklyPlanList, WeeklyPlanEntry } from "./weekly-plan";
 import { CollaborativeFinalFields } from "./collaboration-final-fields";
 import workspaceStyles from "./collaboration-workspace.module.css";
 import type { WeeklyPlan } from "@/lib/time-polls/weekly-plan";
-import type { SharedTimePoll } from "@/lib/time-polls/browser-types";
+import { invitationAccess, invitationEditorDefaults, type SharedTimePoll } from "@/lib/time-polls/browser-types";
 import {
   clock,
   messageOf,
@@ -516,6 +517,7 @@ function PollWorkspace({
   }
   const [openInviteLink, setOpenInviteLink] = useState(true),
     [limitAttendees, setLimitAttendees] = useState(false);
+  const [capacity, setCapacity] = useState<string | null>(null);
   const contacts = useWebResource<{
     contacts: {
       connectionId: string;
@@ -529,13 +531,12 @@ function PollWorkspace({
     }[];
   }>(showShare ? "/api/v1/contacts" : null, 0);
   const [contactIds, setContactIds] = useState<string[]>([]);
-  const [invitees, setInvitees] = useState<string[]>(
-    (poll.invitees ?? [])
-      .filter((person) => isCollaboration
-        ? poll.phase === "COLLECTING" || person.selected
-        : person.didRespond)
-      .map((person) => person.id),
-  );
+  const [invitees, setInvitees] = useState<string[]>([]);
+  const [baseline, setBaseline] = useState<{ version: number; ids: string[] }>({ version: 0, ids: [] });
+  const [publishVersion, setPublishVersion] = useState<number | null>(null);
+  const [localStart, setLocalStart] = useState(""), [localEnd, setLocalEnd] = useState("");
+  const roster = (poll.invitees ?? []).filter(person => !person.isMe && person.selected).map(person => person.id).sort();
+  const staleEditor = baseline.version !== poll.invitationVersion || baseline.ids.join(",") !== roster.join(",");
   useEffect(() => {
     try {
       const raw = localStorage.getItem(draftKey);
@@ -616,16 +617,23 @@ function PollWorkspace({
   async function invite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const start = fromZonedTime(
-        String(form.get("start")),
-        poll.timeZone,
-      ).toISOString(),
-      end = fromZonedTime(String(form.get("end")), poll.timeZone).toISOString();
+    if (busy || staleEditor || overLimit) return;
+    let start: string, end: string;
+    try {
+      start = resolvePollTime(form, "start", String(form.get("start")), poll.timeZone).toISOString();
+      end = resolvePollTime(form, "end", String(form.get("end")), poll.timeZone).toISOString();
+      if (end <= start) throw new Error("结束时间需要晚于开始时间。");
+    } catch (cause) {
+      setError(messageOf(cause));
+      return;
+    }
     const result = await action("/invitations", "POST", {
       start,
       end,
       attendeeIds: invitees,
-      version: poll.invitationVersion,
+      version: baseline.version,
+      previousAttendeeIds: baseline.ids,
+      linkJoinOpen: openInviteLink,
       ...(isCollaboration ? { arrangement: { title: String(form.get("title") ?? "").trim(), activityType: String(form.get("activityType") ?? "").trim(), location: String(form.get("location") ?? "").trim() } } : {}),
       ...(openInviteLink
         ? { linkParticipantCount: limitAttendees ? Number(form.get("capacity")) : 20 }
@@ -637,22 +645,24 @@ function PollWorkspace({
     ["CANCELLED", "EXPIRED"].includes(poll.phase) ||
     (poll.phase === "CONFIRMED" &&
       !!poll.chosenStart &&
-      Date.parse(poll.chosenStart) < Date.now());
-  const mine = poll.invitations.find((person) => person.isMe);
+      Date.parse(poll.chosenStart) <= Date.now());
+  const { mine, open: openLink, full, included } = invitationAccess(poll);
   const first = poll.slots.find((slot) => Date.parse(slot.start) > Date.now());
   const firstDayEnd = first && poll.slots.filter((slot) => slot.date === first.date).at(-1)?.end;
   const initialStart = poll.chosenStart ?? first?.start;
   const initialEnd = poll.chosenEnd ?? firstDayEnd;
+  const timeLocked = poll.planningMode === "FIXED" && !isCollaboration;
   const canInvite = poll.isOwner && !closed && ["COLLECTING", "INVITING"].includes(poll.phase);
   const minimumAttendees = Math.max(
     2,
     1 + invitees.filter((id) => !poll.invitees?.some((person) => person.id === id && person.isMe)).length,
   );
+  const overLimit = openInviteLink && limitAttendees && capacity !== null && Number(capacity) < minimumAttendees;
   return (
     <>
       {(!isCollaboration || !showFinal) ? <div className={isCollaboration ? workspaceStyles.heading : undefined}><PageHeading
         title={poll.title}
-        description={isCollaboration ? undefined : [poll.location, poll.timeZone].filter(Boolean).join(" · ")}
+        description={[isCollaboration ? null : poll.location, poll.timeZone].filter(Boolean).join(" · ")}
       >
         {poll.isOwner && poll.phase === "CONFIRMED" && poll.invitations.some(person =>
           !person.isMe && person.selected && person.status === "ACCEPTED"
@@ -705,7 +715,7 @@ function PollWorkspace({
                 <p>
                   {clock(poll.chosenStart, poll.timeZone)} —{" "}
                   {formatInTimeZone(poll.chosenStart, poll.timeZone, "yyyy-MM-dd") !== formatInTimeZone(poll.chosenEnd, poll.timeZone, "yyyy-MM-dd") ? prettyDate(poll.chosenEnd, poll.timeZone) + " " : ""}
-                  {clock(poll.chosenEnd, poll.timeZone)}
+                  {clock(poll.chosenEnd, poll.timeZone)} · {poll.timeZone}
                 </p>
               </div>
             </div>
@@ -807,22 +817,21 @@ function PollWorkspace({
           {!poll.isOwner &&
           !closed &&
           ["INVITING", "CONFIRMED"].includes(poll.phase) ? (
+            !included ? <p className="sw-muted" role="status">{full ? "当前名额已满，有空位后可再确认。" : "你不在本次邀请名单中。可联系发起人。"}</p> :
             <div className="sw-rsvp">
               <p>
                 {mine?.status === "ACCEPTED"
                   ? "你已确认参加。安排将同步到 SideSeat 日历。"
-                  : "看清最终时间，确认后才会加入你的 SideSeat 日历。"}
+                  : mine?.status === "DECLINED" && openLink ? "已婉拒。开始前如有余位可重新加入。" : "确认参加并由发起人发布后，安排会同步到你的日历。"}
               </p>
               <div className="sw-row">
                 <button
                   className="sw-button"
                   disabled={busy || mine?.status === "DECLINED"}
-                  onClick={() =>
-                    void action("/invitation-response", "PUT", {
-                      status: "DECLINED",
-                      version: poll.invitationVersion,
-                    })
-                  }
+                  onClick={() => {
+                    if (openLink && mine?.status === "ACCEPTED" && !window.confirm("取消参加将释放名额。开始前如有余位才能重新加入，确定取消吗？")) return;
+                    void action("/invitation-response", "PUT", { status: "DECLINED", version: poll.invitationVersion });
+                  }}
                 >
                   这次不参加
                 </button>
@@ -872,43 +881,34 @@ function PollWorkspace({
           </section>}
           {canInvite ? (
             <section className="sw-panel sw-stack" aria-label="计划操作">
-              {isCollaboration || poll.phase === "COLLECTING" || poll.planningMode !== "FIXED" ? (
+              {poll.needsLinkReview && <p role="status">旧邀请的报名范围需要核对。现有名单和确认保留，暂不接受名单外报名。</p>}
               <button
                 className={`sw-button ${poll.phase === "COLLECTING" ? "sw-primary" : ""}`}
                 style={{ width: "100%" }}
                 disabled={busy || (!isCollaboration && !!poll.activitySelection?.isOpen)}
                 onClick={() => {
-                  setInvitees(
-                    (poll.invitees ?? [])
-                      .filter(
-                        (person) =>
-                          (isCollaboration ? poll.phase === "COLLECTING" || person.selected : person.didRespond || poll.invitations.some(
-                            (invitation) =>
-                              invitation.id === person.id &&
-                              invitation.selected,
-                          )),
-                      )
-                      .map((person) => person.id),
-                  );
-                  setOpenInviteLink(poll.phase === "COLLECTING" || poll.planningMode === "FIXED");
-                  setLimitAttendees(poll.planningMode === "FIXED" && poll.expectedCount !== null && poll.expectedCount < 20);
+                  setBaseline({ version: poll.invitationVersion, ids: roster });
+                  setInvitees((poll.invitees ?? []).filter(person => !person.isMe &&
+                    (poll.phase === "COLLECTING" ? isCollaboration || person.didRespond : person.selected)).map(person => person.id));
+                  const invitation = invitationEditorDefaults(poll);
+                  setOpenInviteLink(invitation.open);
+                  setLimitAttendees(invitation.limit !== null);
+                  setCapacity(invitation.limit === null ? null : String(invitation.limit));
+                  setLocalStart(initialStart ? formatInTimeZone(initialStart, poll.timeZone, "yyyy-MM-dd'T'HH:mm") : "");
+                  setLocalEnd(initialEnd ? formatInTimeZone(initialEnd, poll.timeZone, "yyyy-MM-dd'T'HH:mm") : "");
+                  setError("");
                   setShowFinal(true);
                 }}
               >
                 <CalendarDays size={15} />
                 {isCollaboration ? poll.phase === "INVITING" ? "修改最终安排" : "确认最终安排" : poll.activitySelection?.isOpen ? "选定活动后邀请" : poll.phase === "INVITING" ? "修改邀请" : poll.chosenStart ? "设置邀请" : "设置时间与邀请"}
               </button>
-              ) : null}
               {poll.phase === "INVITING" ? (
                 <button
                   className="sw-button sw-primary"
                   style={{ width: "100%" }}
                   disabled={busy}
-                  onClick={() =>
-                    void action("/publish", "POST", {
-                      version: poll.invitationVersion,
-                    })
-                  }
+                  onClick={() => { setError(""); setPublishVersion(poll.invitationVersion); }}
                 >
                   <Send size={15} />
                   {isCollaboration ? "确认并发布" : "发布最终计划"}
@@ -1035,6 +1035,23 @@ function PollWorkspace({
           </> : null}
         </Modal>
       ) : null}
+      {publishVersion !== null ? (
+        <Modal title="发布前核对安排" onClose={() => { if (!busy) setPublishVersion(null); }}>
+          {publishVersion === poll.invitationVersion && poll.phase === "INVITING" && !closed ? <>
+            <p>{poll.title} · {poll.location || "地点待定"}</p>
+            {poll.chosenStart && poll.chosenEnd && <p>{formatInTimeZone(poll.chosenStart, poll.timeZone, "yyyy-MM-dd HH:mm XXX")} – {formatInTimeZone(poll.chosenEnd, poll.timeZone, "yyyy-MM-dd HH:mm XXX")} · {poll.timeZone}</p>}
+            <p>已有 {poll.invitations.filter(p => p.selected && p.status === "ACCEPTED").length} 人确认（含你）。发布会同步已确认账号的日历并通知已确认的同伴。待回复者稍后仍可确认。</p>
+            <p>发布后不能直接改期。要修改时间，请先返回。</p>
+            <ErrorNotice message={error} />
+            <div className="sw-form-actions">
+              <button type="button" className="sw-button" disabled={busy} onClick={() => setPublishVersion(null)}>返回检查</button>
+              <button type="button" className="sw-button sw-primary" disabled={busy} onClick={async () => {
+                if (await action("/publish", "POST", { version: publishVersion })) setPublishVersion(null);
+              }}>确认发布计划</button>
+            </div>
+          </> : <p role="alert">安排已变化，请关闭并重新核对。</p>}
+        </Modal>
+      ) : null}
       {showFinal ? (
         <InvitationEditor inline={isCollaboration}
           title={isCollaboration ? "确认完整活动安排" : poll.phase === "INVITING" ? "修改邀请" : poll.planningMode === "FIXED" ? "设置邀请" : "设置时间与邀请"}
@@ -1051,13 +1068,10 @@ function PollWorkspace({
                 type="datetime-local"
                 step={900}
                 name="start"
-                readOnly={poll.planningMode === "FIXED" && !isCollaboration}
+                readOnly={timeLocked}
                 required
-                defaultValue={initialStart ? formatInTimeZone(
-                  initialStart,
-                  poll.timeZone,
-                  "yyyy-MM-dd'T'HH:mm",
-                ) : ""}
+                value={localStart}
+                onChange={event => setLocalStart(event.target.value)}
               />
             </Field>
             <Field label="结束时间">
@@ -1065,15 +1079,14 @@ function PollWorkspace({
                 type="datetime-local"
                 step={900}
                 name="end"
-                readOnly={poll.planningMode === "FIXED" && !isCollaboration}
+                readOnly={timeLocked}
                 required
-                defaultValue={initialEnd ? formatInTimeZone(
-                  initialEnd,
-                  poll.timeZone,
-                  "yyyy-MM-dd'T'HH:mm",
-                ) : ""}
+                value={localEnd}
+                onChange={event => setLocalEnd(event.target.value)}
               />
             </Field>
+            <RepeatedPollTime name="start" zone={poll.timeZone} local={localStart} locked={timeLocked ? poll.chosenStart : null} />
+            <RepeatedPollTime name="end" zone={poll.timeZone} local={localEnd} locked={timeLocked ? poll.chosenEnd : null} />
             {poll.invitees?.length ? <h3 className="sw-section-title">邀请名单</h3> : null}
             {(poll.invitees ?? []).map((person) => (
               <label key={person.id} className="sw-check">
@@ -1090,6 +1103,8 @@ function PollWorkspace({
                   }
                 />
                 {person.displayName}
+                {baseline.version > 0 && !person.isMe && !!person.selected !== invitees.includes(person.id) &&
+                  <strong>{invitees.includes(person.id) ? " · 新增邀请" : " · 本次不邀请"}</strong>}
                 {person.isMe
                   ? " · 发起人"
                   : person.didRespond
@@ -1105,6 +1120,8 @@ function PollWorkspace({
               />
               允许通过链接参加
             </label>
+            {!openInviteLink && <p className="sw-muted">仅名单内的人可以参加。持链接者仍可查看安排。</p>}
+            {staleEditor && <p role="alert">邀请或名单已变化，请关闭后重新打开，核对最新名单。</p>}
             {openInviteLink ? (
               <>
                 <p className="sw-muted">系统最多 20 人，可按需设置更小的上限。</p>
@@ -1126,14 +1143,16 @@ function PollWorkspace({
                       type="number"
                       min={minimumAttendees}
                       max={20}
-                      defaultValue={Math.min(20, Math.max(poll.expectedCount ?? minimumAttendees, minimumAttendees))}
+                      value={capacity ?? minimumAttendees}
+                      onChange={event => setCapacity(event.target.value)}
                       required
                     />
                   </Field>
                 ) : null}
               </>
             ) : null}
-            {minimumAttendees > 20 && <ErrorNotice message="最多 20 人（含你）。请先减少邀请名单中的人数。" />}
+            {minimumAttendees > 20 ? <ErrorNotice message="最多 20 人（含你）。请先减少邀请名单中的人数。" />
+              : overLimit && <ErrorNotice message="人数上限不足。请减少邀请名单中的人数或调整上限（含你）。" />}
             <ErrorNotice message={error} />
             <div className="sw-form-actions">
               <button
@@ -1143,7 +1162,7 @@ function PollWorkspace({
               >
                 取消
               </button>
-              <button className="sw-button sw-primary" disabled={busy || minimumAttendees > 20}>
+              <button className="sw-button sw-primary" disabled={busy || staleEditor || overLimit || minimumAttendees > 20 || (!openInviteLink && invitees.length === 0)}>
                 {busy ? "发送中…" : isCollaboration ? poll.phase === "INVITING" ? "更新安排，重新确认" : "确认内容并发送邀请" : poll.phase === "INVITING" ? "重新发送邀请" : "发送邀请"}
                 <Send size={15} />
               </button>

@@ -212,7 +212,8 @@ export async function revokeNativeSession(
       revokeFamily(existing.familyId, SessionRevocationReason.LOGOUT),
       pushToken
         ? prisma.nativePushDevice.deleteMany({
-            where: { userId: existing.userId, token: pushToken },
+            // Modern clients revoke the exact binding with their one-use removal key.
+            where: { userId: existing.userId, token: pushToken, revocationHash: null },
           })
         : Promise.resolve(),
     ]);

@@ -63,7 +63,9 @@ test("bookmark → first message → recipient reply preserves context and opens
       service.interactWithOpportunity({ userId, opportunityId: row.id, action, body });
     assert.equal((await act(users[0], "BOOKMARK")).isBookmarked, true);
     // Detail projection follows the peer, including a course not shared by the pair.
-    await db.user.update({ where: { id: users[1] }, data: { school: "TUM" } });
+    await db.user.updateMany({ where: { id: { in: users.slice(0, 2) } }, data: {
+      school: "TUM", onboardingComplete: true, verifiedStudent: true,
+    } });
     await db.userLanguage.create({ data: { userId: users[1], tag: "GERMAN", proficiency: "FLUENT" } });
     await db.course.create({ data: { id: detailCourseId, name: "Algorithms", code: "IN0007", school: "TUM", semesterLabel: "WS26" } });
     await db.weeklyIntent.update({ where: { id: intents[1].id }, data: {
@@ -81,7 +83,7 @@ test("bookmark → first message → recipient reply preserves context and opens
     assert.equal(privateDetails.peerIntention?.descriptionPreview, null);
     const peerList = await service.listMutualOpportunities(users[1], false);
     const reverse = peerList.opportunities.find(item => item.id === row.id)!;
-    assert.equal(reverse.peer.campus, null);
+    assert.equal(reverse.peer.campus, "TUM");
     assert.deepEqual(reverse.peer.languages, []);
     assert.equal(reverse.peerIntention?.course, null);
     assert.equal(reverse.peerIntention?.descriptionPreview, null);
@@ -96,6 +98,13 @@ test("bookmark → first message → recipient reply preserves context and opens
     assert.equal((await service.getOpportunityConversation(users[0], row.id)).messageRequest?.body, original.body);
     assert.equal((await service.listOpportunityMessageRequests(users[0])).some(item => item.id === row.id), true);
     await assert.rejects(service.getOpportunityConversation(users[2], row.id), { code: "NOT_FOUND" });
+    const requestBlock = await db.block.create({ data: { blockerId: users[1], blockedId: users[0] } });
+    for (const user of users.slice(0, 2)) {
+      assert.equal((await service.listOpportunityMessageRequests(user)).length, 0);
+      await assert.rejects(service.getOpportunityConversation(user, row.id), { code: "NOT_FOUND" });
+    }
+    await assert.rejects(act(users[0], "UNBOOKMARK"), { code: "NOT_FOUND" });
+    await db.block.delete({ where: { id: requestBlock.id } });
     assert.equal(original.direction, "INCOMING");
     assert.equal((original.intention as { activity: { activityText: string } }).activity.activityText, intents[1].activityText);
     assert.ok(!JSON.stringify(pending).includes("PRIVATE_NOTE"));

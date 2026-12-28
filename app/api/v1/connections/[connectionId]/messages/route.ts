@@ -121,7 +121,7 @@ export async function GET(
           peer: { id: peer.id, username: peer.username, nickname: peer.nickname, avatarUrl: peer.avatarUrl,
             isPlus: hasPlusAccess(peer.membership) },
         },
-        messages: pageRows.reverse().map((message) =>
+        messages: [...pageRows].reverse().map((message) =>
           directMessageV1(message, auth.user.id),
         ),
       },

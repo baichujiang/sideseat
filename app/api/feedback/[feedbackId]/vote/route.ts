@@ -21,7 +21,7 @@ export async function POST(
     if (!parsed.ok) return error(parsed.error, 422);
 
     const exists = await prisma.productFeedback.findUnique({
-      where: { id: feedbackId },
+      where: { id: feedbackId, userId: user.id },
       select: { id: true },
     });
     if (!exists) return error("Feedback not found.", 404);

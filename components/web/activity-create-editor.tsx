@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { fromZonedTime } from "date-fns-tz";
+import { formatInTimeZone } from "date-fns-tz";
+import { collectionTimeError } from "@/lib/time-polls/local-time";
+import { RepeatedPollTime, resolvePollTime } from "./poll-local-time";
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -43,6 +45,9 @@ type Draft = {
   fixedEnd: string;
   limitAttendees: boolean;
   capacity: number;
+  submissionKey?: string;
+  startInstant?: string;
+  endInstant?: string;
 };
 
 const topics = [
@@ -185,7 +190,14 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
   }, [composing, expanded]);
 
   function change(patch: Partial<Draft>) {
-    setDraft((current) => current ? { ...current, ...patch } : current);
+    setDraft((current) => {
+      if (!current) return current;
+      const next = { ...current, ...patch, submissionKey: undefined };
+      const reset = next.timeZone !== current.timeZone || next.fixedDate !== current.fixedDate || next.open.time !== current.open.time;
+      if (reset || next.fixedStart !== current.fixedStart) delete next.startInstant;
+      if (reset || next.fixedEnd !== current.fixedEnd) delete next.endInstant;
+      return next;
+    });
     setEdited(true);
     setError("");
   }
@@ -219,16 +231,28 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
       if (activityOptions.length > 20 || locationOptions.length > 20) throw new Error("每项最多添加 20 个候选。");
       const openTime = draft.open.time;
       const dates = openTime ? candidateDates(draft.from, draft.through) : candidateDates(draft.fixedDate, draft.fixedDate);
-      if (dates[0] < dateKey(new Date())) throw new Error("候选日期不能早于今天，请调整日期。");
+      if (dates[0] < formatInTimeZone(new Date(), draft.timeZone, "yyyy-MM-dd")) throw new Error("候选日期不能早于今天，请调整日期。");
       const startMinute = minutes(openTime ? draft.start : draft.fixedStart), endMinute = minutes(openTime ? draft.end : draft.fixedEnd);
       if (endMinute <= startMinute) throw new Error("结束时间需要晚于开始时间。");
-      const fixedStart = openTime ? undefined : fromZonedTime(`${draft.fixedDate}T${draft.fixedStart}:00`, draft.timeZone);
-      const fixedEnd = openTime ? undefined : fromZonedTime(`${draft.fixedDate}T${draft.fixedEnd}:00`, draft.timeZone);
+      const invalid = openTime ? collectionTimeError({ dates, startMinute, endMinute, timeZone: draft.timeZone }, new Date()) : null;
+      if (invalid === "AMBIGUOUS_LOCAL_TIME") throw new Error("候选日期中有当地钟点出现两次，请手动更换开始或结束时间。");
+      if (invalid === "EXPIRED") throw new Error("候选时段已全部结束，请选择未来的结束时间或更换日期。");
+      if (invalid) throw new Error("所选日期的当地时间不存在，请核对时区和夏令时，改选起止时间。");
+      const form = new FormData(event.currentTarget);
+      const fixedStart = openTime ? undefined : resolvePollTime(form, "start", `${draft.fixedDate}T${draft.fixedStart}`, draft.timeZone);
+      const fixedEnd = openTime ? undefined : resolvePollTime(form, "end", `${draft.fixedDate}T${draft.fixedEnd}`, draft.timeZone);
       const durationMinutes = fixedStart && fixedEnd ? (fixedEnd.getTime() - fixedStart.getTime()) / 60000 : undefined;
       if (fixedStart && (Number.isNaN(fixedStart.getTime()) || fixedStart <= new Date())) throw new Error("请选择未来的活动时间。");
       if (durationMinutes !== undefined && (durationMinutes < 30 || durationMinutes > 480 || durationMinutes % 15 !== 0)) throw new Error("已确定的活动时长需为 30 分钟至 8 小时，以 15 分钟为单位。");
       running.current = true;
       setBusy(true);
+      // Persist before sending. A successful response may never reach this page.
+      const submissionKey = typeof draft.submissionKey === "string" && /^[a-f0-9-]{36}$/i.test(draft.submissionKey)
+        ? draft.submissionKey : crypto.randomUUID();
+      const submitting = { ...draft, submissionKey };
+      setDraft(submitting);
+      try { localStorage.setItem(key, JSON.stringify(submitting)); }
+      catch { setStorageError("请保持页面打开，以便在网络恢复后重试同一场活动。"); }
       const result = await webRequest<{ token: string }>("/api/v1/time-polls", "POST", {
         title: draft.title.trim(),
         location: draft.open.location ? "" : draft.location.trim(),
@@ -247,7 +271,7 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
           activityOptions: draft.open.activity ? activityOptions : [],
           locationOptions: draft.open.location ? locationOptions : [],
         },
-      });
+      }, undefined, submissionKey);
       try { localStorage.removeItem(key); } catch { /* The created plan is now the authoritative copy. */ }
       refreshWebData();
       onCreated(result.token);
@@ -328,6 +352,10 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
         {draft.limitAttendees ? <label className={styles.formField}>最多参加几人（包括你）<input type="number" min={2} max={20} step={1} value={draft.capacity} onChange={(event) => change({ capacity: Number(event.target.value) })} required disabled={busy} /></label> : null}
         <p className={styles.hint}>当前系统最多 20 人参加，包括发起人。</p>
       </details>
+      {!draft.open.time && <>
+        <RepeatedPollTime name="start" local={`${draft.fixedDate}T${draft.fixedStart}`} zone={draft.timeZone} initial={draft.startInstant} onChange={startInstant => change({ startInstant })} />
+        <RepeatedPollTime name="end" local={`${draft.fixedDate}T${draft.fixedEnd}`} zone={draft.timeZone} initial={draft.endInstant} onChange={endInstant => change({ endInstant })} />
+      </>}
       {storageError ? <p className={styles.notice} role="alert">{storageError}</p> : null}
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
     </div>

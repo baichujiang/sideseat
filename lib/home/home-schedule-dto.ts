@@ -25,6 +25,7 @@ export type HomeClassBlock = {
 
 export type HomeStudyEntry = {
   id: string;
+  editRevision?: string;
   title: string;
   location: string | null;
   withLabel: string | null;

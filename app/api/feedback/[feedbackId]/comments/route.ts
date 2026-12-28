@@ -1,7 +1,7 @@
 import { z } from "zod";
 
+import { supportScope } from "@/lib/feedback/access";
 import { requireUser } from "@/lib/auth/session";
-import { isConfiguredAdmin } from "@/lib/constants/app";
 import { prisma } from "@/lib/db/prisma";
 import { error, ok, parseBody } from "@/lib/http";
 
@@ -21,8 +21,8 @@ export async function POST(
     const parsed = parseBody(raw, commentSchema);
     if (!parsed.ok) return error(parsed.error, 422);
 
-    const exists = await prisma.productFeedback.findUnique({
-      where: { id: feedbackId },
+    const exists = await prisma.productFeedback.findFirst({
+      where: { ...supportScope(user).where, id: feedbackId },
       select: { id: true },
     });
     if (!exists) return error("Feedback not found.", 404);
@@ -32,7 +32,7 @@ export async function POST(
         feedbackId,
         userId: user.id,
         body: parsed.data.body,
-        isOfficial: isConfiguredAdmin(user),
+        isOfficial: supportScope(user).support,
       },
       include: {
         user: { select: { id: true, username: true, nickname: true, avatarUrl: true } },

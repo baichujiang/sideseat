@@ -1,8 +1,9 @@
 import type { ProductFeedbackTopic } from "@prisma/client";
 import { z } from "zod";
 
+import { supportScope } from "@/lib/feedback/access";
 import { requireUser } from "@/lib/auth/session";
-import { APP_NAME, isConfiguredAdmin } from "@/lib/constants/app";
+import { APP_NAME } from "@/lib/constants/app";
 import { getFeedbackInboxEmail } from "@/lib/constants/support";
 import { prisma } from "@/lib/db/prisma";
 import { emailDeliveryConfigured } from "@/lib/email/resend";
@@ -33,18 +34,21 @@ export async function GET() {
       return error("Please create a full account to view feedback.", 403);
     }
 
+    const scope = supportScope(user);
     const rows = await prisma.productFeedback.findMany({
+      where: scope.where,
       include: {
         user: { select: { id: true, username: true, nickname: true, avatarUrl: true } },
-        votes: { select: { userId: true, value: true } },
+        votes: { where: scope.votes, select: { userId: true, value: true } },
         comments: {
+          where: scope.comments,
           include: {
             user: { select: { id: true, username: true, nickname: true, avatarUrl: true } },
           },
           orderBy: { createdAt: "asc" },
           take: 8,
         },
-        _count: { select: { comments: true } },
+        _count: { select: { comments: { where: scope.comments } } },
       },
       orderBy: { updatedAt: "desc" },
       take: 200,
@@ -86,14 +90,11 @@ export async function GET() {
             },
           })),
         };
-      })
-      .sort((a, b) => {
-        const rankA = a.score * 10 + a.commentCount * 2 + Date.parse(a.activeAt) / 86_400_000;
-        const rankB = b.score * 10 + b.commentCount * 2 + Date.parse(b.activeAt) / 86_400_000;
-        return rankB - rankA;
       });
 
-    return ok({ posts, viewer: { isAdmin: isConfiguredAdmin(user) } });
+    return ok({ posts, viewer: { isAdmin: scope.support } }, {
+      headers: { "Cache-Control": "private, no-store, max-age=0" },
+    });
   } catch (cause) {
     if (
       typeof cause === "object" &&

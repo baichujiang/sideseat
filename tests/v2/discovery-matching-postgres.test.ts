@@ -50,6 +50,39 @@ async function history(db: PrismaClient, a: string, b: string) {
   } });
 }
 
+test("cross-school matching keeps notes private and saved cards recheck current audience", localOnly, async () => {
+  const { createWeeklyIntent } = await import("../../lib/v2/weekly-intents");
+  const { interactWithOpportunity, listMutualOpportunities } = await import("../../lib/v2/mutual-opportunities");
+  await fixture(async ({ db, a, b }) => {
+    await createWeeklyIntent(a, { ...input(), exploreVisible: true, note: "Campus A only" });
+    await createWeeklyIntent(b, { ...input(), exploreVisible: true, note: "Campus B only" });
+    const read = async (viewer: string) => (await listMutualOpportunities(viewer, false)).opportunities[0]!;
+    const first = await read(a);
+    assert.ok(first.peerIntention);
+    assert.equal(first.peerIntention.descriptionPreview, null);
+    assert.equal((await read(b)).peerIntention?.descriptionPreview, null);
+    await interactWithOpportunity({ userId: a, opportunityId: first.id, action: "BOOKMARK" });
+    // Exercise the same, already saved opportunity under changing qualifications.
+    await db.user.update({ where: { id: b }, data: { school: "TUM" } });
+    assert.equal((await read(a)).peerIntention?.descriptionPreview, "Campus B only");
+    for (const id of [a, b]) {
+      for (const restricted of [{ hideFromDiscovery: true }, { hideFromRecommendations: true }, { verifiedStudent: false }]) {
+        await db.user.update({ where: { id }, data: restricted });
+        const saved = await read(a);
+        assert.equal(saved.isBookmarked, true);
+        assert.equal(saved.peerIntention?.descriptionPreview, null);
+        await db.user.update({ where: { id }, data: {
+          hideFromDiscovery: false, hideFromRecommendations: false, verifiedStudent: true,
+        } });
+      }
+    }
+    await db.user.update({ where: { id: a }, data: { school: "LMU" } });
+    const sent = await interactWithOpportunity({ userId: a, opportunityId: first.id, action: "SEND", body: "Hi" });
+    assert.equal(sent.peerIntention?.descriptionPreview, null);
+    assert(!JSON.stringify(sent).includes("Campus B only"));
+  });
+});
+
 test("zero-relevance publication with unanswered history reaches chat, a new Plan and both Calendars", localOnly, async () => {
   const { createWeeklyIntent } = await import("../../lib/v2/weekly-intents");
   const matching = await import("../../lib/v2/mutual-opportunities");

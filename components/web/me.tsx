@@ -20,6 +20,9 @@ import {
   UserRound,
 } from "lucide-react";
 import { StudentVerificationForm } from "@/components/forms/student-verification-form";
+import type { Language } from "@/app/support/public-page";
+import { useAuthLanguage } from "./auth-language";
+import { RecoveryEmail } from "./recovery-email";
 import { PasswordField } from "./password-field";
 import { LocaleProvider } from "@/components/i18n/locale-provider";
 import { apiFetch } from "@/lib/auth/api-fetch";
@@ -32,6 +35,7 @@ import {
   refreshWebData,
   useWebResource,
   webRequest,
+  WebApiError,
 } from "@/lib/web/client";
 import {
   Avatar,
@@ -548,7 +552,7 @@ function AccountMembership() {
               : "手动发起计划和回复邀请始终免费。活动发布且有人确认参加后，Plus 可以每周为你准备一份私密草稿。"}
           </p>
           <p className="sw-muted">
-            同一个 SideSeat 账号在网页和 iPhone 上共用权益。请在 iPhone 的「我 → 会员」查看 Plus、恢复购买或管理订阅。
+            同一个 SideSeat 账号在网页和 iPhone 上共用权益。新购入口在 iPhone 已有人确认参加的计划中，选择「下周再办」。请在 iPhone 的「我 → 会员」查看 Plus、恢复购买或管理订阅。
           </p>
           <Link className="sw-button sw-soft" href="/web/plans">
             我的计划 <ArrowRight size={14} aria-hidden />
@@ -559,7 +563,8 @@ function AccountMembership() {
   );
 }
 
-function Account() {
+function Account({ language }: { language: Language }) {
+  const { t } = useAuthLanguage(language);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [success, setSuccess] = useState(false);
@@ -567,12 +572,15 @@ function Account() {
     <>
       <AccountMembership />
       <div className="sw-line" />
-      <h2 className="sw-section-title">账号与安全</h2>
+      <RecoveryEmail language={language} />
+      <div className="sw-line" />
+      <h2 className="sw-section-title">{t("账号与安全", "Account security", "Kontosicherheit")}</h2>
       <form
         onSubmit={async (event) => {
           event.preventDefault();
           const formElement = event.currentTarget;
           const form = new FormData(formElement);
+          setSuccess(false);
           setBusy(true);
           setError("");
           try {
@@ -584,28 +592,32 @@ function Account() {
             setSuccess(true);
             formElement.reset();
           } catch (cause) {
-            setError(messageOf(cause));
+            const code = cause instanceof WebApiError ? cause.code : undefined;
+            setError(code === "PASSWORD_CHANGE_CURRENT_INVALID" ? t("当前密码不正确。", "Check your current password.", "Prüfe dein aktuelles Passwort.")
+              : code === "PASSWORD_CHANGE_SAME_AS_CURRENT" ? t("请使用不同的新密码。", "Choose a different password.", "Wähle ein anderes Passwort.")
+              : code === "PASSWORD_CHANGE_INVALID_REQUEST" ? t("两次新密码需一致且至少 8 位。", "Enter the same new password twice, at least 8 characters.", "Gib zweimal dasselbe neue Passwort mit mindestens 8 Zeichen ein.")
+              : t("更新未确认，请核对登录后重试。", "Change not confirmed. Check your sign-in before trying again.", "Änderung nicht bestätigt. Prüfe vor einem neuen Versuch deine Anmeldung."));
           } finally {
             setBusy(false);
           }
         }}
       >
         <PasswordField
-          label="当前密码"
+          language={language} label={t("当前密码", "Current password", "Aktuelles Passwort")}
           name="currentPassword"
           autoComplete="current-password"
           required
         />
         <div className="sw-form-row">
           <PasswordField
-            label="新密码"
+            language={language} label={t("新密码", "New password", "Neues Passwort")}
             name="password"
             autoComplete="new-password"
             required
             minLength={8}
           />
           <PasswordField
-            label="再次输入新密码"
+            language={language} label={t("再次输入新密码", "Confirm new password", "Neues Passwort wiederholen")}
             name="confirmPassword"
             autoComplete="new-password"
             required
@@ -614,11 +626,11 @@ function Account() {
         </div>
         <button className="sw-button sw-soft" disabled={busy}>
           <LockKeyhole size={14} />
-          更新密码
+          {t("更新密码", "Change password", "Passwort ändern")}
         </button>
       </form>
       <ErrorNotice message={error} />
-      {success ? <p className="sw-save-status">密码已更新。</p> : null}
+      {success ? <p className="sw-save-status">{t("密码已更新。", "Password changed.", "Passwort geändert.")}</p> : null}
     </>
   );
 }
@@ -630,7 +642,7 @@ function Feedback() {
     <>
       <h2 className="sw-section-title">让下一次体验，更好一点。</h2>
       <p className="sw-muted" style={{ marginBottom: 22 }}>
-        遇到了问题，或有一个新想法？我们想听听。
+        只有你和获授权的支持人员能看到这段对话。请勿填写密码、验证码、付款信息或私人链接。
       </p>
       {done ? (
         <div className="sw-banner">
@@ -892,7 +904,8 @@ function ProfileForm({
     </>
   );
 }
-export function MePage() {
+export function MePage({ language }: { language: Language }) {
+  const { t } = useAuthLanguage(language);
   const profile = useWebResource<Profile>("/api/v1/me");
   const [tab, setTab] = useState("profile");
   const sections = [
@@ -900,7 +913,7 @@ export function MePage() {
     { key: "courses", name: "我的课程", icon: BookOpen },
     { key: "verification", name: "学生认证", icon: GraduationCap },
     { key: "privacy", name: "隐私与屏蔽", icon: ShieldCheck },
-    { key: "account", name: "账号与会员", icon: LockKeyhole },
+    { key: "account", name: t("账号与会员", "Account and membership", "Konto und Mitgliedschaft"), icon: LockKeyhole },
     { key: "feedback", name: "帮助与反馈", icon: MessageSquare },
   ];
   return (
@@ -975,7 +988,6 @@ export function MePage() {
                 <LocaleProvider initialLocale="zh-CN">
                   <StudentVerificationForm
                     currentStatus={profile.data.studentVerificationStatus}
-                    email={profile.data.email}
                     schoolCode={profile.data.school as "TUM"}
                     schoolShortLabel={profile.data.school}
                   />
@@ -984,7 +996,7 @@ export function MePage() {
             ) : tab === "privacy" ? (
               <Privacy profile={profile.data} saved={profile.reload} />
             ) : tab === "account" ? (
-              <Account />
+              <Account language={language} />
             ) : (
               <Feedback />
             )}

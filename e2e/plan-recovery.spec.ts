@@ -1,0 +1,232 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "@playwright/test";
+import { PrismaClient } from "@prisma/client";
+import { assertLocalTestDatabase } from "./helpers/local-test-database";
+
+test.use({ locale: "zh-CN" });
+
+test("one creation retry, a recovered guest, and a closed roster survive a reschedule", async ({ baseURL, browser, page }) => {
+  assertLocalTestDatabase();
+  expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
+  test.setTimeout(240_000);
+  const db = new PrismaClient();
+  const username = "planqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
+  const guest = await browser.newPage({ baseURL, locale: "zh-CN", viewport: { width: 390, height: 844 } });
+  let creatorId: string | undefined;
+  try {
+    const signup = await page.request.post("/api/auth/signup", { data: {
+      username, password: `QA-${randomUUID()}!`, displayName: "主办人",
+      school: "TUM", studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+    } });
+    expect(signup.status()).toBe(201);
+    const { userId, accessToken } = (await signup.json()).data;
+    creatorId = userId;
+    await page.goto("/web/plans?create=1");
+    await page.getByPlaceholder("想约大家做什么？").fill("球场预约");
+    // Discard the first successful result only after the actual server write.
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.fetch = async (...args) => {
+        const response = await original(...args);
+        if (args[0] === "/api/v1/time-polls" && args[1]?.method === "POST" && response.ok) {
+          window.fetch = original;
+          throw new Error("测试回执丢失");
+        }
+        return response;
+      };
+    });
+    await page.getByTestId("activity-create-submit").click();
+    await expect(page.getByText("测试回执丢失")).toBeVisible();
+    await page.reload();
+    await expect(page.getByPlaceholder("想约大家做什么？")).toHaveValue("球场预约");
+    const replay = page.waitForResponse(r => r.url().endsWith("/api/v1/time-polls") && r.request().method() === "POST");
+    await page.getByTestId("activity-create-submit").click();
+    expect((await replay).headers()["idempotency-replayed"]).toBe("true");
+    expect(await db.timePoll.count({ where: { creatorId } })).toBe(1);
+
+    const dates = [new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)];
+    const create = await page.request.post("/api/v1/time-polls", {
+      headers: { Authorization: "Bearer " + accessToken, "Idempotency-Key": randomUUID() },
+      data: { title: "球局", timeZone: "Europe/Berlin", dates, startMinute: 540, endMinute: 720, expectedCount: 4 },
+    });
+    expect(create.status()).toBe(201);
+    const { token } = (await create.json()).data;
+    const path = "/api/public/time-polls/" + token;
+    const detail = "/web/plans/" + token;
+    await guest.goto("/time-polls/" + token);
+    const nickname = guest.locator("#poll-nickname");
+    await nickname.fill("小安");
+    const submit = guest.getByTestId("availability-submit");
+    await guest.getByTestId("time-poll-cell-0").click();
+    let release!: () => void;
+    const paused = new Promise<void>(resolve => { release = resolve; });
+    await guest.route("**" + path + "/participant", async route => { await paused; await route.continue(); }, { times: 1 });
+    await submit.click();
+    try { await expect(guest.getByTestId("time-poll-cell-2")).toBeDisabled(); }
+    finally { release(); }
+    await expect(guest.getByText("已提交空闲", { exact: true })).toBeVisible();
+    await guest.getByRole("button", { name: "其他人填写" }).click();
+    await nickname.fill("小白");
+    await guest.getByTestId("time-poll-cell-2").click();
+    await guest.route("**" + path + "/participant", route => route.abort(), { times: 1 });
+    await submit.click();
+    await expect(guest.getByRole("alert").filter({ hasText: "连接失败" })).toBeVisible();
+    await submit.click();
+    await expect(guest.getByText("已提交空闲", { exact: true })).toBeVisible();
+
+    await page.goto(detail);
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const send = async (label: string) => {
+      const pending = page.waitForResponse(r => r.url().endsWith("/" + token + "/invitations"));
+      await button(label).click();
+      expect((await pending).status()).toBe(200);
+      await page.reload();
+    };
+    await button("设置时间与邀请").click();
+    const capacity = page.locator("input[name=capacity]");
+    await expect(page.getByLabel("自定人数上限")).toBeChecked();
+    await expect(capacity).toHaveValue("4");
+    await capacity.fill("2");
+    await expect(button("发送邀请")).toBeDisabled();
+    await expect(page.getByRole("alert").filter({ hasText: "人数上限不足" })).toBeVisible();
+    await capacity.fill("4");
+    await send("发送邀请");
+    expect((await db.timePoll.findUniqueOrThrow({ where: { token } })).expectedCount).toBe(4);
+    await guest.reload();
+    await guest.route("**" + path + "/invitation-response", route => route.abort(), { times: 1 });
+    await guest.getByRole("button", { name: "确认参加", exact: true }).click();
+    const retry = guest.getByRole("button", { name: "重试保存" });
+    await expect(retry).toBeVisible();
+    const refresh = guest.waitForResponse(r => r.url().endsWith(path));
+    await guest.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await refresh;
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(guest.getByRole("button", { name: "取消参加" })).toBeVisible();
+    await guest.route("**" + path, route => route.abort(), { times: 1 });
+    await guest.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    const reloadError = guest.getByRole("alert").filter({ hasText: "连接失败" });
+    await expect(reloadError).toBeVisible();
+    await guest.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(reloadError).toHaveCount(0);
+    await button("修改邀请").click();
+    await page.getByLabel("允许通过链接参加").uncheck();
+    await page.getByRole("checkbox", { name: /小白/ }).uncheck();
+    await send("重新发送邀请");
+    await button("修改邀请").click();
+    const allowLink = page.getByLabel("允许通过链接参加");
+    await expect(allowLink).not.toBeChecked();
+    await allowLink.check();
+    await expect(capacity).toHaveValue("4");
+    await capacity.fill("3");
+    await allowLink.uncheck();
+    await allowLink.check();
+    await expect(capacity).toHaveValue("3");
+    await button("取消").click();
+    await button("修改邀请").click();
+    await expect(allowLink).not.toBeChecked();
+    await expect(page.getByRole("checkbox", { name: /小安/ })).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: /小白/ })).not.toBeChecked();
+    await page.locator("input[name=start]").fill(dates[0] + "T10:00");
+    await send("重新发送邀请");
+    await guest.reload();
+    await expect(guest.getByText(/你不在本次邀请名单/)).toBeVisible();
+    await expect(guest.getByRole("button", { name: "确认参加", exact: true })).toHaveCount(0);
+    const poll = await db.timePoll.findUniqueOrThrow({ where: { token }, include: { invitations: true } });
+    expect(poll.linkJoinOpen).toBe(false);
+    expect(poll.expectedCount).toBe(4);
+    expect(poll.invitations.filter(i => i.guestId && i.selected).map(i => i.displayName)).toEqual(["小安"]);
+  } finally {
+    await guest.close();
+    if (creatorId) await db.user.deleteMany({ where: { id: creatorId, username } });
+    await db.$disconnect();
+  }
+});
+
+test("same-name guests recover only their own votes before a closed four-of-five invitation", async ({ baseURL, playwright, request }) => {
+  assertLocalTestDatabase();
+  expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
+  test.setTimeout(180_000);
+  const db = new PrismaClient();
+  const username = "planqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
+  const clients = await Promise.all(Array.from({ length: 6 }, () => playwright.request.newContext({ baseURL })));
+  const [first, second, , , excluded, recovered] = clients;
+  let creatorId: string | undefined;
+  try {
+    const signup = await request.post("/api/auth/signup", { data: {
+      username, password: `QA-${randomUUID()}!`, displayName: "主办人",
+      school: "TUM", studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+    } });
+    expect(signup.status()).toBe(201);
+    const { userId, accessToken } = (await signup.json()).data;
+    creatorId = userId;
+    const headers = { Authorization: "Bearer " + accessToken };
+    const dates = [new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)];
+    const common = { title: "球局", timeZone: "Europe/Berlin", dates, startMinute: 540, endMinute: 720 };
+    const create = await request.post("/api/v1/time-polls", {
+      headers: { ...headers, "Idempotency-Key": randomUUID() },
+      data: { ...common, collaboration: {
+        activity: false, location: true, time: true, activityType: "网球", activityOptions: [], locationOptions: ["北区"],
+      } },
+    });
+    expect(create.status()).toBe(201);
+    const { token } = (await create.json()).data;
+    const guest = "/api/public/time-polls/" + token;
+    const owner = "/api/v1/time-polls/" + token;
+    const names = ["小安", "小安", "小青", "小蓝", "小白"];
+    const ids: string[] = [];
+    for (const [i, displayName] of names.entries()) {
+      const session = clients[i];
+      const joined = await session.post(guest + "/participant", { data: { displayName } });
+      expect(joined.status()).toBe(200);
+      const { viewerId, collaboration } = (await joined.json()).data;
+      ids.push(viewerId);
+      const data = { participantId: viewerId, optionIds: [collaboration.options[0].id] };
+      if (i === 0) {
+        const noVote = await session.post(guest + "/preferences", { data });
+        expect(noVote.status()).toBe(200);
+        expect((await noVote.json()).data).toMatchObject({ didRespond: false, preferenceSubmitted: true });
+      }
+      const slotIds = i === 4 ? [] : [0, 1];
+      const vote = await session.post(guest + "/preferences", { data: { ...data, slotIds } });
+      expect(vote.status()).toBe(200);
+      expect((await vote.json()).data).toMatchObject({ didRespond: true, mySlotIds: slotIds });
+    }
+    expect(new Set(ids).size).toBe(5);
+    const rename = { participantId: ids[0], displayName: "小安甲" };
+    expect((await second.patch(guest + "/participant", { data: rename })).status()).toBe(401);
+    expect((await first.patch(guest + "/participant", { data: rename })).status()).toBe(200);
+    expect((await (await second.get(guest)).json()).data.myDisplayName).toBe("小安");
+    const linkPath = guest + "/participant/recovery?participantId=" + ids[0];
+    expect((await second.get(linkPath)).status()).toBe(401);
+    const link = await first.get(linkPath);
+    expect(link.status()).toBe(200);
+    const credential = new URLSearchParams(new URL((await link.json()).data.recoveryUrl).hash.slice(1)).get("recover");
+    const resume = await recovered.post(guest + "/participant/recovery", { data: { credential } });
+    expect(resume.status()).toBe(200);
+    expect((await resume.json()).data).toMatchObject({ viewerId: ids[0], myDisplayName: "小安甲", mySlotIds: [0, 1] });
+    const details = await request.get(owner, { headers });
+    expect(details.status()).toBe(200);
+    const { invitees, slots } = (await details.json()).data;
+    const attendeeIds = invitees.filter((p: { slotIds: number[] }) => p.slotIds.length === 2).map((p: { id: string }) => p.id);
+    expect(attendeeIds).toHaveLength(4);
+    const send = await request.post(owner + "/invitations", { headers, data: {
+      start: slots[0].start, end: slots[1].end, version: 0, attendeeIds, linkJoinOpen: false,
+      arrangement: { title: "球局", activityType: "网球", location: "北区" },
+    } });
+    expect(send.status()).toBe(200);
+    const reply = (participantId: string) => ({ data: { participantId, status: "ACCEPTED", version: 1 } });
+    expect((await excluded.put(guest + "/invitation-response", reply(ids[4]))).status()).toBe(403);
+    expect((await recovered.put(guest + "/invitation-response", reply(ids[0]))).status()).toBe(200);
+    const fixed = await request.post("/api/v1/time-polls", { headers: { ...headers, "Idempotency-Key": randomUUID() },
+      data: { ...common, fixedStart: slots[0].start, location: "北区", planningMode: "FIXED", durationMinutes: 60,
+        collaboration: { activity: false, location: false, time: false, activityType: "网球", activityOptions: [], locationOptions: [] } },
+    });
+    expect(fixed.status()).toBe(201);
+    expect((await fixed.json()).data).toMatchObject({ phase: "INVITING", invitationVersion: 1 });
+  } finally {
+    await Promise.all(clients.map(client => client.dispose()));
+    if (creatorId) await db.user.deleteMany({ where: { id: creatorId, username } });
+    await db.$disconnect();
+  }
+});

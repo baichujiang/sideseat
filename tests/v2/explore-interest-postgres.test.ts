@@ -168,6 +168,33 @@ test("Explore preparation reuses a recommendation without a YES decision or mess
   } finally { await f.cleanup(); }
 });
 
+test("saved Explore drafts stop granting access when either audience changes", { skip: !local }, async () => {
+  const f = await fixture();
+  const { prepareExploreOpportunity, interactWithOpportunity, listMutualOpportunities } = await import("../../lib/v2/mutual-opportunities");
+  try {
+    const [author, viewer] = f.users;
+    const target = await f.intention(author!.id);
+    const draft = await prepareExploreOpportunity(viewer!.id, target.id);
+    const action = (action: "BOOKMARK" | "SEND") => interactWithOpportunity({
+      userId: viewer!.id, opportunityId: draft.id, action, body: "Hello",
+    });
+    const visible = async () => (await listMutualOpportunities(viewer!.id, false)).opportunities.some(row => row.id === draft.id);
+    await action("BOOKMARK");
+    assert.equal(await visible(), true);
+    for (const id of [viewer!.id, author!.id]) {
+      await f.db.user.update({ where: { id }, data: { hideFromDiscovery: true } });
+      assert.equal(await visible(), false);
+      await assert.rejects(action("SEND"), { code: "NO_LONGER_AVAILABLE" });
+      await f.db.user.update({ where: { id }, data: { hideFromDiscovery: false } });
+      assert.equal(await visible(), true);
+    }
+    await f.db.user.update({ where: { id: viewer!.id }, data: { school: "LMU" } });
+    assert.equal(await visible(), false);
+    await assert.rejects(action("SEND"), { code: "NO_LONGER_AVAILABLE" });
+    assert.equal(await f.db.mutualOpportunityMessageRequest.count({ where: { opportunityId: draft.id } }), 0);
+  } finally { await f.cleanup(); }
+});
+
 test("Drafts recheck public visibility and blocks before sending; removing a saved unavailable intention remains possible", { skip: !local }, async () => {
   const f = await fixture();
   const { prepareExploreOpportunity, interactWithOpportunity } = await import("../../lib/v2/mutual-opportunities");

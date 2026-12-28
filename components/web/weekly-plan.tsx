@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { CalendarRange, ChevronRight, Clock3, MapPin, Repeat2 } from "lucide-react";
 import { minuteLabel, type WeeklyPlan, type WeeklyPlanChange, type WeeklyPlanResult } from "@/lib/time-polls/weekly-plan";
 import { pollDate } from "@/lib/time-polls/browser-types";
+import { pollBoundaryOptions } from "@/lib/time-polls/local-time";
 import { refreshWebData, useWebResource, webRequest, WebApiError } from "@/lib/web/client";
 import { ErrorNotice, Loading, Modal } from "./ui";
 import styles from "./weekly-plan.module.css";
@@ -103,6 +104,10 @@ function WeeklyDialog({ token, close, onManual }: { token: string; close: () => 
 
   const preview = plan?.status === "PREVIEW" || plan?.status === "STOPPED";
   const paused = plan?.status === "PAUSED";
+  const skipped = plan?.skippedLocalDate;
+  const repeated = plan && skipped && [plan.startMinute, plan.endMinute].some(
+    minute => pollBoundaryOptions(skipped, minute, plan.timeZone).length > 1,
+  );
   return (
     <Modal title={plan?.draftReady ? "下周草稿" : "每周计划"} onClose={() => { if (!pending) close(); }}>
       <ErrorNotice message={issue || (error ? "暂时无法读取这份计划。" : "")} retry={error ? reload : undefined} />
@@ -113,11 +118,12 @@ function WeeklyDialog({ token, close, onManual }: { token: string; close: () => 
             <strong>{plan.title}</strong>
             <p><CalendarRange size={16} aria-hidden />{plan.dates.map(date => pollDate(date, "zh-CN")).join("、")}</p>
             <p><Clock3 size={16} aria-hidden />{minuteLabel(plan.startMinute)}–{minuteLabel(plan.endMinute)} · {plan.timeZone}</p>
+            {skipped && <p role="status">{skipped} 的当地钟点因夏令时切换{repeated ? "出现两次" : "不存在"}，已跳过这一周。下一期为 {plan.occurrenceDate}。<button type="button" className="underline" disabled={!!pending} onClick={() => { close(); if (onManual) onManual(); else router.push("/web/plans?create=1"); }}>改为手动发起</button></p>}
             {plan.location && <p><MapPin size={16} aria-hidden />{plan.location}</p>}
           </div>
           {warning ? (
             <>
-              <p>{warning === "SKIP" ? "跳过本期草稿？下一周会继续自动准备。" : "停止自动准备？已发出的计划会保留。此操作不会取消 Plus 订阅。"}</p>
+              <p>{warning === "SKIP" ? `跳过 ${plan.occurrenceDate} 的草稿？下一周会继续自动准备。` : "停止自动准备？已发出的计划会保留。此操作不会取消 Plus 订阅。"}</p>
               <div className={styles.actions}>
                 <button className="sw-button" disabled={!!pending} onClick={() => setWarning(null)}>返回</button>
                 <button className="sw-button sw-danger" disabled={!!pending} onClick={() => void act(warning)}>

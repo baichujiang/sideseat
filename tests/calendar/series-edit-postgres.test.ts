@@ -1,0 +1,252 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import Module from "node:module";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { PrismaClient } from "@prisma/client";
+import { calendarOccurrenceId } from "../../lib/calendar/calendar-occurrence-id";
+import { loadCalendarEntryOccurrences } from "../../lib/calendar/load-calendar-entry-occurrences";
+import type { CalendarEventInput } from "../../lib/validators/calendar";
+
+const resolver = Module as typeof Module & { _resolveFilename: (request: string, ...args: unknown[]) => string };
+const original = resolver._resolveFilename;
+resolver._resolveFilename = function (request, ...args) {
+  return request === "server-only" ? fileURLToPath(new URL("../v2/server-only-test-stub.cjs", import.meta.url))
+    : original.call(this, request, ...args);
+};
+const url = process.env.DATABASE_URL && new URL(process.env.DATABASE_URL);
+const isolated = url && ["localhost", "127.0.0.1"].includes(url.hostname) &&
+  url.pathname.endsWith("_test") && [...url.searchParams.keys()].every(k => ["schema", "connection_limit"].includes(k));
+
+test("calendar edits respect original dates, independent fields, cancellations and reminders", {
+  skip: !isolated && "requires an isolated local test database",
+}, async t => {
+  const { CalendarSeriesConflict, updateCalendarEventForUser, deleteCalendarEventForUser } =
+    await import("../../lib/api/v1/calendar-event-service");
+  const db = new PrismaClient();
+  const { id: userId } = await db.user.create({
+    data: { username: "test_series_" + randomUUID().slice(0, 8), hashedPassword: "isolated" },
+  });
+  t.after(async () => {
+    await db.user.delete({ where: { id: userId } });
+    await db.$disconnect();
+  });
+  const start = (week: number, hour = 11) => new Date(Date.UTC(2027, 0, 4 + 7 * (week - 1), hour));
+  const until = start(4, 17);
+  const event = await db.calendarEntry.create({ data: {
+    userId, title: "Training", location: "A", isRecurrenceMaster: true, repeatRule: "WEEKLY",
+    repeatUntil: until, startAt: start(1), endAt: start(1, 12), recurrenceGroupId: randomUUID(),
+  } });
+  const edit = (week: number, scope: "this" | "all" | "future", changes: Partial<CalendarEventInput> = {},
+    editRevision?: string) =>
+    db.$transaction(tx => updateCalendarEventForUser(tx, {
+      userId, eventId: calendarOccurrenceId(event.id, start(week)), scope, editRevision,
+      values: { title: "Training", location: "A", repeat: "WEEKLY", repeatUntil: until.toISOString(),
+        startAt: start(week).toISOString(), endAt: start(week, 12).toISOString(), withUserIds: [], ...changes },
+    }));
+  const rows = async () => (await loadCalendarEntryOccurrences(db, {
+    userId, windowStart: start(1, 0), windowEnd: start(5),
+  })).sort((a, b) => +a.startAt - +b.startAt).map(row => [row.title, row.location, row.startAt.toISOString()]);
+  await db.$transaction(tx => deleteCalendarEventForUser(tx, {
+    userId, eventId: calendarOccurrenceId(event.id, start(2)), scope: "this",
+  }));
+  const moved = { startAt: start(3, 13).toISOString(), endAt: start(3, 14).toISOString() };
+  await edit(3, "this", { location: "B", ...moved });
+  await edit(4, "this", { title: "Independent" });
+  const receipt = await db.calendarRecurrenceReminderReceipt.create({
+    data: { userId, recurrenceMasterId: event.id, originalStartAt: start(4) },
+  });
+  const assertSeries = async (title: string) => assert.deepEqual(await rows(), [
+    [title, "A", start(1).toISOString()], [title, "B", start(3, 13).toISOString()],
+    ["Independent", "A", start(4).toISOString()],
+  ]);
+  await t.test("a stale single-event edit cannot undo a cancellation", async () => {
+    assert.equal(await edit(2, "this", { title: "Stale edit" }), null);
+    await assertSeries("Training");
+  });
+  await t.test("rename from the unmodified first week does not resurrect week two", async () => {
+    await edit(1, "all", { title: "New" });
+    await assertSeries("New");
+  });
+  await t.test("rename from the shifted week never changes the anchor or promotes its venue", async () => {
+    await edit(3, "all", { title: "Retitled", location: "B", ...moved });
+    await assertSeries("Retitled");
+  });
+  await t.test("R7: a stale ordinary edit from the calendar or search cannot move a series", async () => {
+    const { loadHomeSchedulePayload } = await import("../../lib/home/load-home-schedule-payload");
+    const { searchCalendarEntriesForUser } = await import("../../lib/api/v1/calendar-search-service");
+    async function readRevision() {
+      const { studyEntries } = await loadHomeSchedulePayload({
+        prisma: db, userId, windowStart: start(3, 0), windowEnd: start(3, 23),
+      });
+      const [hit] = await searchCalendarEntriesForUser(db, { userId, query: "Retitled", now: start(3, 13) });
+      assert.equal(hit.id, calendarOccurrenceId(event.id, start(3)));
+      assert.match(hit.editRevision, /^[a-f0-9]{64}$/);
+      assert.equal(studyEntries[0].editRevision, hit.editRevision);
+      return hit.editRevision;
+    }
+    const old = await readRevision();
+    const changes = { title: "Retitled", location: "B", ...moved };
+    const otherDevice = { ...changes, startAt: start(3, 14).toISOString(), endAt: start(3, 15).toISOString() };
+    await edit(3, "this", otherDevice, old);
+    const fresh = await readRevision();
+    assert.notEqual(fresh, old);
+    const stale = (issue: unknown) => issue instanceof CalendarSeriesConflict && issue.stale && !issue.review;
+    for (const scope of ["all", "future", "this"] as const) {
+      await assert.rejects(edit(3, scope, { ...changes, title: "Stale" }, old), stale);
+    }
+    await assert.rejects(edit(3, "all", { ...changes, title: "Legacy draft" }), stale);
+    assert.deepEqual(await rows(), [
+      ["Retitled", "A", start(1).toISOString()], ["Retitled", "B", start(3, 14).toISOString()],
+      ["Independent", "A", start(4).toISOString()],
+    ]);
+    // A changed non-time field also invalidates the displayed baseline.
+    await edit(3, "this", { ...otherDevice, location: "C" }, fresh);
+    await assert.rejects(edit(3, "all", { ...otherDevice, title: "Stale venue" }, fresh), stale);
+    // The competing editor can also have returned the override to its
+    // original hour. A legacy draft at 13:00 must not move the group then.
+    await edit(3, "this", { title: "Retitled", location: "B" }, await readRevision());
+    await assert.rejects(edit(3, "future", changes), stale);
+    await edit(3, "this", changes, await readRevision());
+    await edit(3, "all", changes, await readRevision());
+    await assertSeries("Retitled");
+  });
+  await t.test("unmappable changes roll back the entire request", async () => {
+    await assert.rejects(edit(1, "all", { repeat: "NONE", repeatUntil: "" }), CalendarSeriesConflict);
+    await assertSeries("Retitled");
+  });
+  await t.test("legacy materialized rows keep missing days, a private location and receipt", async () => {
+    const recurrenceGroupId = randomUUID();
+    const [anchor] = await Promise.all([1, 3, 4].map(week =>
+      db.calendarEntry.create({ data: {
+        userId, title: "Old class", location: week === 3 ? "Lab" : "Hall",
+        repeatRule: "WEEKLY", repeatUntil: until, startAt: start(week, 8), endAt: start(week, 9),
+        recurrenceGroupId, reminder15mSentAt: week === 4 ? start(4, 7) : null,
+      } })));
+    await db.$transaction(tx => updateCalendarEventForUser(tx, {
+      userId, eventId: anchor.id, scope: "all",
+      values: { title: "Renamed class", location: "Hall", repeat: "WEEKLY", repeatUntil: until.toISOString(),
+        startAt: start(1, 8).toISOString(), endAt: start(1, 9).toISOString(), withUserIds: [] },
+    }));
+    const filter = { recurrenceMasterId: anchor.id };
+    assert.deepEqual((await db.calendarEntry.findMany({ where: filter })).map(r => [r.title, r.location]),
+      [["Renamed class", "Lab"]]);
+    assert.equal(await db.calendarRecurrenceCancellation.count({ where: filter }), 1);
+    assert.equal(await db.calendarRecurrenceReminderReceipt.count({ where: filter }), 1);
+    await db.calendarEntry.delete({ where: { id: anchor.id } });
+  });
+
+  await t.test("ambiguous legacy timestamps prevent a destructive delete", async () => {
+    const recurrenceGroupId = randomUUID();
+    const [anchor] = await Promise.all([1, 2].map(week =>
+      db.calendarEntry.create({ data: {
+        userId, title: "Legacy group", repeatRule: "WEEKLY", repeatUntil: until,
+        startAt: start(week, 8 + week), endAt: start(week, 9 + week), recurrenceGroupId,
+      } })));
+    await assert.rejects(db.$transaction(tx => deleteCalendarEventForUser(tx, {
+      userId, eventId: anchor.id, scope: "future",
+    })), CalendarSeriesConflict);
+    assert.equal(await db.calendarEntry.count({ where: { recurrenceGroupId } }), 2);
+    await db.calendarEntry.deleteMany({ where: { recurrenceGroupId } });
+  });
+
+  await t.test("future scope transfers independent changes and sent reminders", async () => {
+    const tail = await edit(3, "future", { title: "Tail", location: "B", ...moved });
+    assert.ok(tail && tail.id !== event.id);
+    assert.deepEqual(await rows(), [
+      ["Retitled", "A", start(1).toISOString()], ["Tail", "B", start(3, 13).toISOString()],
+      ["Independent", "A", start(4).toISOString()],
+    ]);
+    const transferred = await db.calendarRecurrenceReminderReceipt.findUniqueOrThrow({ where: { id: receipt.id } });
+    assert.equal(transferred.recurrenceMasterId, tail.id);
+  });
+
+  for (const scope of ["all", "future"] as const) {
+    await t.test(scope + " review binds the snapshot; confirmed detach keeps one-offs and suppresses cancelled dates", async () => {
+      const firstWeek = scope === "all" ? 6 : 12;
+      const cut = firstWeek + (scope === "future" ? 1 : 0);
+      // The future split crosses the March 2027 DST change in Berlin.
+      const firstHourUTC = scope === "future" ? 12 : 11;
+      const old = await db.calendarEntry.create({ data: {
+        userId, title: "Course", location: "Hall", isRecurrenceMaster: true, repeatRule: "WEEKLY",
+        repeatUntil: start(cut + 2, 17), startAt: start(firstWeek, firstHourUTC), endAt: start(firstWeek, firstHourUTC + 1),
+        recurrenceGroupId: randomUUID(),
+      } });
+      await db.calendarRecurrenceCancellation.create({ data: {
+        recurrenceMasterId: old.id, userId, originalStartAt: start(cut + 1),
+      } });
+      const special = await db.calendarEntry.create({ data: {
+        userId, title: "Lab", location: "C", note: "Keep me", recurrenceMasterId: old.id,
+        recurrenceOriginalStartAt: start(cut + 2), startAt: start(cut + 2, 13), endAt: start(cut + 2, 14),
+        companions: { create: [{ displayName: "Local guest" }] },
+      } });
+      const originalStartAt = start(cut + 2);
+      const sentAt = start(cut + 2, 12);
+      await db.calendarRecurrenceReminderReceipt.create({ data: {
+        recurrenceMasterId: old.id, userId, originalStartAt, sentAt,
+      } });
+      const values: CalendarEventInput = {
+        title: "Course", location: "Hall", startAt: start(cut).toISOString(), endAt: start(cut, 12).toISOString(),
+        repeat: scope === "all" ? "NONE" : "WEEKLY",
+        repeatUntil: scope === "all" ? "" : start(cut, 18).toISOString(), withUserIds: [],
+      };
+      const save = (revision?: string) => db.$transaction(tx => updateCalendarEventForUser(tx, {
+        userId, scope, eventId: calendarOccurrenceId(old.id, start(cut)), values,
+        exceptions: revision ? { mode: "detach", revision } : { mode: "review" },
+      }));
+      async function review() {
+        try {
+          await save();
+          assert.fail("the review should not write");
+        } catch (issue) {
+          assert.ok(issue instanceof CalendarSeriesConflict && issue.review);
+          assert.deepEqual(issue.review.separate, [originalStartAt.toISOString().slice(0, 10)]);
+          assert.deepEqual(issue.review.cancelled, [start(cut + 1).toISOString().slice(0, 10)]);
+          assert.match(issue.review.revision, /^[a-f0-9]{64}$/);
+          return issue.review.revision;
+        }
+      }
+      const stale = await review();
+      await db.calendarEntry.update({ where: { id: special.id }, data: { note: "Newer edit" } });
+      await assert.rejects(save(stale), issue =>
+        issue instanceof CalendarSeriesConflict && issue.stale && !issue.review);
+      assert.equal((await db.calendarEntry.findUniqueOrThrow({ where: { id: special.id } })).recurrenceMasterId, old.id);
+      const result = await save(await review());
+      assert.ok(result);
+      const detached = await db.calendarEntry.findUniqueOrThrow({
+        where: { id: special.id }, include: { companions: true },
+      });
+      assert.equal(detached.recurrenceMasterId, null);
+      assert.equal(detached.recurrenceOriginalStartAt, null);
+      assert.equal(detached.repeatRule, "NONE");
+      assert.deepEqual(detached.startAt, start(cut + 2, 13));
+      assert.equal(detached.title, "Lab");
+      assert.equal(detached.note, "Newer edit");
+      assert.equal(detached.location, "C");
+      assert.equal(detached.companions[0].displayName, "Local guest");
+      assert.deepEqual(detached.reminder15mSentAt, sentAt);
+      await db.$transaction(tx => updateCalendarEventForUser(tx, {
+        userId, scope: "this", eventId: special.id, values: {
+          title: "Updated lab", location: "C", note: "Newer edit", withUserIds: [],
+          startAt: detached.startAt.toISOString(), endAt: detached.endAt.toISOString(), repeat: "NONE",
+        },
+      }));
+      assert.deepEqual((await db.calendarEntry.findUniqueOrThrow({ where: { id: special.id } })).reminder15mSentAt, sentAt);
+      assert.equal(await db.calendarRecurrenceCancellation.count({ where: { recurrenceMasterId: result.id } }), 2);
+      // Expanding the previously shortened rule (or restarting the stopped one)
+      // at a new time must produce neither a cancelled nor a duplicate date.
+      await db.$transaction(tx => updateCalendarEventForUser(tx, {
+        userId, scope: "all", eventId: result.id, values: {
+          ...values, startAt: start(cut, 10).toISOString(), endAt: start(cut).toISOString(),
+          repeat: "WEEKLY", repeatUntil: start(cut + 2, 17).toISOString(),
+        },
+      }));
+      const after = await loadCalendarEntryOccurrences(db, {
+        userId, windowStart: start(firstWeek, 0), windowEnd: start(cut + 3, 0),
+      });
+      assert.deepEqual(after.sort((a, b) => +a.startAt - +b.startAt).map(row => row.startAt), [
+        ...(scope === "future" ? [start(firstWeek, firstHourUTC)] : []), start(cut, 10), start(cut + 2, 13),
+      ]);
+    });
+  }
+});

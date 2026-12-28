@@ -7,12 +7,24 @@ assertLocalTestDatabase();
 const prisma = new PrismaClient();
 const tokens: string[] = [];
 let headers: { Authorization: string };
-test.beforeAll(async ({ request }) => {
-  const login = await request.post("/api/v1/auth/login", { data: { identifier: "test_001", password: "Password123", device: { id: randomUUID(), name: "Web grid QA", appVersion: "1.0.0", platformVersion: "26.0" } } });
-  expect(login.status()).toBe(200);
-  headers = { Authorization: `Bearer ${(await login.json()).data.tokens.accessToken}` };
+const organizer = "gridqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
+let creatorId: string | undefined;
+test.beforeAll(async ({ request, baseURL }) => {
+  expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
+  const signup = await request.post("/api/auth/signup", { data: {
+    username: organizer, password: `QA-${randomUUID()}!`, displayName: "主办人",
+    school: "TUM", studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+  } });
+  expect(signup.status()).toBe(201);
+  const { userId, accessToken } = (await signup.json()).data;
+  creatorId = userId;
+  headers = { Authorization: `Bearer ${accessToken}` };
 });
-test.afterAll(async () => { await prisma.timePoll.deleteMany({ where: { token: { in: tokens } } }); await prisma.$disconnect(); });
+test.afterAll(async () => {
+  await prisma.timePoll.deleteMany({ where: { token: { in: tokens } } });
+  if (creatorId) await prisma.user.deleteMany({ where: { id: creatorId, username: organizer } });
+  await prisma.$disconnect();
+});
 async function create(request: APIRequestContext, days: number, endMinute: number) {
   const dates = Array.from({ length: days }, (_, n) => new Date(Date.now() + (n + 3) * 86400000).toISOString().slice(0, 10));
   const response = await request.post("/api/v1/time-polls", { headers: { ...headers, "Idempotency-Key": randomUUID() }, data: { title: "Unified availability grid QA", timeZone: "Europe/Berlin", dates, startMinute: 540, endMinute, durationMinutes: 60, expectedCount: 2 } });
@@ -21,17 +33,27 @@ async function create(request: APIRequestContext, days: number, endMinute: numbe
 }
 async function join(page: Page, token: string) {
   await page.goto(`/time-polls/${token}`);
-  await page.getByLabel("本次计划中的昵称").fill("时间格游客");
-  await page.getByRole("button", { name: "开始 / 继续填写", exact: true }).click();
-  await expect(page.getByTestId("time-poll-cell-0")).toBeVisible();
+  await page.locator("#poll-nickname").fill("时间格游客");
+  await expect(page.getByTestId("availability-submit")).toBeDisabled();
+  await page.locator("#poll-nickname").blur();
+  await page.getByTestId("time-poll-grid").evaluate(grid => grid.scrollIntoView({ block: "center", behavior: "instant" }));
+}
+async function submit(page: Page) {
+  await expect(page.getByTestId("availability-submit")).toBeEnabled();
+  const saved = page.waitForResponse(r => r.url().endsWith("/response") && r.request().method() === "PUT");
+  await page.getByTestId("availability-submit").click();
+  expect((await saved).status()).toBe(200);
+  await expect(page.getByText("已提交空闲", { exact: true })).toBeVisible();
 }
 
-test("day selection, partial color, undo, keyboard, persistence and read-only heatmap match the app in Chromium and WebKit", async ({ request, baseURL }) => {
+test("day selection, partial color, undo, keyboard, explicit submission and integrated heatmap match the app in Chromium and WebKit", async ({ request, baseURL }) => {
   test.setTimeout(120000);
   for (const [name, engine] of [["chromium", chromium], ["webkit", webkit]] as const) {
     const poll = await create(request, 2, 600);
     const browser = await engine.launch();
-    const context = await browser.newContext({ baseURL, viewport: { width: 430, height: 932 }, locale: "en-US", hasTouch: true, isMobile: true });
+    const context = await browser.newContext({ baseURL, viewport: { width: 430, height: 932 }, locale: "zh-CN", hasTouch: true, isMobile: true,
+      ignoreHTTPSErrors: new URL(baseURL!).protocol === "https:" && test.info().project.use.ignoreHTTPSErrors === true,
+    });
     const page = await context.newPage();
     try {
       await join(page, poll.token);
@@ -47,56 +69,77 @@ test("day selection, partial color, undo, keyboard, persistence and read-only he
       await expect(day).toHaveCSS("background-color", "rgb(255, 240, 199)");
       await day.tap(); await expect(day).toHaveAttribute("aria-pressed", "true");
       for (const id of [0, 2, 4]) await expect(cell(id)).toHaveAttribute("aria-pressed", "true");
-      await expect(cell(0)).toHaveCSS("background-color", "rgb(20, 117, 92)");
+      await expect(cell(0).getByText("✓", { exact: true })).toHaveCSS("background-color", "rgb(20, 117, 92)");
       await day.tap(); await expect(cell(0)).toHaveAttribute("aria-pressed", "false"); await expect(cell(4)).toHaveAttribute("aria-pressed", "true");
       await page.getByTestId("time-poll-undo").tap(); await expect(day).toHaveAttribute("aria-pressed", "true");
-      await expect(page.getByRole("status")).toHaveText("已自动保存");
-      await page.screenshot({ path: `/tmp/sideseat-unified-share-qa/${name}-day-selected.png`, fullPage: true });
+      const saved = async () => (await (await context.request.get(`/api/public/time-polls/${poll.token}`)).json()).data;
+      expect((await saved()).viewerId).toBeFalsy();
+      await submit(page);
+      expect((await saved()).mySlotIds).toEqual([0, 1, 2, 3, 4, 5]);
+      await page.screenshot({ path: test.info().outputPath(`${name}-day-selected.png`), fullPage: true });
       await page.reload(); await expect(cell(0)).toHaveAttribute("aria-pressed", "true"); await expect(cell(4)).toHaveAttribute("aria-pressed", "true");
       await cell(0).focus(); await page.keyboard.press("Space");
       await expect(cell(0)).toHaveAttribute("aria-pressed", "false");
-      await page.getByRole("button", { name: "大家的结果", exact: true }).tap();
-      await expect(page.getByTestId("time-poll-result-2")).toHaveText("1");
-      await expect(page.getByTestId("time-poll-cell-2")).toHaveCount(0);
-      await expect(day).toHaveCount(0);
-      await page.getByRole("button", { name: "我的时间", exact: true }).tap();
+      // The heatmap is now part of the editor. Its counts preview the draft,
+      // but another browser can only see the last explicitly submitted vote.
+      await expect(cell(0)).toHaveAccessibleName(/0 人有空/);
+      await expect(cell(2)).toHaveAccessibleName(/1 人有空/);
+      await expect(cell(2).getByText("1", { exact: true })).toBeVisible();
+      const publicPoll = (await (await request.get(`/api/public/time-polls/${poll.token}`)).json()).data;
+      expect(publicPoll.viewerId).toBeFalsy();
+      expect(publicPoll.participants[0].slotIds).toEqual([0, 1, 2, 3, 4, 5]);
       await page.getByTestId("time-poll-undo").tap(); await expect(cell(0)).toHaveAttribute("aria-pressed", "true");
       await page.emulateMedia({ colorScheme: "dark" });
-      await expect(cell(0)).toHaveCSS("background-color", "rgb(59, 158, 128)");
-      await page.screenshot({ path: `/tmp/sideseat-unified-share-qa/${name}-dark.png`, fullPage: true });
+      await expect(cell(0).getByText("✓", { exact: true })).toHaveCSS("background-color", "rgb(59, 158, 128)");
+      await page.screenshot({ path: test.info().outputPath(`${name}-dark.png`), fullPage: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      // The collection view is editable. Once the organizer sends the
+      // invitation, its timetable must be read-only in both engines.
+      const invitation = await request.post(`/api/v1/time-polls/${poll.token}/invitations`, {
+        headers, data: { version: 0, start: poll.slots[0].start, attendeeIds: [publicPoll.participants[0].id] },
+      });
+      expect(invitation.status()).toBe(200);
+      await page.reload();
+      await expect(page.getByTestId("plan-invitation-window")).toBeVisible();
+      await expect(cell(2)).toHaveCount(0);
+      await expect(day).toHaveCount(0);
+      await expect(page.getByTestId("availability-submit")).toHaveCount(0);
     } finally { await context.close(); await browser.close(); }
   }
 });
 
 test("legacy half selections stay partial and heatmap requires the same person throughout 30 minutes", async ({ browser, request, baseURL }) => {
   const poll = await create(request, 1, 600);
-  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, locale: "zh-CN", hasTouch: true, isMobile: true });
   const page = await context.newPage();
   try {
-    await join(page, poll.token);
     const path = `/api/public/time-polls/${poll.token}`;
-    const guest = (await (await context.request.get(path)).json()).data;
+    const joined = await context.request.post(path + "/participant", { data: { displayName: "旧版游客" } });
+    expect(joined.status()).toBe(200);
+    const guest = (await joined.json()).data;
     expect((await context.request.put(`${path}/response`, { data: { participantId: guest.viewerId, displayName: guest.myDisplayName, slotIds: [0] } })).status()).toBe(200);
     expect((await request.put(`/api/v1/time-polls/${poll.token}/response`, { headers, data: { displayName: "Host", slotIds: [1] } })).status()).toBe(200);
-    await page.reload();
+    await page.goto(`/time-polls/${poll.token}`);
     const first = page.getByTestId("time-poll-cell-0");
     await expect(first).toHaveAttribute("aria-pressed", "mixed");
     await expect(first).toHaveAttribute("aria-label", /09:00–09:30/);
-    await expect(first).toHaveCSS("background-color", "rgb(255, 240, 199)");
+    await expect(first.getByText("−", { exact: true })).toHaveCSS("background-color", "rgb(255, 240, 199)");
     await expect(page.getByTestId("time-poll-cell-1")).toHaveCount(0);
     const saved = async () => (await (await context.request.get(path)).json()).data.mySlotIds;
     expect(await saved()).toEqual([0]);
-    await page.getByRole("button", { name: "大家的结果", exact: true }).tap();
-    await expect(page.getByTestId("time-poll-result-0")).toHaveText("0");
-    await page.getByRole("button", { name: "我的时间", exact: true }).tap();
-    await first.tap(); await expect.poll(saved).toEqual([0, 1]);
-    await page.getByTestId("time-poll-undo").tap(); await expect.poll(saved).toEqual([0]);
+    await expect(first).toHaveAccessibleName(/0 人有空/);
+    await expect(first.getByText("0", { exact: true })).toBeVisible();
+    await first.tap();
+    await expect(first).toHaveAccessibleName(/1 人有空/);
+    expect(await saved()).toEqual([0]);
+    await submit(page); await expect.poll(saved).toEqual([0, 1]);
+    await page.getByTestId("time-poll-undo").tap(); await submit(page); await expect.poll(saved).toEqual([0]);
+    await first.scrollIntoViewIfNeeded();
     const a = (await first.boundingBox())!, b = (await page.getByTestId("time-poll-cell-2").boundingBox())!;
     await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2); await page.mouse.down();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.up();
-    await expect.poll(saved).toEqual([0, 1, 2, 3]);
-    await page.getByTestId("time-poll-undo").tap(); await expect.poll(saved).toEqual([0]);
+    await submit(page); await expect.poll(saved).toEqual([0, 1, 2, 3]);
+    await page.getByTestId("time-poll-undo").tap(); await submit(page); await expect.poll(saved).toEqual([0]);
     await page.reload(); await expect(first).toHaveAttribute("aria-pressed", "mixed");
   } finally { await context.close(); }
 });
@@ -104,7 +147,9 @@ test("legacy half selections stay partial and heatmap requires the same person t
 test("real touch swipes scroll without edits; hold paints, erases and cancels without a premature save", async ({ browser, request, baseURL }) => {
   test.setTimeout(120000);
   const poll = await create(request, 7, 1320);
-  const context = await browser.newContext({ baseURL, viewport: { width: 430, height: 932 }, hasTouch: true, isMobile: true });
+  const context = await browser.newContext({ baseURL, viewport: { width: 430, height: 932 }, locale: "zh-CN", hasTouch: true, isMobile: true,
+      ignoreHTTPSErrors: new URL(baseURL!).protocol === "https:" && test.info().project.use.ignoreHTTPSErrors === true,
+    });
   const page = await context.newPage();
   try {
     await join(page, poll.token);
@@ -134,12 +179,28 @@ test("real touch swipes scroll without edits; hold paints, erases and cancels wi
       };
       requestAnimationFrame(frame);
     }));
-    await grid.evaluate((el) => { el.scrollTop = 0; el.scrollLeft = 0; });
     const hold = async () => {
-      await grid.evaluate((el) => { el.scrollTop = 0; el.scrollLeft = 0; });
-      const box = (await page.getByTestId("time-poll-cell-0").boundingBox())!;
+      // The first successful submission scrolls the page to the table.
+      // Complete that motion before starting the next native touch.
+      await grid.evaluate((el) => {
+        el.scrollIntoView({ block: "center", behavior: "instant" });
+        el.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      });
+      const first = page.getByTestId("time-poll-cell-0");
+      await first.tap({ trial: true });
+      const before = await first.getAttribute("aria-pressed");
+      const box = (await first.boundingBox())!;
+      const hit = await first.evaluateHandle(el => {
+        const r = el.getBoundingClientRect();
+        return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      });
       await touch("touchStart", box.x + box.width / 2, box.y + box.height / 2);
-      await page.waitForTimeout(450);
+      await expect(first).toHaveAttribute("aria-pressed", before === "true" ? "false" : "true", { timeout: 3000 });
+      // Native touchmove/touchend keep the original target through the drag.
+      // Removing it when the selection preview changes loses both events.
+      const target = await hit.evaluate(el => ({ tag: el?.tagName, connected: el?.isConnected }));
+      await hit.dispose();
+      expect(target, "The original touch target must survive its selection preview").toMatchObject({ connected: true });
     };
     await hold();
     const end = (await page.getByTestId("time-poll-cell-2").boundingBox())!;
@@ -151,12 +212,16 @@ test("real touch swipes scroll without edits; hold paints, erases and cancels wi
     await hold();
     const paintEnd = (await page.getByTestId("time-poll-cell-2").boundingBox())!;
     await touch("touchMove", paintEnd.x + paintEnd.width / 2, paintEnd.y + paintEnd.height / 2); await touch("touchEnd");
-    await expect.poll(saved).toEqual([0, 1, 2, 3]);
+    await submit(page); await expect.poll(saved).toEqual([0, 1, 2, 3]);
     await hold();
     const eraseEnd = (await page.getByTestId("time-poll-cell-2").boundingBox())!;
-    await touch("touchMove", eraseEnd.x + eraseEnd.width / 2, eraseEnd.y + eraseEnd.height / 2); await touch("touchEnd");
-    await expect.poll(saved).toEqual([]);
-    await page.getByTestId("time-poll-undo").tap(); await expect.poll(saved).toEqual([0, 1, 2, 3]);
+    await touch("touchMove", eraseEnd.x + eraseEnd.width / 2, eraseEnd.y + eraseEnd.height / 2);
+    await expect(page.getByTestId("time-poll-cell-2")).toHaveAttribute("aria-pressed", "false", { timeout: 3000 });
+    await touch("touchEnd");
+    await expect(page.getByTestId("time-poll-cell-0")).toHaveAttribute("aria-pressed", "false", { timeout: 3000 });
+    expect(await saved()).toEqual([0, 1, 2, 3]);
+    await submit(page); await expect.poll(saved).toEqual([]);
+    await page.getByTestId("time-poll-undo").tap(); await submit(page); await expect.poll(saved).toEqual([0, 1, 2, 3]);
     await page.reload(); await expect(page.getByTestId("time-poll-cell-2")).toHaveAttribute("aria-pressed", "true");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   } finally { await context.close(); }

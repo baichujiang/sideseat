@@ -56,6 +56,12 @@ test("Explore real PostgreSQL publication, privacy projection, pause/resume and 
     assert.equal(visible.intents.length, 1);
     const card = visible.intents[0]!;
     assert.equal(card.activityText, "QA coffee");
+    await f.db.user.update({ where: { id: viewer }, data: { hideFromDiscovery: true } });
+    assert.deepEqual(await listExploreIntents(viewer), { intents: [], hasMore: false, unavailableReason: "HIDDEN" });
+    await f.db.user.update({ where: { id: viewer }, data: { hideFromDiscovery: false, verifiedStudent: false } });
+    assert.deepEqual(await listExploreIntents(viewer), { intents: [], hasMore: false, unavailableReason: "VERIFY" });
+    await f.db.user.update({ where: { id: viewer }, data: { verifiedStudent: true } });
+    assert.equal((await listExploreIntents(viewer)).intents.length, 1);
     for (const key of ["user", "userId", "username", "nickname", "avatarUrl", "email", "phone", "timeWindows", "timeZone"])
       assert.equal(key in card, false, `Must not expose ${key}`);
     assert.match(card.time.startDate!, /^\d{4}-\d{2}-\d{2}$/);
@@ -68,6 +74,77 @@ test("Explore real PostgreSQL publication, privacy projection, pause/resume and 
     assert.equal((await listExploreIntents(viewer)).intents.length, 1);
     await patchWeeklyIntent(author, intent.id, { action: "EDIT", expectedVersion: intent.version, exploreVisible: false });
     assert.equal((await listExploreIntents(viewer)).intents.length, 0);
+  } finally { await f.cleanup(); }
+});
+
+test("a completed Explore retry cannot restore withdrawn or replaced notes or write again", {
+  skip: local ? false : "requires localhost PostgreSQL",
+}, async () => {
+  const f = await fixture();
+  const { runIdempotentV1Mutation } = await import("../../lib/api/v1/idempotent-mutation");
+  const { prepareExploreOpportunity, replayOpportunity } = await import("../../lib/v2/mutual-opportunities");
+  try {
+    const author = await f.user("author"), viewer = await f.user("viewer");
+    const target = await f.db.weeklyIntent.create({ data: {
+      userId: author, topic: "COFFEE", activityText: "Cafe", exploreVisible: true, note: "Original note",
+      timeWindows: [], timePreference: { kind: "UNDECIDED" },
+    } });
+    const request = new Request("http://127.0.0.1/", { headers: { "Idempotency-Key": randomUUID() } });
+    let writes = 0;
+    const run = () => runIdempotentV1Mutation({
+      request, actorId: viewer, scope: "explore-intent-contact:" + target.id,
+      requestBody: { intentId: target.id },
+      onReplay: cached => replayOpportunity(viewer, cached),
+      execute: async () => {
+        writes++;
+        const body = await prepareExploreOpportunity(viewer, target.id);
+        return { status: 200, body: JSON.parse(JSON.stringify(body)) };
+      },
+    });
+    const initial = (await (await run()).json()).data;
+    assert.equal(initial.peerIntention.descriptionPreview, "Original note");
+    const retry = await run();
+    assert.equal(retry.headers.get("idempotency-replayed"), "true");
+    assert.deepEqual((await retry.json()).data, initial);
+    await f.db.weeklyIntent.update({ where: { id: target.id }, data: { note: "Replacement" } });
+    const safe = (await (await run()).json()).data;
+    assert.equal(safe.id, initial.id);
+    assert.equal(safe.peerIntention.descriptionPreview, null);
+    await f.db.weeklyIntent.update({ where: { id: target.id }, data: { exploreVisible: false } });
+    await assert.rejects(run(), { code: "NOT_FOUND" });
+    await f.db.weeklyIntent.update({ where: { id: target.id }, data: { exploreVisible: true } });
+    await f.db.block.create({ data: { blockerId: author, blockedId: viewer } });
+    await assert.rejects(run(), { code: "NOT_FOUND" });
+    assert.equal(writes, 1);
+  } finally { await f.cleanup(); }
+});
+
+test("a school change revokes old visibility without deleting or silently re-sharing an intention", {
+  skip: local ? false : "requires localhost PostgreSQL",
+}, async () => {
+  const f = await fixture();
+  const { archivePreviousSchoolSocialState } = await import("../../lib/profile/school-change");
+  const { listExploreIntents } = await import("../../lib/v2/explore-intents");
+  const { patchWeeklyIntent } = await import("../../lib/v2/weekly-intents");
+  try {
+    const author = await f.user("author"), viewer = await f.user("reader");
+    const previousSchool = "TUM", nextSchool = "LMU";
+    await f.db.user.update({ where: { id: author }, data: { school: previousSchool } });
+    await f.db.user.update({ where: { id: viewer }, data: { school: nextSchool } });
+    const old = await f.db.weeklyIntent.create({ data: {
+      userId: author, topic: "COFFEE", activityText: "Cafe", exploreVisible: true,
+      note: "Previous school", timeWindows: [], timePreference: { kind: "UNDECIDED" },
+    } });
+    await f.db.$transaction(async tx => {
+      await tx.user.update({ where: { id: author }, data: { school: nextSchool } });
+      await archivePreviousSchoolSocialState(tx, { userId: author, previousSchool, nextSchool });
+    });
+    const current = await f.db.weeklyIntent.findUniqueOrThrow({ where: { id: old.id } });
+    assert.equal(current.exploreVisible, false);
+    assert.equal(current.note, old.note);
+    assert.equal(current.version, old.version + 1);
+    await assert.rejects(patchWeeklyIntent(author, old.id, { action: "EDIT", expectedVersion: old.version, exploreVisible: true }));
+    assert(!(await listExploreIntents(viewer)).intents.some(item => item.id === old.id));
   } finally { await f.cleanup(); }
 });
 

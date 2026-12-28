@@ -48,7 +48,9 @@ test("two verified classmates go from a public intention to a greeting, a reply,
     const modal = page.getByRole("dialog");
     await modal.getByRole("button", { name: "一起学习" }).click();
     await modal.locator("input[name=detail]").fill(activity);
-    await expect(modal.locator("input[name=visible]")).toBeChecked();
+    const visibility = modal.locator("input[name=visible]");
+    await expect(visibility).not.toBeChecked();
+    await visibility.check();
     const [create] = await Promise.all([post(page, "/api/v1/me/weekly-intents"), button(page, "发布意愿").click()]);
     expect(create.status()).toBe(201);
     const { intent } = (await create.json()).data;

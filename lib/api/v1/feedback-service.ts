@@ -2,12 +2,11 @@ import "server-only";
 
 import type { ProductFeedbackTopic } from "@prisma/client";
 
-import { isConfiguredAdmin } from "@/lib/constants/app";
 import { getFeedbackInboxEmail } from "@/lib/constants/support";
 import { prisma } from "@/lib/db/prisma";
 import { emailDeliveryConfigured } from "@/lib/email/resend";
 import { sendProductFeedback } from "@/lib/email/send-product-feedback";
-import { rankFeedbackPosts } from "@/lib/feedback/ranking";
+import { supportScope, type SupportViewer } from "@/lib/feedback/access";
 
 export class FeedbackServiceError extends Error {
   constructor(
@@ -46,11 +45,13 @@ export async function listFeedbackPosts(options: {
   email: string | null;
   username: string;
 }) {
+  const scope = supportScope({ id: options.userId, email: options.email, username: options.username });
   const rows = await prisma.productFeedback.findMany({
+    where: scope.where,
     include: {
       user: { select: { id: true, username: true, nickname: true, avatarUrl: true } },
-      votes: { select: { userId: true, value: true } },
-      _count: { select: { comments: true } },
+      votes: { where: scope.votes, select: { userId: true, value: true } },
+      _count: { select: { comments: { where: scope.comments } } },
     },
     orderBy: { updatedAt: "desc" },
     take: 50,
@@ -81,13 +82,9 @@ export async function listFeedbackPosts(options: {
   });
 
   return {
-    posts: rankFeedbackPosts(posts),
+    posts,
     viewer: {
-      isAdmin: isConfiguredAdmin({
-        id: options.userId,
-        email: options.email,
-        username: options.username,
-      }),
+      isAdmin: scope.support,
     },
   };
 }
@@ -136,22 +133,24 @@ export async function createFeedbackPost(options: {
 }
 
 export async function getFeedbackPost(options: {
-  userId: string;
+  viewer: SupportViewer;
   feedbackId: string;
 }) {
-  const row = await prisma.productFeedback.findUnique({
-    where: { id: options.feedbackId },
+  const scope = supportScope(options.viewer);
+  const row = await prisma.productFeedback.findFirst({
+    where: { ...scope.where, id: options.feedbackId },
     include: {
       user: { select: { id: true, username: true, nickname: true, avatarUrl: true } },
-      votes: { select: { userId: true, value: true } },
+      votes: { where: scope.votes, select: { userId: true, value: true } },
       comments: {
+        where: scope.comments,
         include: {
           user: { select: { id: true, username: true, nickname: true, avatarUrl: true } },
         },
         orderBy: { createdAt: "asc" },
         take: 50,
       },
-      _count: { select: { comments: true } },
+      _count: { select: { comments: { where: scope.comments } } },
     },
   });
   if (!row) {
@@ -178,7 +177,7 @@ export async function getFeedbackPost(options: {
       up,
       down,
       commentCount: row._count.comments,
-      myVote: row.votes.find((vote) => vote.userId === options.userId)?.value ?? null,
+      myVote: row.votes.find((vote) => vote.userId === options.viewer.id)?.value ?? null,
       comments: row.comments.map((comment) => ({
         id: comment.id,
         body: comment.body,
@@ -196,12 +195,12 @@ export async function getFeedbackPost(options: {
 }
 
 export async function voteFeedbackPost(options: {
-  userId: string;
+  viewer: SupportViewer;
   feedbackId: string;
   value: "UP" | "DOWN" | null;
 }) {
   const exists = await prisma.productFeedback.findUnique({
-    where: { id: options.feedbackId },
+    where: { id: options.feedbackId, userId: options.viewer.id },
     select: { id: true },
   });
   if (!exists) {
@@ -210,19 +209,19 @@ export async function voteFeedbackPost(options: {
 
   if (options.value === null) {
     await prisma.productFeedbackVote.deleteMany({
-      where: { feedbackId: options.feedbackId, userId: options.userId },
+      where: { feedbackId: options.feedbackId, userId: options.viewer.id },
     });
   } else {
     await prisma.productFeedbackVote.upsert({
       where: {
         feedbackId_userId: {
           feedbackId: options.feedbackId,
-          userId: options.userId,
+          userId: options.viewer.id,
         },
       },
       create: {
         feedbackId: options.feedbackId,
-        userId: options.userId,
+        userId: options.viewer.id,
         value: options.value,
       },
       update: { value: options.value },
@@ -230,7 +229,7 @@ export async function voteFeedbackPost(options: {
   }
 
   return getFeedbackPost({
-    userId: options.userId,
+    viewer: options.viewer,
     feedbackId: options.feedbackId,
   });
 }
@@ -242,8 +241,9 @@ export async function commentOnFeedbackPost(options: {
   feedbackId: string;
   body: string;
 }) {
-  const exists = await prisma.productFeedback.findUnique({
-    where: { id: options.feedbackId },
+  const scope = supportScope({ id: options.userId, email: options.email, username: options.username });
+  const exists = await prisma.productFeedback.findFirst({
+    where: { ...scope.where, id: options.feedbackId },
     select: { id: true },
   });
   if (!exists) {
@@ -255,11 +255,7 @@ export async function commentOnFeedbackPost(options: {
       feedbackId: options.feedbackId,
       userId: options.userId,
       body: options.body,
-      isOfficial: isConfiguredAdmin({
-        id: options.userId,
-        email: options.email,
-        username: options.username,
-      }),
+      isOfficial: scope.support,
     },
     include: {
       user: { select: { id: true, username: true, nickname: true, avatarUrl: true } },

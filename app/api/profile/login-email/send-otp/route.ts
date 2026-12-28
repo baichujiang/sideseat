@@ -48,7 +48,7 @@ export async function POST(request: Request) {
       return error("That email is already registered.", 409, EMAIL_OTP_ERROR_CODES.EMAIL_ALREADY_REGISTERED);
     }
 
-    const sent = await sendEmailOtp(email, "change_email");
+    const sent = await sendEmailOtp(email, "change_email", user);
     if (!sent.ok) {
       return error(sent.error, sent.status ?? 503, sent.code);
     }

@@ -152,9 +152,8 @@ if (verifyDelivery) {
       failures.push(field + " must contain the verified public business details.");
     }
   }
-  if (!["ADMIN_USER_IDS", "ADMIN_EMAILS", "ADMIN_USERNAMES"].some(name =>
-    process.env[name]?.split(",").some(entry => entry.trim()))) {
-    failures.push("Configure an administrator in ADMIN_USER_IDS, ADMIN_EMAILS or ADMIN_USERNAMES to review transactions.");
+  if (!process.env.ADMIN_USER_IDS?.split(",").some(entry => entry.trim())) {
+    failures.push("Configure an immutable operator ID in ADMIN_USER_IDS for private support and transaction review.");
   }
   if (!plusAlertUrl(process.env.STOREKIT_PLUS_ALERT_URL)) {
     failures.push("STOREKIT_PLUS_ALERT_URL must be a dedicated public HTTPS payment alert endpoint.");

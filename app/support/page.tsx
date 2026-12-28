@@ -3,8 +3,12 @@ import { pageLanguage, PublicPage, type PublicPageProps, type PublicCopy, type L
 const copy: Record<Language, PublicCopy> = {
   en: {
     title: "SideSeat support",
-    summary: "For help, open Me → Settings → Send feedback or email us. Include the app version and what happened. Leave out passwords, verification codes, payment details and private links.",
+    summary: "For private support, open Me → Settings → Send feedback or email us. Include the app version and what happened. Leave out passwords, verification codes, payment details and private links.",
     sections: [
+      {
+        title: "I can’t use my recovery email",
+        paragraphs: ["If you never verified a recovery address or can no longer access it, check whether you’re still signed in on another device. If so, open your account settings and verify an address you control. Otherwise contact support. A nickname, school or payment screenshot alone cannot establish ownership or authorize an email change."],
+      },
       {
         title: "I paid but still see Free",
         paragraphs: [
@@ -42,8 +46,12 @@ const copy: Record<Language, PublicCopy> = {
   },
   de: {
     title: "Hilfe zu SideSeat",
-    summary: "Schreib uns per E-Mail oder über Ich → Einstellungen → Feedback senden. Nenne die App-Version und beschreibe kurz das Problem. Sende keine Passwörter, Bestätigungscodes, Zahlungsdaten oder privaten Links.",
+    summary: "Schreib unserem Support vertraulich per E-Mail oder über Ich → Einstellungen → Feedback senden. Nenne die App-Version und beschreibe kurz das Problem. Sende keine Passwörter, Bestätigungscodes, Zahlungsdaten oder privaten Links.",
     sections: [
+      {
+        title: "Ich habe keinen Zugriff auf meine E-Mail-Adresse zur Wiederherstellung",
+        paragraphs: ["Falls du noch keine Adresse bestätigt hast oder keinen Zugriff mehr hast, prüfe, ob du auf einem anderen Gerät angemeldet bist. Bestätige dort in den Kontoeinstellungen eine erreichbare Adresse. Andernfalls wende dich an den Support. Ein Spitzname, eine Hochschule oder ein Zahlungsbeleg allein reicht für eine Änderung der Adresse nicht aus."],
+      },
       {
         title: "Ich habe bezahlt, sehe aber noch die kostenlose Version",
         paragraphs: [
@@ -81,8 +89,12 @@ const copy: Record<Language, PublicCopy> = {
   },
   "zh-CN": {
     title: "SideSeat 帮助与支持",
-    summary: "遇到问题，可以发邮件或打开「我 → 设置 → 发送反馈」。请写明应用版本和具体情况。请勿发送密码、验证码、付款资料或私人链接。",
+    summary: "账号或账单问题请私下联系支持。可以发邮件或打开「我 → 设置 → 发送反馈」。请写明应用版本和具体情况。请勿发送密码、验证码、付款资料或私人链接。",
     sections: [
+      {
+        title: "没绑定找回邮箱，或邮箱已无法使用",
+        paragraphs: ["请先检查其他设备是否仍登录。如果可以进入账号设置，请验证一个你能收信的邮箱。否则请联系支持团队。仅凭昵称、学校或付款截图无法确认账号归属，支持团队不能据此换绑邮箱。"],
+      },
       {
         title: "扣款后仍显示免费会员",
         paragraphs: [

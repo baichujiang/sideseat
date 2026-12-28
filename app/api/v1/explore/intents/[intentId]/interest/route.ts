@@ -5,7 +5,7 @@ import { v1Error } from "@/lib/api/v1/http";
 import { runIdempotentV1Mutation } from "@/lib/api/v1/idempotent-mutation";
 import { requirePersistentIntentSupport } from "@/lib/api/v1/persistent-intents";
 import { isV2FeatureEnabled } from "@/lib/v2/feature-flags";
-import { expressExploreInterest, MutualOpportunityError } from "@/lib/v2/mutual-opportunities";
+import { expressExploreInterest, MutualOpportunityError, replayOpportunity } from "@/lib/v2/mutual-opportunities";
 import { scheduleNewDirectChatMessageNotification } from "@/lib/push/notify-user";
 
 export const dynamic = "force-dynamic";
@@ -25,6 +25,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ int
   try {
     return await runIdempotentV1Mutation({ request, actorId: auth.user.id,
       scope: `explore-intent-interest:${intentId}`, requestBody: { intentId },
+      onReplay: body => replayOpportunity(auth.user.id, body),
       execute: async () => {
         const result = await expressExploreInterest(auth.user.id, intentId);
         const opportunity = result.opportunity;
