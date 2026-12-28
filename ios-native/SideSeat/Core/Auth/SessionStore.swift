@@ -302,19 +302,19 @@ final class SessionStore {
         sessionEpoch &+= 1
         refreshOperation?.task.cancel()
         refreshOperation = nil
-        let refreshToken = try? await credentialStore.refreshToken()
         let pushToken = PushDeviceTokenStore.currentToken
         endPushRegistration()
 
         // Local identity must disappear before any network wait. This also
         // prevents a stale screen or refresh response from surviving logout.
-        try? await credentialStore.clear()
         currentUser = nil
         accessToken = nil
         isOffline = false
         restorationIssue = nil
         issue = nil
         phase = .signedOut
+        let refreshToken = try? await credentialStore.refreshToken()
+        try? await credentialStore.clear()
 
         if let refreshToken {
             let _: APIEnvelope<LogoutResponse>? = try? await apiClient.send(
@@ -390,39 +390,16 @@ final class SessionStore {
         queryItems: [URLQueryItem] = [],
         idempotencyKey: String? = nil
     ) async throws -> Response {
-        guard phase == .signedIn else {
-            throw SessionError.authenticationRequired
-        }
-        let requestGeneration = sessionEpoch
-        let requestUserID = currentUser?.id
-        let accessToken = try await authenticatedAccessToken()
-        guard sessionEpoch == requestGeneration, currentUser?.id == requestUserID else { throw SessionError.authenticationRequired }
-
-        do {
-            return try await apiClient.send(
+        try await authorizedRequest { token in
+            try await apiClient.send(
                 path,
                 method: method,
                 body: body,
                 queryItems: queryItems,
-                accessToken: accessToken,
+                accessToken: token,
                 idempotencyKey: idempotencyKey
             )
-        } catch let error as APIClientError {
-            // Always attempt one refresh on 401 — expired access tokens are common on POST too.
-            guard error.isUnauthorized else { throw error }
         }
-
-        guard sessionEpoch == requestGeneration, currentUser?.id == requestUserID else { throw SessionError.authenticationRequired }
-        let refreshedAccessToken = try await refreshAccessToken()
-        guard sessionEpoch == requestGeneration, currentUser?.id == requestUserID else { throw SessionError.authenticationRequired }
-        return try await apiClient.send(
-            path,
-            method: method,
-            body: body,
-            queryItems: queryItems,
-            accessToken: refreshedAccessToken,
-            idempotencyKey: idempotencyKey
-        )
     }
 
     func uploadAuthorized<Response: Decodable & Sendable>(
@@ -431,31 +408,45 @@ final class SessionStore {
         fields: [String: String] = [:],
         idempotencyKey: String
     ) async throws -> Response {
-        guard phase == .signedIn else {
-            throw SessionError.authenticationRequired
-        }
-        let accessToken = try await authenticatedAccessToken()
-
-        do {
-            return try await apiClient.uploadMultipart(
+        try await authorizedRequest { token in
+            try await apiClient.uploadMultipart(
                 path,
                 file: file,
                 fields: fields,
-                accessToken: accessToken,
+                accessToken: token,
                 idempotencyKey: idempotencyKey
             )
-        } catch let error as APIClientError {
-            guard error.isUnauthorized else { throw error }
+        }
+    }
+
+    // Both attempts and their replies must belong to this login. In particular,
+    // a delayed 401 must never replay a document under a different account.
+    private func authorizedRequest<Response: Sendable>(
+        _ request: (String) async throws -> Response
+    ) async throws -> Response {
+        guard phase == .signedIn, let userID = currentUser?.id else {
+            throw SessionError.authenticationRequired
+        }
+        let epoch = sessionEpoch
+        func requireSameLogin() throws {
+            guard phase == .signedIn, sessionEpoch == epoch, currentUser?.id == userID else {
+                throw SessionError.authenticationRequired
+            }
         }
 
-        let refreshedAccessToken = try await refreshAccessToken()
-        return try await apiClient.uploadMultipart(
-            path,
-            file: file,
-            fields: fields,
-            accessToken: refreshedAccessToken,
-            idempotencyKey: idempotencyKey
-        )
+        let token = try await authenticatedAccessToken()
+        try requireSameLogin()
+        let response: Response
+        do {
+            response = try await request(token)
+        } catch let error as APIClientError where error.isUnauthorized {
+            try requireSameLogin()
+            let refreshedToken = try await refreshAccessToken()
+            try requireSameLogin()
+            response = try await request(refreshedToken)
+        }
+        try requireSameLogin()
+        return response
     }
 
     private func refresh(using token: String, expectedEpoch: UInt64) async throws {
@@ -468,6 +459,7 @@ final class SessionStore {
     }
 
     private func refreshAccessToken() async throws -> String {
+        guard phase == .signedIn, currentUser != nil else { throw SessionError.authenticationRequired }
         let operation: (id: UUID, epoch: UInt64, task: Task<AuthPayload, Error>)
         if let existing = refreshOperation {
             operation = existing
@@ -530,6 +522,7 @@ final class SessionStore {
     private func adopt(_ payload: AuthPayload, expectedEpoch: UInt64) async throws {
         guard sessionEpoch == expectedEpoch else { throw CancellationError() }
         try await credentialStore.save(refreshToken: payload.tokens.refreshToken)
+        guard sessionEpoch == expectedEpoch else { throw CancellationError() }
         try await credentialStore.saveCachedUser(payload.user)
         guard sessionEpoch == expectedEpoch else { throw CancellationError() }
         accessToken = payload.tokens.accessToken

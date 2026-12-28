@@ -1559,6 +1559,63 @@ struct DiscoverStoreTests {
         #expect(await transport.statusReadCount == 1)
     }
 
+    @Test("An older load cannot undo a new matching choice")
+    @MainActor
+    func olderMatchingReadDoesNotUndoStart() async throws {
+        let transport = DelayedTogetherRead()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let matching = TogetherMatchingSessionStore()
+        let read = Task { await matching.load(using: session) }
+        try await transport.waitForSnapshot()
+        #expect(await matching.start(using: session))
+        await transport.release()
+        await read.value
+        #expect(matching.session.isMatching(at: Date()))
+        #expect(matching.session.version == 1)
+        #expect(!matching.isLoading)
+    }
+
+    @Test("A pre-pause snapshot cannot republish an intention in the current screen")
+    @MainActor
+    func olderIntentReadDoesNotUndoPause() async throws {
+        let transport = DelayedTogetherRead()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = WeeklyIntentStore()
+        let read = Task { await store.load(using: session) }
+        try await transport.waitForSnapshot()
+        let intent = NativeWeeklyIntent(id: "coffee", topic: .coffee, activityText: "Coffee",
+            sportTag: nil, sportOtherNote: nil, togetherMode: nil, studyGoal: nil, courseId: nil, course: nil,
+            timeWindows: [], timeZone: "Europe/Berlin", note: nil, status: "ACTIVE", policyVersion: 1,
+            version: 1, expiresAt: nil, pausedAt: nil, endedAt: nil, createdAt: Date(), updatedAt: Date())
+        #expect(await store.setPaused(true, intent: intent, using: session))
+        await transport.release()
+        await read.value
+        #expect(store.intents.first?.status == "PAUSED")
+        #expect(store.intents.first?.version == 2)
+        #expect(store.hasLoaded && !store.isLoading)
+    }
+
+    @Test("A delayed recommendation list cannot erase a newly saved bookmark")
+    @MainActor
+    func olderRecommendationReadKeepsBookmark() async throws {
+        let transport = DelayedTogetherRead()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = MutualOpportunityStore()
+        let read = Task { await store.load(using: session) }
+        try await transport.waitForSnapshot()
+        let opportunity = try JSONDecoder().decode(NativeMutualOpportunity.self, from: Data(DelayedTogetherRead.match.utf8))
+        let updated = await store.interact("BOOKMARK", opportunity: opportunity, using: session)
+        await transport.release()
+        await read.value
+        #expect(updated?.isBookmarked == true)
+        #expect(store.opportunities.first?.isBookmarked == true)
+        #expect(store.opportunities.map(\.id) == ["match"])
+        #expect(!store.isLoading)
+    }
+
     @MainActor
     private func makeSession(transport: any APITransport) -> SessionStore {
         SessionStore(
@@ -1600,6 +1657,52 @@ enum TogetherTestCancellation: CaseIterable, Sendable {
         case .task: throw CancellationError()
         case .url: throw URLError(.cancelled)
         }
+    }
+}
+
+// Hold only the first GET. A mutation and its fresh readback can complete
+// while the earlier, pre-mutation snapshot remains in transit.
+private actor DelayedTogetherRead: APITransport {
+    private let auth = AssignmentTestTransport(responses: [])
+    private var held: CheckedContinuation<Void, Never>?
+    private var changed = false
+    static let match = #"{"id":"match","policyVersion":"v1","state":"NEEDS_DECISION","topic":"COFFEE","startsAt":"2099-09-09T10:00:00Z","endsAt":"2099-09-09T11:00:00Z","expiresAt":"2099-09-09T11:00:00Z","peer":{"displayName":"Test Peer","verifiedStudent":true,"sharedLanguages":["ENGLISH"]},"version":1,"isBookmarked":false}"#
+
+    func waitForSnapshot() async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while held == nil {
+            if ContinuousClock.now >= deadline { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func release() {
+        held?.resume()
+        held = nil
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        if request.url?.path == "/api/v1/auth/login" { return try await auth.data(for: request) }
+        if request.httpMethod != "GET" { changed = true }
+        let snapshot = changed
+        let payload: String
+        switch request.url?.path {
+        case "/api/v1/me/together-matching-session":
+            let end = Date().addingTimeInterval(3600).ISO8601Format()
+            payload = snapshot ? #"{"state":"MATCHING","matchingUntil":"\#(end)","version":1}"# : #"{"state":"IDLE","version":0}"#
+        case "/api/v1/me/weekly-intents", "/api/v1/me/weekly-intents/coffee":
+            let state = snapshot ? "PAUSED" : "ACTIVE"
+            payload = #"{"intent":{"id":"coffee","topic":"COFFEE","status":"\#(state)","version":\#(snapshot ? 2 : 1),"policyVersion":1,"timeZone":"Europe/Berlin","timeWindows":[],"createdAt":"2026-03-01T00:00:00Z","updatedAt":"2026-03-01T00:00:00Z"}}"#
+        case "/api/v1/me/mutual-opportunities", "/api/v1/me/mutual-opportunities/match/interaction":
+            let item = snapshot ? Self.match.replacingOccurrences(of: "false", with: "true") : Self.match
+            payload = request.httpMethod == "GET" ? #"{"opportunities":[\#(item)]}"# : item
+        default:
+            throw URLError(.unsupportedURL)
+        }
+        if !snapshot { await withCheckedContinuation { held = $0 } }
+        return (Data(#"{"data":\#(payload)}"#.utf8), HTTPURLResponse(
+            url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"])!)
     }
 }
 

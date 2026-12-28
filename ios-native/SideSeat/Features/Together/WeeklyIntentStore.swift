@@ -12,6 +12,7 @@ final class WeeklyIntentStore {
     private(set) var mutatingIDs: Set<String> = []
     private(set) var issue: String?
     private(set) var lastSavedIntentID: String?
+    @ObservationIgnored private var currentRead: UUID?
 
     #if DEBUG
     private struct LocalFixtureSnapshot {
@@ -32,9 +33,22 @@ final class WeeklyIntentStore {
 
     func load(using session: SessionStore) async {
         guard !isLoading else { return }
+        await refresh(using: session)
+    }
+
+    // A write needs its own readback even if a pre-write GET is stalled.
+    // The superseded response must not restore an ended or paused intention.
+    private func refresh(using session: SessionStore) async {
+        let read = UUID()
+        currentRead = read
         isLoading = true
         issue = nil
-        defer { isLoading = false }
+        defer {
+            if currentRead == read {
+                currentRead = nil
+                isLoading = false
+            }
+        }
 
         #if DEBUG
         if usesLocalFixtures {
@@ -71,12 +85,14 @@ final class WeeklyIntentStore {
             let response: APIEnvelope<NativeWeeklyIntentPayload> = try await session.sendAuthorized(
                 "api/v1/me/weekly-intents"
             )
+            guard currentRead == read else { return }
             intents = response.data.intents
             expiredIntents = response.data.expiredIntents
             hasLoaded = true
         } catch is CancellationError {
             return
         } catch {
+            guard currentRead == read else { return }
             issue = error.localizedDescription
         }
     }
@@ -221,7 +237,7 @@ final class WeeklyIntentStore {
                 upsert(changedIntent)
                 lastSavedIntentID = changedIntent.id
             }
-            await load(using: session)
+            await refresh(using: session)
             return true
         } catch {
             issue = error.localizedDescription
@@ -272,7 +288,7 @@ final class WeeklyIntentStore {
             if let changedIntent = response.data.intent {
                 upsert(changedIntent)
             }
-            await load(using: session)
+            await refresh(using: session)
             return true
         } catch {
             issue = error.localizedDescription
@@ -311,7 +327,7 @@ final class WeeklyIntentStore {
             } else {
                 intents.removeAll { $0.id == intent.id }
             }
-            await load(using: session)
+            await refresh(using: session)
             return true
         } catch {
             issue = error.localizedDescription
@@ -484,14 +500,19 @@ final class TogetherMatchingSessionStore {
     }
 
     private func refreshSession(using userSession: SessionStore) async -> Bool {
+        let version = session.version
         do {
             let response: APIEnvelope<NativeTogetherMatchingSession> =
                 try await userSession.sendAuthorized("api/v1/me/together-matching-session")
+            // A successful start or stop can overtake a prior load. A delayed
+            // status read must not undo the action the user just confirmed.
+            guard version == session.version else { return false }
             session = response.data
             return true
         } catch is CancellationError {
             return false
         } catch {
+            guard version == session.version else { return false }
             issue = error.localizedDescription
             return false
         }

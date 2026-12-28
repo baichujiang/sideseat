@@ -44,8 +44,10 @@ final class CurrentProfileStore {
     private(set) var isLoading = false
     private(set) var isSaving = false
     private(set) var issue: String?
+    @ObservationIgnored private var activeLoad: UUID?
 
     func reset() {
+        activeLoad = nil
         profile = nil
         lastSchoolChange = nil
         isLoading = false
@@ -54,9 +56,16 @@ final class CurrentProfileStore {
     }
 
     func load(using session: SessionStore) async {
+        let request = UUID()
+        activeLoad = request
         isLoading = true
         issue = nil
-        defer { isLoading = false }
+        defer {
+            if activeLoad == request {
+                activeLoad = nil
+                isLoading = false
+            }
+        }
 
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
@@ -80,8 +89,10 @@ final class CurrentProfileStore {
             let response: APIEnvelope<NativeCurrentProfile> = try await session.sendAuthorized(
                 "api/v1/me"
             )
+            guard activeLoad == request else { return }
             install(response.data)
         } catch {
+            guard activeLoad == request else { return }
             issue = error.localizedDescription
         }
     }
@@ -321,7 +332,7 @@ final class CurrentProfileStore {
             let response: APIEnvelope<Selection> = try await session.sendAuthorized(
                 "api/profile/avatar", method: .post, body: Selection(avatarId: id)
             )
-            install(current.applyingAvatar(url: response.data.avatarId))
+            install((profile ?? current).applyingAvatar(url: response.data.avatarId))
             return true
         } catch {
             issue = error.localizedDescription
@@ -362,6 +373,9 @@ final class CurrentProfileStore {
     }
 
     private func install(_ nextProfile: NativeCurrentProfile) {
+        // An older read cannot undo a saved change or repopulate its cache.
+        activeLoad = nil
+        isLoading = false
         let previous = profile
         profile = nextProfile
         if let previous, previous.id == nextProfile.id,

@@ -211,7 +211,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
             XCTAssertTrue(message.isHittable); XCTAssertGreaterThanOrEqual(message.frame.height, 44)
             saveScreenshot(app: app, name: "together-saved-intentions-\(language)")
             message.tap()
-            XCTAssertTrue(app.textFields["opportunity-message-body"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.descendants(matching: .any)["opportunity-message-body"].firstMatch.waitForExistence(timeout: 5))
             app.navigationBars.buttons.firstMatch.tap()
             revealFlowElement(heart, in: app)
             heart.tap()
@@ -765,16 +765,23 @@ final class VisualQAScreenshotUITests: XCTestCase {
         let bookmark = app.buttons["mutual-opportunity-bookmark-\(id)"]
         revealFlowElement(bookmark, in: app)
         XCTAssertEqual(bookmark.label, "收藏意愿")
-        XCTAssertTrue(bookmark.staticTexts["收藏"].exists)
+        // Standard type shows a heart-only action. Check its spoken label
+        // and usable target, then verify the saved state in both sections.
+        XCTAssertTrue(bookmark.isHittable)
+        XCTAssertEqual(bookmark.frame.width, 44, accuracy: 0.001)
+        XCTAssertEqual(bookmark.frame.height, 44, accuracy: 0.001)
         XCTAssertFalse(bookmark.staticTexts["感兴趣"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["mutual-opportunity-campus-\(id)"].firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any)["mutual-opportunity-language-\(id)"].firstMatch.exists)
         XCTAssertTrue(app.staticTexts["mutual-opportunity-description-\(id)"].exists)
         bookmark.tap()
-        XCTAssertTrue(app.staticTexts["已收藏，仅自己可见"].exists)
+        let feedback = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "已收藏，仅自己可见")).firstMatch
+        XCTAssertTrue(feedback.waitForExistence(timeout: 2), app.debugDescription)
         XCTAssertTrue(bookmark.waitForExistence(timeout: 5))
         XCTAssertEqual(bookmark.label, "取消收藏")
-        XCTAssertTrue(bookmark.staticTexts["已收藏"].exists)
+        XCTAssertTrue(bookmark.isHittable)
+        XCTAssertEqual(bookmark.frame.height, 44, accuracy: 0.001)
         XCTAssertTrue(app.buttons["together-tab-recommendations"].isSelected)
         let savedToggle = app.buttons["together-tab-bookmarks"]
         XCTAssertTrue(savedToggle.isHittable)
@@ -794,7 +801,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
         let submit = app.buttons["opportunity-message-submit"]
         XCTAssertTrue(submit.waitForExistence(timeout: 5))
         XCTAssertFalse(submit.isEnabled)
-        let input = app.textFields["opportunity-message-body"]
+        let input = app.descendants(matching: .any)["opportunity-message-body"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 3))
         input.tap(); input.typeText("Hi, tomorrow afternoon works for me!")
         saveScreenshot(app: app, name: "opportunity-message-composer-zh")
@@ -1390,7 +1397,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["mutual-opportunity-message-sent-\(id)"].firstMatch.exists)
         let message = app.buttons["mutual-opportunity-message-\(id)"]
         message.tap()
-        let input = app.textFields["opportunity-message-body"]
+        let input = app.descendants(matching: .any)["opportunity-message-body"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 5), app.debugDescription)
         input.tap(); input.typeText("Hi, can I join you tomorrow?")
         submit.tap()
@@ -1949,7 +1956,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
         let message = app.buttons["mutual-opportunity-message-\(id)"]
         revealFlowElement(message, in: app)
         message.tap()
-        let input = app.textFields["opportunity-message-body"]
+        let input = app.descendants(matching: .any)["opportunity-message-body"].firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 5), app.debugDescription)
         input.tap(); input.typeText("Hello, I can join tomorrow.")
         app.buttons["opportunity-message-submit"].tap()
@@ -2331,8 +2338,11 @@ final class VisualQAScreenshotUITests: XCTestCase {
                     ? min(visible.height * 0.6, max(40, abs(element.frame.midY - visible.midY)))
                     : visible.height * 0.6
                 let origin = app.coordinate(withNormalizedOffset: .zero)
-                let upper = origin.withOffset(CGVector(dx: visible.maxX - 8, dy: visible.midY - distance / 2))
-                let lower = origin.withOffset(CGVector(dx: visible.maxX - 8, dy: visible.midY + distance / 2))
+                // On an accessibility-sized card the outer margin can miss
+                // the scrollable content. Drag inside the active page.
+                let dragX = fields.exists ? visible.maxX - 8 : visible.midX
+                let upper = origin.withOffset(CGVector(dx: dragX, dy: visible.midY - distance / 2))
+                let lower = origin.withOffset(CGVector(dx: dragX, dy: visible.midY + distance / 2))
                 (scrollDown ? upper : lower).press(forDuration: 0.05, thenDragTo: scrollDown ? lower : upper,
                     withVelocity: .slow, thenHoldForDuration: 0.2)
             } else if scrollDown {

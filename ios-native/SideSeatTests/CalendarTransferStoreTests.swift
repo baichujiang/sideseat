@@ -20,6 +20,44 @@ struct CalendarTransferStoreTests {
         #expect(store.message?.contains("2") == true)
     }
 
+    @Test("Calendar writes retry a lost response with the original key, but only for the same intent")
+    @MainActor
+    func retryCalendarWrites() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let transfer = CalendarTransferStore()
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
+        await transport.dropNextWriteResponse()
+        #expect(await transfer.importICS(ics, using: session) == false)
+        let importKey = try #require(await transport.importIdempotencyKey)
+        #expect(await transfer.importICS(ics, using: session))
+        #expect(await transport.importIdempotencyKey == importKey)
+        await transport.dropNextWriteResponse()
+        #expect(await transfer.importICS(ics, using: session) == false)
+        let secondKey = try #require(await transport.importIdempotencyKey)
+        #expect(secondKey != importKey)
+        #expect(await transfer.importICS(ics.replacingOccurrences(of: "VERSION", with: "version"), using: session))
+        #expect(await transport.importIdempotencyKey != secondKey)
+
+        let subscriptions = CalendarConnectionStore()
+        await transport.dropNextWriteResponse()
+        #expect(await subscriptions.create(using: session) == nil)
+        let createKey = try #require(await transport.createIdempotencyKey)
+        #expect(await subscriptions.create(using: session) != nil)
+        #expect(await transport.createIdempotencyKey == createKey)
+        let connection = try #require(subscriptions.connections.first)
+        await transport.dropNextWriteResponse()
+        #expect(await subscriptions.revoke(connection, using: session) == false)
+        let revokeKey = try #require(await transport.revokeIdempotencyKey)
+        #expect(await subscriptions.revoke(connection, using: session))
+        #expect(await transport.revokeIdempotencyKey == revokeKey)
+        #expect(subscriptions.connections.isEmpty)
+        #expect(subscriptions.latestSubscriptionURL == nil)
+        #expect(await subscriptions.create(using: session) != nil)
+        #expect(await transport.createIdempotencyKey != createKey)
+    }
+
     @Test("Export returns a writable iCalendar document")
     @MainActor
     func exportDocument() async throws {
@@ -96,6 +134,49 @@ struct CalendarTransferStoreTests {
         #expect(await store.revoke(created, using: session))
         #expect(!store.connections.contains { $0.id == created.id })
         #expect(await transport.revokeIdempotencyKey?.isEmpty == false)
+    }
+
+    @MainActor
+    @Test("Refreshing after remote revocation removes the cached private calendar link")
+    func remoteRevocationClearsCopyLink() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CalendarConnectionStore()
+        _ = try #require(await store.create(using: session))
+        #expect(store.latestSubscriptionURL != nil)
+        await store.load(using: session)
+        #expect(store.connections.map(\.id) == ["connection-existing"])
+        #expect(store.latestSubscriptionURL == nil)
+    }
+
+    @MainActor
+    @Test("An older calendar refresh cannot erase a newly added link or restore a revoked one")
+    func overlappingSubscriptionRefresh() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CalendarConnectionStore()
+        for revoking in [false, true] {
+            await transport.pauseList(includesNew: revoking)
+            let loading = Task { await store.load(using: session) }
+            for _ in 0..<200 {
+                if await transport.listWaiting { break }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            try #require(await transport.listWaiting)
+            if revoking {
+                let added = try #require(store.connections.first { $0.id == "connection-new" })
+                #expect(await store.revoke(added, using: session))
+            } else {
+                #expect(await store.create(using: session) != nil)
+            }
+            await transport.resumeList()
+            await loading.value
+            #expect(store.connections.contains { $0.id == "connection-existing" })
+            #expect(store.connections.contains { $0.id == "connection-new" } == !revoking)
+            #expect((store.latestSubscriptionURL != nil) == !revoking)
+        }
     }
 
     @Test("Apple Calendar links are validated and converted without losing their token")
@@ -352,6 +433,26 @@ private actor CalendarTransferTestTransport: APITransport {
     private(set) var createIdempotencyKey: String?
     private(set) var revokeIdempotencyKey: String?
     private let subscriptionURL: String
+    private var dropWriteResponse = false
+    func dropNextWriteResponse() { dropWriteResponse = true }
+    private func checkResponse() throws {
+        if dropWriteResponse {
+            dropWriteResponse = false
+            throw URLError(.networkConnectionLost)
+        }
+    }
+
+    private var holdList = false
+    private var listsNew = false
+    private(set) var listWaiting = false
+
+    func pauseList(includesNew: Bool) {
+        listsNew = includesNew
+        holdList = true
+    }
+
+    func resumeList() { holdList = false }
+
 
     init(
         subscriptionURL: String = "https://www.sideseat.de/api/public/calendar-subscriptions/private-token-abcdefghijklmnopqrstuvwxyz.ics"
@@ -371,6 +472,7 @@ private actor CalendarTransferTestTransport: APITransport {
             let body = try #require(request.httpBody)
             importedICS = try JSONDecoder().decode(NativeCalendarIcsImportRequest.self, from: body).ics
             importIdempotencyKey = request.value(forHTTPHeaderField: "Idempotency-Key")
+            try checkResponse()
             return response(
                 for: request,
                 status: 201,
@@ -392,10 +494,22 @@ private actor CalendarTransferTestTransport: APITransport {
         case "/api/v1/calendar/subscriptions":
             if request.httpMethod == "POST" {
                 createIdempotencyKey = request.value(forHTTPHeaderField: "Idempotency-Key")
+                try checkResponse()
                 return response(
                     for: request,
                     status: 201,
                     body: #"{"data":{"connection":{"id":"connection-new","label":"Apple Calendar","createdAt":"2026-08-29T18:00:00.000Z","lastAccessedAt":null},"subscriptionUrl":"\#(subscriptionURL)"}}"#
+                )
+            }
+            if holdList {
+                listWaiting = true
+                defer { listWaiting = false }
+                while holdList { try await Task.sleep(for: .milliseconds(5)) }
+            }
+            if listsNew {
+                return response(
+                    for: request, status: 200,
+                    body: #"{"data":{"connections":[{"id":"connection-new","label":"Apple Calendar","createdAt":"2026-08-29T18:00:00.000Z","lastAccessedAt":null},{"id":"connection-existing","label":"Apple Calendar","createdAt":"2026-08-28T18:00:00.000Z","lastAccessedAt":null}]}}"#
                 )
             }
             return response(
@@ -405,6 +519,7 @@ private actor CalendarTransferTestTransport: APITransport {
             )
         case "/api/v1/calendar/subscriptions/connection-new":
             revokeIdempotencyKey = request.value(forHTTPHeaderField: "Idempotency-Key")
+            try checkResponse()
             return response(
                 for: request,
                 status: 200,

@@ -270,6 +270,42 @@ struct ProfileStoreTests {
         ))
     }
 
+    @Test("A delayed profile read cannot roll back a new school, privacy, avatar or a reset")
+    @MainActor
+    func delayedProfileRead() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        for change in ["school", "avatar", "reset"] {
+            await transport.pauseNextRead()
+            let pending = Task { await current.load(using: session) }
+            await transport.waitForRead()
+            switch change {
+            case "school":
+                #expect(await current.save(NativeProfileUpdateRequest(school: "LMU"), using: session))
+            case "avatar":
+                #expect(await current.saveSystemAvatar("p05", using: session))
+            default:
+                current.reset()
+            }
+            await transport.releaseRead()
+            await pending.value
+            if change == "reset" {
+                #expect(current.profile == nil)
+                #expect(current.lastSchoolChange == nil)
+            } else {
+                #expect(current.profile?.school == "LMU")
+                #expect(current.profile?.privacy.hideFromCourseMembers == true)
+                #expect(current.lastSchoolChange?.archivedCourseCount == 2)
+                if change == "avatar" { #expect(current.profile?.avatarUrl == "p05") }
+            }
+            #expect(!current.isLoading)
+            #expect(current.issue == nil)
+        }
+    }
+
     @Test("Keeps the cached profile when a refresh fails")
     @MainActor
     func keepCachedProfileAfterRefreshFailure() async throws {
@@ -551,6 +587,19 @@ private actor ProfileTestTransport: APITransport {
     private(set) var writeKeys: [String] = []
     private var shouldFailProfileLoads = false
 
+    private var pauseRead = false
+    private var reading: CheckedContinuation<Void, Never>?
+    private var blockedRead: CheckedContinuation<Void, Never>?
+
+    func pauseNextRead() { pauseRead = true }
+    func waitForRead() async {
+        if blockedRead == nil { await withCheckedContinuation { reading = $0 } }
+    }
+    func releaseRead() {
+        blockedRead?.resume()
+        blockedRead = nil
+    }
+
     func failFutureProfileLoads() {
         shouldFailProfileLoads = true
     }
@@ -565,6 +614,14 @@ private actor ProfileTestTransport: APITransport {
             )
         case "/api/v1/me":
             loadedMe = true
+            if pauseRead {
+                pauseRead = false
+                await withCheckedContinuation { continuation in
+                    blockedRead = continuation
+                    reading?.resume()
+                    reading = nil
+                }
+            }
             if shouldFailProfileLoads {
                 throw URLError(.timedOut)
             }

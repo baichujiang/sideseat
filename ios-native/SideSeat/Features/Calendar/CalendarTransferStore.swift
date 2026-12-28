@@ -45,11 +45,29 @@ enum CalendarSubscriptionLink {
     }
 }
 
+// Only the pending intent in this sheet may be retried. Never place
+// calendar data or a private URL in the idempotency header or defaults.
+private struct CalendarRetryKey<Payload: Equatable> {
+    private var pending: (epoch: UInt64, payload: Payload, key: String)?
+
+    mutating func key(for payload: Payload, epoch: UInt64) -> String {
+        if let pending, pending.epoch == epoch, pending.payload == payload {
+            return pending.key
+        }
+        let key = UUID().uuidString
+        pending = (epoch, payload, key)
+        return key
+    }
+
+    mutating func reset() { pending = nil }
+}
+
 @MainActor
 @Observable
 final class CalendarTransferStore {
     nonisolated static let maximumImportBytes = 512 * 1024
 
+    private var importRetry = CalendarRetryKey<Data>()
     private(set) var isWorking = false
     private(set) var message: String?
 
@@ -79,8 +97,9 @@ final class CalendarTransferStore {
                 "api/v1/calendar/import",
                 method: .post,
                 body: NativeCalendarIcsImportRequest(ics: ics),
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: importRetry.key(for: Data(ics.utf8), epoch: session.authorizationGeneration)
             )
+            importRetry.reset()
             message = String(
                 format: AppLocalization.string( "Imported %lld events. Skipped %lld."),
                 response.data.imported,
@@ -134,16 +153,37 @@ final class CalendarConnectionStore {
     private(set) var isMutating = false
     private(set) var issue: String?
     private(set) var latestSubscriptionURL: URL?
+    private var creationRetry = CalendarRetryKey<String>()
+    private var revocationRetry = CalendarRetryKey<String>()
+    private var latestConnectionID: String?
+    // A pull-to-refresh may finish after a local create or revoke.
+    // Reconcile just the touched IDs, preserving the rest of the server list.
+    private var changedDuringLoad: Set<String> = []
+
+    private func clearLink() {
+        latestConnectionID = nil
+        latestSubscriptionURL = nil
+    }
+
+    private func removeConnection(_ id: String) {
+        if isLoading { changedDuringLoad.insert(id) }
+        connections.removeAll { $0.id == id }
+        if latestConnectionID == id { clearLink() }
+    }
 
     func clearIssue() {
         issue = nil
     }
 
     func load(using session: SessionStore) async {
-        guard !isLoading else { return }
+        guard !isLoading, !isMutating else { return }
+        let epoch = session.authorizationGeneration
         isLoading = true
         issue = nil
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            changedDuringLoad.removeAll()
+        }
 
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
@@ -156,8 +196,14 @@ final class CalendarConnectionStore {
             let response: APIEnvelope<NativeCalendarSubscriptionList> = try await session.sendAuthorized(
                 "api/v1/calendar/subscriptions"
             )
-            connections = response.data.connections
+            guard epoch == session.authorizationGeneration else { return }
+            connections = connections.filter { changedDuringLoad.contains($0.id) }
+                + response.data.connections.filter { !changedDuringLoad.contains($0.id) }
+            if let latestConnectionID, !connections.contains(where: { $0.id == latestConnectionID }) {
+                clearLink()
+            }
         } catch {
+            guard epoch == session.authorizationGeneration, changedDuringLoad.isEmpty else { return }
             issue = error.localizedDescription
         }
     }
@@ -188,8 +234,9 @@ final class CalendarConnectionStore {
                 "api/v1/calendar/subscriptions",
                 method: .post,
                 body: NativeCalendarSubscriptionCreateRequest(label: "Apple Calendar"),
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: creationRetry.key(for: "Apple Calendar", epoch: session.authorizationGeneration)
             )
+            creationRetry.reset()
             return recordCreatedConnection(
                 response.data.connection,
                 subscriptionURL: response.data.subscriptionUrl
@@ -210,8 +257,10 @@ final class CalendarConnectionStore {
             )
             return nil
         }
+        if isLoading { changedDuringLoad.insert(connection.id) }
         connections.removeAll { $0.id == connection.id }
         connections.insert(connection, at: 0)
+        latestConnectionID = connection.id
         latestSubscriptionURL = url
         return url
     }
@@ -224,8 +273,7 @@ final class CalendarConnectionStore {
 
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
-            connections.removeAll { $0.id == connection.id }
-            latestSubscriptionURL = nil
+            removeConnection(connection.id)
             return true
         }
         #endif
@@ -234,10 +282,11 @@ final class CalendarConnectionStore {
             let _: APIEnvelope<NativeCalendarSubscriptionRevokeResult> = try await session.sendAuthorized(
                 "api/v1/calendar/subscriptions/\(connection.id)",
                 method: .delete,
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: revocationRetry.key(for: connection.id, epoch: session.authorizationGeneration)
             )
-            connections.removeAll { $0.id == connection.id }
-            latestSubscriptionURL = nil
+            revocationRetry.reset()
+            creationRetry.reset()
+            removeConnection(connection.id)
             return true
         } catch {
             issue = error.localizedDescription

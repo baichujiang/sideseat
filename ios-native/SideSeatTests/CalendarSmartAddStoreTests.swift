@@ -209,6 +209,49 @@ struct CalendarSmartAddStoreTests {
         #expect(store.originalText == source)
     }
 
+    @Test("UC07.5: retry a committed batch with a lost response only once, then retire its key")
+    @MainActor
+    func retryLostBatchResponse() async throws {
+        let transport = CalendarSmartAddTestTransport(loseFirstBatchResponse: true)
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CalendarSmartAddStore()
+        await store.parse(text: "Tomorrow at 3", locale: "en", using: session)
+        #expect(await store.save(using: session) == false)
+        let first = try #require(await transport.idempotencyKey)
+        #expect(await store.save(using: session))
+        #expect(await transport.batchKeys == [first, first])
+        #expect(await transport.committedKeys.count == 1)
+        #expect(await store.save(using: session))
+        #expect(await transport.committedKeys.count == 2)
+    }
+
+    @Test("UC07.5: edits, reparsing and session changes start independent batches")
+    @MainActor
+    func changedBatchAfterLostResponse() async throws {
+        for change in ["edit", "parse", "session"] {
+            let transport = CalendarSmartAddTestTransport(loseFirstBatchResponse: true)
+            var session = makeSession(transport: transport)
+            await session.login(identifier: "test_001", password: "Password123")
+            let store = CalendarSmartAddStore()
+            await store.parse(text: "Tomorrow at 3", locale: "en", using: session)
+            #expect(await store.save(using: session) == false)
+            switch change {
+            case "edit":
+                var draft = try #require(store.drafts.first)
+                draft.note = "Revised details"
+                store.updateDraft(draft)
+            case "parse":
+                await store.parse(text: "Tomorrow at 3", locale: "en", using: session)
+            default:
+                session = makeSession(transport: transport)
+                await session.login(identifier: "test_001", password: "Password123")
+            }
+            #expect(await store.save(using: session))
+            #expect(await transport.committedKeys.count == 2)
+        }
+    }
+
     @Test("SI-04/SI-05: shared fallback durations and strict next boundary")
     func sharedFallbackPolicy() throws {
         let now = try #require(ISO8601DateFormatter().date(from: "2026-10-03T21:50:00Z"))
@@ -387,7 +430,12 @@ private actor CalendarSmartAddTestTransport: APITransport {
     private let parseUnavailable: Bool
     private let saveUnavailable: Bool
 
-    init(parseUnavailable: Bool = false, saveUnavailable: Bool = false) {
+    private let loseFirstBatchResponse: Bool
+    private(set) var batchKeys: [String] = []
+    private(set) var committedKeys: Set<String> = []
+
+    init(parseUnavailable: Bool = false, saveUnavailable: Bool = false, loseFirstBatchResponse: Bool = false) {
+        self.loseFirstBatchResponse = loseFirstBatchResponse
         self.parseUnavailable = parseUnavailable
         self.saveUnavailable = saveUnavailable
     }
@@ -422,7 +470,11 @@ private actor CalendarSmartAddTestTransport: APITransport {
             savedTitles = events.compactMap { $0["title"] as? String }
             savedEnds = events.compactMap { $0["endAt"] as? String }
             savedCategoryIDs = events.map { $0["categoryId"] as? String }
-            idempotencyKey = request.value(forHTTPHeaderField: "Idempotency-Key")
+            let key = try #require(request.value(forHTTPHeaderField: "Idempotency-Key"))
+            idempotencyKey = key
+            batchKeys.append(key)
+            committedKeys.insert(key)
+            if loseFirstBatchResponse && batchKeys.count == 1 { throw URLError(.networkConnectionLost) }
             return response(
                 for: request,
                 status: 201,

@@ -10,6 +10,7 @@ final class MutualOpportunityStore {
     private(set) var mutatingIDs: Set<String> = []
     private(set) var issue: String?
     private(set) var notice: String?
+    @ObservationIgnored private var listRevision = 0
 
     #if DEBUG
     static var fixtureConversations: [String: NativeMutualOpportunity] = [:]
@@ -54,18 +55,26 @@ final class MutualOpportunityStore {
         }
         #endif
 
-        do {
-            let envelope: APIEnvelope<NativeMutualOpportunitiesPayload> = try await session.sendAuthorized(
-                "api/v1/me/mutual-opportunities"
-            )
-            opportunities = envelope.data.opportunities
-            hasLoaded = true
-        } catch is CancellationError {
-            // A cancelled refresh says nothing about the already loaded matches.
+        // The list can be in flight while an interaction updates a card.
+        // Never paint a pre-interaction snapshot over the acknowledged write.
+        let account = session.authorizationGeneration
+        while !Task.isCancelled && session.authorizationGeneration == account {
+            let revision = listRevision
+            do {
+                let envelope: APIEnvelope<NativeMutualOpportunitiesPayload> = try await session.sendAuthorized(
+                    "api/v1/me/mutual-opportunities"
+                )
+                guard revision == listRevision else { continue }
+                opportunities = envelope.data.opportunities
+                hasLoaded = true
+            } catch is CancellationError {
+                return
+            } catch {
+                if Task.isCancelled { return }
+                guard revision == listRevision else { continue }
+                issue = error.localizedDescription
+            }
             return
-        } catch {
-            if Task.isCancelled { return }
-            issue = error.localizedDescription
         }
     }
 
@@ -215,6 +224,7 @@ final class MutualOpportunityStore {
                 upsert(updated)
                 notice = AppLocalization.string("Your choice was saved privately.")
             } else {
+                listRevision &+= 1
                 opportunities.removeAll { $0.id == opportunity.id }
                 notice = AppLocalization.string("SideSeat is looking for another match.")
                 await load(using: session)
@@ -252,6 +262,7 @@ final class MutualOpportunityStore {
                 method: .delete,
                 idempotencyKey: UUID().uuidString
             )
+            listRevision &+= 1
             opportunities.removeAll { $0.id == opportunity.id }
             notice = AppLocalization.string("Your choice was withdrawn.")
             await load(using: session)
@@ -261,6 +272,7 @@ final class MutualOpportunityStore {
     }
 
     func upsert(_ opportunity: NativeMutualOpportunity) {
+        listRevision &+= 1
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-mutual-opportunity") {
             fixtureOverrides[opportunity.id] = opportunity

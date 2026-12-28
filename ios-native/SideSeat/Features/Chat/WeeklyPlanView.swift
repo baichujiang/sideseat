@@ -16,6 +16,8 @@ struct WeeklyPlanDraft: Decodable, Identifiable, Sendable {
     let isPlus: Bool
     let draftReady: Bool
     var skippedLocalDate: String? = nil
+    // Older servers only understand the occurrence date.
+    var revision: String? = nil
 
     func canSkip(on date: String) -> Bool {
         draftReady && isPlus && status == .active && date == occurrenceDate
@@ -152,6 +154,7 @@ struct WeeklyPlanSheet: View {
     private struct Change: Encodable, Sendable {
         let action: String
         let occurrenceDate: String
+        let expectedRevision: String?
     }
     private var path: String { "api/v1/time-polls/\(token)/weekly-plan" }
 
@@ -295,6 +298,11 @@ struct WeeklyPlanSheet: View {
         do {
             let result: APIEnvelope<WeeklyPlanDraft> = try await session.sendAuthorized(path)
             guard epoch == session.authorizationGeneration else { return }
+            if draft?.revision != result.data.revision || draft?.occurrenceDate != result.data.occurrenceDate {
+                // A background refresh must not carry a confirmation into a new series state.
+                confirmStop = false
+                skipDate = nil
+            }
             if let skipDate, !result.data.canSkip(on: skipDate) { self.skipDate = nil }
             draft = result.data
             if !reloadAfterDelivery { waitingForPlan = false }
@@ -316,7 +324,8 @@ struct WeeklyPlanSheet: View {
             do {
                 guard epoch == session.authorizationGeneration else { return }
                 let response: APIEnvelope<Result> = try await session.sendAuthorized(
-                    path, method: .post, body: Change(action: action, occurrenceDate: date ?? draft.occurrenceDate))
+                    path, method: .post, body: Change(action: action, occurrenceDate: date ?? draft.occurrenceDate,
+                        expectedRevision: draft.revision))
                 guard epoch == session.authorizationGeneration else { return }
                 self.draft = response.data.plan
                 if let token = response.data.createdPollToken { onCreate(token) }

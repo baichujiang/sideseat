@@ -217,6 +217,70 @@ struct SessionStoreTests {
         #expect(await credentialStore.refreshToken() == "refresh-new")
     }
 
+    @Test("Late data, documents and upload retries cannot outlive their login")
+    @MainActor
+    func delayedAuthorizedResponses() async throws {
+        for scenario in AuthTestTransport.DelayedReply.allCases {
+            let transport = AuthTestTransport()
+            let credentials = MemoryCredentialStore()
+            let store = SessionStore(
+                apiClient: APIClient(environment: .test, transport: transport),
+                credentialStore: credentials, device: .test
+            )
+            await store.login(identifier: "test_001", password: "Password123")
+            await transport.delay(scenario)
+            let pending = Task<APIEnvelope<TestValue>, Error> {
+                if scenario == .read {
+                    return try await store.sendAuthorized("api/v1/test-delayed")
+                }
+                return try await store.uploadAuthorized(
+                    "api/v1/test-delayed",
+                    file: MultipartUploadFile(
+                        fieldName: "file", fileName: "proof.pdf", mimeType: "application/pdf",
+                        data: Data([1, 2, 3])
+                    ),
+                    fields: [:], idempotencyKey: "test-old-proof"
+                )
+            }
+            await transport.waitForDelayedRequest()
+            await store.logout()
+            let sameAccount = scenario == .read
+            await store.login(identifier: sameAccount ? "test_001" : "test_002", password: "Password123")
+            await transport.releaseDelayedRequest()
+            do {
+                _ = try await pending.value
+                Issue.record("An old response escaped into the next login")
+            } catch SessionError.authenticationRequired {}
+            #expect(store.currentUser?.id == (sameAccount ? "user-1" : "user-2"))
+            #expect(await credentials.refreshToken() == (sameAccount ? "refresh-old" : "refresh-user-2"))
+            let refreshedBeforeSwitch = scenario == .retriedUpload
+            #expect(await transport.refreshCount == (refreshedBeforeSwitch ? 1 : 0))
+            let expected = refreshedBeforeSwitch ? ["Bearer access-old", "Bearer access-new"] : ["Bearer access-old"]
+            #expect(await transport.delayedHeaders == expected)
+        }
+    }
+
+    @Test("A same-login file retry preserves the idempotency key and refreshes exactly once")
+    @MainActor
+    func authorizedFileRefresh() async throws {
+        let transport = AuthTestTransport()
+        let store = SessionStore(
+            apiClient: APIClient(environment: .test, transport: transport),
+            credentialStore: MemoryCredentialStore(), device: .test
+        )
+        await store.login(identifier: "test_001", password: "Password123")
+        let response: APIEnvelope<TestValue> = try await store.uploadAuthorized(
+            "api/v1/protected",
+            file: MultipartUploadFile(
+                fieldName: "file", fileName: "proof.pdf", mimeType: "application/pdf", data: Data([1])
+            ),
+            fields: [:], idempotencyKey: "test-same-proof"
+        )
+        #expect(response.data.value == "ok")
+        #expect(await transport.refreshCount == 1)
+        #expect(await transport.protectedKeys == ["test-same-proof", "test-same-proof"])
+    }
+
     @Test("Authorized writes refresh once after unauthorized")
     @MainActor
     func authorizedWriteRefreshesOnce() async throws {
@@ -635,6 +699,28 @@ private actor AuthTestTransport: APITransport {
         case unauthorized
     }
 
+    enum DelayedReply: CaseIterable, Sendable {
+        case read, upload, rejectedUpload, retriedUpload
+    }
+    private var delayedReply: DelayedReply?
+    private var arrival: CheckedContinuation<Void, Never>?
+    private var release: CheckedContinuation<Void, Never>?
+    private(set) var delayedHeaders: [String] = []
+    private(set) var protectedKeys: [String] = []
+
+    func delay(_ reply: DelayedReply) {
+        delayedReply = reply
+    }
+
+    func waitForDelayedRequest() async {
+        if release == nil { await withCheckedContinuation { arrival = $0 } }
+    }
+
+    func releaseDelayedRequest() {
+        release?.resume()
+        release = nil
+    }
+
     private var interruptOnce: String?
     private(set) var registrationCount = 0
     private let refreshBehavior: RefreshBehavior
@@ -808,7 +894,24 @@ private actor AuthTestTransport: APITransport {
                     body: #"{"error":{"code":"REFRESH_TOKEN_EXPIRED","message":"The session has expired.","field":null,"retryable":false,"requestId":"request-refresh"}}"#
                 )
             }
+        case "/api/v1/test-delayed":
+            delayedHeaders.append(request.value(forHTTPHeaderField: "Authorization") ?? "")
+            let expired = #"{"error":{"code":"UNAUTHORIZED","message":"Expired","field":null,"retryable":false,"requestId":"old"}}"#
+            if delayedReply == .retriedUpload, delayedHeaders.count == 1 {
+                return response(for: request, status: 401, body: expired)
+            }
+            if let reply = delayedReply {
+                delayedReply = nil
+                await withCheckedContinuation { continuation in
+                    release = continuation
+                    arrival?.resume()
+                    arrival = nil
+                }
+                if reply == .rejectedUpload { return response(for: request, status: 401, body: expired) }
+            }
+            return response(for: request, status: 200, body: #"{"data":{"value":"old"}}"#)
         case "/api/v1/protected":
+            protectedKeys.append(request.value(forHTTPHeaderField: "Idempotency-Key") ?? "")
             if request.value(forHTTPHeaderField: "Authorization") == "Bearer access-new" {
                 return response(for: request, status: 200, body: #"{"data":{"value":"ok"}}"#)
             }

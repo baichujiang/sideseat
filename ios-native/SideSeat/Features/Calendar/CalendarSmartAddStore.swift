@@ -10,6 +10,15 @@ final class CalendarSmartAddStore {
     private(set) var isSaving = false
     private(set) var issue: String?
 
+    private struct BatchAttempt {
+        let session: ObjectIdentifier
+        let generation: UInt64
+        let userID: String?
+        let payload: Data
+        let key = UUID().uuidString
+    }
+    @ObservationIgnored private var pendingBatch: BatchAttempt?
+
     func parse(text: String, locale: String, using session: SessionStore, referenceTime: Date = Date(), allowDashScope: Bool = false) async {
         guard !isParsing, !isSaving else { return }
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -23,6 +32,7 @@ final class CalendarSmartAddStore {
             return
         }
 
+        pendingBatch = nil
         isParsing = true
         issue = nil
         drafts = []
@@ -106,12 +116,30 @@ final class CalendarSmartAddStore {
         #endif
 
         do {
+            // A lost response can follow a committed batch. Retry only the identical wire payload.
+            let body = NativeCalendarEventBatchRequest(events: drafts.map(\.eventRequest))
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            let payload = try encoder.encode(body)
+            let attempt: BatchAttempt
+            if let pendingBatch,
+               pendingBatch.session == ObjectIdentifier(session),
+               pendingBatch.generation == session.authorizationGeneration,
+               pendingBatch.userID == session.currentUser?.id,
+               pendingBatch.payload == payload {
+                attempt = pendingBatch
+            } else {
+                attempt = BatchAttempt(session: ObjectIdentifier(session), generation: session.authorizationGeneration,
+                                       userID: session.currentUser?.id, payload: payload)
+                pendingBatch = attempt
+            }
             let _: APIEnvelope<NativeCalendarEventBatchResult> = try await session.sendAuthorized(
                 "api/v1/calendar/events/batch",
                 method: .post,
-                body: NativeCalendarEventBatchRequest(events: drafts.map(\.eventRequest)),
-                idempotencyKey: UUID().uuidString
+                body: body,
+                idempotencyKey: attempt.key
             )
+            pendingBatch = nil
             return true
         } catch {
             issue = Self.friendlyIssue(from: error)

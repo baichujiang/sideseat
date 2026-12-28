@@ -50,6 +50,10 @@ final class TimePollStore {
         let key = session.currentUser.map { "plan.availability-draft.v1.\($0.id).\(token)" }
         guard key != draftKey else { return }
         if draftKey != nil {
+            // A different account must be able to load immediately. Retire
+            // pending work before it can restore a retry or unlock new work.
+            refreshID = UUID()
+            saving = false; acting = false; submissionFailed = false; error = nil
             applyingSnapshot = true
             poll = nil; selected = []; displayName = ""; edited = false; restoredIntent = false
             applyingSnapshot = false
@@ -124,20 +128,26 @@ final class TimePollStore {
     func mutate<Body: Encodable & Sendable>(_ action: String, method: HTTPMethod = .post, body: Body, session: SessionStore) async {
         bindDraft(session: session)
         guard canMutate else { return }
-        revision += 1; refreshID = UUID()
-        acting = true; defer { acting = false }
+        let operation = UUID()
+        revision += 1; refreshID = operation
+        acting = true; defer { if refreshID == operation { acting = false } }
         let generation = session.authorizationGeneration
         let userID = session.currentUser?.id
         do {
             let result: APIEnvelope<NativeTimePoll> = try await session.sendAuthorized("/api/v1/time-polls/\(token)/\(action)", method: method, body: body)
-            guard generation == session.authorizationGeneration, userID == session.currentUser?.id else { return }
+            guard operation == refreshID, generation == session.authorizationGeneration, userID == session.currentUser?.id else { return }
             if hasChanges { poll = result.data } else { accept(result.data) }; error = nil
             NotificationCenter.default.post(name: .sideSeatPlansNeedsRefresh, object: nil)
             NotificationCenter.default.post(name: .sideSeatCalendarNeedsRefresh, object: nil)
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            if operation == refreshID, generation == session.authorizationGeneration, userID == session.currentUser?.id {
+                self.error = error.localizedDescription
+            }
+        }
     }
 
     func retry(session: SessionStore) async {
+        bindDraft(session: session)
         if submissionFailed { await submit(session: session) }
         else { await load(session: session) }
     }
@@ -149,17 +159,18 @@ final class TimePollStore {
         let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { error = AppLocalization.string("Enter your name."); return }
         let request = SaveTimePollRequest(displayName: name, slotIds: selected.sorted())
-        refreshID = UUID()
+        let operation = UUID()
+        refreshID = operation
         let submittedRevision = revision
         let generation = session.authorizationGeneration
         let userID = session.currentUser?.id
         saving = true; submissionFailed = false; error = nil
-        defer { saving = false }
+        defer { if refreshID == operation { saving = false } }
         do {
             let result: APIEnvelope<NativeTimePoll> = try await session.sendAuthorized(
                 "/api/v1/time-polls/\(token)/response", method: .put, body: request
             )
-            guard generation == session.authorizationGeneration, userID == session.currentUser?.id else { return }
+            guard operation == refreshID, generation == session.authorizationGeneration, userID == session.currentUser?.id else { return }
             if submittedRevision == revision { accept(result.data) }
             else { poll = result.data }
             if selected.sorted() == request.slotIds && displayName.trimmingCharacters(in: .whitespacesAndNewlines) == request.displayName {
@@ -168,7 +179,7 @@ final class TimePollStore {
             persistDraft()
             NotificationCenter.default.post(name: .sideSeatPlansNeedsRefresh, object: nil)
         } catch {
-            if generation == session.authorizationGeneration, userID == session.currentUser?.id {
+            if operation == refreshID, generation == session.authorizationGeneration, userID == session.currentUser?.id {
                 self.error = error.localizedDescription; submissionFailed = true
             }
         }

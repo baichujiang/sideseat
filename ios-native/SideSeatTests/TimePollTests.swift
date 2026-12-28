@@ -544,6 +544,51 @@ struct TimePollTests {
         }
     }
 
+    @Test("A delayed invitation failure cannot block the next account or overwrite its state")
+    @MainActor
+    func staleInvitationAfterAccountChange() async throws {
+        let first = PollInvitationTransport()
+        let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: first),
+                                   credentialStore: EphemeralCredentialStore(), device: .current)
+        session.installUITestingSession()
+        let store = TimePollStore(token: "poll", poll: try collectingPoll(), draftDefaults: nil)
+        let request = SendPollInvitationsRequest(start: "2030-10-16T07:00:00Z", end: "2030-10-16T08:00:00Z",
+                                                 attendeeIds: ["friend"], version: 0)
+        let pending = Task { await store.mutate("invitations", body: request, session: session) }
+        await first.waitUntilFirstStarted()
+        let second = PollSaveTransport()
+        let next = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: second),
+                                credentialStore: EphemeralCredentialStore(), device: .current)
+        await next.login(identifier: "other", password: "test")
+        #expect(await store.load(session: next))
+        #expect(store.canMutate && store.error == nil)
+        await first.finishFirst()
+        await pending.value
+        #expect(store.error == nil && store.poll?.planningPhase == "COLLECTING")
+        #expect(await second.writes.isEmpty)
+    }
+
+    @Test("Retry after changing accounts reloads instead of resubmitting the previous person's draft")
+    @MainActor
+    func staleRetryAfterAccountChange() async throws {
+        let transport = PollSaveTransport(firstStatus: 503)
+        let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: transport),
+                                   credentialStore: EphemeralCredentialStore(), device: .current)
+        session.installUITestingSession()
+        let store = TimePollStore(token: "poll", poll: try collectingPoll(), draftDefaults: nil)
+        store.selected = [0, 1]
+        let submission = Task { await store.submit(session: session) }
+        await transport.waitUntilFirstStarted()
+        await transport.finishFirst()
+        await submission.value
+        #expect(store.submissionFailed && store.error != nil)
+        await session.login(identifier: "other", password: "test")
+        await store.retry(session: session)
+        #expect(!store.submissionFailed && store.error == nil && store.selected.isEmpty)
+        #expect(store.poll?.planningPhase == "COLLECTING")
+        #expect(await transport.writes == [[0, 1]])
+    }
+
     @Test("No free time is a valid explicit response")
     @MainActor
     func manualEmptyResponse() async throws {
