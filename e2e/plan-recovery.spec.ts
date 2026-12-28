@@ -143,6 +143,83 @@ test("one creation retry, a recovered guest, and a closed roster survive a resch
   }
 });
 
+test("a host can distinguish preference-only, unavailable and available replies before inviting", async ({ baseURL, browser, page }) => {
+  assertLocalTestDatabase();
+  expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
+  const db = new PrismaClient();
+  const username = "planqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
+  let creatorId: string | undefined;
+  try {
+    const signup = await page.request.post("/api/auth/signup", { data: {
+      username, password: `QA-${randomUUID()}!`, displayName: "主办人",
+      school: "TUM", studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+    } });
+    expect(signup.status()).toBe(201);
+    const { userId, accessToken } = (await signup.json()).data;
+    creatorId = userId;
+    const create = await page.request.post("/api/v1/time-polls", {
+      headers: { Authorization: "Bearer " + accessToken, "Idempotency-Key": randomUUID() },
+      data: {
+        title: "球局", timeZone: "Europe/Berlin", dates: [new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)],
+        startMinute: 1080, endMinute: 1260, durationMinutes: 60, expectedCount: 4,
+        collaboration: {
+          activity: true, location: true, time: true, activityType: "",
+          activityOptions: ["网球", "羽球"], locationOptions: ["北区", "南区"],
+        },
+      },
+    });
+    expect(create.status()).toBe(201);
+    const { token } = (await create.json()).data;
+    const replies = [
+      { name: "小青", slots: undefined, summary: "参与商量", roster: "未提交空闲" },
+      { name: "小蓝", slots: [], summary: "这些时间都不行", roster: "这些时间都不行" },
+      { name: "小白", slots: [0, 1, 2, 3], summary: "已提交空闲", roster: "已提交空闲" },
+    ];
+    for (const { name, slots } of replies) {
+      const guest = await browser.newPage({ baseURL, locale: "zh-CN", viewport: { width: 390, height: 844 } });
+      try {
+        await guest.goto("/time-polls/" + token);
+        await guest.locator("#collaboration-name").fill(name);
+        await guest.getByRole("button", { name: /北区/ }).click();
+        if (slots?.length === 0) await guest.getByRole("button", { name: "这些时间都不行", exact: true }).click();
+        if (slots?.length) {
+          await guest.getByTestId("time-poll-cell-0").click();
+          await guest.getByTestId("time-poll-cell-2").click();
+        }
+        await guest.getByTestId("availability-submit").click();
+        await expect(guest.getByText("已提交选择", { exact: true })).toBeVisible();
+        const saved = await guest.request.get("/api/public/time-polls/" + token);
+        expect((await saved.json()).data).toMatchObject({
+          preferenceSubmitted: true, didRespond: slots !== undefined, mySlotIds: slots ?? [],
+        });
+        await guest.reload();
+        const responseStatus = guest.getByTestId("availability-response-status");
+        const responseText = slots === undefined ? "还未填写空闲时间" : slots.length ? "已提交空闲" : "已回复：这些时间都不行";
+        await expect(responseStatus).toHaveText(responseText);
+        await guest.getByRole("button", { name: "其他人填写", exact: true }).click();
+        await expect(guest.locator("#collaboration-name")).toHaveValue("");
+        await expect(responseStatus).toHaveCount(0);
+        await guest.getByRole("button", { name: "取消", exact: true }).click();
+        await expect(responseStatus).toHaveText(responseText);
+      } finally {
+        await guest.close();
+      }
+    }
+    await page.goto("/web/plans/" + token);
+    await page.locator("summary").filter({ hasText: "参与回复" }).click();
+    for (const { name, summary } of replies) {
+      await expect(page.locator(".sw-participant").filter({ hasText: name }).locator("small")).toHaveText(summary);
+    }
+    await page.getByRole("button", { name: "确认最终安排", exact: true }).click();
+    for (const { name, roster } of replies) {
+      await expect(page.getByRole("checkbox", { name: new RegExp(name) })).toHaveAccessibleName(new RegExp(roster));
+    }
+  } finally {
+    if (creatorId) await db.user.deleteMany({ where: { id: creatorId, username } });
+    await db.$disconnect();
+  }
+});
+
 test("same-name guests recover only their own votes before a closed four-of-five invitation", async ({ baseURL, playwright, request }) => {
   assertLocalTestDatabase();
   expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);

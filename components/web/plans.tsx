@@ -94,10 +94,15 @@ type PollDetail = SharedTimePoll & {
     id: string;
     displayName: string;
     didRespond: boolean;
+    slotIds: number[];
     isMe: boolean;
     selected?: boolean;
   }[];
 };
+function submittedAvailability(slotIds: readonly number[]) {
+  return slotIds.length ? "已提交空闲" : "这些时间都不行";
+}
+
 const phaseNames: Record<string, string> = {
   COLLECTING: "收集空闲",
   INVITING: "等待确认",
@@ -792,7 +797,7 @@ function PollWorkspace({
                     {dirty
                       ? "草稿 · 未提交"
                       : poll.didRespond
-                        ? "已提交空闲"
+                        ? submittedAvailability(poll.mySlotIds)
                         : "未提交"}
                   </span>
                 </p>
@@ -853,7 +858,7 @@ function PollWorkspace({
           ) : null}
         </section>
         <aside className="sw-stack">
-          {isCollaboration ? <details className={workspaceStyles.responses}><summary>参与回复 · {(poll.phase === "COLLECTING" ? poll.invitees ?? [] : poll.invitations).length} 人</summary>{(poll.phase === "COLLECTING" ? poll.invitees ?? [] : poll.invitations).map(person => <div key={person.id} className="sw-participant"><span>{person.displayName}{person.isMe ? "（我）" : ""}</span><small>{"status" in person ? (({ INVITED: "待回复", ACCEPTED: "已确认参加", DECLINED: "已婉拒", SHARED: "未受邀" } as Record<string, string>)[person.status] ?? person.status) : person.didRespond ? "已提交空闲" : "参与商量"}</small></div>)}</details> : <section className="sw-panel">
+          {isCollaboration ? <details className={workspaceStyles.responses}><summary>参与回复 · {(poll.phase === "COLLECTING" ? poll.invitees ?? [] : poll.invitations).length} 人</summary>{(poll.phase === "COLLECTING" ? poll.invitees ?? [] : poll.invitations).map(person => <div key={person.id} className="sw-participant"><span>{person.displayName}{person.isMe ? "（我）" : ""}</span><small>{"status" in person ? (({ INVITED: "待回复", ACCEPTED: "已确认参加", DECLINED: "已婉拒", SHARED: "未受邀" } as Record<string, string>)[person.status] ?? person.status) : person.didRespond ? submittedAvailability(person.slotIds) : "参与商量"}</small></div>)}</details> : <section className="sw-panel">
             <div className="sw-panel-heading">
               <h2>{poll.phase === "COLLECTING" ? "空闲提交" : "邀请回复"}</h2>
               <Users size={17} color="#9ba58b" />
@@ -871,7 +876,7 @@ function PollWorkspace({
                 <small>
                   {"status" in person
                     ? (({ INVITED: "待回复", ACCEPTED: "已确认参加", DECLINED: "已婉拒", SHARED: "未受邀" } as Record<string, string>)[person.status] ?? person.status)
-                    : "已提交"}
+                    : submittedAvailability(person.slotIds)}
                 </small>
               </div>
             ))}
@@ -1108,7 +1113,7 @@ function PollWorkspace({
                 {person.isMe
                   ? " · 发起人"
                   : person.didRespond
-                    ? " · 已提交空闲"
+                    ? " · " + submittedAvailability(person.slotIds)
                     : " · 未提交空闲"}
               </label>
             ))}

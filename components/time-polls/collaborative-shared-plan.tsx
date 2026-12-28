@@ -76,6 +76,15 @@ export function CollaborativeSharedPlan({ token, state, language, setLanguage, r
         <section className={styles.time}>
           <h2><CalendarDays size={16} aria-hidden />{collaboration.time ? t("什么时候有空？", "When are you free?") : t("活动时间", "Activity time")}</h2>
           {collaboration.time && <p className={styles.fixed}>{poll.timeZone}</p>}
+          {collaboration.time && state.preferencesSaved && !state.submissionFailed && (
+            <p className={styles.fixed} role="status" data-testid="availability-response-status">
+              {!editorPoll.didRespond
+                ? t("还未填写空闲时间", "Availability not submitted yet")
+                : editorPoll.mySlotIds.length
+                  ? t("已提交空闲", "Availability submitted")
+                  : t("已回复：这些时间都不行", "You replied that none of these times work")}
+            </p>
+          )}
           {collaboration.time ? <AvailabilityEditor poll={editorPoll} selected={state.selected} onChange={ids => { state.saveSelection(ids); setNotice(""); }} onEditingChange={state.setEditingAvailability} disabled={disabled || state.editingName} language={language} /> : <p className={styles.fixed}>{time}<small>{poll.timeZone}</small></p>}
         </section>
       </> : <dl className={styles.arrangement}>

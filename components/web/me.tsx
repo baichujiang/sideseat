@@ -419,6 +419,7 @@ function Privacy({ profile, saved }: { profile: Profile; saved: () => void }) {
     [busy, setBusy] = useState(false);
   async function toggle(key: string, value: boolean) {
     setBusy(true);
+    setError("");
     try {
       await webRequest("/api/v1/me/profile", "PATCH", { [key]: value });
       saved();

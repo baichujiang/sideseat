@@ -54,7 +54,9 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
   const selectedDays = new Set(selectedSlots.map((slot) => slot.date)).size;
   const selectedHours = new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(selectedSlots.reduce((sum, slot) => sum + (Date.parse(slot.end) - Date.parse(slot.start)) / 3600000, 0));
   const failed = state.submissionFailed && !saving;
-  const saveTitle = saving ? t("提交中…", "Submitting…") : failed ? t("提交失败", "Couldn't submit") : poll?.didRespond && saved ? t("已提交空闲", "Availability submitted") : state.restoredDraft ? t("已恢复草稿 · 未提交", "Draft restored · not submitted") : t("未提交", "Not submitted");
+  const saveTitle = saving ? t("提交中…", "Submitting…") : failed ? t("提交失败", "Couldn't submit") : poll?.didRespond && saved
+    ? poll.mySlotIds.length ? t("已提交空闲", "Availability submitted") : t("这些时间都不行", "None of these times work")
+    : state.restoredDraft ? t("已恢复草稿 · 未提交", "Draft restored · not submitted") : t("未提交", "Not submitted");
   const formatWindow = (start: string, end: string) => {
     const formatter = new Intl.DateTimeFormat("en-CA", { timeZone: poll!.timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
     const first = formatter.format(new Date(start)), last = formatter.format(new Date(end));

@@ -312,6 +312,85 @@ test("R7 shows exception dates, rejects stale consent and detaches only on expli
   expect(suppressed.map(r => r.originalStartAt)).toEqual([cancelled, original]);
 });
 
+test("UC11.2 retry clears the privacy error and a classmate sees only the saved visibility", async ({ page, browser, baseURL }) => {
+  const ownerId = await register(page);
+  const peer = await browser.newPage({ baseURL, locale: "zh-CN", timezoneId: "Europe/Berlin",
+    viewport: { width: 390, height: 844 }, ignoreHTTPSErrors: true });
+  try {
+    await register(peer);
+    const activity = "图书馆复习 " + randomUUID().slice(0, 7);
+    await page.goto("/web/together");
+    await page.getByText("添加意愿", { exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "一起学习" }).click();
+    await dialog.locator("input[name=detail]").fill(activity);
+    await dialog.locator("input[name=visible]").check();
+    const [create] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/api/v1/me/weekly-intents")),
+      button(page, "发布意愿").click(),
+    ]);
+    expect(create.status()).toBe(201);
+    const { intent } = (await create.json()).data;
+    expect(intent).toMatchObject({ exploreVisible: true, studyGoal: activity });
+
+    async function checkPeer(visible: boolean) {
+      // Wait for the response as well as the UI. A loading page is not proof of privacy.
+      const [list] = await Promise.all([
+        peer.waitForResponse(r => new URL(r.url()).pathname === "/api/v1/explore/intents"),
+        peer.goto("/web/together"),
+      ]);
+      expect(list.status()).toBe(200);
+      expect((await list.json()).data.intents.some((item: { id: string }) => item.id === intent.id)).toBe(visible);
+      await peer.getByRole("tab", { name: "主动寻找" }).click();
+      const card = peer.getByRole("article").filter({ hasText: activity });
+      await expect(card).toHaveCount(visible ? 1 : 0);
+      if (visible) await expect(card).toBeVisible();
+    }
+
+    const toggle = page.getByRole("checkbox", { name: /在发现中隐藏我/ });
+    const roster = page.getByRole("checkbox", { name: /在课程成员中隐藏我/ });
+    const failure = page.getByText("模拟隐私设置保存失败", { exact: true });
+    async function save(hidden: boolean) {
+      const [patch] = await Promise.all([
+        page.waitForResponse(r => r.request().method() === "PATCH" && r.url().endsWith("/api/v1/me/profile")),
+        toggle.click(),
+      ]);
+      expect(patch.status()).toBe(200);
+      expect(patch.request().postDataJSON()).toEqual({ hideFromDiscovery: hidden });
+      await expect(toggle).toBeChecked({ checked: hidden });
+      await expect(failure).toHaveCount(0);
+      await page.reload();
+      await button(page, "隐私与屏蔽").click();
+      await expect(toggle).toBeChecked({ checked: hidden });
+      await expect(roster).not.toBeChecked();
+      expect(await db.user.findUniqueOrThrow({ where: { id: ownerId },
+        select: { hideFromDiscovery: true, hideFromCourseMembers: true } }))
+        .toEqual({ hideFromDiscovery: hidden, hideFromCourseMembers: false });
+      await checkPeer(!hidden);
+    }
+
+    await checkPeer(true);
+    await page.goto("/web/me");
+    await button(page, "隐私与屏蔽").click();
+    await expect(toggle).not.toBeChecked();
+    await page.route("**/api/v1/me/profile", route => route.fulfill({
+      status: 503, json: { error: { message: "模拟隐私设置保存失败" } },
+    }), { times: 1 });
+    await toggle.click();
+    await expect(failure).toBeVisible();
+    await expect(toggle).not.toBeChecked();
+    await checkPeer(true);
+    await save(true);
+    await page.goto("/web/together");
+    await page.getByRole("tab", { name: "主动寻找" }).click();
+    await expect(page.getByText("你已暂停同行推荐。")).toBeVisible();
+    await page.getByRole("link", { name: "前往我的设置" }).click();
+    await button(page, "隐私与屏蔽").click();
+    await expect(toggle).toBeChecked();
+    await save(false);
+  } finally { await peer.close(); }
+});
+
 test("hidden discovery, five-result cap and returning from block preserve consent and report drafts", async ({ page }) => {
   const userId = await register(page);
   await db.user.update({ where: { id: userId }, data: { hideFromDiscovery: true } });

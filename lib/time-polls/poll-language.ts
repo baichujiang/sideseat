@@ -24,6 +24,8 @@ const german = {
   "Submitting…": "Wird gesendet…",
   "Couldn't submit": "Senden fehlgeschlagen",
   "Availability submitted": "Freie Zeiten gesendet",
+  "Availability not submitted yet": "Noch keine freien Zeiten angegeben",
+  "You replied that none of these times work": "Deine Antwort war, dass keine der Zeiten passt",
   "Draft restored · not submitted": "Entwurf wiederhergestellt · nicht gesendet",
   "Not submitted": "Noch nicht gesendet",
   "Plan hidden in this browser": "Plan in diesem Browser ausgeblendet",
