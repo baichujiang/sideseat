@@ -1,5 +1,6 @@
 import { resolveOnboardedUserForApi } from "@/lib/auth/guards";
 import { ensureUserCalendarCategories } from "@/lib/calendar/default-user-calendar-categories";
+import { MissingScheduleTime } from "@/lib/calendar/smart-input-policy";
 import { parseNaturalLanguageSchedule } from "@/lib/calendar/parse-natural-language";
 import { prisma } from "@/lib/db/prisma";
 import { error, ok, parseBody } from "@/lib/http";
@@ -40,6 +41,7 @@ export async function POST(request: Request) {
 
     return ok(result.data);
   } catch (cause) {
+    if (cause instanceof MissingScheduleTime) return error(cause.message, 422);
     console.error(cause);
     return error("Unable to parse schedule.");
   }

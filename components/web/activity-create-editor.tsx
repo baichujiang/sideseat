@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { formatInTimeZone } from "date-fns-tz";
 import { collectionTimeError } from "@/lib/time-polls/local-time";
-import { RepeatedPollTime, resolvePollTime } from "./poll-local-time";
+import { focusClockGap, RepeatedPollTime, resolvePollTime } from "./poll-local-time";
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -223,6 +223,7 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
     event.preventDefault();
     if (!draft || loadedKey !== key || running.current) return;
     setError("");
+    if (focusClockGap(event.currentTarget)) return;
     try {
       if (!draft.title.trim()) throw new Error("请填写活动名称。");
       if (!draft.open.activity && !draft.activityType.trim()) throw new Error("请填写已确定的活动类型，或邀请朋友一起商量。");
@@ -233,7 +234,7 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
       const dates = openTime ? candidateDates(draft.from, draft.through) : candidateDates(draft.fixedDate, draft.fixedDate);
       if (dates[0] < formatInTimeZone(new Date(), draft.timeZone, "yyyy-MM-dd")) throw new Error("候选日期不能早于今天，请调整日期。");
       const startMinute = minutes(openTime ? draft.start : draft.fixedStart), endMinute = minutes(openTime ? draft.end : draft.fixedEnd);
-      if (endMinute <= startMinute) throw new Error("结束时间需要晚于开始时间。");
+      if (openTime && endMinute <= startMinute) throw new Error("结束时间需要晚于开始时间。");
       const invalid = openTime ? collectionTimeError({ dates, startMinute, endMinute, timeZone: draft.timeZone }, new Date()) : null;
       if (invalid === "AMBIGUOUS_LOCAL_TIME") throw new Error("候选日期中有当地钟点出现两次，请手动更换开始或结束时间。");
       if (invalid === "EXPIRED") throw new Error("候选时段已全部结束，请选择未来的结束时间或更换日期。");
@@ -243,6 +244,7 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
       const fixedEnd = openTime ? undefined : resolvePollTime(form, "end", `${draft.fixedDate}T${draft.fixedEnd}`, draft.timeZone);
       const durationMinutes = fixedStart && fixedEnd ? (fixedEnd.getTime() - fixedStart.getTime()) / 60000 : undefined;
       if (fixedStart && (Number.isNaN(fixedStart.getTime()) || fixedStart <= new Date())) throw new Error("请选择未来的活动时间。");
+      if (durationMinutes !== undefined && durationMinutes <= 0) throw new Error("结束时间需要晚于开始时间，请核对时差。");
       if (durationMinutes !== undefined && (durationMinutes < 30 || durationMinutes > 480 || durationMinutes % 15 !== 0)) throw new Error("已确定的活动时长需为 30 分钟至 8 小时，以 15 分钟为单位。");
       running.current = true;
       setBusy(true);

@@ -1,4 +1,5 @@
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { localMinute, pollLocalInstants } from "../time-polls/local-time";
 
 // This same resource is bundled in the native app for SI-08's offline draft.
 import policy from "./CalendarSmartInputPolicy.json";
@@ -143,13 +144,32 @@ function localDuration(source: string): number | null {
 
 export function defaultSmartInputMinutes(source: string, eventType = "other"): number {
   // Explicitly recognized meaning outranks the model's broad classification.
-  // Live Qwen QA returned 15m for generic "办事"; SI-04 requires 30m.
+  // Live Qwen QA classified generic "办事" as short_errand; SI-04 requires 30m.
   if (new RegExp(policy.shortErrandPattern, "i").test(source)) return policy.shortErrandMinutes;
   if (new RegExp(policy.activityPattern, "i").test(source)) return policy.activityMinutes;
   if (/办事|处理事情|\b(?:errands?|do something)\b/i.test(source)) return policy.defaultMinutes;
   if (eventType === "short_errand") return policy.shortErrandMinutes;
   if (["meal", "meeting", "study", "sport"].includes(eventType)) return policy.activityMinutes;
   return policy.defaultMinutes;
+}
+
+// A user's explicit wall clock must never be silently shifted through a gap.
+// Keep smartInputInstant's inference policy for generated defaults.
+export class MissingScheduleTime extends Error {
+  constructor(readonly local: string) {
+    super(`${local} does not exist in ${policy.timeZone}. Choose another time.`);
+  }
+
+  messageFor(locale: string) {
+    return locale === "zh-CN" ? `${this.local} 在 ${policy.timeZone} 不存在，请更换时间。` : this.message;
+  }
+}
+
+function explicitClock(date: string, clock: string) {
+  const [first] = pollLocalInstants(date + "T" + clock, policy.timeZone);
+  if (!first) throw new MissingScheduleTime(date + " " + clock);
+  // A preview is not a write. The form requires an explicit occurrence before saving.
+  return first;
 }
 
 function completeEvent(raw: ExtractedScheduleEvent, source: string, reference: Date, categories: UserCategoryForMapping[]): ParsedScheduleDraft {
@@ -174,7 +194,8 @@ function completeEvent(raw: ExtractedScheduleEvent, source: string, reference: D
   const today = dateKey(reference);
   const resolveClock = (clock: string, explicitDate: string | null): Date => {
     const result = smartInputInstant(explicitDate ?? today, clock);
-    return !explicitDate && +result < +reference ? smartInputInstant(shiftDate(today, 1), clock) : result;
+    const selectedDate = !explicitDate && +result < +reference ? shiftDate(today, 1) : explicitDate ?? today;
+    return explicitClock(selectedDate, clock);
   };
   let start: Date;
   let end: Date;
@@ -191,10 +212,16 @@ function completeEvent(raw: ExtractedScheduleEvent, source: string, reference: D
       start = smartInputInstant(date, defaultClock(null));
       if (date === today && +start < +reference) start = nextSmartInputBoundary(reference);
     } else start = nextSmartInputBoundary(reference);
-    end = endClock ? smartInputInstant(endDate ?? dateKey(start), endClock) : new Date(+start + durationMinutes * minute);
+    end = endClock ? explicitClock(endDate ?? dateKey(start), endClock) : new Date(+start + durationMinutes * minute);
     // Only explicit overnight language may advance a backwards end to next day.
     if (endClock && +end <= +start && /跨天|通宵|次日|第二天|翌日|到凌晨|至凌晨|overnight|next day/i.test(source)) {
-      end = smartInputInstant(shiftDate(dateKey(start), 1), endClock);
+      end = explicitClock(shiftDate(dateKey(start), 1), endClock);
+    }
+    // A backwards-looking range can be real during a fold (02:50 first
+    // occurrence to 02:10 second occurrence). Keep the user's ending clock.
+    if (endClock && +end <= +start) {
+      const options = pollLocalInstants(localMinute(end, policy.timeZone), policy.timeZone);
+      end = options.find(instant => +instant > +start) ?? end;
     }
     if (+end <= +start) end = new Date(+start + durationMinutes * minute);
   }

@@ -29,10 +29,12 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/v1/client-config`.
     /// - Remark: Generated from `#/paths//api/v1/client-config/get(getClientConfig)`.
     func getClientConfig(_ input: Operations.GetClientConfig.Input) async throws -> Operations.GetClientConfig.Output
+    /// Refresh the 30-day lease. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.
+    ///
     /// - Remark: HTTP `POST /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/post(registerNativePushDevice)`.
     func registerNativePushDevice(_ input: Operations.RegisterNativePushDevice.Input) async throws -> Operations.RegisterNativePushDevice.Output
-    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. The latter cannot read or create registrations.
+    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.
     ///
     /// - Remark: HTTP `DELETE /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/delete(unregisterNativePushDevice)`.
@@ -740,6 +742,8 @@ extension APIProtocol {
     internal func getClientConfig(headers: Operations.GetClientConfig.Input.Headers = .init()) async throws -> Operations.GetClientConfig.Output {
         try await getClientConfig(Operations.GetClientConfig.Input(headers: headers))
     }
+    /// Refresh the 30-day lease. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.
+    ///
     /// - Remark: HTTP `POST /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/post(registerNativePushDevice)`.
     internal func registerNativePushDevice(
@@ -751,7 +755,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. The latter cannot read or create registrations.
+    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.
     ///
     /// - Remark: HTTP `DELETE /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/delete(unregisterNativePushDevice)`.
@@ -18733,6 +18737,10 @@ internal enum Components {
             internal var deviceId: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NativePushDeviceRegisterRequest/revocationKey`.
             internal var revocationKey: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NativePushDeviceRegisterRequest/installationId`.
+            internal var installationId: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NativePushDeviceRegisterRequest/generation`.
+            internal var generation: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/NativePushDeviceRegisterRequest/token`.
             internal var token: Swift.String
             /// - Remark: Generated from `#/components/schemas/NativePushDeviceRegisterRequest/platform`.
@@ -18756,6 +18764,8 @@ internal enum Components {
             /// - Parameters:
             ///   - deviceId:
             ///   - revocationKey:
+            ///   - installationId:
+            ///   - generation:
             ///   - token:
             ///   - platform:
             ///   - environment:
@@ -18763,6 +18773,8 @@ internal enum Components {
             internal init(
                 deviceId: Swift.String? = nil,
                 revocationKey: Swift.String? = nil,
+                installationId: Swift.String? = nil,
+                generation: Swift.Int? = nil,
                 token: Swift.String,
                 platform: Components.Schemas.NativePushDeviceRegisterRequest.PlatformPayload,
                 environment: Components.Schemas.NativePushDeviceRegisterRequest.EnvironmentPayload,
@@ -18770,6 +18782,8 @@ internal enum Components {
             ) {
                 self.deviceId = deviceId
                 self.revocationKey = revocationKey
+                self.installationId = installationId
+                self.generation = generation
                 self.token = token
                 self.platform = platform
                 self.environment = environment
@@ -18778,6 +18792,8 @@ internal enum Components {
             internal enum CodingKeys: String, CodingKey {
                 case deviceId
                 case revocationKey
+                case installationId
+                case generation
                 case token
                 case platform
                 case environment
@@ -18788,22 +18804,34 @@ internal enum Components {
         internal struct NativePushDeviceUnregisterRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NativePushDeviceUnregisterRequest/revocationKey`.
             internal var revocationKey: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NativePushDeviceUnregisterRequest/installationId`.
+            internal var installationId: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NativePushDeviceUnregisterRequest/generation`.
+            internal var generation: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/NativePushDeviceUnregisterRequest/token`.
             internal var token: Swift.String
             /// Creates a new `NativePushDeviceUnregisterRequest`.
             ///
             /// - Parameters:
             ///   - revocationKey:
+            ///   - installationId:
+            ///   - generation:
             ///   - token:
             internal init(
                 revocationKey: Swift.String? = nil,
+                installationId: Swift.String? = nil,
+                generation: Swift.Int? = nil,
                 token: Swift.String
             ) {
                 self.revocationKey = revocationKey
+                self.installationId = installationId
+                self.generation = generation
                 self.token = token
             }
             internal enum CodingKeys: String, CodingKey {
                 case revocationKey
+                case installationId
+                case generation
                 case token
             }
         }
@@ -26513,6 +26541,8 @@ internal enum Operations {
             }
         }
     }
+    /// Refresh the 30-day lease. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.
+    ///
     /// - Remark: HTTP `POST /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/post(registerNativePushDevice)`.
     internal enum RegisterNativePushDevice {
@@ -26683,6 +26713,29 @@ internal enum Operations {
             }
             /// Stable API error.
             ///
+            /// - Remark: Generated from `#/paths//api/v1/push/devices/post(registerNativePushDevice)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            internal var conflict: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
             /// - Remark: Generated from `#/paths//api/v1/push/devices/post(registerNativePushDevice)/responses/422`.
             ///
             /// HTTP response code: `422 unprocessableContent`.
@@ -26735,7 +26788,7 @@ internal enum Operations {
             }
         }
     }
-    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. The latter cannot read or create registrations.
+    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.
     ///
     /// - Remark: HTTP `DELETE /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/delete(unregisterNativePushDevice)`.
@@ -26900,6 +26953,29 @@ internal enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Stable API error.
+            ///
+            /// - Remark: Generated from `#/paths//api/v1/push/devices/delete(unregisterNativePushDevice)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Components.Responses._Error)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            internal var tooManyRequests: Components.Responses._Error {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
                             response: self
                         )
                     }

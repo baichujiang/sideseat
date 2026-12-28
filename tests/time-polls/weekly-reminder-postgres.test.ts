@@ -65,6 +65,13 @@ test("weekly cron reports failures, retains private drafts and retries only outs
   await browser("gone");
   const delayedWeb = await browser("retry");
   const removed = await browser("removed");
+  const expiredNative = await native("expired");
+  const expiredBrowser = await browser("expired");
+  await db.nativePushDevice.update({ where: { id: expiredNative.id }, data: { leaseExpiresAt: new Date(0) } });
+  await db.pushSubscription.update({ where: { id: expiredBrowser.id }, data: { leaseExpiresAt: new Date(0) } });
+  const expirations: string[] = [];
+  const ttls: (number | undefined)[] = [];
+  let expiryDuringAttempt: Promise<unknown> | undefined;
   let failing = true;
   t.mock.method(console, "error", (...args: unknown[]) => logs.push(args));
   t.mock.method(globalThis, "fetch", async (_input: unknown, init: RequestInit) => {
@@ -77,11 +84,21 @@ test("weekly cron reports failures, retains private drafts and retries only outs
       request(headers: Record<string, string>) {
         const label = headers[":path"].split(marker)[1];
         ios.push(label);
+        expirations.push(headers["apns-expiration"]);
         topics.push(headers["apns-collapse-id"]);
-        const status = label === "gone" ? 410 : label === "retry" && failing ? 503 : 200;
+        const status = label === "gone" ? 410 : (label === "retry" && failing) || label === "race" ? 503 : 200;
         const req = Object.assign(new EventEmitter(), {
           setEncoding() {}, setTimeout() {},
           end() {
+            if (label === "race") {
+              expiryDuringAttempt = db.nativePushDevice.update({
+                where: { token: marker + label }, data: { leaseExpiresAt: new Date(0) },
+              }).then(() => {
+                req.emit("response", { ":status": status });
+                req.emit("end");
+              });
+              return;
+            }
             req.emit("response", { ":status": status });
             req.emit("data", JSON.stringify({ reason: marker }));
             req.emit("end");
@@ -94,6 +111,7 @@ test("weekly cron reports failures, retains private drafts and retries only outs
   t.mock.method(webpush, "sendNotification", async ({ endpoint }: webpush.PushSubscription, _body: string, options: webpush.RequestOptions) => {
     const label = endpoint.split(marker)[1];
     web.push(label);
+    ttls.push(options.TTL);
     topics.push(options.topic!);
     if (label === "gone") throw new webpush.WebPushError(marker, 410, {}, marker, endpoint);
     if (failing && label !== "ok") throw new Error(marker);
@@ -115,6 +133,8 @@ test("weekly cron reports failures, retains private drafts and retries only outs
   const first = await current();
   assert(first.readyAt);
   assert.equal(first.pendingPushIds.length, 7);
+  assert(!first.pendingPushIds.includes("ios:" + expiredNative.id));
+  assert(!first.pendingPushIds.includes("web:" + expiredBrowser.id));
   assert.equal(ios.length + web.length, 0);
 
   const keys = webpush.generateVAPIDKeys();
@@ -127,6 +147,8 @@ test("weekly cron reports failures, retains private drafts and retries only outs
   const partial = await current();
   assert.deepEqual(partial.readyAt, first.readyAt);
   assert.deepEqual(partial.pendingPushIds.sort(), ["ios:" + delayedNative.id, "web:" + delayedWeb.id, "web:" + removed.id].sort());
+  await db.nativePushDevice.delete({ where: { id: expiredNative.id } });
+  await db.pushSubscription.delete({ where: { id: expiredBrowser.id } });
   assert.equal(await db.nativePushDevice.count({ where: { userId: user.id } }), 2);
   assert.equal(await db.pushSubscription.count({ where: { userId: user.id } }), 3);
   assert.deepEqual(ios.sort(), ["gone", "ok", "retry", "retry"]);
@@ -154,4 +176,21 @@ test("weekly cron reports failures, retains private drafts and retries only outs
   await db.weeklyPlan.update({ where: { sourceId }, data: { status: "PAUSED", pendingPushIds: [], nextRunAt: null } });
   await finishWeeklyReminder(reclaimed, reclaimed.pendingPushIds);
   assert.equal((await current()).nextRunAt, null);
+
+  // Ordinary delivery, delayed pending delivery and immediate provider retry
+  // all re-check the lease instead of trusting a previous claim.
+  const { notifyPendingUserPush, notifyUserPush } = await import("../../lib/push/notify-user");
+  const payload = { title: "Test", body: "Synthetic only" };
+  const last = [ios.length, web.length];
+  await db.nativePushDevice.updateMany({ where: { userId: user.id }, data: { leaseExpiresAt: new Date(0) } });
+  await db.pushSubscription.updateMany({ where: { userId: user.id }, data: { leaseExpiresAt: new Date(0) } });
+  await notifyUserPush(user.id, payload);
+  assert.deepEqual(await notifyPendingUserPush(user.id, payload, ["ios:" + delayedNative.id, "web:" + delayedWeb.id]), []);
+  assert.deepEqual([ios.length, web.length], last);
+  const race = await native("race");
+  assert.deepEqual(await notifyPendingUserPush(user.id, payload, ["ios:" + race.id]), []);
+  await expiryDuringAttempt;
+  assert.equal(ios.filter(label => label === "race").length, 1);
+  assert(expirations.every(value => value === "0"));
+  assert(ttls.every(value => value === 0));
 });

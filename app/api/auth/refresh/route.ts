@@ -28,27 +28,31 @@ export async function POST() {
       return error("Not authenticated.", 401);
     }
 
-    const session = await prisma.session.findUnique({
-      where: { tokenHash: hashToken(raw) },
-      include: { user: true },
+    const tokenHash = hashToken(raw);
+    const now = new Date();
+    const active = { tokenHash, clientKind: "WEB" as const, revokedAt: null, expiresAt: { gt: now } };
+    const user = await prisma.user.findFirst({
+      where: { sessions: { some: active } },
+      select: {
+        id: true, isGuest: true, onboardingComplete: true,
+        sessions: { where: active, select: { id: true }, take: 1 },
+      },
     });
-
-    if (!session || session.expiresAt < new Date()) {
+    const session = user?.sessions[0];
+    if (!user || !session) {
       cookieStore.delete(REFRESH_COOKIE_NAME);
       cookieStore.delete(LEGACY_SESSION_COOKIE_NAME);
-      if (session) {
-        await prisma.session.deleteMany({ where: { id: session.id } });
-      }
+      await prisma.session.deleteMany({ where: { tokenHash, clientKind: "WEB", expiresAt: { lte: now } } });
       return error("Session expired.", 401);
     }
 
-    const { token: accessToken, expiresIn } = await signAccessToken(session.userId);
+    const { token: accessToken, expiresIn } = await signAccessToken(user.id, { kind: "WEB", sessionId: session.id });
     return ok({
       accessToken,
       expiresIn,
-      userId: session.userId,
-      onboardingComplete: session.user.onboardingComplete,
-      isGuest: session.user.isGuest,
+      userId: user.id,
+      onboardingComplete: user.onboardingComplete,
+      isGuest: user.isGuest,
     });
   } catch (cause) {
     if (isDatabaseUnreachable(cause)) {

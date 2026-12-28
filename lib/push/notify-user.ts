@@ -1,5 +1,6 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { after } from "next/server";
 import { WebPushError } from "web-push";
 
@@ -16,6 +17,7 @@ import {
   type UserPushPayload,
 } from "@/lib/push/apns-payload";
 import { sendApnsNotification } from "@/lib/push/apns-send";
+import { activeIosDevices, webLease } from "@/lib/push/lease";
 import { isWebPushConfigured } from "@/lib/push/vapid-env";
 import { sendWebPushNotification } from "@/lib/push/web-push-server";
 import { getInboxUnreadTotal } from "@/lib/queries/inbox-merge";
@@ -30,15 +32,17 @@ async function sendNativePushWithRetry(
   token: string,
   payload: UserPushPayload,
   environment: ApnsEnvironment,
+  stillActive: () => Promise<boolean>,
 ) {
-  let result = await sendApnsNotification(token, payload, environment);
+  let result = await sendApnsNotification(token, payload, environment, stillActive);
   if (
     !result.ok &&
     !result.invalidateToken &&
     (result.status === 0 || result.status === 429 || result.status >= 500)
   ) {
     await new Promise((resolve) => setTimeout(resolve, 250));
-    result = await sendApnsNotification(token, payload, environment);
+    if (!await stillActive()) return null;
+    result = await sendApnsNotification(token, payload, environment, stillActive);
   }
   return result;
 }
@@ -50,10 +54,7 @@ async function notifyNativeDevices(
 ): Promise<string[]> {
   if (!ids && !isApnsConfigured()) return [];
 
-  const devices = await prisma.nativePushDevice.findMany({
-    where: { userId, platform: "ios", ...(ids && { id: { in: ids } }) },
-    select: { id: true, token: true, environment: true },
-  });
+  const devices = await activeIosDevices(prisma, userId, ids);
 
   const results = await Promise.allSettled(
     devices.map(async (device) => {
@@ -61,13 +62,19 @@ async function notifyNativeDevices(
       if (!isApnsConfigured(environment)) return false;
       const result = await sendNativePushWithRetry(
         device.token,
-        payload,
+        device.binding ? {
+          ...payload, data: { ...payload.data, pushBinding: createHash("sha256").update("notice:" + device.binding).digest("hex").slice(0, 32) },
+        } : payload,
         environment,
+        async () => {
+          const [current] = await activeIosDevices(prisma, userId, [device.id]);
+          return current?.token === device.token && current.environment === device.environment;
+        },
       );
-      if (result.ok) return true;
+      if (!result || result.ok) return true;
       if (result.invalidateToken) {
         await prisma.nativePushDevice
-          .deleteMany({ where: { id: device.id, userId, token: device.token } })
+          .deleteMany({ where: { id: device.id, userId, token: device.token, updatedAt: device.updatedAt } })
           .catch(() => {});
         return true;
       }
@@ -89,7 +96,7 @@ async function notifyWebDevices(
 ): Promise<string[]> {
   if (!ids && !isWebPushConfigured()) return [];
 
-  const subs = await prisma.pushSubscription.findMany({ where: { userId, ...(ids && { id: { in: ids } }) } });
+  const subs = await prisma.pushSubscription.findMany({ where: { ...webLease(userId), ...(ids && { id: { in: ids } }) } });
   if (!isWebPushConfigured()) return subs.map(sub => sub.id);
 
   const failed = await Promise.all(
@@ -105,7 +112,7 @@ async function notifyWebDevices(
           (err.statusCode === 410 || err.statusCode === 404)
         ) {
           await prisma.pushSubscription
-            .deleteMany({ where: { id: sub.id, userId, endpoint: sub.endpoint } })
+            .deleteMany({ where: { id: sub.id, userId, endpoint: sub.endpoint, updatedAt: sub.updatedAt } })
             .catch(() => {});
         } else {
           return sub.id;

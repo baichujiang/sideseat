@@ -7,7 +7,7 @@ const copy: Record<Language, PublicCopy> = {
     sections: [
       {
         title: "I can’t use my recovery email",
-        paragraphs: ["If you never verified a recovery address or can no longer access it, check whether you’re still signed in on another device. If so, open your account settings and verify an address you control. Otherwise contact support. A nickname, school or payment screenshot alone cannot establish ownership or authorize an email change."],
+        paragraphs: ["Stay signed in on any device that still has access. If you know your current password, open account settings, enter it and verify an address you control with the code we send there. Your school email is not automatically used for recovery.", "If you forgot your password and cannot access a verified recovery address, contact support privately. Without proof of ownership, support cannot reset your password or change your recovery email. A nickname, school or payment screenshot cannot establish ownership."],
       },
       {
         title: "I paid but still see Free",
@@ -50,7 +50,7 @@ const copy: Record<Language, PublicCopy> = {
     sections: [
       {
         title: "Ich habe keinen Zugriff auf meine E-Mail-Adresse zur Wiederherstellung",
-        paragraphs: ["Falls du noch keine Adresse bestätigt hast oder keinen Zugriff mehr hast, prüfe, ob du auf einem anderen Gerät angemeldet bist. Bestätige dort in den Kontoeinstellungen eine erreichbare Adresse. Andernfalls wende dich an den Support. Ein Spitzname, eine Hochschule oder ein Zahlungsbeleg allein reicht für eine Änderung der Adresse nicht aus."],
+        paragraphs: ["Bleib auf allen Geräten angemeldet, auf denen du noch Zugriff hast. Wenn du dein aktuelles Passwort kennst, gib es in den Kontoeinstellungen ein und bestätige eine erreichbare Adresse mit dem dorthin gesendeten Code. Deine Hochschuladresse dient nicht automatisch zur Wiederherstellung.", "Wenn du dein Passwort vergessen hast und keinen Zugriff auf die bestätigte Adresse hast, wende dich vertraulich an den Support. Ohne nachgewiesene Inhaberschaft kann der Support weder das Passwort zurücksetzen noch die E-Mail-Adresse ändern. Ein Spitzname, eine Hochschule oder ein Zahlungsbeleg reicht dafür nicht aus."],
       },
       {
         title: "Ich habe bezahlt, sehe aber noch die kostenlose Version",
@@ -93,7 +93,7 @@ const copy: Record<Language, PublicCopy> = {
     sections: [
       {
         title: "没绑定找回邮箱，或邮箱已无法使用",
-        paragraphs: ["请先检查其他设备是否仍登录。如果可以进入账号设置，请验证一个你能收信的邮箱。否则请联系支持团队。仅凭昵称、学校或付款截图无法确认账号归属，支持团队不能据此换绑邮箱。"],
+        paragraphs: ["请在已登录的设备上保持登录。如果还记得当前密码，请在账号设置中输入密码，再用收到的验证码确认一个能长期收信的邮箱。学校邮箱不会自动用于找回账号。", "如果已经忘记密码，也无法使用经验证的找回邮箱，请私下联系支持团队。无法核实账号归属时，客服不能重置密码或换绑邮箱。昵称、学校或付款截图都不能用来证明账号归属。"],
       },
       {
         title: "扣款后仍显示免费会员",

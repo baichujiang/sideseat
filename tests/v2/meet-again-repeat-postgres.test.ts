@@ -36,8 +36,12 @@ async function fixture(run: (f: {
   const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
   const ids = ["a", "b", "other"].map((name) => `layer3-${suffix}-${name}`);
   const [a, b, outsider] = ids as [string, string, string];
+  // These assertions exercise the repeat-only policy. Discovery-first allows
+  // a separate, ordinary suggestion when historical feedback is incomplete.
   const previousFlag = process.env.V2_MEET_AGAIN_ENABLED;
+  const previousDiscovery = process.env.V2_DISCOVERY_MATCHING_ENABLED;
   process.env.V2_MEET_AGAIN_ENABLED = "1";
+  process.env.V2_DISCOVERY_MATCHING_ENABLED = "0";
   try {
     await db.user.createMany({ data: ids.map((id) => ({
       id, username: `test_${id}`, hashedPassword: "local-fixture-only", nickname: id,
@@ -66,6 +70,8 @@ async function fixture(run: (f: {
   } finally {
     if (previousFlag === undefined) delete process.env.V2_MEET_AGAIN_ENABLED;
     else process.env.V2_MEET_AGAIN_ENABLED = previousFlag;
+    if (previousDiscovery === undefined) delete process.env.V2_DISCOVERY_MATCHING_ENABLED;
+    else process.env.V2_DISCOVERY_MATCHING_ENABLED = previousDiscovery;
     await db.user.deleteMany({ where: { id: { in: ids } } });
     await db.$disconnect();
   }
@@ -219,9 +225,15 @@ test("local HTTP route authenticates, keeps permission private and replays idemp
       body: JSON.stringify({ value }),
     });
     assert.equal((await post(null, "meet-again", "YES")).status, 401);
-    const tokenA = (await signAccessToken(a)).token;
-    const tokenB = (await signAccessToken(b)).token;
-    const tokenOther = (await signAccessToken(outsider)).token;
+    const accessFor = async (userId: string) => {
+      const session = await db.session.create({ data: {
+        userId, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 600_000),
+      } });
+      return (await signAccessToken(userId, { kind: "WEB", sessionId: session.id })).token;
+    };
+    const tokenA = await accessFor(a);
+    const tokenB = await accessFor(b);
+    const tokenOther = await accessFor(outsider);
     assert.equal((await post(tokenA, "outcome", "OCCURRED")).status, 200);
     const key = randomUUID();
     const first = await post(tokenA, "meet-again", "YES", key);

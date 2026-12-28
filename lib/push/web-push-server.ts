@@ -34,6 +34,6 @@ export async function sendWebPushNotification(
       keys: { p256dh: subscription.p256dh, auth: subscription.auth },
     },
     body,
-    { TTL: 60 * 60, ...(payload.collapseId && { topic: payload.collapseId, timeout: 10_000 }) },
+    { TTL: 0, ...(payload.collapseId && { topic: payload.collapseId, timeout: 10_000 }) },
   );
 }

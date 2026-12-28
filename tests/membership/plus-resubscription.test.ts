@@ -230,7 +230,10 @@ test("Authenticated POST returns only the decision and never returns signed data
   }));
   const payload = { signedTransaction: localJws };
   assert.equal((await request(payload)).status, 401);
-  headers.set("authorization", "Bearer " + (await signAccessToken(b)).token);
+  const session = await db.session.create({ data: {
+    userId: b, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 600_000),
+  } });
+  headers.set("authorization", "Bearer " + (await signAccessToken(b, { kind: "WEB", sessionId: session.id })).token);
   for (const [body, status] of [[{ ...payload, [token]: true }, 422], [payload, 409]] as const) {
     const response = await request(body);
     assert.equal(response.status, status);

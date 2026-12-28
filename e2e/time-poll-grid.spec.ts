@@ -38,12 +38,12 @@ async function join(page: Page, token: string) {
   await page.locator("#poll-nickname").blur();
   await page.getByTestId("time-poll-grid").evaluate(grid => grid.scrollIntoView({ block: "center", behavior: "instant" }));
 }
-async function submit(page: Page) {
+async function submit(page: Page, expected: "已提交空闲" | "这些时间都不行" = "已提交空闲") {
   await expect(page.getByTestId("availability-submit")).toBeEnabled();
   const saved = page.waitForResponse(r => r.url().endsWith("/response") && r.request().method() === "PUT");
   await page.getByTestId("availability-submit").click();
   expect((await saved).status()).toBe(200);
-  await expect(page.getByText("已提交空闲", { exact: true })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: expected })).toHaveText(expected);
 }
 
 test("day selection, partial color, undo, keyboard, explicit submission and integrated heatmap match the app in Chromium and WebKit", async ({ request, baseURL }) => {
@@ -220,7 +220,7 @@ test("real touch swipes scroll without edits; hold paints, erases and cancels wi
     await touch("touchEnd");
     await expect(page.getByTestId("time-poll-cell-0")).toHaveAttribute("aria-pressed", "false", { timeout: 3000 });
     expect(await saved()).toEqual([0, 1, 2, 3]);
-    await submit(page); await expect.poll(saved).toEqual([]);
+    await submit(page, "这些时间都不行"); await expect.poll(saved).toEqual([]);
     await page.getByTestId("time-poll-undo").tap(); await submit(page); await expect.poll(saved).toEqual([0, 1, 2, 3]);
     await page.reload(); await expect(page.getByTestId("time-poll-cell-2")).toHaveAttribute("aria-pressed", "true");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

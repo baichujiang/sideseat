@@ -1,7 +1,7 @@
 import { requireOnboardedUser } from "@/lib/auth/guards";
 import { prisma } from "@/lib/db/prisma";
 import { error, ok, parseBody } from "@/lib/http";
-import { defaultApnsEnvironment } from "@/lib/push/apns-env";
+import { saveNativeDevice } from "@/lib/push/native-registration";
 import {
   nativePushRegisterSchema,
   nativePushUnregisterSchema,
@@ -17,24 +17,8 @@ export async function POST(request: Request) {
       return error(parsed.error, 400);
     }
     const { token, platform, environment, userAgent } = parsed.data;
-    const resolvedEnvironment = environment ?? defaultApnsEnvironment();
-
-    await prisma.nativePushDevice.upsert({
-      where: { token },
-      create: {
-        userId: user.id,
-        token,
-        platform,
-        environment: resolvedEnvironment,
-        userAgent: userAgent ?? request.headers.get("user-agent")?.slice(0, 512) ?? null,
-      },
-      update: {
-        userId: user.id,
-        platform,
-        environment: resolvedEnvironment,
-        userAgent: userAgent ?? request.headers.get("user-agent")?.slice(0, 512) ?? null,
-      },
-    });
+    const result = await saveNativeDevice(user.id, { token, platform, environment, userAgent }, request.headers.get("user-agent"), "capacitor");
+    if (result !== "saved") return error("A newer registration is already active.", 409);
 
     return ok({ saved: true }, { status: 201 });
   } catch (cause) {
@@ -53,7 +37,7 @@ export async function DELETE(request: Request) {
     }
 
     await prisma.nativePushDevice.deleteMany({
-      where: { userId: user.id, token: parsed.data.token },
+      where: { userId: user.id, token: parsed.data.token, revocationHash: null },
     });
 
     return ok({ removed: true });

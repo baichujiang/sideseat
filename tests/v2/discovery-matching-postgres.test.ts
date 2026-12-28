@@ -20,7 +20,11 @@ async function fixture(run: (f: { db: PrismaClient; a: string; b: string; c: str
   const db = new PrismaClient({ datasourceUrl: url });
   const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
   const [a, b, c] = ["a", "b", "c"].map(letter => `discovery-${suffix}-${letter}`) as [string, string, string];
-  const flags = ["V2_DISCOVERY_MATCHING_ENABLED", "V2_WEEKLY_INTENT_ENABLED", "V2_MUTUAL_OPPORTUNITY_ENABLED", "V2_AUTOMATIC_MATCHING_ENABLED", "V2_FLEXIBLE_TIMING_ENABLED", "V2_MEET_AGAIN_ENABLED"];
+  const flags = [
+    "V2_ACTION_INTEREST_ENABLED", "V2_WEEKLY_INTENT_ENABLED", "V2_MUTUAL_OPPORTUNITY_ENABLED",
+    "V2_FLEXIBLE_TIMING_ENABLED", "V2_AUTOMATIC_MATCHING_ENABLED", "V2_DISCOVERY_MATCHING_ENABLED",
+    "V2_EXPLORE_INTENTS_ENABLED", "V2_MEET_AGAIN_ENABLED",
+  ];
   const previous = flags.map(key => process.env[key]);
   flags.forEach(key => { process.env[key] = "1"; });
   try {
@@ -80,6 +84,47 @@ test("cross-school matching keeps notes private and saved cards recheck current 
     const sent = await interactWithOpportunity({ userId: a, opportunityId: first.id, action: "SEND", body: "Hi" });
     assert.equal(sent.peerIntention?.descriptionPreview, null);
     assert(!JSON.stringify(sent).includes("Campus B only"));
+  });
+});
+
+test("a private unilateral Meet Again YES permits only ordinary discovery and withdrawal stops it", localOnly, async () => {
+  const { createWeeklyIntent } = await import("../../lib/v2/weekly-intents");
+  const matching = await import("../../lib/v2/mutual-opportunities");
+  const plans = await import("../../lib/api/v1/plans-service");
+  await fixture(async ({ db, a, b }) => {
+    const old = await history(db, a, b);
+    await plans.recordPlanOutcome({ userId: a, planId: old.id, value: "OCCURRED" });
+    await plans.recordPlanMeetAgain({ userId: a, planId: old.id, value: "YES" });
+    await createWeeklyIntent(a, input());
+    await createWeeklyIntent(b, input());
+
+    const [card] = (await matching.listMutualOpportunities(b, false)).opportunities;
+    assert.ok(card);
+    assert.equal(card.peer.displayName, "Local A");
+    assert.equal(card.matchFit?.policyVersion, "DISCOVERY_FIT_V1");
+    assert.equal(card.isRepeat, false);
+    assert.equal(card.viewerDecision, null);
+    assert.equal(card.coordination, null);
+    assert.doesNotMatch(JSON.stringify(card), /meetAgain|repeatOfPlanId|sharedEncounter|planOutcome/i);
+    assert.equal(JSON.stringify(card).includes(old.id), false);
+    const persisted = await db.mutualOpportunity.findUniqueOrThrow({
+      where: { id: card.id }, select: { repeatOfPlanId: true, connectionId: true, _count: { select: { decisions: true } } },
+    });
+    assert.deepEqual(persisted, { repeatOfPlanId: null, connectionId: null, _count: { decisions: 0 } });
+    assert.equal(await db.message.count({ where: { connectionId: old.connectionId } }), 0);
+    assert.equal(await db.sharedEncounter.count({ where: { planId: old.id } }), 0);
+    assert.deepEqual(await db.meetAgainPermission.findMany({
+      where: { planId: old.id }, select: { userId: true, value: true },
+    }), [{ userId: a, value: "YES" }]);
+    const peerHistory = await plans.getPlanRequest({ userId: b, planId: old.id });
+    assert.equal(peerHistory.viewerOutcome, null);
+    assert.equal(peerHistory.viewerMeetAgain, null);
+    assert.equal("meetAgainPermissions" in peerHistory, false);
+
+    await plans.recordPlanMeetAgain({ userId: a, planId: old.id, value: "WITHDRAWN" });
+    assert.equal((await matching.listMutualOpportunities(b, true)).opportunities.length, 0);
+    await assert.rejects(matching.decideMutualOpportunity({ userId: b, opportunityId: card.id, decision: "YES" }));
+    assert.equal(await db.message.count({ where: { connectionId: old.connectionId } }), 0);
   });
 });
 

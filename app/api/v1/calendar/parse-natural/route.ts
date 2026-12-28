@@ -6,6 +6,7 @@ import {
   rateLimitSubject,
 } from "@/lib/api/v1/rate-limit";
 import { ensureUserCalendarCategories } from "@/lib/calendar/default-user-calendar-categories";
+import { MissingScheduleTime } from "@/lib/calendar/smart-input-policy";
 import { parseNaturalLanguageSchedule } from "@/lib/calendar/parse-natural-language";
 import { prisma } from "@/lib/db/prisma";
 import { parseNaturalScheduleRequestSchema } from "@/lib/validators/calendar-natural";
@@ -54,6 +55,11 @@ export async function POST(request: Request) {
 
     return v1Success(result.data, { request });
   } catch (cause) {
+    if (cause instanceof MissingScheduleTime) {
+      return v1Error(request, {
+        code: "INVALID_REQUEST", field: "text", status: 422, message: cause.messageFor(parsed.data.locale ?? "en"),
+      });
+    }
     console.error("POST /api/v1/calendar/parse-natural", cause);
     return v1Error(request, {
       code: "INTERNAL_ERROR",

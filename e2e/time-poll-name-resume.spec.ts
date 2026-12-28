@@ -4,10 +4,19 @@ import { PrismaClient } from "@prisma/client";
 import { assertLocalTestDatabase } from "./helpers/local-test-database";
 
 assertLocalTestDatabase();
+function localBrowserOptions(baseURL: string | undefined) {
+  const origin = new URL(baseURL!);
+  expect(["127.0.0.1", "localhost"]).toContain(origin.hostname);
+  return {
+    baseURL, locale: "zh-CN",
+    ignoreHTTPSErrors: origin.protocol === "https:" && test.info().project.use.ignoreHTTPSErrors === true,
+  };
+}
 const prisma = new PrismaClient();
 const tokens: string[] = [];
 let headers: { Authorization: string };
-test.beforeAll(async ({ request }) => {
+test.beforeAll(async ({ request, baseURL }) => {
+  expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
   const login = await request.post("/api/v1/auth/login", { data: { identifier: "test_001", password: "Password123", device: { id: randomUUID(), name: "Private guest identity QA", appVersion: "1.0.0", platformVersion: "26.0" } } });
   expect(login.status()).toBe(200);
   headers = { Authorization: `Bearer ${(await login.json()).data.tokens.accessToken}` };
@@ -45,7 +54,7 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]] 
     const poll = await create(request), path = `/api/public/time-polls/${poll.token}`, native = `/api/v1/time-polls/${poll.token}`;
     expect((await request.put(`${native}/response`, { headers, data: { displayName: "Host", slotIds: [0, 1] } })).status()).toBe(200);
     const browser = await engine.launch();
-    const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })));
+    const contexts = await Promise.all([0, 1].map(() => browser.newContext({ ...localBrowserOptions(baseURL), viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })));
     try {
       let a = await contexts[0].newPage(); const b = await contexts[1].newPage();
       await a.goto(`/time-polls/${poll.token}`);
@@ -123,7 +132,7 @@ test("legacy random credentials upgrade; unsigned cookies cannot claim records; 
   const roster = (await (await request.get(`/api/v1/time-polls/${poll.token}`, { headers })).json()).data;
   expect((await request.post(`/api/v1/time-polls/${poll.token}/invitations`, { headers, data: { version: 0, start: poll.slots[0].start, attendeeIds: roster.participants.map((p: { id: string }) => p.id) } })).status()).toBe(200);
   const oldInvitation = await prisma.timePollInvitation.update({ where: { pollId_guestId: { pollId: dbPoll.id, guestId: unverified.id } }, data: { status: "ACCEPTED" } });
-  const contexts = await Promise.all([0, 1, 2].map(() => browser.newContext({ baseURL })));
+  const contexts = await Promise.all([0, 1, 2].map(() => browser.newContext(localBrowserOptions(baseURL))));
   try {
     const host = new URL(baseURL!).hostname;
     await contexts[0].addCookies([{ name: "sideseat_poll_guest", value: oldSecret, domain: host, path: "/api/public/time-polls", httpOnly: true }, { name: "sideseat_poll_participant", value: unverified.id, domain: host, path, httpOnly: true }]);
@@ -163,7 +172,7 @@ test("legacy random credentials upgrade; unsigned cookies cannot claim records; 
 
 test("concurrent identical display names create different credentials and rows", async ({ browser, request, baseURL }) => {
   const poll = await create(request), path = `/api/public/time-polls/${poll.token}`;
-  const contexts = await Promise.all([0, 1].map(() => browser.newContext({ baseURL })));
+  const contexts = await Promise.all([0, 1].map(() => browser.newContext(localBrowserOptions(baseURL))));
   try {
     const data = await Promise.all(contexts.map(async c => {
       const r = await c.request.post(`${path}/participant`, { data: { displayName: "Alice" } }); expect(r.status()).toBe(200); return (await r.json()).data;

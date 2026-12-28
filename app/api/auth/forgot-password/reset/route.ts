@@ -49,6 +49,7 @@ export async function POST(request: Request) {
       }),
       prisma.session.deleteMany({ where: { userId: user.id } }),
       prisma.nativePushDevice.deleteMany({ where: { userId: user.id } }),
+      prisma.pushSubscription.deleteMany({ where: { userId: user.id } }),
     ]);
 
     const { accessToken, expiresIn } = await createSession(user.id);

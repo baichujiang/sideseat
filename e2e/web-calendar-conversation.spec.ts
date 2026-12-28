@@ -156,6 +156,222 @@ test("older chat stays contiguous, drafts survive late replies and time fields f
   }
 });
 
+test.describe("clock choices across time zones", () => {
+  test.use({ timezoneId: "America/New_York" });
+
+  // Install the listener before the save. React can refresh the schedule in
+  // the same turn as the successful write, before the next test step.
+  async function scheduleAfterWrite(page: Page) {
+    let written = false;
+    const refreshed = await page.waitForResponse(response => {
+      const path = new URL(response.url()).pathname;
+      if (path.startsWith("/api/v1/calendar/events") && ["PATCH", "POST"].includes(response.request().method())) {
+        written = response.ok();
+      }
+      return written && path === "/api/v1/home/schedule" && response.request().method() === "GET";
+    });
+    await refreshed.finished();
+    return refreshed.status();
+  }
+
+  async function captureDialog(page: Page, name: string) {
+    if (process.env.CLOCK_CHOICE_SCREENSHOTS !== "1") return;
+    const dialog = page.getByRole("dialog");
+    const viewport = page.viewportSize();
+    try {
+      if (viewport) await page.setViewportSize({ width: viewport.width, height: 1280 });
+      await dialog.evaluate(element => { element.scrollTop = 0; });
+      await dialog.screenshot({ path: test.info().outputPath("clock-" + name + ".png"), animations: "disabled" });
+    } finally {
+      if (viewport) await page.setViewportSize(viewport);
+    }
+  }
+
+  test("chat uses the sender's zone and requires the actual occurrence of both times", async ({ page }) => {
+    const userId = await register(page);
+    const peer = await db.user.create({ data: {
+      username: "qa_clock_" + randomUUID().slice(0, 8), hashedPassword: "isolated",
+      school: "TUM", onboardingComplete: true, verifiedStudent: true,
+    } });
+    ids.push(peer.id);
+    const [userAId, userBId] = [userId, peer.id].sort();
+    const { id } = await db.connection.create({ data: { userAId, userBId, replyLimitUnlockedAt: new Date() } });
+    await page.goto("/web/messages?chat=" + id);
+    await button(page, "发起双人计划").click();
+    const modal = page.getByRole("dialog");
+    await expect(modal.getByText("时区 · America/New_York", { exact: true })).toBeVisible();
+    const noOffset = await page.request.post("/api/v1/connections/" + id + "/plans", {
+      headers: { "Idempotency-Key": randomUUID() },
+      data: { title: "缺少时差", startTime: "2027-03-14T02:30", endTime: "2027-03-14T07:30:00Z" },
+    });
+    expect(noOffset.status()).toBe(422);
+    expect((await noOffset.json()).error.field).toBe("startTime");
+    await modal.locator("input[name=title]").fill("纽约会面");
+    await modal.locator("input[name=start]").fill("2027-03-14T02:30");
+    await modal.locator("input[name=end]").fill("2027-03-14T03:30");
+    await expect(modal.getByText(/America\/New_York 不存在/)).toBeVisible();
+    await button(page, "发送计划邀请").click();
+    await expect(modal.locator(".sw-error")).toContainText("不存在");
+    await expect(modal.locator("[data-clock-gap]")).toBeFocused();
+    await expect(modal.getByText(/不存在，请更换时间/)).toHaveCount(1);
+    const year = new Date().getUTCFullYear() + 1;
+    const november = new Date(Date.UTC(year, 10, 1));
+    november.setUTCDate(1 + (7 - november.getUTCDay()) % 7);
+    const date = november.toISOString().slice(0, 10);
+    for (const name of ["start", "end"]) {
+      await modal.locator("input[name=" + name + "]").fill(date + "T01:30");
+      await expect(modal.locator("select[name=" + name + "Instant]")).toHaveValue("");
+    }
+    await button(page, "发送计划邀请").click();
+    expect(await db.planRequest.count({ where: { connectionId: id } })).toBe(0);
+    const start = date + "T05:30:00.000Z", end = date + "T06:30:00.000Z";
+    await modal.locator("select[name=startInstant]").selectOption(start);
+    await modal.locator("select[name=endInstant]").selectOption(end);
+    await captureDialog(page, "chat");
+    await page.setViewportSize({ width: 320, height: 840 });
+    expect(await modal.locator(".sw-dialog-inner").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const sent = page.waitForResponse(r => r.url().endsWith("/connections/" + id + "/plans") && r.request().method() === "POST");
+    await button(page, "发送计划邀请").click();
+    expect((await sent).status()).toBe(201);
+    const plans = await db.planRequest.findMany({ where: { connectionId: id } });
+    expect(plans).toHaveLength(1);
+    expect(plans[0]).toMatchObject({ startTime: new Date(start), endTime: new Date(end) });
+    await expect(page.getByText(/01:30 UTC-04:00/).first()).toBeVisible();
+  });
+
+  test("renaming the second Berlin occurrence preserves seconds and the original offset", async ({ page }) => {
+    const userId = await register(page);
+    const startAt = new Date("2027-10-31T01:30:42.813Z");
+    const endAt = new Date("2027-10-31T02:30:13.522Z");
+    const entry = await db.calendarEntry.create({ data: { userId, title: "回拨原始日程", startAt, endAt } });
+    await page.clock.setFixedTime(new Date("2027-10-31T12:00Z"));
+    await page.goto("/web/calendar");
+    await page.locator(".sw-day-agenda").filter({ hasText: entry.title }).click();
+    const modal = page.getByRole("dialog");
+    await expect(modal.locator("input[name=start]")).toHaveValue("2027-10-31T02:30");
+    await expect(modal.locator("select[name=startInstant]")).toHaveValue("2027-10-31T01:30:00.000Z");
+    await modal.locator("input[name=title]").fill("只改标题");
+    await captureDialog(page, "rename");
+    const schedule = scheduleAfterWrite(page);
+    const updated = page.waitForResponse(r => r.url().includes("/calendar/events/" + entry.id) && r.request().method() === "PATCH");
+    await button(page, "保存日程").click();
+    expect((await updated).status()).toBe(200);
+    expect(await schedule).toBe(200);
+    expect(await db.calendarEntry.findUniqueOrThrow({ where: { id: entry.id } })).toMatchObject({
+      title: "只改标题", startAt, endAt,
+    });
+  });
+
+  test("smart input keeps a Berlin range from the first 02:50 to the second 02:10", async ({ page }) => {
+    const userId = await register(page);
+    await page.goto("/web/calendar");
+    await button(page, "智能输入").click();
+    const modal = page.getByRole("dialog");
+    await modal.locator("textarea[name=text]").fill("2027-10-31 02:50 到 02:10 开会");
+    await expect(modal.locator("[name=allowDashScope]")).not.toBeChecked();
+    const parse = page.waitForResponse(r => r.url().endsWith("/calendar/parse-natural"));
+    await button(page, "整理为日程").click();
+    const parsed = await parse;
+    expect(parsed.status()).toBe(200);
+    const early = "2027-10-31T00:50:00.000Z", late = "2027-10-31T01:10:00.000Z";
+    expect((await parsed.json()).data.events).toMatchObject([{ startAt: early, endAt: late }]);
+    const row = modal.locator(".sw-parsed-event");
+    await expect(row.locator("input[name$=start]")).toHaveValue("2027-10-31T02:50");
+    await expect(row.locator("input[name$=end]")).toHaveValue("2027-10-31T02:10");
+    const start = row.locator("select[name$=startInstant]"), end = row.locator("select[name$=endInstant]");
+    await expect(start).toHaveValue("");
+    await expect(end).toHaveValue("");
+    let writes = 0;
+    page.on("request", r => {
+      if (r.url().endsWith("/calendar/events/batch") && r.method() === "POST") writes++;
+    });
+    const save = button(page, "确认保存 1 个日程");
+    await save.click();
+    expect(writes).toBe(0);
+    await start.selectOption("2027-10-31T01:50:00.000Z");
+    await end.selectOption("2027-10-31T00:10:00.000Z");
+    await save.click();
+    await expect(modal.locator(".sw-error")).toContainText("结束时间必须晚于开始时间");
+    expect(writes).toBe(0);
+    await start.selectOption(early);
+    await end.selectOption(late);
+    await expect(modal.locator(".sw-error")).toHaveCount(0);
+    await captureDialog(page, "reverse");
+    const schedule = scheduleAfterWrite(page);
+    const batch = page.waitForResponse(r => r.url().endsWith("/calendar/events/batch") && r.request().method() === "POST");
+    await save.click();
+    const posted = await batch;
+    expect(posted.status()).toBe(201);
+    expect(posted.request().postDataJSON().events).toMatchObject([{ startAt: early, endAt: late }]);
+    expect(await schedule).toBe(200);
+    expect(writes).toBe(1);
+    const entries = await db.calendarEntry.findMany({ where: { userId }, select: { startAt: true, endAt: true } });
+    expect(entries).toEqual([{ startAt: new Date(early), endAt: new Date(late) }]);
+    expect(+entries[0].endAt - +entries[0].startAt).toBe(20 * 60_000);
+  });
+
+  test("calendar keeps Berlin time in manual and smart drafts, including after removing a sibling", async ({ page }) => {
+    const userId = await register(page);
+    await page.goto("/web/calendar");
+    await button(page, "添加日程").click();
+    const modal = page.getByRole("dialog");
+    const missing = "2027-03-28T02:30", fold = "2027-10-31T02:30";
+    await expect(modal.getByText("时区 · Europe/Berlin", { exact: true })).toBeVisible();
+    const noOffset = await page.request.post("/api/v1/calendar/events", {
+      headers: { "Idempotency-Key": randomUUID() },
+      data: { title: "缺少时差", startAt: fold, endAt: "2027-10-31T03:30:00Z" },
+    });
+    expect(noOffset.status()).toBe(422);
+    expect((await noOffset.json()).error.field).toBe("startAt");
+    await modal.locator("input[name=title]").fill("柏林会面");
+    await modal.locator("input[name=start]").fill(missing);
+    await modal.locator("input[name=end]").fill("2027-03-28T03:30");
+    await button(page, "保存日程").click();
+    await expect(modal.locator(".sw-error")).toContainText("不存在");
+    await expect(modal.locator("[data-clock-gap]")).toBeFocused();
+    await expect(modal.getByText(/不存在，请更换时间/)).toHaveCount(1);
+    await modal.locator("input[name=start]").fill(fold);
+    await modal.locator("input[name=end]").fill(fold);
+    await button(page, "保存日程").click();
+    expect(await db.calendarEntry.count({ where: { userId, title: "柏林会面" } })).toBe(0);
+    const early = "2027-10-31T00:30:00.000Z", late = "2027-10-31T01:30:00.000Z";
+    await modal.locator("select[name=startInstant]").selectOption(early);
+    await modal.locator("select[name=endInstant]").selectOption(late);
+    await captureDialog(page, "calendar");
+    const refreshed = scheduleAfterWrite(page);
+    const saved = page.waitForResponse(r => r.url().endsWith("/calendar/events") && r.request().method() === "POST");
+    await button(page, "保存日程").click();
+    expect((await saved).status()).toBe(201);
+    expect(await refreshed).toBe(200);
+    expect(await db.calendarEntry.findFirstOrThrow({ where: { userId, title: "柏林会面" } }))
+      .toMatchObject({ startAt: new Date(early), endAt: new Date(late) });
+
+    await button(page, "智能输入").click();
+    const text = modal.locator("textarea[name=text]");
+    await text.fill("2027-03-28 02:30 取货");
+    await button(page, "整理为日程").click();
+    await expect(modal.locator(".sw-error")).toContainText("不存在");
+    await expect(modal.locator(".sw-parsed-event")).toHaveCount(0);
+    await text.fill("2027-03-14 02:30 取货；2027-10-31 02:30 到 03:30 开会");
+    await button(page, "整理为日程").click();
+    const drafts = modal.locator(".sw-parsed-event");
+    await expect(drafts).toHaveCount(2);
+    await expect(drafts.first().locator("input[type=datetime-local]").first()).toHaveValue("2027-03-14T02:30");
+    await expect(drafts.last().locator("select")).toHaveValue("");
+    await drafts.last().locator("select").selectOption(late);
+    await drafts.first().getByRole("button", { name: "移除此项" }).click();
+    await expect(drafts).toHaveCount(1);
+    await expect(drafts.locator("select")).toHaveValue(late);
+    await captureDialog(page, "smart");
+    const schedule = scheduleAfterWrite(page);
+    const batch = page.waitForResponse(r => r.url().endsWith("/calendar/events/batch") && r.request().method() === "POST");
+    await button(page, "确认保存 1 个日程").click();
+    expect((await batch).status()).toBe(201);
+    expect(await schedule).toBe(200);
+    expect(await db.calendarEntry.count({ where: { userId, startAt: new Date(late), endAt: new Date("2027-10-31T02:30:00Z") } })).toBe(1);
+  });
+});
+
 test("renaming the series from an edited date preserves its anchor, cancellation and overrides", async ({ page }) => {
   const userId = await register(page);
   const today = new Date(new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date()) + "T12:00:00Z");

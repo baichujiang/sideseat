@@ -666,6 +666,8 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Refresh the 30-day lease. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.
+    ///
     /// - Remark: HTTP `POST /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/post(registerNativePushDevice)`.
     internal func registerNativePushDevice(_ input: Operations.RegisterNativePushDevice.Input) async throws -> Operations.RegisterNativePushDevice.Output {
@@ -743,6 +745,28 @@ internal struct Client: APIProtocol {
                         preconditionFailure("bestContentType chose an invalid content type.")
                     }
                     return .unauthorized(.init(body: body))
+                case 409:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Components.Responses._Error.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.ErrorEnvelope.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .conflict(.init(body: body))
                 case 422:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
                     let body: Components.Responses._Error.Body
@@ -777,7 +801,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. The latter cannot read or create registrations.
+    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.
     ///
     /// - Remark: HTTP `DELETE /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/delete(unregisterNativePushDevice)`.
@@ -856,6 +880,28 @@ internal struct Client: APIProtocol {
                         preconditionFailure("bestContentType chose an invalid content type.")
                     }
                     return .unauthorized(.init(body: body))
+                case 429:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Components.Responses._Error.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.ErrorEnvelope.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .tooManyRequests(.init(body: body))
                 case 422:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
                     let body: Components.Responses._Error.Body

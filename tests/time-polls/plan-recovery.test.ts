@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { invitationAccess } from "../../lib/time-polls/browser-types";
 import { collectionTimeError, pollLocalInstants } from "../../lib/time-polls/local-time";
-import { sendPollInvitationsSchema } from "../../lib/time-polls/domain";
+import { buildPollSlots, createTimePollSchema, sendPollInvitationsSchema } from "../../lib/time-polls/domain";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RepeatedPollTime, resolvePollTime } from "../../components/web/poll-local-time";
@@ -15,6 +15,25 @@ test("reject only expired collections and nonexistent boundaries, not today's re
   assert.equal(collectionTimeError({ ...input, dates: [...input.dates, "2027-03-28"] }, now), null);
   assert.equal(collectionTimeError({ ...input, endMinute: 1440 }, new Date("2027-03-27T22:59Z")), null);
   assert.equal(collectionTimeError({ ...input, dates: ["2027-03-28"], startMinute: 135 }, now), "INVALID_LOCAL_TIME");
+});
+
+test("A fixed invitation across the fold keeps its real duration without reversing a survey", () => {
+  const request = {
+    title: "Berlin", timeZone: "Europe/Berlin", dates: ["2027-10-31"], planningMode: "FIXED",
+    fixedStart: "2027-10-31T00:45:00.000Z", startMinute: 165, endMinute: 135, durationMinutes: 30,
+  };
+  const input = createTimePollSchema.parse(request);
+  const fixed = { start: new Date(request.fixedStart), end: new Date("2027-10-31T01:15Z") };
+  assert.equal(collectionTimeError(input, new Date("2027-10-01"), fixed), null);
+  const slots = buildPollSlots(input, fixed);
+  assert.equal(slots.length, 2);
+  assert.equal(slots[0].start, request.fixedStart);
+  assert.equal(slots[1].end, fixed.end.toISOString());
+  assert.equal(createTimePollSchema.safeParse({ ...request, planningMode: "COLLECT" }).success, false);
+  assert.equal(createTimePollSchema.safeParse({ ...request, endMinute: 165, durationMinutes: 60 }).success, true);
+  assert.equal(createTimePollSchema.safeParse({ ...request, timeZone: "UTC" }).success, false);
+  assert.equal(createTimePollSchema.safeParse({ ...request, durationMinutes: 15 }).success, false);
+  assert.equal(createTimePollSchema.safeParse({ ...request, dates: ["2027-11-01"] }).success, false);
 });
 
 test("a missing Berlin minute cannot be saved and a duplicate minute requires a matching explicit offset", () => {

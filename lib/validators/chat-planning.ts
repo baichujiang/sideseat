@@ -1,6 +1,7 @@
 import { checkPublishedText } from "@/lib/validators/published-text";
 import { PlanType } from "@prisma/client";
 import { z } from "zod";
+import { absoluteTime } from "./absolute-time";
 
 const isoDateString = z.string().min(1);
 const isoDateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -71,8 +72,8 @@ export const planRequestCreateSchema = z
     title: z.string().trim().min(1).max(120).superRefine(checkPublishedText),
     location: z.string().trim().max(120).superRefine(checkPublishedText).optional().or(z.literal("")),
     message: z.string().trim().max(500).superRefine(checkPublishedText).optional().or(z.literal("")),
-    startTime: isoDateString,
-    endTime: isoDateString,
+    startTime: absoluteTime,
+    endTime: absoluteTime,
     receiverUserId: z.string().cuid().optional(),
     origin: z
       .union([
@@ -120,8 +121,8 @@ export const counterProposeSchema = z
     title: z.string().trim().min(1).max(120).superRefine(checkPublishedText),
     location: z.string().trim().max(120).superRefine(checkPublishedText).optional().or(z.literal("")),
     message: z.string().trim().max(500).superRefine(checkPublishedText).optional().or(z.literal("")),
-    startTime: isoDateString,
-    endTime: isoDateString,
+    startTime: absoluteTime,
+    endTime: absoluteTime,
   })
   .superRefine((value, ctx) => {
     const start = new Date(value.startTime);

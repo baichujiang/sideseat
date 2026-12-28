@@ -17,6 +17,7 @@ import {
   UsersRound,
 } from "lucide-react";
 import { setAccessToken } from "@/lib/auth/client-access-token";
+import { releaseWebPush } from "@/lib/push/web-lease-client";
 import { useWebResource } from "@/lib/web/client";
 import { Avatar } from "./ui";
 import { WebBrand } from "./web-brand";
@@ -76,6 +77,7 @@ export function WebShell({
   async function logout() {
     setLoggingOut(true);
     try {
+      await releaseWebPush();
       const response = await fetch("/api/auth/logout", {
         method: "POST",
         credentials: "include",

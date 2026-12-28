@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatInTimeZone } from "date-fns-tz";
-import { RepeatedPollTime, resolvePollTime } from "./poll-local-time";
+import { focusClockGap, clockWithOffset, RepeatedPollTime, resolvePollTime } from "./poll-local-time";
 import {
   ArrowLeft,
   ArrowRight,
@@ -28,6 +28,7 @@ import workspaceStyles from "./collaboration-workspace.module.css";
 import type { WeeklyPlan } from "@/lib/time-polls/weekly-plan";
 import { invitationAccess, invitationEditorDefaults, type SharedTimePoll } from "@/lib/time-polls/browser-types";
 import {
+  browserTimeZone,
   clock,
   messageOf,
   prettyDate,
@@ -273,7 +274,7 @@ export function PlansPage() {
                   <h2>{row.title}</h2>
                   <p className="sw-plan-date">
                     <CalendarDays size={14} />
-                    {prettyDate(row.startTime)} · {clock(row.startTime)}
+                    {prettyDate(row.startTime)} · {clockWithOffset(row.startTime, browserTimeZone())}
                   </p>
                   <div className="sw-plan-card-bottom">
                     <span>
@@ -359,8 +360,8 @@ export function DirectPlanModal({
       <span className="sw-label">{phaseNames[plan.status] ?? plan.status}</span>
       <p className="sw-detail-line">
         <CalendarDays size={17} />
-        {prettyDate(plan.startTime)} {clock(plan.startTime)}–
-        {clock(plan.endTime)}
+        {prettyDate(plan.startTime)} {clockWithOffset(plan.startTime, browserTimeZone())}–
+        {clockWithOffset(plan.endTime, browserTimeZone())}
       </p>
       {plan.location ? (
         <p className="sw-detail-line">
@@ -623,6 +624,7 @@ function PollWorkspace({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     if (busy || staleEditor || overLimit) return;
+    if (focusClockGap(event.currentTarget)) { setError(""); return; }
     let start: string, end: string;
     try {
       start = resolvePollTime(form, "start", String(form.get("start")), poll.timeZone).toISOString();

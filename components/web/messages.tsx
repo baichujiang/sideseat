@@ -18,9 +18,11 @@ import {
   Send,
   Shield,
 } from "lucide-react";
+import { focusClockGap, ZonedTimeRange, resolveZonedRange, clockWithOffset } from "./poll-local-time";
 import { apiFetch } from "@/lib/auth/api-fetch";
 import { sharedPlanFromMessage } from "@/lib/web/plan-message";
 import {
+  browserTimeZone,
   clock,
   localInput,
   messageOf,
@@ -102,20 +104,27 @@ function CreateDirectPlan({
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const start = new Date(Date.now() + 86400000);
-  start.setMinutes(0, 0, 0);
+  const [zone] = useState(browserTimeZone);
+  const [defaults] = useState(() => {
+    const start = new Date(Date.now() + 86400000);
+    start.setMinutes(0, 0, 0);
+    return { start: localInput(start), end: localInput(new Date(+start + 3600000)) };
+  });
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy(true);
     setError("");
+    if (focusClockGap(event.currentTarget)) return;
+    setBusy(true);
     const form = new FormData(event.currentTarget);
     try {
+      const range = resolveZonedRange(form, zone);
+      if (Date.parse(range.endAt) - Date.parse(range.startAt) < 30 * 60_000) throw new Error("邀约时长至少为 30 分钟，请核对时差。");
       await webRequest(`/api/v1/connections/${connectionId}/plans`, "POST", {
         title: form.get("title"),
         location: form.get("location"),
         message: form.get("message"),
-        startTime: new Date(String(form.get("start"))).toISOString(),
-        endTime: new Date(String(form.get("end"))).toISOString(),
+        startTime: range.startAt,
+        endTime: range.endAt,
         planType: "CUSTOM",
       });
       done();
@@ -129,7 +138,7 @@ function CreateDirectPlan({
   }
   return (
     <Modal title="从聊天，到见面。" onClose={close}>
-      <form onSubmit={(event) => void submit(event)}>
+      <form onSubmit={(event) => void submit(event)} onChange={() => setError("")}>
         <Field label="一起做什么？">
           <input
             name="title"
@@ -142,24 +151,7 @@ function CreateDirectPlan({
         <Field label="在哪里？">
           <input name="location" maxLength={120} />
         </Field>
-        <div className="sw-form-row">
-          <Field label="开始">
-            <input
-              name="start"
-              type="datetime-local"
-              defaultValue={localInput(start)}
-              required
-            />
-          </Field>
-          <Field label="结束">
-            <input
-              name="end"
-              type="datetime-local"
-              defaultValue={localInput(new Date(start.getTime() + 3600000))}
-              required
-            />
-          </Field>
-        </div>
+        <ZonedTimeRange zone={zone} defaults={defaults} />
         <Field label="想说的话">
           <textarea name="message" maxLength={500} />
         </Field>
@@ -645,7 +637,7 @@ function ChatThread({
                             <strong>{message.planRequest.title}</strong>
                             <span>
                               {prettyDate(message.planRequest.startTime)}{" "}
-                              {clock(message.planRequest.startTime)}
+                              {clockWithOffset(message.planRequest.startTime, browserTimeZone())}
                             </span>
                             <small>
                               查看计划与回复

@@ -191,6 +191,21 @@ test("the repository v1 contract passes structural and route checks", () => {
   assert.ok(result.implementedCount > 0);
 });
 
+test("push leases support keyed offline revocation while keeping old clients compatible", () => {
+  const spec = JSON.parse(readFileSync(join(root, "openapi/v1.json"), "utf8"));
+  const path = spec.paths["/api/v1/push/devices"];
+  for (const name of ["NativePushDeviceRegisterRequest", "NativePushDeviceUnregisterRequest"]) {
+    const { properties, required } = spec.components.schemas[name];
+    assert.equal(properties.installationId.format, "uuid");
+    assert.equal(properties.revocationKey.format, "uuid");
+    assert.deepEqual(properties.generation, { type: "integer", minimum: 1, maximum: 2147483647 });
+    assert.equal(required.includes("generation"), false);
+    assert.equal(required.includes("installationId"), false);
+  }
+  assert.ok(path.post.responses["409"]);
+  assert.ok(path.delete.responses["429"]);
+});
+
 test("coordination-language mutation is part of the generated client contract", () => {
   const spec = JSON.parse(readFileSync(join(root, "openapi/v1.json"), "utf8"));
   const operation = spec.paths["/api/v1/me/languages"].put;

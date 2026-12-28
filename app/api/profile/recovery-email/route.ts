@@ -4,6 +4,8 @@ import { sendEmailOtp } from "@/lib/auth/email-otp";
 import { verifyPassword } from "@/lib/auth/password";
 import { bindRecoveryEmail } from "@/lib/auth/recovery-email";
 import { getSessionUser } from "@/lib/auth/session";
+import { recoveryReminder } from "@/lib/auth/recovery-transition";
+import { prisma } from "@/lib/db/prisma";
 import { error, ok } from "@/lib/http";
 import { loginEmailChangeSchema, loginEmailSendOtpSchema } from "@/lib/validators/profile";
 import { z } from "zod";
@@ -15,7 +17,9 @@ const unauthorized = () => error("Sign in to manage recovery.", 401);
 export async function GET() {
   const user = await getSessionUser();
   if (!user || user.isGuest) return unauthorized();
-  return ok({ email: user.recoveryEmailVerifiedAt ? user.recoveryEmail : null },
+  const transitionEndsAt = await recoveryReminder(prisma, user);
+  return ok({ email: user.recoveryEmailVerifiedAt ? user.recoveryEmail : null,
+    ...(transitionEndsAt && { transitionEndsAt }) },
     { headers: { "Cache-Control": "private, no-store" } });
 }
 

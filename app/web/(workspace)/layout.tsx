@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { getSessionUser } from "@/lib/auth/session";
 import { WebShell } from "@/components/web/web-shell";
+import { RecoveryTransitionNotice } from "@/components/web/recovery-transition";
+import { authPage } from "../auth-page";
 export const dynamic = "force-dynamic";
 export default async function WorkspaceLayout({
   children,
@@ -14,6 +16,7 @@ export default async function WorkspaceLayout({
       (await headers()).get("x-sideseat-web-return-to") ?? "/web/together";
     redirect(`/web/login?returnTo=${encodeURIComponent(target)}`);
   }
+  const { language } = await authPage({ searchParams: Promise.resolve({}) });
   return (
     <WebShell
       user={{
@@ -26,6 +29,8 @@ export default async function WorkspaceLayout({
         onboardingComplete: user.onboardingComplete,
       }}
     >
+      {!user.recoveryEmail && !user.recoveryEmailVerifiedAt &&
+        <RecoveryTransitionNotice key={user.id} userId={user.id} language={language} />}
       {children}
     </WebShell>
   );

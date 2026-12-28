@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from "crypto";
 import { addDays } from "date-fns";
 import { SessionClientKind, SessionRevocationReason, type User } from "@prisma/client";
 
+import { lockSessionOwner } from "@/lib/auth/session";
 import type { NativeDevice } from "@/lib/api/v1/auth-schemas";
 import { REFRESH_TOKEN_TTL_DAYS } from "@/lib/constants/app";
 import { prisma } from "@/lib/db/prisma";
@@ -19,6 +20,8 @@ function newRefreshToken() {
 }
 
 export type NativeRefreshCredentials = {
+  /** Internal binding only. The HTTP response explicitly selects token fields. */
+  familyId: string;
   refreshToken: string;
   refreshExpiresAt: string;
 };
@@ -37,23 +40,30 @@ export type RotateNativeSessionResult =
 class NativeSessionClaimLost extends Error {}
 
 async function revokeFamily(
+  userId: string,
   familyId: string,
   reason: SessionRevocationReason,
-  at = new Date(),
+  pushToken?: string,
 ) {
-  await prisma.session.updateMany({
-    where: {
-      familyId,
-      clientKind: SessionClientKind.IOS,
-      revokedAt: null,
-    },
-    data: { revokedAt: at, revocationReason: reason, lastUsedAt: at },
+  return prisma.$transaction(async tx => {
+    if (!await lockSessionOwner(tx, userId)) return false;
+    const at = new Date();
+    const result = await tx.session.updateMany({
+      where: { userId, familyId, clientKind: SessionClientKind.IOS, revokedAt: null },
+      data: { revokedAt: at, revocationReason: reason, lastUsedAt: at },
+    });
+    if (pushToken) {
+      // Modern clients revoke the exact binding with their one-use removal key.
+      await tx.nativePushDevice.deleteMany({ where: { userId, token: pushToken, revocationHash: null } });
+    }
+    return result.count > 0;
   });
 }
 
 export async function createNativeSession(
   userId: string,
   device: NativeDevice,
+  verifiedHash?: string,
 ): Promise<NativeRefreshCredentials> {
   const now = new Date();
   const familyExpiresAt = addDays(now, REFRESH_TOKEN_TTL_DAYS);
@@ -61,6 +71,7 @@ export async function createNativeSession(
   const refreshToken = newRefreshToken();
 
   await prisma.$transaction(async (tx) => {
+    await lockSessionOwner(tx, userId, verifiedHash);
     await tx.session.updateMany({
       where: {
         userId,
@@ -92,6 +103,7 @@ export async function createNativeSession(
   });
 
   return {
+    familyId,
     refreshToken,
     refreshExpiresAt: familyExpiresAt.toISOString(),
   };
@@ -103,7 +115,6 @@ export async function rotateNativeSession(
 ): Promise<RotateNativeSessionResult> {
   const existing = await prisma.session.findUnique({
     where: { tokenHash: hashRefreshToken(refreshToken) },
-    include: { user: true },
   });
 
   if (
@@ -118,7 +129,7 @@ export async function rotateNativeSession(
   const now = new Date();
   const familyExpiresAt = existing.familyExpiresAt;
   if (existing.deviceId !== device.id) {
-    await revokeFamily(existing.familyId, SessionRevocationReason.DEVICE_MISMATCH, now);
+    await revokeFamily(existing.userId, existing.familyId, SessionRevocationReason.DEVICE_MISMATCH);
     return { ok: false, reason: "device_mismatch" };
   }
 
@@ -128,20 +139,23 @@ export async function rotateNativeSession(
       existing.revocationReason === SessionRevocationReason.ROTATED ||
       existing.revocationReason === SessionRevocationReason.REUSE_DETECTED
     ) {
-      await revokeFamily(existing.familyId, SessionRevocationReason.REUSE_DETECTED, now);
+      await revokeFamily(existing.userId, existing.familyId, SessionRevocationReason.REUSE_DETECTED);
       return { ok: false, reason: "reused" };
     }
     return { ok: false, reason: "invalid" };
   }
 
   if (existing.expiresAt <= now || familyExpiresAt <= now) {
-    await revokeFamily(existing.familyId, SessionRevocationReason.EXPIRED, now);
+    await revokeFamily(existing.userId, existing.familyId, SessionRevocationReason.EXPIRED);
     return { ok: false, reason: "expired" };
   }
 
   const nextRefreshToken = newRefreshToken();
+  let user: User;
   try {
-    await prisma.$transaction(async (tx) => {
+    user = await prisma.$transaction(async (tx) => {
+      if (!await lockSessionOwner(tx, existing.userId)) throw new NativeSessionClaimLost();
+      const now = new Date();
       const claimed = await tx.session.updateMany({
         where: {
           id: existing.id,
@@ -149,6 +163,7 @@ export async function rotateNativeSession(
           revokedAt: null,
           replacedBySessionId: null,
           expiresAt: { gt: now },
+          familyExpiresAt: { gt: now },
         },
         data: {
           revokedAt: now,
@@ -180,10 +195,11 @@ export async function rotateNativeSession(
         where: { id: existing.id },
         data: { replacedBySessionId: replacement.id },
       });
+      return tx.user.findUniqueOrThrow({ where: { id: existing.userId } });
     });
   } catch (cause) {
     if (cause instanceof NativeSessionClaimLost) {
-      await revokeFamily(existing.familyId, SessionRevocationReason.REUSE_DETECTED, now);
+      await revokeFamily(existing.userId, existing.familyId, SessionRevocationReason.REUSE_DETECTED);
       return { ok: false, reason: "reused" };
     }
     throw cause;
@@ -191,8 +207,9 @@ export async function rotateNativeSession(
 
   return {
     ok: true,
-    user: existing.user,
+    user,
     credentials: {
+      familyId: existing.familyId,
       refreshToken: nextRefreshToken,
       refreshExpiresAt: familyExpiresAt.toISOString(),
     },
@@ -208,15 +225,7 @@ export async function revokeNativeSession(
     select: { familyId: true, clientKind: true, userId: true },
   });
   if (existing?.clientKind === SessionClientKind.IOS && existing.familyId) {
-    await Promise.all([
-      revokeFamily(existing.familyId, SessionRevocationReason.LOGOUT),
-      pushToken
-        ? prisma.nativePushDevice.deleteMany({
-            // Modern clients revoke the exact binding with their one-use removal key.
-            where: { userId: existing.userId, token: pushToken, revocationHash: null },
-          })
-        : Promise.resolve(),
-    ]);
+    await revokeFamily(existing.userId, existing.familyId, SessionRevocationReason.LOGOUT, pushToken);
   }
 }
 
@@ -240,6 +249,8 @@ export async function listNativeDeviceSessions(userId: string): Promise<NativeDe
       revokedAt: null,
       familyId: { not: null },
       familyExpiresAt: { gt: now },
+      expiresAt: { gt: now },
+      replacedBySessionId: null,
     },
     orderBy: { lastUsedAt: "desc" },
     select: {
@@ -278,19 +289,5 @@ export async function listNativeDeviceSessions(userId: string): Promise<NativeDe
 }
 
 export async function revokeNativeDeviceSession(userId: string, familyId: string): Promise<boolean> {
-  const now = new Date();
-  const result = await prisma.session.updateMany({
-    where: {
-      userId,
-      familyId,
-      clientKind: SessionClientKind.IOS,
-      revokedAt: null,
-    },
-    data: {
-      revokedAt: now,
-      revocationReason: SessionRevocationReason.USER_REVOKED,
-      lastUsedAt: now,
-    },
-  });
-  return result.count > 0;
+  return revokeFamily(userId, familyId, SessionRevocationReason.USER_REVOKED);
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "@/lib/auth/api-fetch";
+import { renewWebPush } from "@/lib/push/web-lease-client";
 
 import { useLocaleContext } from "@/components/i18n/locale-provider";
 import { PushNotificationsNativeCard } from "@/components/profile/push-notifications-native-card";
@@ -98,8 +99,7 @@ export function PushNotificationsCard() {
 
     try {
       const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
-      setSubscribed(Boolean(sub));
+      setSubscribed(await renewWebPush(reg));
     } catch {
       setSubscribed(false);
     }

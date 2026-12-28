@@ -2,6 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { activeIosDevices, webLease } from "@/lib/push/lease";
 import { getMembership } from "@/lib/membership/service";
 import { buildPollSlots } from "@/lib/time-polls/domain";
 import { readPollCollaboration } from "@/lib/time-polls/collaboration";
@@ -212,8 +213,8 @@ export async function prepareDueWeeklyPlan(sourceId: string, now: Date) {
     const retry = row.readyAt !== null && row.occurrenceDate === occurrenceDate;
     let pendingPushIds = row.pendingPushIds;
     if (!retry) {
-      const native = await tx.nativePushDevice.findMany({ where: { userId, platform: "ios" }, select: { id: true } });
-      const web = await tx.pushSubscription.findMany({ where: { userId }, select: { id: true } });
+      const native = await activeIosDevices(tx, userId);
+      const web = await tx.pushSubscription.findMany({ where: webLease(userId), select: { id: true } });
       pendingPushIds = [...native.map(d => "ios:" + d.id), ...web.map(d => "web:" + d.id)];
     }
     // Longer than the route's 300s time limit. Do not retry an old week after it passes.

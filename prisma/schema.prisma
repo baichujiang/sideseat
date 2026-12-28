@@ -2587,6 +2587,7 @@ model ModerationBlock {
 /// The server looks up rows by `userId` and sends via `web-push` (VAPID).
 /// Uniqueness on `endpoint` lets the SW replace stale subs on re-subscription.
 model PushSubscription {
+  leaseExpiresAt DateTime @default(dbgenerated("(CURRENT_TIMESTAMP + '30 days'::interval)"))
   id        String   @id @default(cuid())
   userId    String
   endpoint  String   @unique
@@ -2603,6 +2604,9 @@ model PushSubscription {
 /// APNs / FCM device token from the Capacitor or native SwiftUI app.
 /// Server delivery via APNs is env-gated (`APNS_*`); see `lib/push/apns-send.ts`.
 model NativePushDevice {
+  leaseExpiresAt   DateTime @default(dbgenerated("(CURRENT_TIMESTAMP + '30 days'::interval)"))
+  installationHash String?  @unique
+  sessionFamilyId  String?
   revocationHash String? @unique
   id          String   @id @default(cuid())
   userId      String
@@ -2615,6 +2619,17 @@ model NativePushDevice {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+/// High-water mark for a random installation capability (or a legacy keyed
+/// registration). No account identifiers, raw tokens or revocation keys.
+model NativePushRegistration {
+  id          String    @id
+  generation  Int
+  bindingHash String
+  sessionHash String?
+  revokedAt   DateTime?
+  updatedAt   DateTime  @updatedAt
 }
 
 /// Idempotent StoreKit 2 consumable tip/support ledger.

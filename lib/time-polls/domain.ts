@@ -1,7 +1,7 @@
 import { checkPublishedText } from "@/lib/validators/published-text";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { z } from "zod";
-import type { FixedPollInstants } from "./local-time";
+import { pollBoundaryOptions, type FixedPollInstants } from "./local-time";
 export { collectionTimeError } from "./local-time";
 
 const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
@@ -29,7 +29,21 @@ export const createTimePollSchema = z.object({
   fixedStart: z.string().datetime().optional(),
   chooseActivityTogether: z.boolean().optional(),
   collaboration: pollCollaborationInputSchema.optional(),
-}).strict().refine((value) => value.endMinute > value.startMinute, { path: ["endMinute"], message: "End time must follow start time." });
+}).strict().refine(value => {
+  if (value.endMinute > value.startMinute) return true;
+  // Only an explicit, single-date fixed range can cross the repeated hour
+  // with an equal or earlier wall-clock end. Never relax collection windows.
+  const fixed = value.collaboration ? !value.collaboration.time : value.planningMode === "FIXED";
+  if (!fixed || !value.fixedStart || !value.durationMinutes || value.dates.length !== 1) return false;
+  const start = Date.parse(value.fixedStart);
+  const end = start + value.durationMinutes * 60_000;
+  try {
+    return pollBoundaryOptions(value.dates[0], value.startMinute, value.timeZone).some(time => +time === start)
+      && pollBoundaryOptions(value.dates[0], value.endMinute, value.timeZone).some(time => +time === end);
+  } catch {
+    return false; // Invalid dates and zones are reported by their own fields.
+  }
+}, { path: ["endMinute"], message: "End time must follow start time." });
 
 export const suggestPollActivitySchema = z.object({
   title: z.string().trim().min(1).max(120).superRefine(checkPublishedText),

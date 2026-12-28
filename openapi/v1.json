@@ -220,6 +220,7 @@
     "/api/v1/push/devices": {
       "post": {
         "operationId": "registerNativePushDevice",
+        "description": "Refresh the 30-day lease. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.",
         "security": [
           {
             "bearerAuth": []
@@ -272,6 +273,9 @@
           "401": {
             "$ref": "#/components/responses/Error"
           },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
           "422": {
             "$ref": "#/components/responses/Error"
           }
@@ -279,7 +283,7 @@
       },
       "delete": {
         "operationId": "unregisterNativePushDevice",
-        "description": "Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. The latter cannot read or create registrations.",
+        "description": "Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.",
         "security": [
           { "bearerAuth": [] },
           {}
@@ -329,6 +333,9 @@
             }
           },
           "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
             "$ref": "#/components/responses/Error"
           },
           "422": {
@@ -21709,6 +21716,8 @@
         "properties": {
           "deviceId": { "type": "string", "maxLength": 256 },
           "revocationKey": { "type": "string", "format": "uuid" },
+          "installationId": { "type": "string", "format": "uuid" },
+          "generation": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
           "token": {
             "type": "string",
             "minLength": 1,
@@ -21743,6 +21752,8 @@
         "type": "object",
         "properties": {
           "revocationKey": { "type": "string", "format": "uuid" },
+          "installationId": { "type": "string", "format": "uuid" },
+          "generation": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
           "token": {
             "type": "string",
             "minLength": 1,

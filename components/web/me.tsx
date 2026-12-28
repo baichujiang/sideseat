@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import type { StudentVerificationStatus } from "@prisma/client";
 import {
   ArrowRight,
@@ -908,7 +908,11 @@ function ProfileForm({
 export function MePage({ language }: { language: Language }) {
   const { t } = useAuthLanguage(language);
   const profile = useWebResource<Profile>("/api/v1/me");
-  const [tab, setTab] = useState("profile");
+  const section = useSearchParams().get("section");
+  const [tab, setTab] = useState(section === "recovery" ? "account" : "profile");
+  useEffect(() => {
+    if (section === "recovery") setTab("account");
+  }, [section]);
   const sections = [
     { key: "profile", name: "个人资料", icon: UserRound },
     { key: "courses", name: "我的课程", icon: BookOpen },

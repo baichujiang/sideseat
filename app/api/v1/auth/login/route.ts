@@ -1,6 +1,7 @@
 import { findUserForLogin } from "@/lib/auth/lookup-user";
 import { createNativeSession } from "@/lib/auth/native-session";
 import { verifyPassword } from "@/lib/auth/password";
+import { LoginInvalidated } from "@/lib/auth/session";
 import { signAccessToken } from "@/lib/auth/access-token";
 import { nativeLoginRequestSchema } from "@/lib/api/v1/auth-schemas";
 import { parseV1Json, v1Error, v1Success } from "@/lib/api/v1/http";
@@ -65,10 +66,8 @@ export async function POST(request: Request) {
       });
     }
 
-    const [refresh, access] = await Promise.all([
-      createNativeSession(user.id, parsed.data.device),
-      signAccessToken(user.id),
-    ]);
+    const refresh = await createNativeSession(user.id, parsed.data.device, user.hashedPassword);
+    const access = await signAccessToken(user.id, { kind: "IOS", familyId: refresh.familyId });
 
     return v1Success(
       {
@@ -83,6 +82,9 @@ export async function POST(request: Request) {
       { request },
     );
   } catch (cause) {
+    if (cause instanceof LoginInvalidated) {
+      return v1Error(request, { code: "INVALID_CREDENTIALS", message: "The sign-in details are incorrect.", status: 401 });
+    }
     if (isDatabaseUnreachable(cause)) {
       warnDatabaseUnreachableThrottled("POST /api/v1/auth/login");
       return v1Error(request, {

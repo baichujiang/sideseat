@@ -1,5 +1,6 @@
 import { Weekday } from "@prisma/client";
 import { z } from "zod";
+import { absoluteTime } from "./absolute-time";
 
 import { courseSessionInput } from "@/lib/validators/course";
 
@@ -10,11 +11,11 @@ export const calendarEventSchema = z
     title: z.string().trim().min(1).max(120),
     location: z.string().trim().max(120).optional().or(z.literal("")),
     note: z.string().trim().max(500).optional().or(z.literal("")),
-    startAt: z.string().min(1),
-    endAt: z.string().min(1),
+    startAt: absoluteTime,
+    endAt: absoluteTime,
     withUserIds: z.array(z.string().cuid()).max(8).optional().default([]),
     repeat: z.enum(["NONE", "DAILY", "WEEKLY", "BIWEEKLY", "MONTHLY", "YEARLY"]).default("NONE"),
-    repeatUntil: z.string().optional().or(z.literal("")),
+    repeatUntil: absoluteTime.optional().or(z.literal("")),
     /** Optional calendar list / category */
     categoryId: z.string().cuid().nullish(),
   })

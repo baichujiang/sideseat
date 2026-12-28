@@ -1,17 +1,23 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useWebResource, webRequest, WebApiError } from "@/lib/web/client";
 import { ErrorNotice, Field } from "./ui";
 import type { Language } from "@/app/support/public-page";
 import { useAuthLanguage } from "./auth-language";
 import { PasswordField } from "./password-field";
+import { RecoveryReminderDates } from "./recovery-transition";
 
 const path = "/api/profile/recovery-email";
 export function RecoveryEmail({ language }: { language: Language }) {
   const { t } = useAuthLanguage(language);
   const title = t("找回邮箱", "Recovery email", "E-Mail zur Kontowiederherstellung");
-  const { data, error, reload } = useWebResource<{ email: string | null }>(path, 60_000);
+  const { data, error, reload } = useWebResource<{ email: string | null; transitionEndsAt?: string }>(path, 60_000);
+  useEffect(() => {
+    if (window.location.hash === "#recovery-email") {
+      document.getElementById("recovery-email")?.focus();
+    }
+  }, []);
   const [address, setAddress] = useState("");
   const [lastEmail, setLastEmail] = useState("");
   const [issue, setIssue] = useState("");
@@ -32,6 +38,7 @@ export function RecoveryEmail({ language }: { language: Language }) {
         setAddress(email);
       } else {
         await webRequest(path, "PATCH", { email: address, code: form.get("code") });
+        window.dispatchEvent(new Event("sideseat:recovery-linked"));
         setAddress("");
         setLastEmail("");
         reload();
@@ -47,11 +54,19 @@ export function RecoveryEmail({ language }: { language: Language }) {
     }
   }
   return (
-    <section lang={language} aria-label={title}>
+    <section lang={language} id="recovery-email" tabIndex={-1} aria-label={title}>
       <h3 className="sw-section-title">{t("找回邮箱（选填）", "Recovery email (optional)", "Konto wiederherstellen (optional)")}</h3>
       <p className="sw-muted">{t("建议使用毕业后仍能收信的邮箱。验证成功后才启用新地址，登录方式和学校认证不变。", "Use an address you can access after graduation. Only the verified address can reset your password. Sign-in and student verification stay the same.", "Nutze eine Adresse, die du nach dem Studium noch erreichst. Erst nach der Bestätigung kannst du damit dein Passwort zurücksetzen. Anmeldung und Hochschulnachweis bleiben unverändert.")}</p>
       {error ? <ErrorNotice message={t("无法读取当前找回邮箱。", "Could not load your recovery email.", "Die E-Mail-Adresse konnte nicht geladen werden.")} retry={reload} retryLabel={t("重试", "Try again", "Erneut versuchen")} /> : data && <>
         <p role="status">{data.email ? t("已确认的找回邮箱为 ", "Verified recovery email is ", "Bestätigte E-Mail zur Wiederherstellung ist ") + data.email : t("尚未绑定找回邮箱。", "No recovery email linked.", "Noch keine E-Mail zur Wiederherstellung hinterlegt.")}</p>
+        {!data.email && <>
+          <RecoveryReminderDates language={language} end={data.transitionEndsAt} />
+          <p className="sw-muted">{t(
+            "如果已经忘记密码，请保持当前登录。无法核实账号归属时，客服不能重置密码。",
+            "If you forgot your password, stay signed in. Support cannot reset your password without proof of ownership.",
+            "Wenn du dein Passwort vergessen hast, bleib angemeldet. Ohne Nachweis, dass das Konto dir gehört, kann der Support dein Passwort nicht zurücksetzen.",
+          )} <a href={"/support?lang=" + language}>{t("获取帮助", "Get help", "Hilfe erhalten")}</a></p>
+        </>}
         <form key={address ? "check" : "send"} onSubmit={submit} aria-busy={busy}>
           {address ? <>
             <Field label={t("请填写发送至 " + address + " 的六位验证码", "Enter the six-digit code sent to " + address, "Gib den sechsstelligen Code für " + address + " ein")}>

@@ -36,11 +36,12 @@ import {
   webRequest,
 } from "@/lib/web/client";
 import { Empty, ErrorNotice, Field, Loading, Modal, PageHeading } from "./ui";
-const zone = "Europe/Berlin";
-const dayID = (date: Date | string) =>
-  formatInTimeZone(date, zone, "yyyy-MM-dd");
-const zonedInput = (date: Date | string) =>
-  formatInTimeZone(date, zone, "yyyy-MM-dd'T'HH:mm");
+import { SCHEDULE_DISPLAY_TZ as zone } from "@/lib/calendar/schedule-berlin";
+import { localMinute } from "@/lib/time-polls/local-time";
+import { focusClockGap, ZonedTimeRange, resolveZonedRange } from "./poll-local-time";
+
+const dayID = (date: Date | string) => localMinute(date, zone).slice(0, 10);
+const zonedInput = (date: Date | string) => localMinute(date, zone);
 const repeatNames: Record<string, string> = {
   NONE: "不重复",
   DAILY: "每天",
@@ -84,6 +85,7 @@ function EventForm({
   async function submit(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     if (busy || review) return;
+    if (focusClockGap(formEvent.currentTarget)) { setError(""); return; }
     const form = new FormData(formEvent.currentTarget);
     async function apply(revision?: string) {
       setBusy(true);
@@ -100,10 +102,7 @@ function EventForm({
             title: form.get("title"),
             location: form.get("location"),
             note: form.get("note"),
-            startAt: event && zonedInput(event.startISO) === form.get("start")
-              ? event.startISO : fromZonedTime(String(form.get("start")), zone).toISOString(),
-            endAt: event && zonedInput(event.endISO) === form.get("end")
-              ? event.endISO : fromZonedTime(String(form.get("end")), zone).toISOString(),
+            ...resolveZonedRange(form, zone, event),
             repeat,
             repeatUntil: event?.repeatUntilISO && dayID(event.repeatUntilISO) === form.get("until")
               ? event.repeatUntilISO
@@ -166,26 +165,10 @@ function EventForm({
               placeholder="例如：和朋友去图书馆"
             />
           </Field>
-          <div className="sw-form-row">
-            <Field label="开始 · Berlin">
-              <input
-                name="start"
-                type="datetime-local"
-                defaultValue={
-                  event ? zonedInput(event.startISO) : `${day}T10:00`
-                }
-                required
-              />
-            </Field>
-            <Field label="结束 · Berlin">
-              <input
-                name="end"
-                type="datetime-local"
-                defaultValue={event ? zonedInput(event.endISO) : `${day}T11:00`}
-                required
-              />
-            </Field>
-          </div>
+          <ZonedTimeRange zone={zone} original={event} defaults={{
+            start: event ? zonedInput(event.startISO) : `${day}T10:00`,
+            end: event ? zonedInput(event.endISO) : `${day}T11:00`,
+          }} />
           <Field label="地点">
             <input
               name="location"
@@ -351,7 +334,7 @@ function SmartCalendar({
   close: () => void;
   saved: () => void;
 }) {
-  const [result, setResult] = useState<ParsedScheduleDraft[] | null>(null),
+  const [result, setResult] = useState<(ParsedScheduleDraft & { prefix: string })[] | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const sourceRevision = useRef(0);
@@ -370,7 +353,9 @@ function SmartCalendar({
         "POST",
         { text: form.get("text"), locale: "zh-CN", allowDashScope: form.has("allowDashScope") },
       );
-      if (parsing === sourceRevision.current) setResult(data.events);
+      if (parsing === sourceRevision.current) {
+        setResult(data.events.map((row, i) => ({ ...row, prefix: `draft-${parsing}-${i}-` })));
+      }
     } catch (cause) {
       if (parsing === sourceRevision.current) setError(messageOf(cause));
     } finally {
@@ -403,13 +388,39 @@ function SmartCalendar({
       </form>
       <ErrorNotice message={error} />
       {result ? (
-        <>
+        <form onChange={() => setError("")} onSubmit={async submit => {
+          submit.preventDefault();
+          if (!result.length || busy) return;
+          if (focusClockGap(submit.currentTarget)) { setError(""); return; }
+          const form = new FormData(submit.currentTarget);
+          setBusy(true);
+          setError("");
+          try {
+            const events = result.map(({ prefix, ...draft }) => ({
+              title: draft.title,
+              location: draft.location,
+              note: draft.note,
+              ...resolveZonedRange(form, zone, { startISO: draft.startAt, endISO: draft.endAt }, prefix),
+              repeat: draft.repeat,
+              repeatUntil: draft.repeatUntil,
+              categoryId: draft.categoryId,
+            }));
+            await webRequest("/api/v1/calendar/events/batch", "POST", { events });
+            saved();
+            refreshWebData();
+            close();
+          } catch (cause) {
+            setError(messageOf(cause));
+          } finally {
+            setBusy(false);
+          }
+        }}>
           <div className="sw-line" />
           <p className="sw-muted">
             确认下面的内容后再保存。时间按 Europe/Berlin 显示。
           </p>
           {result.map((event, index) => (
-            <div key={index} className="sw-parsed-event">
+            <div key={event.prefix} className="sw-parsed-event">
               <Field label="日程名称">
                 <input
                   value={event.title}
@@ -424,57 +435,14 @@ function SmartCalendar({
                   }
                 />
               </Field>
-              <div className="sw-form-row">
-                <Field label="开始">
-                  <input
-                    type="datetime-local"
-                    value={zonedInput(event.startAt)}
-                    onChange={(change) => {
-                      if (change.target.value)
-                        setResult((rows) =>
-                          rows!.map((row, i) =>
-                            i === index
-                              ? {
-                                  ...row,
-                                  startAt: fromZonedTime(
-                                    change.target.value,
-                                    zone,
-                                  ).toISOString(),
-                                }
-                              : row,
-                          ),
-                        );
-                    }}
-                  />
-                </Field>
-                <Field label="结束">
-                  <input
-                    type="datetime-local"
-                    value={zonedInput(event.endAt)}
-                    onChange={(change) => {
-                      if (change.target.value)
-                        setResult((rows) =>
-                          rows!.map((row, i) =>
-                            i === index
-                              ? {
-                                  ...row,
-                                  endAt: fromZonedTime(
-                                    change.target.value,
-                                    zone,
-                                  ).toISOString(),
-                                }
-                              : row,
-                          ),
-                        );
-                    }}
-                  />
-                </Field>
-              </div>
+              <ZonedTimeRange zone={zone} prefix={event.prefix} defaults={{
+                start: zonedInput(event.startAt), end: zonedInput(event.endAt),
+              }} />
               <p className="sw-muted">
                 {event.location || "无地点"} · {repeatNames[event.repeat]}
               </p>
               <button
-                className="sw-text-button"
+                type="button" className="sw-text-button"
                 onClick={() =>
                   setResult((rows) => rows!.filter((_, i) => i !== index))
                 }
@@ -491,38 +459,14 @@ function SmartCalendar({
           <div className="sw-form-actions">
             <button
               className="sw-button sw-primary"
+              type="submit"
               disabled={busy || !result.length}
-              onClick={async () => {
-                setBusy(true);
-                setError("");
-                try {
-                  await webRequest("/api/v1/calendar/events/batch", "POST", {
-                    events: result.map((event) => ({
-                      title: event.title,
-                      location: event.location,
-                      note: event.note,
-                      startAt: event.startAt,
-                      endAt: event.endAt,
-                      repeat: event.repeat,
-                      repeatUntil: event.repeatUntil,
-                      categoryId: event.categoryId,
-                    })),
-                  });
-                  saved();
-                  refreshWebData();
-                  close();
-                } catch (cause) {
-                  setError(messageOf(cause));
-                } finally {
-                  setBusy(false);
-                }
-              }}
             >
               确认保存 {result.length} 个日程
               <Check size={15} />
             </button>
           </div>
-        </>
+        </form>
       ) : null}
     </Modal>
   );

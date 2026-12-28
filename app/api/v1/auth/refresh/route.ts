@@ -30,7 +30,7 @@ export async function POST(request: Request) {
       });
     }
 
-    const access = await signAccessToken(rotated.user.id);
+    const access = await signAccessToken(rotated.user.id, { kind: "IOS", familyId: rotated.credentials.familyId });
     return v1Success(
       {
         user: currentUserV1(rotated.user),

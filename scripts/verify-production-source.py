@@ -44,8 +44,9 @@ SCOPE = ("app", "components", "hooks", "lib", "prisma", "public", "openapi",
          "postcss.config.js", "tailwind.config.ts", "vercel.json", "scripts/build.mjs",
          "scripts/build-database-policy.mjs", "scripts/check-openapi-v1.mjs",
          "scripts/check-production-readiness.mjs")
-KEEP = {"lib/analytics/layer2-outcome-pilot.ts", "lib/media/private-blob.ts",
-        "lib/calendar/smart-input-policy.ts"}
+# The DST input change replaces smart-input-policy.ts. Its deployed blob
+# remains pinned above for reconstruction and review of the candidate delta.
+KEEP = {"lib/analytics/layer2-outcome-pilot.ts", "lib/media/private-blob.ts"}
 
 
 def require(condition, why):

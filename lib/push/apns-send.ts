@@ -71,6 +71,7 @@ export async function sendApnsNotification(
   deviceToken: string,
   payload: UserPushPayload,
   environment: ApnsEnvironment,
+  stillActive?: () => Promise<boolean>,
 ): Promise<ApnsSendResult> {
   const topic = apnsBundleId();
   const result = await sendToApnsTopic(deviceToken, payload, environment, topic);
@@ -78,6 +79,7 @@ export async function sendApnsNotification(
   // metadata; APNs can identify this exact mismatch without altering stored tokens.
   if (environment === "sandbox" && topic === "app.sideseat.mobile" && !result.ok
       && result.reason === "DeviceTokenNotForTopic") {
+    if (stillActive && !await stillActive()) return result;
     const preview = await sendToApnsTopic(deviceToken, payload, environment, "app.sideseat.mobile.preview");
     if (preview.ok) console.info("APNs accepted notification for Preview topic");
     return preview;
@@ -122,6 +124,7 @@ async function sendToApnsTopic(
       ...(payload.collapseId && { "apns-collapse-id": payload.collapseId }),
       "apns-push-type": "alert",
       "apns-priority": "10",
+      "apns-expiration": "0", // Never queue a private alert for a disconnected device.
       "content-type": "application/json",
     });
 

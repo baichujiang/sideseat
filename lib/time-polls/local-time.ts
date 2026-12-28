@@ -1,6 +1,25 @@
-import { formatInTimeZone } from "date-fns-tz";
+// Format the target zone directly. Converting through a Date in the device
+// zone would shift a valid Berlin 02:30 during a New York spring transition.
+let formatter: Intl.DateTimeFormat | undefined;
+let formatterZone: string | undefined;
+export function localMinute(instant: Date | number | string, zone: string) {
+  if (!formatter || formatterZone !== zone) {
+    formatter = new Intl.DateTimeFormat("en-GB", {
+      timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    });
+    formatterZone = zone;
+  }
+  const parts = formatter.formatToParts(typeof instant === "string" ? Date.parse(instant) : instant);
+  const part = (key: string) => parts.find(item => item.type === key)!.value;
+  return `${part("year").padStart(4, "0")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
+}
 
-const pattern = "yyyy-MM-dd'T'HH:mm";
+export function minuteOffset(instant: Date, zone: string) {
+  const offset = Date.parse(localMinute(instant, zone) + ":00Z") / 60_000 - Math.floor(+instant / 60_000);
+  const magnitude = Math.abs(offset);
+  return `${offset < 0 ? "-" : "+"}${String(Math.floor(magnitude / 60)).padStart(2, "0")}:${String(magnitude % 60).padStart(2, "0")}`;
+}
 
 export function pollBoundaryOptions(date: string, minute: number, zone: string) {
   const local = new Date(Date.parse(date + "T00:00:00Z") + minute * 60_000).toISOString().slice(0, 16);
@@ -21,9 +40,9 @@ export function pollLocalInstants(local: string, zone: string) {
   if (!Number.isFinite(wall)) return [];
   const candidates = new Set<number>();
   for (const sample of [wall - 86_400_000, wall, wall + 86_400_000]) {
-    const localSample = formatInTimeZone(sample, zone, pattern);
+    const localSample = localMinute(sample, zone);
     const instant = wall + sample - Date.parse(localSample + ":00Z");
-    if (formatInTimeZone(instant, zone, pattern) === local) candidates.add(instant);
+    if (localMinute(instant, zone) === local) candidates.add(instant);
   }
   return [...candidates].sort((a, b) => a - b).map(instant => new Date(instant));
 }
