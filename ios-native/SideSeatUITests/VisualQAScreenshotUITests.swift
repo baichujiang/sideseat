@@ -2372,13 +2372,15 @@ final class VisualQAScreenshotUITests: XCTestCase {
         app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
         let row = app.buttons["inbox-row-ui-connection-sara"]
-        let action = app.buttons["inbox-row-ui-connection-sara-read"]
+        let action = app.buttons["inbox-row-ui-connection-sara-read-menu"]
         XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertTrue(row.label.contains("萨拉"))
         row.swipeLeft()
         XCTAssertTrue(action.waitForExistence(timeout: 3))
         XCTAssertTrue(action.label.contains("标为未读"))
         saveScreenshot(app: app, name: "inbox-mark-unread-action-light")
         action.tap()
+        XCTAssertTrue(action.waitForNonExistence(timeout: 4))
         XCTAssertEqual(row.value as? String, "已标为未读")
         saveScreenshot(app: app, name: "inbox-manual-unread-light")
 
@@ -2393,11 +2395,14 @@ final class VisualQAScreenshotUITests: XCTestCase {
         XCTAssertTrue(action.waitForExistence(timeout: 3))
         XCTAssertTrue(action.label.contains("标为已读"))
         action.tap()
+        XCTAssertTrue(action.waitForNonExistence(timeout: 4))
         XCTAssertEqual(row.value as? String ?? "", "")
 
-        row.swipeLeft()
-        XCTAssertTrue(action.waitForExistence(timeout: 3))
+        row.press(forDuration: 0.8)
+        XCTAssertTrue(action.waitForExistence(timeout: 5))
+        XCTAssertTrue(action.label.contains("标为未读"))
         action.tap()
+        XCTAssertTrue(action.waitForNonExistence(timeout: 4))
         XCTAssertEqual(row.value as? String, "已标为未读")
         row.tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 5))

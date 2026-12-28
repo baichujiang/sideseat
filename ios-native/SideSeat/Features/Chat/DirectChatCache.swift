@@ -336,7 +336,7 @@ enum DirectChatPreloader {
             do {
                 let page: NativeDirectMessagePageResponse = try await session.sendAuthorized(
                     "api/v1/connections/\(row.id)/messages",
-                    queryItems: [URLQueryItem(name: "limit", value: "30")]
+                    queryItems: [URLQueryItem(name: "limit", value: "30"), URLQueryItem(name: "readCursor", value: "message")]
                 )
                 await cache.merge(
                     accountID: accountID,

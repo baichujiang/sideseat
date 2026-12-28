@@ -183,7 +183,14 @@ struct AppShellView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .sideSeatInboxConversationRead)) { note in
-            if let id = note.userInfo?["conversationID"] as? String {
+            guard let id = note.userInfo?["conversationID"] as? String else { return }
+            if let cursor = note.userInfo?["lastReadMessageID"] as? String,
+               let account = note.userInfo?["accountID"] as? String {
+                if !inboxStore.applyDirectReceipt(conversationID: id, messageID: cursor, account: account),
+                   account == session.currentUser?.id {
+                    Task { await inboxStore.load(using: session) }
+                }
+            } else {
                 inboxStore.clearUnread(conversationID: id)
             }
         }

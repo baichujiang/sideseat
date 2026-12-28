@@ -266,6 +266,22 @@ struct TimePollTests {
         #expect(!WeeklyPlanDraft.needsRefresh(after: APIClientError.transport("offline")))
     }
 
+    @Test("Weekly actions require the displayed decision even after a same-day pause and restart")
+    func weeklyDecisionSnapshot() {
+        var plan = WeeklyPlanDraft(sourceId: "first", sourceToken: "sample", title: "Study", location: nil,
+            timeZone: "Europe/Berlin", dates: ["2027-04-04"], startMinute: 135, endMinute: 210, occurrenceDate: "2027-04-04",
+            status: .active, isPlus: true, draftReady: true)
+        #expect(!plan.allowsChanges)
+        #expect(!plan.matchesDecision(plan))
+        plan.revision = String(repeating: "a", count: 64)
+        let shown = plan
+        #expect(plan.matchesDecision(shown))
+        plan.revision = String(repeating: "b", count: 64)
+        #expect(!plan.matchesDecision(shown))
+        plan.revision = nil
+        #expect(!plan.matchesDecision(shown))
+    }
+
     @Test("Explicit extras intersect current candidates and never duplicate submitted identities")
     func explicitInvitationExtras() throws {
         let response: [String: Any] = ["id": "responded", "displayName": "Friend", "slotIds": [], "isMe": false]

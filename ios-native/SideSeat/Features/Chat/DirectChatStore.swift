@@ -38,7 +38,7 @@ final class DirectChatStore {
     private var currentUserID: String = ""
     /// Set while prepending history so scroll policy does not treat it as new arrivals.
     private var suppressNextScrollDecision = false
-    private var markReadTask: Task<Void, Never>?
+    private var lastAcknowledgedMessageID: String?
     private let cache: DirectChatCache
 
     private static let unrepliedDirectMessageLimit = 2
@@ -151,8 +151,7 @@ final class DirectChatStore {
         streamTask = nil
         initialSideEffectsTask?.cancel()
         initialSideEffectsTask = nil
-        markReadTask?.cancel()
-        markReadTask = nil
+        lastAcknowledgedMessageID = nil
     }
 
     func waitForInitialSideEffects() async {
@@ -219,7 +218,6 @@ final class DirectChatStore {
             realtimeCursor = "ui-cursor"
             currentUserID = "ui-test-user"
             applyUnreadJump(unreadCount: stagedUnread)
-            await markRead(using: session)
             await loadConnectionActions(using: session)
             if ProcessInfo.processInfo.arguments.contains("--ui-testing-cached-chat-refresh") {
                 try? await Task.sleep(for: .milliseconds(1_200))
@@ -1701,9 +1699,7 @@ final class DirectChatStore {
         initialSideEffectsTask?.cancel()
         initialSideEffectsTask = Task { [weak self] in
             guard let self else { return }
-            async let markRead: Void = self.markRead(using: session)
-            async let actions: Void = self.loadConnectionActions(using: session)
-            _ = await (markRead, actions)
+            await self.loadConnectionActions(using: session)
         }
     }
 
@@ -1752,7 +1748,8 @@ final class DirectChatStore {
 
     private func fetchPage(cursor: String?, using session: SessionStore) async throws -> NativeDirectMessagePageResponse {
         var queryItems: [URLQueryItem] = [
-            URLQueryItem(name: "limit", value: cursor == nil ? "30" : "50")
+            URLQueryItem(name: "limit", value: cursor == nil ? "30" : "50"),
+            URLQueryItem(name: "readCursor", value: "message")
         ]
         if let cursor {
             queryItems.append(URLQueryItem(name: "cursor", value: cursor))
@@ -1763,42 +1760,48 @@ final class DirectChatStore {
         )
     }
 
-    private func markRead(using session: SessionStore) async {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+    /// Only the visible timeline can supply this ID. Fetches, preloads and
+    /// incoming stream events must not move the cursor on their own.
+    @discardableResult
+    func markVisibleMessageRead(_ messageID: String, using session: SessionStore) async -> Bool {
+        let chat = connectionID
+        let account = currentUserID
+        let epoch = session.authorizationGeneration
+        guard !Task.isCancelled, !chat.isEmpty, !account.isEmpty, !messageID.hasPrefix("local-"),
+              messages.contains(where: { $0.id == messageID && $0.connectionId == chat })
+        else { return false }
+        if lastAcknowledgedMessageID == messageID { return true }
+
+        func acknowledge() {
+            lastAcknowledgedMessageID = messageID
             NotificationCenter.default.post(
                 name: .sideSeatInboxConversationRead,
                 object: nil,
-                userInfo: ["conversationID": connectionID]
+                userInfo: ["conversationID": chat, "lastReadMessageID": messageID, "accountID": account]
             )
-            return
+        }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+            acknowledge()
+            return true
         }
         #endif
 
-        struct ReadBody: Encodable, Sendable {}
+        guard session.currentUser?.id == account else { return false }
+        struct ReadBody: Encodable, Sendable { let lastReadMessageId: String }
         struct ReadResult: Decodable, Sendable { let readAt: String }
         do {
             let _: APIEnvelope<ReadResult> = try await session.sendAuthorized(
-                "api/v1/connections/\(connectionID)/read",
+                "api/v1/connections/\(chat)/read",
                 method: .post,
-                body: ReadBody()
+                body: ReadBody(lastReadMessageId: messageID)
             )
-            NotificationCenter.default.post(
-                name: .sideSeatInboxConversationRead,
-                object: nil,
-                userInfo: ["conversationID": connectionID]
-            )
+            guard !Task.isCancelled, chat == connectionID, account == currentUserID,
+                  epoch == session.authorizationGeneration else { return false }
+            acknowledge()
+            return true
         } catch {
-            // Keep badge until inbox refresh if the read cursor update fails.
-        }
-    }
-
-    private func scheduleMarkRead(using session: SessionStore) {
-        markReadTask?.cancel()
-        markReadTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            guard !Task.isCancelled, let self else { return }
-            await self.markRead(using: session)
+            return false
         }
     }
 
@@ -1938,9 +1941,6 @@ final class DirectChatStore {
         case "CHAT_MESSAGE_UPSERTED":
             if let message = event.message {
                 upsert(message)
-                if message.sender.id != currentUserID {
-                    scheduleMarkRead(using: session)
-                }
             }
         case "CHAT_MESSAGE_REMOVED":
             if let messageID = event.messageId {
@@ -2000,7 +2000,6 @@ final class DirectChatStore {
                     || ((lhs.createdDate == rhs.createdDate) && lhs.id < rhs.id)
             }
             scheduleCachePersist()
-            await markRead(using: session)
         } catch {
             issue = error.localizedDescription
             if Self.shouldDiscardCachedConversation(after: error) {

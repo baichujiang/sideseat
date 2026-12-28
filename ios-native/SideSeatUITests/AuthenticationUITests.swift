@@ -1907,21 +1907,25 @@ final class AuthenticationUITests: XCTestCase {
 
     func testMeSchoolIdentityOpensVerificationFromProfileCard() {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-unverified-profile"]
+        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-ephemeral-credentials", "--ui-testing-language=zh-Hans", "--ui-testing-skip-tutorial", "--ui-testing-unverified-profile"]
         app.launch()
 
         let meTab = app.tabBars.buttons["我"]
         XCTAssertTrue(meTab.waitForExistence(timeout: 5))
         meTab.tap()
 
-        let schoolIdentity = app.buttons["me-school-verification"]
+        let schoolIdentity = app.buttons["me-verification"]
         XCTAssertTrue(schoolIdentity.waitForExistence(timeout: 3))
         schoolIdentity.tap()
 
-        XCTAssertTrue(app.textFields["student-verification-email"].waitForExistence(timeout: 3))
+        let email = app.textFields["student-verification-email"]
+        XCTAssertTrue(email.waitForExistence(timeout: 5))
         let submit = app.buttons["student-verification-submit"]
         XCTAssertTrue(submit.exists)
-        XCTAssertTrue(submit.isEnabled)
+        XCTAssertFalse(submit.isEnabled)
+        email.tap()
+        email.typeText("student@example.test")
+        XCTAssertTrue(waitForEnabled(submit, equals: true, timeout: 5))
         submit.tap()
 
         XCTAssertTrue(app.descendants(matching: .any)["student-verification-delivery-status"].waitForExistence(timeout: 3))
@@ -1938,25 +1942,28 @@ final class AuthenticationUITests: XCTestCase {
 
     func testMePendingAndRejectedSchoolIdentityRemainActionable() {
         let pendingApp = XCUIApplication()
-        pendingApp.launchArguments = ["--ui-testing-authenticated", "--ui-testing-pending-profile"]
+        pendingApp.launchArguments = ["--ui-testing-authenticated", "--ui-testing-ephemeral-credentials", "--ui-testing-language=zh-Hans", "--ui-testing-skip-tutorial", "--ui-testing-pending-profile"]
         pendingApp.launch()
 
         let pendingMeTab = pendingApp.tabBars.buttons["我"]
         XCTAssertTrue(pendingMeTab.waitForExistence(timeout: 5))
         pendingMeTab.tap()
-        XCTAssertTrue(pendingApp.buttons["me-school-verification"].waitForExistence(timeout: 3))
-        XCTAssertTrue(pendingApp.staticTexts["me-school-identity"].exists)
-        XCTAssertTrue(pendingApp.staticTexts["me-school-status-visual"].exists)
+        let pendingIdentity = pendingApp.buttons["me-verification"]
+        XCTAssertTrue(pendingIdentity.waitForExistence(timeout: 5))
+        XCTAssertTrue(pendingIdentity.label.contains("等待学校邮箱验证"))
+        XCTAssertTrue(pendingApp.staticTexts["me-campus-summary"].exists)
+        pendingIdentity.tap()
+        XCTAssertTrue(pendingApp.textFields["student-verification-email"].waitForExistence(timeout: 5))
         pendingApp.terminate()
 
         let rejectedApp = XCUIApplication()
-        rejectedApp.launchArguments = ["--ui-testing-authenticated", "--ui-testing-rejected-profile"]
+        rejectedApp.launchArguments = ["--ui-testing-authenticated", "--ui-testing-ephemeral-credentials", "--ui-testing-language=zh-Hans", "--ui-testing-skip-tutorial", "--ui-testing-rejected-profile"]
         rejectedApp.launch()
 
         let rejectedMeTab = rejectedApp.tabBars.buttons["我"]
         XCTAssertTrue(rejectedMeTab.waitForExistence(timeout: 5))
         rejectedMeTab.tap()
-        let rejectedIdentity = rejectedApp.buttons["me-school-verification"]
+        let rejectedIdentity = rejectedApp.buttons["me-verification"]
         XCTAssertTrue(rejectedIdentity.waitForExistence(timeout: 3))
         rejectedIdentity.tap()
         XCTAssertTrue(rejectedApp.descendants(matching: .any)["student-verification-manual-review"].waitForExistence(timeout: 3))
@@ -5476,7 +5483,7 @@ final class AuthenticationUITests: XCTestCase {
 
     func testPrivateFeedbackCreatesAndFollowsUpWithoutVotes() throws {
         let app = try openLocalFixtureTab(4, title: "我", language: "zh-Hans",
-                                          arguments: ["--ui-testing-feedback-comment-delay"])
+                                          arguments: ["--ui-testing-hold-feedback-comment"])
 
         func reveal(_ element: XCUIElement) {
             for _ in 0..<5 where !element.isHittable {
@@ -5549,8 +5556,11 @@ final class AuthenticationUITests: XCTestCase {
         ready.name = "Private comment send control above keyboard"
         ready.lifetime = .keepAlways
         add(ready)
+        let acknowledge = app.buttons["feedback-deliver-test-comment"]
         submitComment.tap()
+        XCTAssertTrue(acknowledge.waitForExistence(timeout: 5))
         XCTAssertFalse(submitComment.isEnabled)
+        acknowledge.tap()
         let posted = app.staticTexts[first]
         XCTAssertTrue(posted.waitForExistence(timeout: 6))
         XCTAssertTrue(keyboard.waitForNonExistence(timeout: 3))
@@ -5563,11 +5573,14 @@ final class AuthenticationUITests: XCTestCase {
         comment.typeText(second)
         XCTAssertTrue(submitComment.isHittable && submitComment.isEnabled)
         submitComment.tap()
+        XCTAssertTrue(acknowledge.waitForExistence(timeout: 5))
         XCTAssertFalse(submitComment.isEnabled)
         app.typeText(" pending")
         XCTAssertEqual(comment.value as? String, second + " pending")
         XCTAssertFalse(submitComment.isEnabled, "An edit during delivery must not enable a second simultaneous send.")
         let delivered = app.staticTexts[second]
+        XCTAssertFalse(delivered.exists)
+        acknowledge.tap()
         XCTAssertTrue(delivered.waitForExistence(timeout: 6))
         XCTAssertTrue(waitForEnabled(submitComment, equals: true, timeout: 3))
         XCTAssertEqual(comment.value as? String, second + " pending")

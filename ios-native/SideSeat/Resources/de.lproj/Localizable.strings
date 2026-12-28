@@ -3318,7 +3318,8 @@
 "This local time occurs twice. Choose another start or end time." = "Diese Ortszeit gibt es zweimal. Wähle eine andere Start- oder Endzeit.";
 "The local time occurs twice on %@. This week was skipped. Next date: %@." = "Am %@ kommt diese Ortszeit zweimal vor. Diese Woche wurde übersprungen. Nächster Termin am %@.";
 "Clock change on %@. This local time does not exist. Next date: %@." = "Zeitumstellung am %@. Diese Ortszeit entfällt. Nächster Termin am %@.";
-"The plan changed. Check the date before continuing." = "Der Plan hat sich geändert. Prüfe bitte zuerst das Datum.";
+"The weekly plan changed. Check its details before continuing." = "Der Wochenplan hat sich geändert. Prüfe bitte zuerst die Details.";
+"This weekly plan is read-only. Reload before editing." = "Du kannst diesen Wochenplan gerade nur ansehen. Lade ihn vor dem Bearbeiten neu.";
 "Choose a future end time for at least one candidate date." = "Wähle für mindestens einen Terminvorschlag eine Endzeit in der Zukunft.";
 "The selected time does not exist in this time zone. Choose another time." = "Diese Uhrzeit gibt es in dieser Zeitzone nicht. Wähle eine andere Uhrzeit.";
 "The invitation list changed. Reopen it before sending." = "Die Einladungsliste hat sich geändert. Öffne sie vor dem Senden erneut.";

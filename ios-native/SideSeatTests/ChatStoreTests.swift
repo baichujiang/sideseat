@@ -1195,10 +1195,16 @@ struct InboxStoreTests {
         await store.load(using: session)
         let row = try #require(store.visibleConversations.first)
 
+        #expect(!store.applyDirectReceipt(conversationID: row.id, messageID: "older", account: "user-1"))
+        #expect(!store.applyDirectReceipt(conversationID: row.id, messageID: "msg-1", account: "another-user"))
+        #expect(store.messageBadgeLabel == "1")
         #expect(await store.toggleUnread(row, using: session))
+        #expect(await transport.lastReadMessageID == "msg-1")
         #expect(await transport.readRequestCount == 1)
         #expect(store.messageBadgeLabel == nil)
         #expect(await store.toggleUnread(row, using: session))
+        #expect(store.manuallyUnreadIDs.contains(row.id))
+        #expect(store.applyDirectReceipt(conversationID: row.id, messageID: "msg-1", account: "user-1"))
         #expect(store.manuallyUnreadIDs.contains(row.id))
         #expect(store.messageBadgeLabel == "1")
         await store.load(using: session)
@@ -1812,7 +1818,15 @@ struct DirectChatStoreTests {
         #expect(store.conversation?.displayName == "Mina")
         #expect(store.messages.count == 1)
         await store.waitForInitialSideEffects()
+        #expect(await transport.readMarked == false)
+        #expect(await store.markVisibleMessageRead("local-draft", using: session) == false)
+        #expect(await store.markVisibleMessageRead("different-conversation", using: session) == false)
+        #expect(await transport.readRequestCount == 0)
+        #expect(await store.markVisibleMessageRead("msg-1", using: session))
+        #expect(await store.markVisibleMessageRead("msg-1", using: session))
+        #expect(await transport.readRequestCount == 1)
         #expect(await transport.readMarked)
+        #expect(await transport.lastReadMessageID == "msg-1")
 
         let ok = await store.sendText("Hello Mina", using: session)
         #expect(ok)
@@ -2752,6 +2766,7 @@ private actor ChatTestTransport: APITransport {
     private let failDirectRead: Bool
     private var inboxUnreadCount = 1
     private(set) var readRequestCount = 0
+    private(set) var lastReadMessageID: String?
 
     func setInboxUnreadCount(_ count: Int) { inboxUnreadCount = count }
 
@@ -2975,6 +2990,8 @@ private actor ChatTestTransport: APITransport {
             )
         case "/api/v1/connections/connection-1/read":
             readRequestCount += 1
+            let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: String]
+            lastReadMessageID = body?["lastReadMessageId"]
             if failDirectRead { throw URLError(.notConnectedToInternet) }
             inboxUnreadCount = 0
             readMarked = true

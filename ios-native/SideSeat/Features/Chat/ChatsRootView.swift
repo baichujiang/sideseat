@@ -231,7 +231,9 @@ struct ChatsRootView: View {
                 if row.unreadCount > 0 {
                     ChatUnreadLaunch.stage(conversationID: row.id, unreadCount: row.unreadCount)
                 }
-                if store.isUnread(row) {
+                if row.kind == .direct {
+                    store.clearManualReminder(conversationID: row.id)
+                } else if store.isUnread(row) {
                     store.clearUnread(conversationID: row.id)
                 }
                 router.navigate(to: route)
@@ -307,45 +309,23 @@ struct ChatsRootView: View {
         .disabled(row.route == nil)
         .opacity(row.route == nil ? 0.55 : 1)
         .accessibilityIdentifier("inbox-row-\(row.id)")
+        .accessibilityLabel(Text(verbatim: [
+            row.displayName,
+            row.unreadCount > 0 ? AppLocalization.string("\(row.unreadCount) unread") : nil,
+        ].compactMap { $0 }.joined(separator: ", ")))
         .accessibilityValue([
             row.pinned ? AppLocalization.string("Pinned") : nil,
             store.manuallyUnreadIDs.contains(row.id) ? AppLocalization.string("Marked as unread") : nil,
         ].compactMap { $0 }.joined(separator: ", "))
         .listRowInsets(EdgeInsets(top: 0, leading: 36, bottom: 0, trailing: 36))
         .modifier(InboxListRowStyle(pinned: row.pinned, isFirst: isFirst, isLast: isLast, inset: 20))
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button {
-                Task { await store.toggleUnread(row, using: session) }
-            } label: {
-                Label(
-                    AppLocalization.string(store.isUnread(row) ? "Mark as read" : "Mark as unread"),
-                    systemImage: store.isUnread(row) ? "envelope.open" : "envelope.badge"
-                )
-            }
-            .buttonStyle(.automatic)
-            .tint(SideSeatTheme.Chat.inboxReadAction)
-            .disabled(store.isMutating)
-            .accessibilityIdentifier("inbox-row-\(row.id)-read")
-
-            Button {
-                Task { await store.togglePin(row, using: session) }
-            } label: {
-                Label(
-                    row.pinned ? AppLocalization.string("Unpin") : AppLocalization.string("Pin"),
-                    systemImage: row.pinned ? "pin.slash.fill" : "pin.fill"
-                )
-            }
-            .buttonStyle(.automatic)
-            .tint(SideSeatTheme.warning)
-            .accessibilityIdentifier("inbox-row-\(row.id)-pin")
-
-            if row.supportsHide {
-                Button(role: .destructive) {
-                    Task { await store.hide(row, using: session) }
-                } label: {
-                    Label("Hide", systemImage: "eye.slash")
+        .accessibilityActions {
+            ForEach(inboxActions(row)) { action in
+                Button(role: action.role == .destructive ? .destructive : nil,
+                       action: action.perform) {
+                    Label(action.title, systemImage: action.systemImage)
                 }
-                .accessibilityIdentifier("inbox-row-\(row.id)-hide")
+                .disabled(store.isMutating)
             }
         }
     }
@@ -400,8 +380,17 @@ private struct InboxMessagePreview: View {
     }
 }
 
-// A high-priority long press can swallow the List button's short tap on iOS 17.
-// Let Button keep its native activation and ignore the release that opened a menu.
+// SwiftUI's pressed Button can still activate when a horizontal swipe ends
+// inside this wide row on iOS 17. Only a completed tap should open a chat.
+private struct InboxTapStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .onTapGesture { configuration.trigger() }
+            .accessibilityAction { configuration.trigger() }
+    }
+}
+
 private struct InboxConversationButton<Content: View>: View {
     let title: String
     let actions: [SSLongPressAction]
@@ -410,21 +399,34 @@ private struct InboxConversationButton<Content: View>: View {
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.layoutDirection) private var direction
     @State private var showsMenu = false
+
+    private func revealActions() {
+        guard enabled, !showsMenu else { return }
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        showsMenu = true
+    }
 
     var body: some View {
         let button = Button {
-            guard !showsMenu else { return }
+            guard enabled, !showsMenu else { return }
             action()
         } label: { label() }
-        .buttonStyle(SSPressButtonStyle())
+        .buttonStyle(InboxTapStyle())
         .simultaneousGesture(
             LongPressGesture(minimumDuration: 0.48, maximumDistance: 14)
-                .onEnded { completed in
-                    guard completed, enabled else { return }
-                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                    showsMenu = true
-                }
+                .onEnded { if $0 { revealActions() } }
+        )
+        // Use the same non-destructive menu for a trailing swipe and a long
+        // press. Give vertical movement to List, even on a diagonal drag.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24).onEnded { drag in
+                let travel = drag.translation
+                let towardLeading = direction == .rightToLeft ? travel.width : -travel.width
+                guard towardLeading >= 44, towardLeading > abs(travel.height) * 2 else { return }
+                revealActions()
+            }
         )
 
         // Preserve the row and its accessibility elements when the preferred

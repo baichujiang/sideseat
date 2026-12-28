@@ -3319,7 +3319,8 @@
 "This local time occurs twice. Choose another start or end time." = "This local time occurs twice. Choose another start or end time.";
 "The local time occurs twice on %@. This week was skipped. Next date: %@." = "The local time occurs twice on %@. This week was skipped. Next date: %@.";
 "Clock change on %@. This local time does not exist. Next date: %@." = "Clock change on %@. This local time does not exist. Next date: %@.";
-"The plan changed. Check the date before continuing." = "The plan changed. Check the date before continuing.";
+"The weekly plan changed. Check its details before continuing." = "The weekly plan changed. Check its details before continuing.";
+"This weekly plan is read-only. Reload before editing." = "This weekly plan is read-only. Reload before editing.";
 "Choose a future end time for at least one candidate date." = "Choose a future end time for at least one candidate date.";
 "The selected time does not exist in this time zone. Choose another time." = "The selected time does not exist in this time zone. Choose another time.";
 "The invitation list changed. Reopen it before sending." = "The invitation list changed. Reopen it before sending.";

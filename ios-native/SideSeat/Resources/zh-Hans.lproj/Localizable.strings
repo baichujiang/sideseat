@@ -3319,7 +3319,8 @@
 "This local time occurs twice. Choose another start or end time." = "所选当地钟点出现两次，请手动更换开始或结束时间。";
 "The local time occurs twice on %@. This week was skipped. Next date: %@." = "%@ 的当地钟点出现两次，已跳过这一周。下一期为 %@。";
 "Clock change on %@. This local time does not exist. Next date: %@." = "%@ 因夏令时切换没有对应的当地钟点，已跳过这一周。下一期为 %@。";
-"The plan changed. Check the date before continuing." = "计划有变化，请重新核对日期。";
+"The weekly plan changed. Check its details before continuing." = "每周计划有变化，请重新核对时间、地点和当前状态。";
+"This weekly plan is read-only. Reload before editing." = "这份每周计划暂时只能查看。重新读取后再尝试修改。";
 "Choose a future end time for at least one candidate date." = "候选时段已全部结束，请选择未来的结束时间或更换日期。";
 "The selected time does not exist in this time zone. Choose another time." = "所选时区没有对应的当地钟点，请更换时间。";
 "The invitation list changed. Reopen it before sending." = "邀请名单已变化，请重新打开核对后再发送。";

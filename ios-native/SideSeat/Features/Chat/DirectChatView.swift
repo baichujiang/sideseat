@@ -476,8 +476,21 @@ struct DirectChatView: View {
         dismiss()
     }
 
+    private var canAcknowledgeTimeline: Bool {
+        guard scenePhase == .active, hasCompletedInitialLoad, isInitialViewportVisible,
+              messageViewportHeight > 0, let bottom = messageBottomY,
+              bottom >= 0, bottom <= messageViewportHeight + 12 else { return false }
+        return !showsConversationPlans && repeatPlan == nil && pendingDelete == nil && pendingReport == nil
+            && previewImageURL == nil && !showLocationPicker && !showChatInfo
+            && !showParticipantContext && !showContextDetails && !showPlanCreate && !showScheduleShare
+            && counterPlan == nil && cancelingPlan == nil && actionPlanDraft == nil
+    }
+
     private var messageList: some View {
         let displayedMessages = DirectChatStore.presentationMessages(from: store.messages)
+        let receiptID = canAcknowledgeTimeline
+            ? displayedMessages.last(where: { !$0.id.hasPrefix("local-") })?.id
+            : nil
         let usesLazyLayout = store.messages.count > ChatMessageStack<EmptyView>.eagerMessageLimit
         let textSize = dynamicTypeSize
         return ScrollViewReader { proxy in
@@ -651,6 +664,16 @@ struct DirectChatView: View {
                             } action: { bottom in
                                 messageBottomY = bottom
                                 updateMessageBottomVisibility()
+                            }
+                            .task(id: receiptID) {
+                                guard let receiptID else { return }
+                                // Let geometry settle after a new row is inserted or a
+                                // sheet closes. Leaving the viewport cancels this task.
+                                for delay in [250, 2_500] {
+                                    try? await Task.sleep(for: .milliseconds(delay))
+                                    guard !Task.isCancelled, canAcknowledgeTimeline else { return }
+                                    if await store.markVisibleMessageRead(receiptID, using: session) { return }
+                                }
                             }
                     }
                     .padding(.horizontal, 12)

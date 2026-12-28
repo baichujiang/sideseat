@@ -228,8 +228,27 @@ final class InboxStore {
         }
     }
 
-    func clearUnread(conversationID: String) {
+    func clearManualReminder(conversationID: String) {
         if manuallyUnreadIDs.remove(conversationID) != nil { persistManualUnread() }
+    }
+
+    /// The user's local reminder may have been set after a receipt left the device.
+    /// Automatic acknowledgements only clear the matching server-backed badge.
+    @discardableResult
+    func applyDirectReceipt(conversationID: String, messageID: String, account: String) -> Bool {
+        guard account == accountID,
+              let row = payload?.conversations.first(where: { $0.id == conversationID && $0.kind == .direct }),
+              row.lastMessage?.id == messageID else { return false }
+        markCurrentPreviewRead(conversationID: conversationID)
+        return true
+    }
+
+    func clearUnread(conversationID: String) {
+        clearManualReminder(conversationID: conversationID)
+        markCurrentPreviewRead(conversationID: conversationID)
+    }
+
+    private func markCurrentPreviewRead(conversationID: String) {
         if let row = payload?.conversations.first(where: { $0.id == conversationID }) {
             locallyReadMessageIDs[conversationID] = row.lastMessage?.id ?? ""
         }
@@ -266,7 +285,9 @@ final class InboxStore {
         isMutating = true
         let activeAccountID = accountID
         defer { if accountID == activeAccountID { isMutating = false } }
-        struct ReadBody: Encodable, Sendable {}
+        struct ReadBody: Encodable, Sendable { let lastReadMessageId: String? }
+        let directID = current.kind == .direct ? current.lastMessage?.id : nil
+        if current.kind == .direct && directID == nil { return false }
         struct ReadResult: Decodable, Sendable { let readAt: String }
         let path: String
         switch current.kind {
@@ -275,9 +296,19 @@ final class InboxStore {
         case .group: path = "api/v1/group-chats/\(current.id)/read"
         }
         do {
-            let _: APIEnvelope<ReadResult> = try await session.sendAuthorized(path, method: .post, body: ReadBody())
+            let _: APIEnvelope<ReadResult> = try await session.sendAuthorized(
+                path, method: .post, body: ReadBody(lastReadMessageId: directID)
+            )
             guard accountID == activeAccountID else { return false }
-            clearUnread(conversationID: current.id)
+            if let directID {
+                guard applyDirectReceipt(conversationID: current.id, messageID: directID, account: activeAccountID) else {
+                    await load(using: session)
+                    return false
+                }
+                clearManualReminder(conversationID: current.id)
+            } else {
+                clearUnread(conversationID: current.id)
+            }
             return true
         } catch {
             if accountID == activeAccountID { issue = error.localizedDescription }

@@ -132,6 +132,16 @@ final class FeedbackStore {
     private(set) var isLoading = false
     private(set) var hasLoaded = false
     private(set) var isMutating = false
+
+    #if DEBUG
+    private(set) var heldComment: CheckedContinuation<Void, Never>?
+
+    func deliverTestComment() {
+        let reply = heldComment
+        heldComment = nil
+        reply?.resume()
+    }
+    #endif
     private(set) var issue: String?
 
     func clearIssue() {
@@ -277,8 +287,9 @@ final class FeedbackStore {
 
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
-            if ProcessInfo.processInfo.arguments.contains("--ui-testing-feedback-comment-delay") {
-                try? await Task.sleep(for: .seconds(3))
+            if ProcessInfo.processInfo.arguments.contains("--ui-testing-hold-feedback-comment") {
+                // Let the test finish typing the next draft before acknowledging.
+                await withCheckedContinuation { heldComment = $0 }
             }
             if let post = detail {
                 let user = session.currentUser
@@ -508,6 +519,15 @@ struct FeedbackDetailView: View {
             .disabled(commentBody.count < 2 || sendingComment || store.isMutating)
             .accessibilityLabel("Post comment")
             .accessibilityIdentifier("feedback-comment-submit")
+            #if DEBUG
+            if store.heldComment != nil {
+                Button(action: store.deliverTestComment) {
+                    Image(systemName: "checkmark.circle").ssIconButtonHitTarget()
+                }
+                .accessibilityIdentifier("feedback-deliver-test-comment")
+                .onDisappear { store.deliverTestComment() }
+            }
+            #endif
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
