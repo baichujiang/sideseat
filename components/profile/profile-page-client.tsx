@@ -153,7 +153,7 @@ function MeDestRow({
   );
 }
 
-export function ProfilePageClient({ initialPayload }: { initialPayload: ProfilePagePayload }) {
+export function ProfilePageClient({ initialPayload, webSessionId }: { initialPayload: ProfilePagePayload; webSessionId: string }) {
   const isOnline = useOnlineStatus();
   const { messages: ui } = useLocaleContext();
   const [cachedPayload, setCachedPayload] = useState<ProfilePagePayload | null>(() => null);
@@ -297,7 +297,7 @@ export function ProfilePageClient({ initialPayload }: { initialPayload: ProfileP
 
       {!readOnly ? (
         <MePageGroupedSection id="me-push-heading" title={ui.profile.landingSectionNotifications}>
-          <PushNotificationsCard />
+          <PushNotificationsCard userId={initialPayload.userId} webSessionId={webSessionId} />
         </MePageGroupedSection>
       ) : null}
 

@@ -1,7 +1,7 @@
 import { MeGuestScreen } from "@/components/profile/me-guest-screen";
 import { ProfilePageClient, type ProfilePagePayload } from "@/components/profile/profile-page-client";
 import { TabKeepAliveSnapshot } from "@/components/layout/tab-keep-alive";
-import { getSessionUser } from "@/lib/auth/session";
+import { getSessionUser, getWebSessionId } from "@/lib/auth/session";
 import { isConfiguredAdmin } from "@/lib/constants/app";
 import { formatMessage, getMessages } from "@/lib/i18n/messages";
 import { getServerAppLocale } from "@/lib/i18n/server-locale";
@@ -34,6 +34,7 @@ export default async function ProfilePage({
       <TabKeepAliveSnapshot tab="profile">
         <MeGuestScreen
           mode="guest-session"
+          account={{ id: user.id, webSessionId: await getWebSessionId(user.id) }}
           guestNickname={user.nickname}
           guestAvatarUrl={user.avatarUrl}
         />
@@ -92,7 +93,7 @@ export default async function ProfilePage({
 
   return (
     <TabKeepAliveSnapshot tab="profile">
-      <ProfilePageClient initialPayload={payload} />
+      <ProfilePageClient initialPayload={payload} webSessionId={await getWebSessionId(user.id)} />
     </TabKeepAliveSnapshot>
   );
 }

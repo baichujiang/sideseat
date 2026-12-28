@@ -23,7 +23,7 @@ test("weekly cron reports failures, retains private drafts and retries only outs
   const db = new PrismaClient();
   const marker = randomUUID();
   const user = await db.user.create({ data: {
-    username: "weekly_" + marker.slice(0, 8), hashedPassword: "isolated",
+    username: "weekly_" + marker.slice(0, 8), hashedPassword: "isolated", onboardingComplete: true,
     membership: { create: { plusExpiresAt: new Date(Date.now() + 86400000 * 30) } },
   } });
   const globalDb = globalThis as { prisma?: unknown };
@@ -55,8 +55,11 @@ test("weekly cron reports failures, retains private drafts and retries only outs
   const native = async (label: string) => db.nativePushDevice.create({ data: {
     userId: user.id, platform: "ios", environment: "production", token: marker + label,
   } });
+  const session = await db.session.create({ data: {
+    userId: user.id, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 3600_000),
+  } });
   const browser = async (label: string) => db.pushSubscription.create({ data: {
-    userId: user.id, endpoint: "https://web.invalid/" + marker + label, auth: marker, p256dh: marker,
+    sessionId: session.id, userId: user.id, endpoint: "https://fcm.googleapis.com/fcm/send/qa-" + marker + label, auth: marker, p256dh: marker,
   } });
   await native("ok");
   await native("gone");

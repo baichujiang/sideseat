@@ -5,8 +5,15 @@ export function pushLeaseExpiry() {
   return new Date(Date.now() + 30 * 86_400_000);
 }
 
-export function webLease(userId: string) {
-  return { userId, leaseExpiresAt: { gt: new Date() } };
+// Every delivery path, including weekly snapshot and retry, uses this same
+// ownership check. A legacy registration without a session stays suspended.
+export function webLease(userId: string): Prisma.PushSubscriptionWhereInput {
+  const now = new Date();
+  return {
+    userId, leaseExpiresAt: { gt: now },
+    session: { is: { userId, clientKind: "WEB", revokedAt: null, expiresAt: { gt: now } } },
+    user: { is: { isGuest: false, onboardingComplete: true } },
+  };
 }
 
 // Select ownership, lease and the current (possibly rotated) refresh family

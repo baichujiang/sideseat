@@ -24,6 +24,8 @@ import type { Language } from "@/app/support/public-page";
 import { useAuthLanguage } from "./auth-language";
 import { RecoveryEmail } from "./recovery-email";
 import { PasswordField } from "./password-field";
+import { WebPushSettings } from "./web-push-settings";
+import { AccountLogout } from "./web-shell";
 import { LocaleProvider } from "@/components/i18n/locale-provider";
 import { apiFetch } from "@/lib/auth/api-fetch";
 import {
@@ -574,6 +576,7 @@ function Account({ language }: { language: Language }) {
       <AccountMembership />
       <div className="sw-line" />
       <RecoveryEmail language={language} />
+      <WebPushSettings language={language} />
       <div className="sw-line" />
       <h2 className="sw-section-title">{t("账号与安全", "Account security", "Kontosicherheit")}</h2>
       <form
@@ -591,6 +594,7 @@ function Account({ language }: { language: Language }) {
               confirmPassword: form.get("confirmPassword"),
             });
             setSuccess(true);
+            window.dispatchEvent(new Event("sideseat:push-check"));
             formElement.reset();
           } catch (cause) {
             const code = cause instanceof WebApiError ? cause.code : undefined;
@@ -632,6 +636,7 @@ function Account({ language }: { language: Language }) {
       </form>
       <ErrorNotice message={error} />
       {success ? <p className="sw-save-status">{t("密码已更新。", "Password changed.", "Passwort geändert.")}</p> : null}
+      <AccountLogout language={language} />
     </>
   );
 }

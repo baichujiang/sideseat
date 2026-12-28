@@ -220,7 +220,7 @@
     "/api/v1/push/devices": {
       "post": {
         "operationId": "registerNativePushDevice",
-        "description": "Refresh the 30-day lease. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.",
+        "description": "Refresh the 30-day lease with an iOS access token. Even a legacy request without deviceId belongs to the authenticated session family. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.",
         "security": [
           {
             "bearerAuth": []
@@ -283,7 +283,7 @@
       },
       "delete": {
         "operationId": "unregisterNativePushDevice",
-        "description": "Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.",
+        "description": "Removal with an iOS access token, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.",
         "security": [
           { "bearerAuth": [] },
           {}

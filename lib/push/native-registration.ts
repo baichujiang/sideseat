@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import type { Prisma } from "@prisma/client";
+import type { NativePushDevice, Prisma } from "@prisma/client";
+import { lockSessionOwner } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { defaultApnsEnvironment } from "@/lib/push/apns-env";
 import { pushLeaseExpiry } from "@/lib/push/lease";
@@ -19,62 +20,76 @@ function capability(data: NativePushUnregisterInput) {
 
 // A row lock cannot protect the first write. Serialize both the token (also
 // used by old clients) and the installation across token or account changes.
-async function lock(tx: Prisma.TransactionClient, token: string, installationHash: string | null) {
+async function lock(tx: Prisma.TransactionClient, token: string, installationHash: string | null, revocationHash: string | null) {
   const tokenHash = digest("token:" + token);
   if (installationHash) await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${installationHash}, 0))`;
   await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${tokenHash}, 0))`;
+  if (revocationHash) await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${revocationHash}, 0))`;
+  // The expiry job, owner cascade and provider invalidation lock the device
+  // before the DELETE trigger compacts its generation. Follow the same order
+  // and read the generation only after any such deletion has committed.
+  return tx.$queryRaw<Pick<NativePushDevice, "id" | "token" | "userId" | "installationHash" | "revocationHash" | "sessionFamilyId">[]>`
+    SELECT "id", "token", "userId", "installationHash", "revocationHash", "sessionFamilyId"
+    FROM "NativePushDevice"
+    WHERE "token" = ${token} OR "installationHash" = ${installationHash} OR "revocationHash" = ${revocationHash}
+    ORDER BY "id" FOR UPDATE`;
 }
 
 export async function saveNativeDevice(
   userId: string, data: NativePushRegisterInput, userAgent: string | null,
-  source: "native" | "capacitor",
+  source: "native" | "capacitor", authenticatedFamilyId?: string,
 ) {
   const { token, platform, deviceId } = data;
   const { installationHash, revocationHash, bindingHash, generation } = capability(data);
   const id = installationHash ?? bindingHash;
   return prisma.$transaction(async tx => {
+    if (!await lockSessionOwner(tx, userId)) return "unauthorized";
     let sessionFamilyId: string | null = null;
     if (source === "native" && platform === "ios") {
+      if (!authenticatedFamilyId) return "unauthorized";
       // Password changes/revocation must either win before this read or
       // invalidate the committed registration afterwards.
-      const [active] = await tx.$queryRaw<{ familyId: string | null }[]>`
+      const [active] = await tx.$queryRaw<{ familyId: string }[]>`
         SELECT "familyId" FROM "Session"
         WHERE "userId" = ${userId} AND "clientKind" = 'IOS'
-          AND "revokedAt" IS NULL AND "expiresAt" > (NOW() AT TIME ZONE 'UTC')
+          AND "revokedAt" IS NULL AND "replacedBySessionId" IS NULL
+          AND "expiresAt" > (statement_timestamp() AT TIME ZONE 'UTC')
           AND (${deviceId ?? null}::text IS NULL OR "deviceId" = ${deviceId ?? null})
-          AND (${installationHash}::text IS NULL OR ("familyId" IS NOT NULL AND "familyExpiresAt" > (NOW() AT TIME ZONE 'UTC')))
-        ORDER BY "createdAt" DESC LIMIT 1 FOR SHARE`;
+          AND "familyId" = ${authenticatedFamilyId}
+          AND "familyExpiresAt" > (statement_timestamp() AT TIME ZONE 'UTC')
+        LIMIT 1 FOR SHARE`;
       if (!active) return "unauthorized";
-      if (deviceId) sessionFamilyId = active.familyId;
+      // Older iOS clients may omit the device id. Their bearer still proves
+      // this exact family, so logout and remote removal must revoke it too.
+      sessionFamilyId = active.familyId;
     }
-    await lock(tx, token, installationHash);
-    const current = await tx.nativePushDevice.findUnique({ where: { token } });
+    const devices = await lock(tx, token, installationHash, revocationHash);
+    const current = devices.find(device => device.token === token);
+    if (revocationHash && devices.some(device => device.revocationHash === revocationHash
+      && device.token !== token && (!installationHash || device.installationHash !== installationHash))) return "stale";
+    // A shell's unbound legacy registration must not discard a native
+    // session, even on clients too old to have a revocation key.
+    if (!sessionFamilyId && current?.sessionFamilyId) return "stale";
     // Never let an unversioned write downgrade a protected registration.
     if ((!installationHash && current?.installationHash) || (!revocationHash && current?.revocationHash)) return "stale";
 
+    const sessionHash = digest(userId + ":" + (sessionFamilyId ?? ""));
+    const state = id && await tx.nativePushRegistration.findUnique({ where: { id } });
+    if (state && (state.generation > generation || (state.generation === generation
+      && (state.revokedAt || state.bindingHash !== bindingHash || state.sessionHash !== sessionHash)))) return "stale";
+
+    // Delete superseded addresses BEFORE setting the next generation. The
+    // trigger erases the previous binding, even when its owner disappeared.
+    // Give each new binding a fresh row ID so queued reminders cannot follow.
+    const retired = devices.filter(device => device.token !== token || device.userId !== userId
+      || device.installationHash !== installationHash || device.revocationHash !== revocationHash
+      || device.sessionFamilyId !== sessionFamilyId || (state && state.generation < generation));
+    if (retired.length) {
+      await tx.nativePushDevice.deleteMany({ where: { id: { in: retired.map(device => device.id) } } });
+    }
     if (id && bindingHash) {
-      const sessionHash = digest(userId + ":" + (sessionFamilyId ?? ""));
-      const state = await tx.nativePushRegistration.findUnique({ where: { id } });
-      if (state && (state.generation > generation || (state.generation === generation
-        && (state.revokedAt || state.bindingHash !== bindingHash || state.sessionHash !== sessionHash)))) return "stale";
       const next = { generation, bindingHash, sessionHash, revokedAt: null };
       await tx.nativePushRegistration.upsert({ where: { id }, create: { id, ...next }, update: next });
-    }
-    if (current?.revocationHash && current.revocationHash !== revocationHash) {
-      const previous = current.installationHash ?? digest(token + ":" + current.revocationHash);
-      if (previous !== id) {
-        await tx.nativePushRegistration.updateMany({ where: { id: previous, revokedAt: null }, data: { revokedAt: new Date() } });
-      }
-    }
-    if (installationHash) {
-      // Rotate the row ID too. Pending reminders for an older binding must
-      // not transfer to a new device or a later login, even for one account.
-      await tx.nativePushDevice.deleteMany({
-        where: { installationHash, NOT: { token } },
-      });
-    }
-    if (current && (current.userId !== userId || current.revocationHash !== revocationHash)) {
-      await tx.nativePushDevice.deleteMany({ where: { id: current.id } });
     }
     const values = {
       userId, platform, revocationHash, installationHash, sessionFamilyId,
@@ -95,11 +110,16 @@ export async function revokeNativeDevice(data: NativePushUnregisterInput) {
   if (!bindingHash || !revocationHash) return;
   const id = installationHash ?? bindingHash;
   await prisma.$transaction(async tx => {
-    await lock(tx, token, installationHash);
+    await lock(tx, token, installationHash, revocationHash);
     const state = await tx.nativePushRegistration.findUnique({ where: { id } });
-    if (state && (state.generation > generation || (state.generation === generation && state.bindingHash !== bindingHash))) return;
-    const revoked = { generation, bindingHash, sessionHash: null, revokedAt: new Date() };
+    if (state && (state.generation > generation || (state.generation === generation
+      && (state.revokedAt || state.bindingHash !== bindingHash)))) return;
+    // A newer removal can arrive before its registration. Retire the older
+    // address of this installation too, even if the APNs token changed.
+    await tx.nativePushDevice.deleteMany({
+      where: installationHash ? { installationHash } : { token, revocationHash, installationHash: null },
+    });
+    const revoked = { generation, bindingHash: null, sessionHash: null, revokedAt: new Date() };
     await tx.nativePushRegistration.upsert({ where: { id }, create: { id, ...revoked }, update: revoked });
-    await tx.nativePushDevice.deleteMany({ where: { token, revocationHash, installationHash } });
   });
 }

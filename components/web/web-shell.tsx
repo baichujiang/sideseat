@@ -2,7 +2,7 @@
 import Link from "next/link";
 import type { Route } from "next";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
   CalendarDays,
@@ -17,11 +17,14 @@ import {
   UsersRound,
 } from "lucide-react";
 import { setAccessToken } from "@/lib/auth/client-access-token";
-import { releaseWebPush } from "@/lib/push/web-lease-client";
+import { checkWebPush, releaseWebPush } from "@/lib/push/web-lease-client";
+import type { Language } from "@/app/support/public-page";
+import { useAuthLanguage } from "./auth-language";
 import { useWebResource } from "@/lib/web/client";
 import { Avatar } from "./ui";
 import { WebBrand } from "./web-brand";
 export type WebUser = {
+  webSessionId: string;
   id: string;
   username: string;
   nickname: string | null;
@@ -34,6 +37,26 @@ const UserContext = createContext<WebUser | null>(null);
 export function useWebUser() {
   return useContext(UserContext)!;
 }
+const LogoutContext = createContext<{
+  logout: () => Promise<void>;
+  busy: boolean;
+  failed: boolean;
+} | null>(null);
+
+export function AccountLogout({ language }: { language: Language }) {
+  const { t } = useAuthLanguage(language);
+  const { logout, busy, failed } = useContext(LogoutContext)!;
+  return (
+    <div className="min-[651px]:hidden">
+      <div className="sw-line" />
+      <button type="button" className="sw-button" disabled={busy} onClick={logout}>
+        <LogOut size={15} />{t("退出登录", "Sign out", "Abmelden")}
+      </button>
+      {failed && <p role="alert">{t("退出未确认，请联网后重试。", "Sign-out not confirmed. Reconnect and try again.", "Abmeldung nicht bestätigt. Prüfe deine Verbindung und versuche es erneut.")}</p>}
+    </div>
+  );
+}
+
 const navigation = [
   {
     href: "/web/together",
@@ -74,19 +97,54 @@ export function WebShell({
     unreadTotal: number;
   }>(user.onboardingComplete ? "/api/v1/inbox" : null, 30000);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutFailed, setLogoutFailed] = useState(false);
+
+  useEffect(() => {
+    if (!user.onboardingComplete || !user.webSessionId) return;
+    let lastRenewal = 0;
+    const renew = () => {
+      // The visible settings card checks and displays a more detailed status.
+      if (document.hidden || document.getElementById("web-push") || Date.now() - lastRenewal < 86_400_000) return;
+      void checkWebPush(user).then(result => {
+        if (result === "on") lastRenewal = Date.now();
+      }).catch(() => {});
+    };
+    renew();
+    document.addEventListener("visibilitychange", renew);
+    window.addEventListener("online", renew);
+    return () => {
+      document.removeEventListener("visibilitychange", renew);
+      window.removeEventListener("online", renew);
+    };
+  }, [user]);
+
   async function logout() {
+    if (loggingOut) return;
     setLoggingOut(true);
+    setLogoutFailed(false);
     try {
-      await releaseWebPush();
-      const response = await fetch("/api/auth/logout", {
+      await releaseWebPush(user);
+      const signOut = () => fetch("/api/auth/logout", {
         method: "POST",
+        signal: AbortSignal.timeout(8000),
         credentials: "include",
-        headers: { Accept: "application/json" },
+        headers: { Accept: "application/json", "X-SideSeat-User-Id": user.id, "X-SideSeat-Web-Session": user.webSessionId },
       });
-      if (!response.ok) throw new Error("退出失败，请重试。");
+      // One network retry is safe because both attempts pin the rendered session.
+      const response = await signOut().catch(signOut);
+      if (response.status === 409) return window.location.reload();
+      if (!response.ok) throw new Error("Sign-out unconfirmed");
       setAccessToken(null);
       router.replace("/web/login");
       router.refresh();
+      if (typeof BroadcastChannel !== "undefined") {
+        const channel = new BroadcastChannel("sideseat-web-push");
+        channel.postMessage("signed-out");
+        channel.close();
+      }
+    } catch {
+      setLogoutFailed(true);
+      window.dispatchEvent(new Event("sideseat:push-check"));
     } finally {
       setLoggingOut(false);
     }
@@ -180,6 +238,7 @@ export function WebShell({
               <LogOut size={17} />
             </button>
           </div>
+          {logoutFailed && <p role="alert">退出未确认，请联网后重试。</p>}
         </aside>
         <div className="sw-workspace">
           <div className="sw-topbar">
@@ -204,7 +263,9 @@ export function WebShell({
             </div>
           </div>
           <main className="sw-main" id="web-main">
-            {children}
+            <LogoutContext.Provider value={{ logout, busy: loggingOut, failed: logoutFailed }}>
+              {children}
+            </LogoutContext.Provider>
           </main>
           <footer className="sw-footer">
             <span>让每一段校园时光，都有人同行。</span>

@@ -2,6 +2,8 @@ import "server-only";
 
 import webpush from "web-push";
 
+import { isSupportedWebPushDestination } from "@/lib/validators/push-subscription";
+
 export { getVapidPublicKey, isWebPushConfigured } from "@/lib/push/vapid-env";
 
 let configured = false;
@@ -22,6 +24,8 @@ export async function sendWebPushNotification(
   subscription: { endpoint: string; p256dh: string; auth: string },
   payload: { title: string; body: string; url?: string; collapseId?: string },
 ): Promise<void> {
+  // Recheck stored values as well, including registrations from older builds.
+  if (!isSupportedWebPushDestination(subscription)) return;
   ensureConfigured();
   const body = JSON.stringify({
     title: payload.title,

@@ -52,10 +52,17 @@ async function revokeFamily(
       where: { userId, familyId, clientKind: SessionClientKind.IOS, revokedAt: null },
       data: { revokedAt: at, revocationReason: reason, lastUsedAt: at },
     });
-    if (pushToken) {
-      // Modern clients revoke the exact binding with their one-use removal key.
-      await tx.nativePushDevice.deleteMany({ where: { userId, token: pushToken, revocationHash: null } });
-    }
+    // Logout, device removal, expiry or reuse revoke the whole family even
+    // when the one-use push removal is offline. A repeated logout cannot
+    // claim a later login's legacy address just by repeating its APNs token.
+    await tx.nativePushDevice.deleteMany({ where: {
+      userId,
+      OR: [
+        { sessionFamilyId: familyId },
+        ...(pushToken && result.count > 0
+          ? [{ token: pushToken, sessionFamilyId: null, revocationHash: null }] : []),
+      ],
+    } });
     return result.count > 0;
   });
 }
@@ -72,7 +79,7 @@ export async function createNativeSession(
 
   await prisma.$transaction(async (tx) => {
     await lockSessionOwner(tx, userId, verifiedHash);
-    await tx.session.updateMany({
+    const replaced = await tx.session.updateMany({
       where: {
         userId,
         clientKind: SessionClientKind.IOS,
@@ -85,6 +92,15 @@ export async function createNativeSession(
         lastUsedAt: now,
       },
     });
+    if (replaced.count > 0) {
+      // The owner lock excludes a simultaneous registration. Remove only
+      // families for the replaced phone, never a normal refresh rotation.
+      await tx.$executeRaw`
+        DELETE FROM "NativePushDevice" AS d USING "Session" AS s
+        WHERE d."userId" = ${userId} AND s."userId" = d."userId"
+          AND s."clientKind" = 'IOS' AND s."deviceId" = ${device.id}
+          AND s."familyId" = d."sessionFamilyId" AND s."revokedAt" IS NOT NULL`;
+    }
     await tx.session.create({
       data: {
         userId,

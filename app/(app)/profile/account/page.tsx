@@ -9,7 +9,7 @@ import { meSettingsRowListIconShellLargeClass } from "@/components/profile/me-se
 import { ProfilePrivacyCard } from "@/components/profile/profile-privacy-card";
 import { ReplayTutorialAccountRow } from "@/components/profile/replay-tutorial-account-row";
 import { LanguagePreferenceCard } from "@/components/settings/language-preference-card";
-import { getSessionUser } from "@/lib/auth/session";
+import { getSessionUser, getWebSessionId } from "@/lib/auth/session";
 import { prisma } from "@/lib/db/prisma";
 import { formatMessage, getMessages } from "@/lib/i18n/messages";
 import { getServerAppLocale } from "@/lib/i18n/server-locale";
@@ -130,7 +130,7 @@ export default async function ProfileAccountPage() {
             </div>
           </div>
         </Link>
-        <LogoutForm className="block">
+        <LogoutForm className="block" account={{ id: user.id, webSessionId: await getWebSessionId(user.id) }}>
           <button
             type="submit"
             className="flex w-full items-center gap-3 border-t border-classmates-hairline px-4 py-3.5 text-left transition-colors active:bg-classmates-warm-alt dark:border-border/60 dark:active:bg-muted/30 [@media(hover:hover)]:hover:bg-classmates-warm-alt dark:[@media(hover:hover)]:hover:bg-muted/25"

@@ -46,12 +46,17 @@ async function accounts(t: TestContext) {
       userId: id, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 600_000),
     } });
     headers.set("authorization", "Bearer " + (await signAccessToken(id, { kind: "WEB", sessionId: session.id })).token);
+    return session.id;
   }
-  return { prisma, headers, cookies, authenticate, account, a: await account(), b: await account() };
+  async function usePhone({ userId, familyId }: { userId: string; familyId: string | null }) {
+    assert(familyId);
+    headers.set("authorization", "Bearer " + (await signAccessToken(userId, { kind: "IOS", familyId })).token);
+  }
+  return { prisma, headers, cookies, authenticate, usePhone, account, a: await account(), b: await account() };
 }
 
 test("A signed-in iOS device can register again, and late logout cannot revoke a replacement binding", { skip: !local }, async t => {
-  const { prisma, headers, authenticate, a, b } = await accounts(t);
+  const { prisma, headers, authenticate, usePhone, a, b } = await accounts(t);
   const route = await import("../../app/api/v1/push/devices/route");
   const endpoint = "http://localhost/api/v1/push/devices";
   const token = randomUUID();
@@ -63,19 +68,23 @@ test("A signed-in iOS device can register again, and late logout cannot revoke a
     method: "DELETE", headers, body: JSON.stringify({ token, revocationKey: key }),
   }));
   const session = (userId: string) => prisma.session.create({ data: {
-    userId, tokenHash: randomUUID(), clientKind: "IOS", deviceId, expiresAt: new Date(Date.now() + 600_000),
+    userId, tokenHash: randomUUID(), clientKind: "IOS", deviceId, familyId: randomUUID(),
+    expiresAt: new Date(Date.now() + 600_000), familyExpiresAt: new Date(Date.now() + 600_000),
   } });
   const bindings = () => prisma.nativePushDevice.findMany({
     where: { token }, select: { userId: true, revocationHash: true },
   });
   const digest = (key: string) => createHash("sha256").update(key).digest("hex");
   const replacement = randomUUID();
-  const legacyIds = [revocationKey, replacement].map(key => digest(token + ":" + digest(key)));
+  const freshKey = randomUUID();
+  const legacyIds = [revocationKey, freshKey, replacement].map(key => digest(token + ":" + digest(key)));
   t.after(async () => { await prisma.nativePushRegistration.deleteMany({ where: { id: { in: legacyIds } } }); });
 
   await authenticate(a.id);
   assert.equal((await register(device)).status, 401);
   const current = await session(a.id);
+  assert.equal((await register(device)).status, 401);
+  await usePhone(current);
   assert.equal((await register({ ...device, deviceId: randomUUID() })).status, 401);
   assert.deepEqual(await bindings(), []);
   assert.equal((await register(device)).status, 201);
@@ -83,14 +92,17 @@ test("A signed-in iOS device can register again, and late logout cannot revoke a
   assert.deepEqual(await bindings(), [{ userId: a.id, revocationHash: digest(revocationKey) }]);
   assert.equal((await remove()).status, 200);
   assert.deepEqual(await bindings(), []);
-  assert.equal((await register(device)).status, 201);
+  assert.equal((await register(device)).status, 409);
+  assert.equal((await register({ ...device, revocationKey: freshKey })).status, 201);
 
   await prisma.session.update({ where: { id: current.id }, data: { revokedAt: new Date() } });
-  await session(b.id);
-  await authenticate(b.id);
+  const replacementPhone = await session(b.id);
+  await usePhone(replacementPhone);
   assert.equal((await register({ ...device, revocationKey: replacement })).status, 201);
-  await authenticate(a.id);
+  await usePhone(current);
   assert.equal((await register(device)).status, 401);
+  assert.equal((await remove()).status, 401);
+  await usePhone(await session(a.id));
   assert.equal((await remove()).status, 200);
   headers.delete("authorization");
   assert.equal((await remove()).status, 401);
@@ -100,14 +112,14 @@ test("A signed-in iOS device can register again, and late logout cannot revoke a
   assert.equal((await remove(replacement)).status, 200);
   assert.deepEqual(await bindings(), []);
 
-  await authenticate(b.id);
+  await usePhone(replacementPhone);
   assert.equal((await register({ ...device, revocationKey: replacement })).status, 409);
   assert.equal((await register({ token, platform: "ios" })).status, 201);
   assert.deepEqual(await bindings(), [{ userId: b.id, revocationHash: null }]);
 });
 
 test("A push generation cannot survive an earlier revoke, race, token rotation, or a later login", { skip: !local }, async t => {
-  const { prisma, headers, authenticate, a, b } = await accounts(t);
+  const { prisma, headers, usePhone, a, b } = await accounts(t);
   const route = await import("../../app/api/v1/push/devices/route");
   const capacitor = await import("../../app/api/push/native-register/route");
   const { activeIosDevices } = await import("../../lib/push/lease");
@@ -130,8 +142,8 @@ test("A push generation cannot survive an earlier revoke, race, token rotation, 
   const device = () => prisma.nativePushDevice.findUnique({ where: { token } });
   const state = () => prisma.nativePushRegistration.findUniqueOrThrow({ where: { id } });
   const first = issued(1), second = issued(2), third = issued(3);
-  await authenticate(a.id);
-  await session(a.id);
+  const aSession = await session(a.id);
+  await usePhone(aSession);
   assert.equal((await register({ ...first, generation: 0 })).status, 422);
   assert.equal((await register({ ...first, generation: undefined })).status, 422);
   assert.equal((await register({ ...first, revocationKey: undefined })).status, 422);
@@ -168,14 +180,14 @@ test("A push generation cannot survive an earlier revoke, race, token rotation, 
   // not a revoked access token, prevents the old account reclaiming the token.
   const fifth = issued(5);
   const bSession = await session(b.id);
-  await authenticate(b.id);
+  await usePhone(bSession);
   assert.equal((await register(fourth)).status, 409);
   assert.equal((await register(fifth)).status, 201);
   assert.equal((await device())?.userId, b.id);
   assert.notEqual((await device())?.id, priorId);
   assert.equal((await remove(fourth)).status, 200);
   assert.equal((await remove({ ...fifth, revocationKey: randomUUID() })).status, 200);
-  await authenticate(a.id);
+  await usePhone(aSession);
   assert.equal((await register(fourth)).status, 409);
   assert.equal((await register({ token, platform: "ios", deviceId })).status, 409);
   assert.equal((await capacitor.POST(new Request(endpoint, {
@@ -183,7 +195,7 @@ test("A push generation cannot survive an earlier revoke, race, token rotation, 
   }))).status, 409);
   assert.equal((await activeIosDevices(prisma, a.id)).length, 0);
   assert.equal((await activeIosDevices(prisma, b.id)).length, 1);
-  await authenticate(b.id);
+  await usePhone(bSession);
   await prisma.session.update({ where: { id: bSession.id }, data: { revokedAt: new Date() } });
   assert.equal((await activeIosDevices(prisma, b.id)).length, 0);
   assert.equal((await register(fifth)).status, 401);
@@ -191,7 +203,7 @@ test("A push generation cannot survive an earlier revoke, race, token rotation, 
   assert.equal((await register(fifth)).status, 201);
   assert.equal((await activeIosDevices(prisma, b.id)).length, 1);
   await prisma.session.update({ where: { id: rotated.id }, data: { revokedAt: new Date() } });
-  await session(b.id);
+  await usePhone(await session(b.id));
   assert.equal((await register(fifth)).status, 409);
   const next = { ...issued(6), token: randomUUID() };
   assert.equal((await register(next)).status, 201);
@@ -206,25 +218,35 @@ test("A push generation cannot survive an earlier revoke, race, token rotation, 
 test("Web push renewal verifies both keys and ownership; sign-out cleanup cannot be undone by late renewal", { skip: !local }, async t => {
   const { prisma, headers, authenticate, a, b } = await accounts(t);
   const route = await import("../../app/api/push/subscribe/route");
-  const subscription = { endpoint: "https://push.invalid/" + randomUUID(), keys: { p256dh: randomUUID(), auth: randomUUID() } };
+  const subscription = { userId: a.id, endpoint: "https://fcm.googleapis.com/fcm/send/qa-" + randomUUID(), keys: { p256dh: randomUUID(), auth: randomUUID() } };
   const request = (method: string, data = subscription) => new Request("http://localhost/api/push/subscribe", {
     method, headers, body: JSON.stringify(data),
   });
   const renew = async (data = subscription) => (await (await route.PATCH(request("PATCH", data))).json()).data.saved;
   const row = () => prisma.pushSubscription.findUniqueOrThrow({ where: { endpoint: subscription.endpoint } });
   assert.equal((await route.PATCH(request("PATCH"))).status, 401);
-  await authenticate(a.id);
+  const tabSession = await authenticate(a.id);
+  headers.set("X-SideSeat-Web-Session", tabSession);
   assert.equal((await route.POST(request("POST"))).status, 201);
   const initial = await row();
-  await prisma.pushSubscription.update({ where: { id: initial.id }, data: { leaseExpiresAt: new Date(0) } });
-  await authenticate(b.id);
+  const originalAuthorization = headers.get("authorization")!;
+  const soon = new Date(Date.now() + 3600_000);
+  await prisma.pushSubscription.update({ where: { id: initial.id }, data: { leaseExpiresAt: soon } });
+  headers.set("X-SideSeat-Web-Session", await authenticate(b.id));
+  assert.equal(await renew({ ...subscription, userId: b.id }), false);
+  headers.set("X-SideSeat-Web-Session", await authenticate(a.id));
   assert.equal(await renew(), false);
-  await authenticate(a.id);
+  headers.set("authorization", originalAuthorization);
+  headers.set("X-SideSeat-Web-Session", tabSession);
   assert.equal(await renew({ ...subscription, keys: { ...subscription.keys, auth: randomUUID() } }), false);
-  assert.equal((await row()).leaseExpiresAt.getTime(), 0);
+  assert.equal((await row()).leaseExpiresAt.getTime(), soon.getTime());
   const start = Date.now();
   assert.equal(await renew(), true);
   assert((await row()).leaseExpiresAt.getTime() >= start + 30 * 86_400_000);
+  await prisma.pushSubscription.update({ where: { id: initial.id }, data: { leaseExpiresAt: new Date(0) } });
+  assert.equal(await renew(), false);
+  assert.equal((await route.POST(request("POST"))).status, 201);
+  assert.equal(await renew(), true);
   assert.equal((await route.DELETE(request("DELETE"))).status, 200);
   assert.equal(await renew(), false);
 });
@@ -413,6 +435,7 @@ test("Legacy cookie and guest refresh survive upgrade, while a bearer needs its 
 
   const firstBrowser = await createSession(b.id);
   const first = await prisma.session.findFirstOrThrow({ where: { userId: b.id } });
+  cookies.clear(); // A second browser has an independent cookie jar.
   await createSession(b.id);
   const old = await new SignJWT({ typ: "access" }).setProtectedHeader({ alg: "HS256" })
     .setSubject(b.id).setIssuedAt().setExpirationTime("1m").sign(new TextEncoder().encode(process.env.ACCESS_TOKEN_SECRET));

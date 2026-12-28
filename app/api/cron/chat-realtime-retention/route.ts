@@ -2,6 +2,7 @@ import { cleanupChatRealtimeEvents } from "@/lib/api/v1/chat-realtime-retention"
 import { prisma } from "@/lib/db/prisma";
 import { error, ok } from "@/lib/http";
 import { runObservedCron } from "@/lib/ops/cron-observability";
+import { cleanupExpiredPushAddresses } from "@/lib/push/retention";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,11 +20,12 @@ export async function GET(request: Request) {
       await runObservedCron("chat-realtime-retention", async () => {
         const summary = await cleanupChatRealtimeEvents();
         const expired = await prisma.apiIdempotencyRecord.deleteMany({ where: { expiresAt: { lte: new Date() } } });
-        return { ...summary, expiredReceipts: expired.count };
+        const push = await cleanupExpiredPushAddresses();
+        return { ...summary, expiredReceipts: expired.count, ...push };
       }),
     );
   } catch (cause) {
-    console.error("GET /api/cron/chat-realtime-retention", cause);
+    console.error("GET /api/cron/chat-realtime-retention", cause instanceof Error ? cause.name : "UnknownError");
     return error("Realtime retention cleanup failed.", 500);
   }
 }

@@ -23,7 +23,7 @@ export function middleware(request: NextRequest) {
     return NextResponse.next({ request: { headers: requestHeaders } });
   }
 
-  if (isLegacyWebFrozen() && !isNativeWebPath(pathname)) {
+  if (isLegacyWebFrozen() && pathname !== "/sw.js" && !isNativeWebPath(pathname)) {
     const nativeAppURL = new URL("/ios", request.url);
     const verification = request.nextUrl.searchParams.get("verification");
     if (verification)

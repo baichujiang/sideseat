@@ -96,10 +96,12 @@ function MeGuestCoursesRow() {
 
 export function MeGuestScreen({
   mode,
+  account,
   guestNickname,
   guestAvatarUrl,
 }: {
   mode: MeGuestMode;
+  account?: { id: string; webSessionId: string };
   guestNickname?: string | null;
   guestAvatarUrl?: string | null;
 }) {
@@ -263,7 +265,7 @@ export function MeGuestScreen({
                 {m.me.logInExisting}
               </Button>
             </form>
-            <LogoutForm>
+            <LogoutForm account={account}>
               <Button
                 className="min-h-10 w-full text-[13px] text-muted-foreground"
                 type="submit"

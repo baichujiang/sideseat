@@ -116,7 +116,12 @@ test("Verified mailbox resets only its owner, clears old sessions and push devic
   const next = createRequire(import.meta.url)("next/headers") as typeof import("next/headers");
   const headers = new Headers({ "content-type": "application/json", authorization: "Bearer invalid" });
   t.mock.method(next, "headers", async () => headers);
-  t.mock.method(next, "cookies", async () => ({ set() {}, delete() {} }));
+  const cookies = new Map<string, string>();
+  t.mock.method(next, "cookies", async () => ({
+    get: (name: string) => cookies.has(name) ? { value: cookies.get(name) } : undefined,
+    set: (name: string, value: string) => cookies.set(name, value),
+    delete: (name: string) => cookies.delete(name),
+  }));
   const { prisma } = await import("../../lib/db/prisma");
   const { signAccessToken } = await import("../../lib/auth/access-token");
   const { hashEmailOtp, emailOtpKey } = await import("../../lib/auth/email-otp");

@@ -9,7 +9,11 @@ import { releaseWebPush } from "@/lib/push/web-lease-client";
 /**
  * Clears HttpOnly refresh cookie (via API) and in-memory access JWT, then opens `/login`.
  */
-export function LogoutForm({ children, className }: { children: ReactNode; className?: string }) {
+export function LogoutForm({ children, className, account }: {
+  children: ReactNode;
+  className?: string;
+  account?: { id: string; webSessionId: string };
+}) {
   const router = useRouter();
 
   return (
@@ -17,12 +21,15 @@ export function LogoutForm({ children, className }: { children: ReactNode; class
       className={className}
       onSubmit={async (e) => {
         e.preventDefault();
-        await releaseWebPush();
-        await fetch("/api/auth/logout", {
+        if (!account?.webSessionId) return window.location.reload();
+        await releaseWebPush(account);
+        const response = await fetch("/api/auth/logout", {
           method: "POST",
           credentials: "include",
-          headers: { Accept: "application/json" },
-        });
+          headers: { Accept: "application/json", "X-SideSeat-User-Id": account.id, "X-SideSeat-Web-Session": account.webSessionId },
+          signal: AbortSignal.timeout(8000),
+        }).catch(() => null);
+        if (!response?.ok) return window.location.reload();
         setAccessToken(null);
         router.replace("/login");
       }}

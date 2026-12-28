@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -24,6 +24,45 @@ function readRefreshRaw(cookieStore: Awaited<ReturnType<typeof cookies>>) {
   return (
     cookieStore.get(REFRESH_COOKIE_NAME)?.value ?? cookieStore.get(LEGACY_SESSION_COOKIE_NAME)?.value ?? null
   );
+}
+
+// Only the public row id goes to the rendered page. It grants no access and
+// is compared against an independently authenticated session on each write.
+export const getWebSessionId = cache(async function getWebSessionId(userId: string): Promise<string> {
+  const raw = readRefreshRaw(await cookies());
+  if (!raw) return "";
+  const session = await prisma.session.findFirst({
+    where: { userId, tokenHash: hashToken(raw), clientKind: "WEB", revokedAt: null, expiresAt: { gt: new Date() } },
+    select: { id: true },
+  });
+  return session?.id ?? "";
+});
+
+// Push consent belongs to the exact browser login. A token from a stale tab
+// must never override a different refresh cookie, even for the same account.
+// Hold the session until the mutation commits so logout either wins first
+// or cascades through the just-written subscription.
+export async function lockWebPushSession(tx: Prisma.TransactionClient, request: Request) {
+  const authorization = request.headers.get("authorization");
+  const raw = readRefreshRaw(await cookies());
+  if (!raw && authorization === null) return null;
+  let credential = Prisma.empty;
+  if (authorization !== null) {
+    if (!/^Bearer\s/i.test(authorization)) return null;
+    const identity = await verifyAccessToken(authorization.slice(6).trim());
+    if (identity?.binding.kind !== "WEB") return null;
+    credential = Prisma.sql`AND s."id" = ${identity.binding.sessionId} AND s."userId" = ${identity.userId}`;
+  }
+  const [session] = await tx.$queryRaw<{ sessionId: string; userId: string }[]>`
+    SELECT s."id" AS "sessionId", s."userId"
+    FROM "Session" s JOIN "User" u ON u."id" = s."userId"
+    WHERE s."clientKind" = 'WEB' AND s."revokedAt" IS NULL
+      AND s."expiresAt" > (statement_timestamp() AT TIME ZONE 'UTC')
+      AND NOT u."isGuest" AND u."onboardingComplete"
+      ${credential}
+      ${raw ? Prisma.sql`AND s."tokenHash" = ${hashToken(raw)}` : Prisma.empty}
+    FOR SHARE OF s`;
+  return session ?? null;
 }
 
 async function getUserFromRefreshCookie() {
@@ -74,16 +113,22 @@ export async function lockSessionOwner(tx: Prisma.TransactionClient, userId: str
  * for the client to hold in memory only.
  */
 export async function createSession(userId: string, verifiedHash?: string) {
+  const cookieStore = await cookies();
+  const replaced = readRefreshRaw(cookieStore);
   const rawToken = randomBytes(32).toString("hex");
   const tokenHash = hashToken(rawToken);
   const expiresAt = addDays(new Date(), REFRESH_TOKEN_TTL_DAYS);
 
   const session = await prisma.$transaction(async tx => {
     await lockSessionOwner(tx, userId, verifiedHash);
+    // Login may replace an existing account without an explicit logout.
+    // Retire only the browser credential this response is about to replace.
+    if (replaced) {
+      await tx.session.deleteMany({ where: { tokenHash: hashToken(replaced), clientKind: "WEB" } });
+    }
     return tx.session.create({ select: { id: true }, data: { userId, tokenHash, expiresAt } });
   });
 
-  const cookieStore = await cookies();
   cookieStore.set(REFRESH_COOKIE_NAME, rawToken, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -115,25 +160,28 @@ export async function changePasswordAndRevokeOtherSessions(userId: string, previ
     }),
     // This web flow keeps only its browser cookie. No iOS registration belongs to it.
     prisma.nativePushDevice.deleteMany({ where: { userId } }),
-    // Legacy web registrations cannot prove which browser session owns them.
+    // Even the retained browser must opt in again after a password change.
     prisma.pushSubscription.deleteMany({ where: { userId } }),
   ]);
 }
 
-export async function destroySession() {
+export async function destroySession(expectedUserId?: string, expectedSessionId?: string) {
   const cookieStore = await cookies();
   const token = readRefreshRaw(cookieStore);
 
+  if (!token && expectedSessionId !== undefined) return false;
   if (token) {
-    await prisma.session.deleteMany({
-      where: {
-        tokenHash: hashToken(token), clientKind: "WEB",
-      },
-    });
+    // Match in the DELETE itself. Even the same account can have a new
+    // login, and a stale response must not clear its cookie.
+    const removed = await prisma.session.deleteMany({ where: {
+      tokenHash: hashToken(token), clientKind: "WEB", userId: expectedUserId, id: expectedSessionId,
+    } });
+    if (!removed.count && (expectedUserId !== undefined || expectedSessionId !== undefined)) return false;
   }
 
   cookieStore.delete(REFRESH_COOKIE_NAME);
   cookieStore.delete(LEGACY_SESSION_COOKIE_NAME);
+  return true;
 }
 
 export const getSessionUser = cache(async function getSessionUser() {

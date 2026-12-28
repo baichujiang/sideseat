@@ -21,8 +21,7 @@ export async function POST(request: Request) {
     if (result !== "saved") return error("A newer registration is already active.", 409);
 
     return ok({ saved: true }, { status: 201 });
-  } catch (cause) {
-    console.error(cause);
+  } catch {
     return error("Unable to save native push device.");
   }
 }
@@ -37,12 +36,11 @@ export async function DELETE(request: Request) {
     }
 
     await prisma.nativePushDevice.deleteMany({
-      where: { userId: user.id, token: parsed.data.token, revocationHash: null },
+      where: { userId: user.id, token: parsed.data.token, revocationHash: null, sessionFamilyId: null },
     });
 
     return ok({ removed: true });
-  } catch (cause) {
-    console.error(cause);
+  } catch {
     return error("Unable to remove native push device.");
   }
 }

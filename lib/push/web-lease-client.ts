@@ -1,34 +1,118 @@
 "use client";
 
-// Foreground renewal never prompts, creates a new subscription or transfers
-// consent. Server ownership and both current browser keys must still match.
-export async function renewWebPush(registration: ServiceWorkerRegistration) {
-  const sub = await registration.pushManager?.getSubscription();
-  if (!sub) return false;
-  const response = await fetch("/api/push/subscribe", {
-    method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(sub.toJSON()),
-  });
-  if (!response.ok) return false;
-  const result = await response.json();
-  return result?.data?.saved === true;
+import { urlBase64ToUint8Array } from "./url-base64";
+
+type BrowserSession = { id: string; webSessionId: string };
+
+export class WebPushSessionChanged extends Error {}
+
+export function supportsWebPush() {
+  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 }
 
-// Disable the browser endpoint itself even if the server is unreachable.
-// Never block local sign-out on a delayed notification provider.
-export async function releaseWebPush() {
-  if (!("serviceWorker" in navigator)) return;
-  const release = async () => {
+// Requests belong to the account that rendered this tab. Never refresh or retry
+// the request under a different account if the shared cookie changes.
+async function updateBinding(
+  method: "POST" | "PATCH" | "DELETE",
+  sub: PushSubscription,
+  account?: BrowserSession,
+  signal?: AbortSignal,
+) {
+  if (account && !account.webSessionId) throw new WebPushSessionChanged();
+  const response = await fetch("/api/push/subscribe", {
+    method,
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", ...(account && { "X-SideSeat-Web-Session": account.webSessionId }) },
+    body: JSON.stringify({ ...(method === "DELETE" ? { endpoint: sub.endpoint } : sub.toJSON()), userId: account?.id }),
+    keepalive: method === "DELETE",
+    signal: signal ?? AbortSignal.timeout(10000),
+  });
+  if (response.status === 401 || response.status === 409) throw new WebPushSessionChanged();
+  if (!response.ok) throw new Error("Push update not confirmed");
+  const { data } = await response.json();
+  if (method === "DELETE" ? data?.removed !== true : typeof data?.saved !== "boolean") {
+    throw new Error("Push response not recognized");
+  }
+  return method === "DELETE" || data.saved;
+}
+
+// Foreground renewal never prompts, creates a new subscription or transfers
+// consent. Server session, account and both current browser keys must match.
+export async function renewWebPush(registration: ServiceWorkerRegistration, account?: BrowserSession) {
+  const sub = await registration.pushManager?.getSubscription();
+  if (!sub || Notification.permission !== "granted") return false;
+  return updateBinding("PATCH", sub, account);
+}
+
+export async function checkWebPush(account: BrowserSession) {
+  if (!supportsWebPush()) return "unsupported";
+  if (Notification.permission === "denied") return "blocked";
+  const registration = await navigator.serviceWorker.getRegistration();
+  const sub = await registration?.pushManager?.getSubscription();
+  if (!sub) return "off";
+  if (Notification.permission !== "granted") return "paused";
+  return await updateBinding("PATCH", sub, account) ? "on" : "paused";
+}
+
+// Serialize changes to the browser's one shared endpoint across tabs where
+// Web Locks are available. The server independently checks session ownership.
+function withEndpointLock<T>(task: () => Promise<T>) {
+  return navigator.locks ? navigator.locks.request("sideseat-web-push", task) : task();
+}
+
+export async function enableWebPush(account: BrowserSession, publicKey: string) {
+  if (!account.webSessionId) throw new WebPushSessionChanged();
+  const permission = Notification.permission === "granted"
+    ? "granted" : await Notification.requestPermission();
+  if (permission !== "granted") return permission === "denied" ? "blocked" : "dismissed";
+  return withEndpointLock(async () => {
+    // Retain a legacy root registration with its existing endpoint. New
+    // registrations only cover the workspace and have no fetch handler.
+    const previous = await navigator.serviceWorker.getRegistration();
+    const registration = await navigator.serviceWorker.register("/sw.js", {
+      scope: previous?.scope ?? (location.pathname.startsWith("/web/") ? "/web/" : "/"),
+      updateViaCache: "none",
+    });
+    if (!registration.active) {
+      // ready never rejects when worker activation fails.
+      const timeout = AbortSignal.timeout(10000);
+      await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((_, reject) => timeout.addEventListener("abort", () => reject(timeout.reason), { once: true })),
+      ]);
+    }
+    const sub = await registration.pushManager.getSubscription() ?? await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: new Uint8Array(urlBase64ToUint8Array(publicKey)),
+    });
+    if (!await updateBinding("POST", sub, account)) throw new Error("Push subscription not saved");
+    return "on" as const;
+  });
+}
+
+// Never unsubscribe a shared browser until DELETE has verified this tab's
+// account. A network failure might conceal a switch to another account. The
+// logout transaction independently revokes the departing session's binding.
+export function disableWebPush(account?: BrowserSession, logoutSignal?: AbortSignal) {
+  return withEndpointLock(async () => {
     const registration = await navigator.serviceWorker.getRegistration();
     const sub = await registration?.pushManager?.getSubscription();
-    if (!sub) return;
-    await Promise.allSettled([
-      sub.unsubscribe(),
-      fetch("/api/push/subscribe", {
-        method: "DELETE", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ endpoint: sub.endpoint }), keepalive: true,
-      }),
+    if (!sub || logoutSignal?.aborted) return;
+    await updateBinding("DELETE", sub, account, logoutSignal);
+    if (!logoutSignal?.aborted) await sub.unsubscribe().catch(() => false);
+  });
+}
+
+export async function releaseWebPush(account?: BrowserSession) {
+  if (!account?.webSessionId || !("serviceWorker" in navigator)) return;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1200);
+  try {
+    await Promise.race([
+      disableWebPush(account, controller.signal).catch(() => {}),
+      new Promise(resolve => controller.signal.addEventListener("abort", resolve, { once: true })),
     ]);
-  };
-  await Promise.race([release().catch(() => {}), new Promise(resolve => setTimeout(resolve, 1200))]);
+  } finally {
+    clearTimeout(timeout);
+  }
 }

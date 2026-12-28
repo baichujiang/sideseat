@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
-import { getSessionUser } from "@/lib/auth/session";
+import { getSessionUser, getWebSessionId } from "@/lib/auth/session";
 import { WebShell } from "@/components/web/web-shell";
 import { RecoveryTransitionNotice } from "@/components/web/recovery-transition";
 import { authPage } from "../auth-page";
@@ -16,11 +16,15 @@ export default async function WorkspaceLayout({
       (await headers()).get("x-sideseat-web-return-to") ?? "/web/together";
     redirect(`/web/login?returnTo=${encodeURIComponent(target)}`);
   }
-  const { language } = await authPage({ searchParams: Promise.resolve({}) });
+  const [{ language }, webSessionId] = await Promise.all([
+    authPage({ searchParams: Promise.resolve({}) }),
+    getWebSessionId(user.id),
+  ]);
   return (
     <WebShell
       user={{
         id: user.id,
+        webSessionId,
         username: user.username,
         nickname: user.nickname,
         avatarUrl: user.avatarUrl,

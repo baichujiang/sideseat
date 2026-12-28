@@ -1,7 +1,7 @@
 "use client";
 
 import { apiFetch } from "@/lib/auth/api-fetch";
-import { renewWebPush } from "@/lib/push/web-lease-client";
+import { disableWebPush, enableWebPush, renewWebPush } from "@/lib/push/web-lease-client";
 
 import { useLocaleContext } from "@/components/i18n/locale-provider";
 import { PushNotificationsNativeCard } from "@/components/profile/push-notifications-native-card";
@@ -10,7 +10,6 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { Bell, BellOff, Loader2 } from "lucide-react";
 
 import { mePageCardClass, mePageIconMutedClass, mePageIconShellClass } from "@/components/profile/me-settings-row";
-import { urlBase64ToUint8Array } from "@/lib/push/url-base64";
 import { cn } from "@/lib/utils";
 
 type ApiOk<T> = { success: true; data: T };
@@ -67,7 +66,7 @@ function IosStyleSwitch({
 
 const settingCardClass = cn(mePageCardClass, "px-5 py-0");
 
-export function PushNotificationsCard() {
+export function PushNotificationsCard({ userId, webSessionId }: { userId: string; webSessionId: string }) {
   const isNativeApp = useCapacitorNative();
   const { messages: m } = useLocaleContext();
   const titleId = useId();
@@ -81,7 +80,7 @@ export function PushNotificationsCard() {
   const refresh = useCallback(async () => {
     setPhase("loading");
     setHint(null);
-    const pushOk = typeof window !== "undefined" && "PushManager" in window && "serviceWorker" in navigator;
+    const pushOk = Boolean(webSessionId) && typeof window !== "undefined" && "PushManager" in window && "serviceWorker" in navigator;
     setSupported(pushOk);
     if (!pushOk) {
       setPhase("ready");
@@ -98,13 +97,13 @@ export function PushNotificationsCard() {
     setServerKey(vJson.data.publicKey);
 
     try {
-      const reg = await navigator.serviceWorker.ready;
-      setSubscribed(await renewWebPush(reg));
+      const reg = await navigator.serviceWorker.getRegistration();
+      setSubscribed(reg ? await renewWebPush(reg, { id: userId, webSessionId }) : false);
     } catch {
       setSubscribed(false);
     }
     setPhase("ready");
-  }, []);
+  }, [userId, webSessionId]);
 
   useEffect(() => {
     if (isNativeApp) return;
@@ -116,43 +115,9 @@ export function PushNotificationsCard() {
     setBusy(true);
     setHint(null);
     try {
-      const perm = await Notification.requestPermission();
-      if (perm !== "granted") {
-        setHint(m.push.hintPermissionDenied);
-        setBusy(false);
-        return;
-      }
-      const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
-      await reg.update();
-      const decoded = urlBase64ToUint8Array(serverKey);
-      const key = new Uint8Array(decoded.byteLength);
-      key.set(decoded);
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: key,
-      });
-      const j = sub.toJSON();
-      if (!j.endpoint || !j.keys?.p256dh || !j.keys?.auth) {
-        setHint(m.push.hintBadKeys);
-        setBusy(false);
-        return;
-      }
-      const res = await apiFetch("/api/push/subscribe", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          endpoint: j.endpoint,
-          keys: { p256dh: j.keys.p256dh, auth: j.keys.auth },
-        }),
-      });
-      const out = await readJson<ApiOk<{ saved: boolean }>>(res);
-      if (!("success" in out) || !out.success) {
-        setHint("error" in out ? out.error : m.push.hintSaveFailed);
-        setBusy(false);
-        return;
-      }
-      setSubscribed(true);
+      const status = await enableWebPush({ id: userId, webSessionId }, serverKey);
+      if (status !== "on") setHint(m.push.hintPermissionDenied);
+      setSubscribed(status === "on");
     } catch {
       setHint(m.push.hintEnableFailed);
     }
@@ -163,20 +128,7 @@ export function PushNotificationsCard() {
     setBusy(true);
     setHint(null);
     try {
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
-      if (sub) {
-        const j = sub.toJSON();
-        if (j.endpoint) {
-          await apiFetch("/api/push/subscribe", {
-            method: "DELETE",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ endpoint: j.endpoint }),
-          });
-        }
-        await sub.unsubscribe();
-      }
+      await disableWebPush({ id: userId, webSessionId });
       setSubscribed(false);
     } catch {
       setHint(m.push.hintDisableFailed);

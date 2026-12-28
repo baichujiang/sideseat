@@ -26,7 +26,8 @@ function shouldBypassHttpCache(request) {
   return false;
 }
 
-self.addEventListener("fetch", (event) => {
+// A new workspace registration is push-only. Leave all its requests to the browser.
+if (new URL(self.registration.scope).pathname === "/") self.addEventListener("fetch", (event) => {
   const { request } = event;
   const opts = shouldBypassHttpCache(request) ? { cache: "no-store" } : {};
   event.respondWith(fetch(request, opts));
@@ -61,45 +62,21 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const rawUrl =
-    typeof event.notification?.data?.url === "string" ? event.notification.data.url : "/home";
-  const targetHref = new URL(rawUrl, self.location.origin).href;
-
+  // Legacy chat and calendar payloads refer to retired pages. Only pass a
+  // single bounded identifier, never external URLs, fragments or extra keys.
+  const path = event.notification?.data?.url;
+  const raw = typeof path === "string" ? path : "";
+  const plan = /^\/web\/plans\?sourceId=([A-Za-z0-9_-]{1,128})$/.exec(raw);
+  const chat = /^(?:\/connections\/|\/web\/messages\?chat=)([A-Za-z0-9_-]{1,128})$/.exec(raw);
+  const destination = plan ? "/web/plans?sourceId=" + plan[1]
+    : chat ? "/web/messages?chat=" + chat[1]
+    : path === "/home" || path === "/web/calendar" ? "/web/calendar"
+    : path === "/web/plans" || path === "/web/together" ? path : "/web/messages";
+  const target = new URL(destination, self.location.origin).href;
   event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
-      function sameDocument(clientUrl, wantedHref) {
-        try {
-          const a = new URL(clientUrl);
-          const b = new URL(wantedHref);
-          return a.pathname === b.pathname && a.search === b.search;
-        } catch {
-          return false;
-        }
-      }
-
-      function navigateExisting(client) {
-        if (sameDocument(client.url, targetHref)) {
-          return client.focus();
-        }
-        if ("navigate" in client && typeof client.navigate === "function") {
-          return client
-            .navigate(targetHref)
-            .then(() => client.focus())
-            .catch(() => {
-              client.postMessage({ type: "NOTIFICATION_NAVIGATE", url: rawUrl });
-              return client.focus();
-            });
-        }
-        client.postMessage({ type: "NOTIFICATION_NAVIGATE", url: rawUrl });
-        return client.focus();
-      }
-
-      for (const client of clientList) {
-        if (!client.url.startsWith(self.location.origin)) continue;
-        return navigateExisting(client);
-      }
-
-      return self.clients.openWindow ? self.clients.openWindow(targetHref) : undefined;
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+      const current = windows.find(client => client.url === target);
+      return current ? current.focus() : self.clients.openWindow(target);
     }),
   );
 });

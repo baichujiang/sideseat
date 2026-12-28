@@ -21,6 +21,7 @@ import { activeIosDevices, webLease } from "@/lib/push/lease";
 import { isWebPushConfigured } from "@/lib/push/vapid-env";
 import { sendWebPushNotification } from "@/lib/push/web-push-server";
 import { getInboxUnreadTotal } from "@/lib/queries/inbox-merge";
+import { isSupportedWebPushDestination } from "@/lib/validators/push-subscription";
 
 function truncate(s: string, max: number) {
   const t = s.trim();
@@ -97,7 +98,7 @@ async function notifyWebDevices(
   if (!ids && !isWebPushConfigured()) return [];
 
   const subs = await prisma.pushSubscription.findMany({ where: { ...webLease(userId), ...(ids && { id: { in: ids } }) } });
-  if (!isWebPushConfigured()) return subs.map(sub => sub.id);
+  if (!isWebPushConfigured()) return subs.filter(isSupportedWebPushDestination).map(sub => sub.id);
 
   const failed = await Promise.all(
     subs.map(async (sub) => {
@@ -112,7 +113,9 @@ async function notifyWebDevices(
           (err.statusCode === 410 || err.statusCode === 404)
         ) {
           await prisma.pushSubscription
-            .deleteMany({ where: { id: sub.id, userId, endpoint: sub.endpoint, updatedAt: sub.updatedAt } })
+            .deleteMany({ where: {
+              id: sub.id, userId, sessionId: sub.sessionId, endpoint: sub.endpoint, updatedAt: sub.updatedAt,
+            } })
             .catch(() => {});
         } else {
           return sub.id;
