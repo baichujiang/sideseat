@@ -27,6 +27,43 @@ final class ProfileAppearanceUITests: XCTestCase {
         XCTAssertTrue(item.isHittable); item.tap()
     }
 
+    func testDarkThemeSurvivesDiscardedPlusPreview() throws {
+        let app = launch(plus: false)
+        defer { app.terminate() }
+        let picker = app.buttons["appearance-app-theme"].firstMatch
+        let labels = ["跟随 iPhone", "浅色", "深色"]
+        func selectedTheme() -> String? {
+            labels.first { picker.value as? String == $0 || picker.label.hasSuffix($0) }
+        }
+        func chooseTheme(_ label: String) {
+            picker.tap()
+            let option = app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            option.tap()
+            XCTAssertEqual(selectedTheme(), label)
+        }
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        let original = try XCTUnwrap(selectedTheme())
+        if original == "深色" { chooseTheme("浅色") }
+        chooseTheme("深色")
+        tap("appearance-theme-ocean", in: app)
+        XCTAssertTrue(app.buttons["appearance-theme-ocean"].isSelected)
+        XCTAssertFalse(app.buttons["appearance-save"].isEnabled)
+        let cancel = app.navigationBars.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"])).firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        let discard = app.buttons["appearance-discard"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
+        discard.tap()
+        XCTAssertTrue(app.buttons["me-personalization"].waitForExistence(timeout: 5))
+        tap("me-personalization", in: app)
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertEqual(selectedTheme(), "深色")
+        XCTAssertTrue(app.buttons["appearance-theme-classic"].isSelected)
+        XCTAssertFalse(app.buttons["appearance-save"].isEnabled)
+        if original != "深色" { chooseTheme(original) }
+    }
+
     func testPlusSavesAndReopensStyle() throws {
         let app = launch(plus: true)
         tap("appearance-theme-ocean", in: app)

@@ -44,8 +44,25 @@ final class AuthenticationUITests: XCTestCase {
             submit.tap()
         }
 
+        XCTAssertTrue(app.tabBars.buttons["Ich"].waitForExistence(timeout: 15))
+        #if targetEnvironment(simulator)
+        // The first loopback login can present a system prompt. Resolve
+        // just this permission, then query the new tab hierarchy.
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let notification = system.alerts.matching(NSPredicate(
+            format: "label CONTAINS[c] 'SideSeat' AND (label CONTAINS[c] '通知' OR label CONTAINS[c] 'Notification' OR label CONTAINS[c] 'Mitteilung')"
+        )).firstMatch
+        if notification.waitForExistence(timeout: 2) {
+            let decline = notification.buttons.matching(NSPredicate(
+                format: "label IN %@", ["不允许", "Don’t Allow", "Don't Allow", "Nicht erlauben"]
+            )).firstMatch
+            XCTAssertTrue(decline.waitForExistence(timeout: 3))
+            decline.tap()
+            XCTAssertTrue(notification.waitForNonExistence(timeout: 5))
+        }
+        #endif
         let me = app.tabBars.buttons["Ich"]
-        XCTAssertTrue(me.waitForExistence(timeout: 15))
+        XCTAssertTrue(me.waitForExistence(timeout: 5))
         me.tap()
         let settings = app.buttons["me-settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
@@ -2823,7 +2840,7 @@ final class AuthenticationUITests: XCTestCase {
         }
     }
 
-    func testOffscreenEventCuesShowAtBothTimelineEdgesAndJump() {
+    func testOffscreenEventCuesShowAtBothTimelineEdgesAndJump() throws {
         let app = XCUIApplication()
         app.launchArguments = [
             "--ui-testing-authenticated",
@@ -2850,6 +2867,8 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertTrue(weekBottom.isHittable)
         XCTAssertGreaterThanOrEqual(weekTop.frame.height, 44)
         XCTAssertGreaterThanOrEqual(weekBottom.frame.height, 44)
+        XCTAssertLessThan(weekTop.frame.width, timetable.frame.width * 0.8)
+        XCTAssertLessThan(weekBottom.frame.width, timetable.frame.width * 0.8)
 
         let weekScreenshot = XCTAttachment(screenshot: app.screenshot())
         weekScreenshot.name = "Week offscreen event edge cues"
@@ -2895,6 +2914,8 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertTrue(dayBottom.isHittable)
         XCTAssertGreaterThanOrEqual(dayTop.frame.height, 44)
         XCTAssertGreaterThanOrEqual(dayBottom.frame.height, 44)
+        XCTAssertLessThan(dayTop.frame.width, timeline.frame.width * 0.8)
+        XCTAssertLessThan(dayBottom.frame.width, timeline.frame.width * 0.8)
 
         let dayScreenshot = XCTAttachment(screenshot: app.screenshot())
         dayScreenshot.name = "Day offscreen event edge cues"
@@ -2904,10 +2925,16 @@ final class AuthenticationUITests: XCTestCase {
         let dayMidnight = app.descendants(matching: .any)["calendar-slot-0"]
         XCTAssertTrue(dayMidnight.waitForExistence(timeout: 3))
         let dayMidnightBeforeJump = dayMidnight.frame.minY
+        // The dense fixture has 48 half-hour events named Busy 1 ... Busy 48.
+        let remaining = try XCTUnwrap(Int(dayBottom.label.filter { $0.isNumber }))
+        let nextEvent = app.buttons["Busy \(49 - remaining)"]
         dayBottom.tap()
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         XCTAssertLessThan(dayMidnight.frame.minY, dayMidnightBeforeJump - 10)
         let dayAfterDown = dayMidnight.frame.minY
+        XCTAssertTrue(nextEvent.waitForExistence(timeout: 5))
+        XCTAssertTrue(nextEvent.isHittable)
+        XCTAssertGreaterThan(nextEvent.frame.midY, dayTop.frame.maxY)
         XCTAssertTrue(dayTop.isHittable)
         dayTop.tap()
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))

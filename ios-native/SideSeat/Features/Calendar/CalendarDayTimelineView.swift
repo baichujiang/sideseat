@@ -1,11 +1,27 @@
 import SwiftUI
 import UIKit
 
-struct CalendarTimelineScrollOffsetPreferenceKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
+// On iOS 17 a ScrollView preference can still report the original zero
+// after a programmatic jump. Observe the content in the nearest vertical
+// scroll space and publish only a changed time slot, never every pixel.
+struct CalendarLegacyViewportModifier: ViewModifier {
+    let minuteHeight: CGFloat
+    let stepMinutes: Int
+    @Binding var viewportStartMinute: Int?
 
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+        } else {
+            content.onGeometryChange(for: Int.self) { geometry in
+                let y = geometry.frame(in: .scrollView(axis: .vertical)).minY
+                let slot = floor(max(0, -y) / (minuteHeight * CGFloat(stepMinutes)))
+                return min(24 * 60 - stepMinutes, Int(slot) * stepMinutes)
+            } action: { minute in
+                if viewportStartMinute != minute { viewportStartMinute = minute }
+            }
+        }
     }
 }
 
@@ -64,7 +80,6 @@ struct CalendarDayTimelineView: View {
     private let minuteHeight = CalendarChrome.dayMinuteHeight
     private let timeGutter = CalendarChrome.dayTimeGutter
     private static let verticalScrollPositionStepMinutes = 5
-    private static let scrollCoordinateSpace = "calendar-day-scroll-coordinate-space"
 
     private var allDayItems: [HomeAgendaItem] {
         items.filter { $0.isAllDayStyle(on: date, calendar: calendar) }
@@ -140,24 +155,15 @@ struct CalendarDayTimelineView: View {
                             height: contentHeight,
                             alignment: .topLeading
                         )
-                        .background {
-                            GeometryReader { contentGeometry in
-                                Color.clear.preference(
-                                    key: CalendarTimelineScrollOffsetPreferenceKey.self,
-                                    value: contentGeometry.frame(
-                                        in: .named(Self.scrollCoordinateSpace)
-                                    ).minY
-                                )
-                            }
-                        }
+                        .modifier(CalendarLegacyViewportModifier(
+                            minuteHeight: minuteHeight,
+                            stepMinutes: Self.verticalScrollPositionStepMinutes,
+                            viewportStartMinute: $verticalViewportStartMinute
+                        ))
                     }
                     .scrollIndicators(.hidden)
                     .scrollPosition(id: $verticalScrollPositionID, anchor: .top)
                     .accessibilityIdentifier("calendar-day-timeline")
-                    .coordinateSpace(name: Self.scrollCoordinateSpace)
-                    .onPreferenceChange(CalendarTimelineScrollOffsetPreferenceKey.self) { contentMinY in
-                        updateViewportStartMinute(forContentMinY: contentMinY)
-                    }
                     .modifier(
                         CalendarTimelineViewportTrackingModifier(
                             minuteHeight: minuteHeight,
@@ -181,7 +187,7 @@ struct CalendarDayTimelineView: View {
                     }
                     // Keep the final time slots scrollable above Home's 44-point
                     // calendar-canvas create action without changing root geometry.
-                    .contentMargins(.bottom, 86, for: .scrollContent)
+                    .contentMargins(.bottom, CalendarChrome.dayTimelineBottomMargin, for: .scrollContent)
                     // Changing the visible day must keep the same vertical time position.
                     // Only an explicit re-anchor request (for example, Today) scrolls again.
                     .task(id: scrollAnchorToken) {
@@ -189,7 +195,7 @@ struct CalendarDayTimelineView: View {
                         try? await Task.sleep(nanoseconds: 50_000_000)
                         let target = scrollTargetID
                         verticalScrollPositionID = target
-                        verticalViewportStartMinute = timelineMinute(from: target)
+                        verticalViewportStartMinute = timelineMinute(from: target).map(reachableStart)
                         reader.scrollTo(target, anchor: .top)
                     }
                 }
@@ -413,30 +419,12 @@ struct CalendarDayTimelineView: View {
                 calendar: calendar
             )
             let canvasWidth = max(1, width - timeGutter)
-            VStack(spacing: 0) {
-                if let topHint {
-                    CalendarOffscreenEventButton(
-                        edge: .top,
-                        count: topHint.hiddenCount,
-                        availableWidth: max(1, canvasWidth - 12),
-                        accessibilityIdentifier: "calendar-day-offscreen-event-top",
-                        action: { scrollToOffscreenEvent(topHint, reader: reader) }
-                    )
-                    .transition(.opacity)
-                }
-                Spacer(minLength: 0)
-                if let bottomHint {
-                    CalendarOffscreenEventButton(
-                        edge: .bottom,
-                        count: bottomHint.hiddenCount,
-                        availableWidth: max(1, canvasWidth - 12),
-                        accessibilityIdentifier: "calendar-day-offscreen-event-bottom",
-                        action: { scrollToOffscreenEvent(bottomHint, reader: reader) }
-                    )
-                    .transition(.opacity)
-                }
-            }
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            CalendarOffscreenEventControls(
+                top: topHint, bottom: bottomHint, availableWidth: max(1, canvasWidth - 12),
+                viewportHeight: verticalViewportHeight,
+                identifierPrefix: "calendar-day-offscreen-event",
+                jump: { scrollToOffscreenEvent($0, reader: reader) }
+            )
             .padding(.leading, timeGutter)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -456,23 +444,26 @@ struct CalendarDayTimelineView: View {
         _ hint: CalendarOffscreenEventHint,
         reader: ScrollViewProxy
     ) {
-        let minute = CalendarOffscreenEventHints.scrollTargetMinute(for: hint)
+        let minute = CalendarOffscreenEventHints.scrollTargetMinute(
+            for: hint, leadInMinutes: CalendarChrome.eventCueLeadInMinutes(
+                minuteHeight: minuteHeight, viewportHeight: verticalViewportHeight
+            )
+        )
         let target = timelineScrollID(nearest: minute)
         UISelectionFeedbackGenerator().selectionChanged()
         withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.26)) {
             verticalScrollPositionID = target
-            verticalViewportStartMinute = minute
+            verticalViewportStartMinute = reachableStart(minute)
             reader.scrollTo(target, anchor: .top)
         }
     }
 
-    private func updateViewportStartMinute(forContentMinY contentMinY: CGFloat) {
-        let rawMinute = max(0, -contentMinY / minuteHeight)
-        let step = CGFloat(Self.verticalScrollPositionStepMinutes)
-        let maximumMinute = CGFloat(24 * 60 - Self.verticalScrollPositionStepMinutes)
-        let snappedMinute = Int(min(max(floor(rawMinute / step) * step, 0), maximumMinute))
-        guard snappedMinute != verticalViewportStartMinute else { return }
-        verticalViewportStartMinute = snappedMinute
+    private func reachableStart(_ minute: Int) -> Int {
+        CalendarChrome.reachableViewportStart(
+            minute, minuteHeight: minuteHeight, viewportHeight: verticalViewportHeight,
+            bottomMargin: CalendarChrome.dayTimelineBottomMargin,
+            stepMinutes: Self.verticalScrollPositionStepMinutes
+        )
     }
 
     private func timelineMinute(from identifier: String) -> Int? {

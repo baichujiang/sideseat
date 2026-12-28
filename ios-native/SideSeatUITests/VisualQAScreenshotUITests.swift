@@ -1041,6 +1041,53 @@ final class VisualQAScreenshotUITests: XCTestCase {
     }
 
     @MainActor
+    func testBookmarkSurvivesAnotherDismissUndoAndRefresh() {
+        let app = togetherApp(["--ui-testing-opportunity-list", "--ui-testing-language=zh-Hans"])
+        defer { app.terminate() }
+        let feed = app.scrollViews["together-section-recommendations"]
+        let first = "mutual-opportunity-bookmark-cmutualui0000000000000001"
+        let second = "mutual-opportunity-bookmark-cmutualui0000000000000002"
+        let bookmark = feed.buttons[first]
+        revealFlowElement(bookmark, in: app)
+        XCTAssertEqual(bookmark.label, "收藏意愿")
+        bookmark.tap()
+        XCTAssertEqual(bookmark.label, "取消收藏")
+
+        let menu = feed.buttons["mutual-opportunity-menu-cmutualui0000000000000002"]
+        revealFlowElement(menu, in: app)
+        menu.tap()
+        let hide = app.buttons["recommendation-dismiss"]
+        XCTAssertTrue(hide.waitForExistence(timeout: 5))
+        hide.tap()
+        let undo = app.buttons["recommendation-dismiss-undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 3))
+        XCTAssertFalse(menu.exists)
+        undo.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        XCTAssertEqual(feed.buttons[second].label, "收藏意愿")
+        XCTAssertEqual(bookmark.label, "取消收藏")
+
+        // A short flick can scroll back to the top without arming refresh.
+        // Pull through the visible list and hold past the refresh threshold.
+        let top = feed.descendants(matching: .any)["together-set-intent"].firstMatch
+        XCTAssertTrue(top.waitForExistence(timeout: 5))
+        for _ in 0..<4 where top.frame.minY < feed.frame.minY { feed.swipeDown() }
+        XCTAssertGreaterThanOrEqual(top.frame.minY, feed.frame.minY)
+        let start = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.04))
+        let end = feed.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.94))
+        start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.6)
+
+        // A real refresh moves only the saved card out of recommendations.
+        XCTAssertTrue(bookmark.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(feed.buttons[second].exists)
+        selectTogetherSection(2, in: app)
+        let saved = app.scrollViews["together-section-bookmarks"]
+        XCTAssertTrue(saved.buttons[first].waitForExistence(timeout: 5))
+        XCTAssertEqual(saved.buttons[first].label, "取消收藏")
+        XCTAssertFalse(saved.buttons[second].exists)
+    }
+
+    @MainActor
     func testRecommendationDismissUndoAndRefresh() {
         let app = togetherApp(["--ui-testing-opportunity-list", "--ui-testing-language=zh-Hans"])
         let id = "cmutualui0000000000000001"

@@ -65,7 +65,6 @@ struct HomeWeekTimetableView: View {
     private let timeGutter = CalendarChrome.weekTimeGutter
     private let headerHeight = CalendarChrome.weekHeaderHeight
     private static let verticalScrollPositionStepMinutes = 5
-    private static let scrollCoordinateSpace = "calendar-week-scroll-coordinate-space"
     private static let denseCalendarStressTestEnabled =
         ProcessInfo.processInfo.arguments.contains("--ui-testing-dense-calendar")
     private static let exposesScrollAnchorsForUITesting =
@@ -194,16 +193,11 @@ struct HomeWeekTimetableView: View {
                                 height: contentHeight,
                                 alignment: .topLeading
                             )
-                            .background {
-                                if #unavailable(iOS 18.0) {
-                                    GeometryReader { geometry in
-                                        Color.clear.preference(
-                                            key: CalendarTimelineScrollOffsetPreferenceKey.self,
-                                            value: geometry.frame(in: .named(Self.scrollCoordinateSpace)).minY
-                                        )
-                                    }
-                                }
-                            }
+                            .modifier(CalendarLegacyViewportModifier(
+                                minuteHeight: minuteHeight,
+                                stepMinutes: Self.verticalScrollPositionStepMinutes,
+                                viewportStartMinute: $verticalViewportStartMinute
+                            ))
                             .contentShape(Rectangle())
                         }
                         .contentShape(Rectangle())
@@ -218,14 +212,6 @@ struct HomeWeekTimetableView: View {
                         )
                         .scrollIndicators(.hidden)
                         .scrollPosition(id: $verticalScrollPositionID, anchor: .top)
-                        .coordinateSpace(name: Self.scrollCoordinateSpace)
-                        .onPreferenceChange(CalendarTimelineScrollOffsetPreferenceKey.self) { contentMinY in
-                            if #unavailable(iOS 18.0) {
-                                let step = CGFloat(Self.verticalScrollPositionStepMinutes)
-                                let minute = floor(max(0, -contentMinY / minuteHeight) / step) * step
-                                verticalViewportStartMinute = Int(min(24 * 60 - step, minute))
-                            }
-                        }
                         .modifier(CalendarTimelineViewportTrackingModifier(
                             minuteHeight: minuteHeight,
                             stepMinutes: Self.verticalScrollPositionStepMinutes,
@@ -274,6 +260,7 @@ struct HomeWeekTimetableView: View {
                             transaction.disablesAnimations = true
                             withTransaction(transaction) {
                                 verticalScrollPositionID = target
+                                verticalViewportStartMinute = reachableStart(for: target)
                                 proxy.scrollTo(target, anchor: .top)
                             }
                         }
@@ -1299,6 +1286,7 @@ struct HomeWeekTimetableView: View {
         withTransaction(transaction) {
             liveTimelineScale = clamped
             verticalScrollPositionID = targetID
+            verticalViewportStartMinute = reachableStart(for: targetID, scale: clamped)
             proxy.scrollTo(targetID, anchor: .top)
         }
     }
@@ -1341,6 +1329,14 @@ struct HomeWeekTimetableView: View {
         guard abs(next - timelineScale) > 0.001 else { return }
         UISelectionFeedbackGenerator().selectionChanged()
         onTimelineScaleChange(next)
+    }
+
+    private func reachableStart(for target: String, scale: CGFloat? = nil) -> Int? {
+        guard let minute = verticalScrollMinute(from: target) else { return nil }
+        return CalendarChrome.reachableViewportStart(
+            Int(minute), minuteHeight: CalendarChrome.weekMinuteHeight * (scale ?? effectiveTimelineScale),
+            viewportHeight: verticalViewportHeight, stepMinutes: Self.verticalScrollPositionStepMinutes
+        )
     }
 
     private func verticalScrollMinute(from identifier: String?) -> CGFloat? {
@@ -1395,30 +1391,12 @@ struct HomeWeekTimetableView: View {
             )
             let indicatorWidth = max(1, dayWidth * CGFloat(days.count) - 12)
 
-            VStack(spacing: 0) {
-                if let topHint {
-                    CalendarOffscreenEventButton(
-                        edge: .top,
-                        count: topHint.hiddenCount,
-                        availableWidth: indicatorWidth,
-                        accessibilityIdentifier: "calendar-week-offscreen-event-top",
-                        action: { scrollToOffscreenEvent(topHint, proxy: proxy) }
-                    )
-                    .transition(.opacity)
-                }
-                Spacer(minLength: 0)
-                if let bottomHint {
-                    CalendarOffscreenEventButton(
-                        edge: .bottom,
-                        count: bottomHint.hiddenCount,
-                        availableWidth: indicatorWidth,
-                        accessibilityIdentifier: "calendar-week-offscreen-event-bottom",
-                        action: { scrollToOffscreenEvent(bottomHint, proxy: proxy) }
-                    )
-                    .transition(.opacity)
-                }
-            }
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            CalendarOffscreenEventControls(
+                top: topHint, bottom: bottomHint, availableWidth: indicatorWidth,
+                viewportHeight: verticalViewportHeight,
+                identifierPrefix: "calendar-week-offscreen-event",
+                jump: { scrollToOffscreenEvent($0, proxy: proxy) }
+            )
             .padding(.leading, timeGutter)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -1434,11 +1412,16 @@ struct HomeWeekTimetableView: View {
         _ hint: CalendarOffscreenEventHint,
         proxy: ScrollViewProxy
     ) {
-        let minute = CalendarOffscreenEventHints.scrollTargetMinute(for: hint)
+        let minute = CalendarOffscreenEventHints.scrollTargetMinute(
+            for: hint, leadInMinutes: CalendarChrome.eventCueLeadInMinutes(
+                minuteHeight: minuteHeight, viewportHeight: verticalViewportHeight
+            )
+        )
         let target = verticalScrollID(nearest: CGFloat(minute))
         UISelectionFeedbackGenerator().selectionChanged()
         withAnimation(accessibilityReduceMotion ? nil : .easeInOut(duration: 0.26)) {
             verticalScrollPositionID = target
+            verticalViewportStartMinute = reachableStart(for: target)
             proxy.scrollTo(target, anchor: .top)
         }
     }

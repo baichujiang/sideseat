@@ -120,6 +120,27 @@ struct CalendarChromeFormattingTests {
 
 @Suite("Calendar timeline scroll anchor")
 struct CalendarTimelineScrollAnchorTests {
+    @Test("A late Today jump uses the last reachable slot, including zoom and day-only bottom clearance")
+    func lateJumpClampsViewport() {
+        let week = CalendarChrome.weekMinuteHeight
+        let day = CalendarChrome.dayMinuteHeight
+        #expect(CalendarChrome.reachableViewportStart(1_320, minuteHeight: week, viewportHeight: 600) == 810)
+        #expect(CalendarChrome.reachableViewportStart(1_320, minuteHeight: week * 0.8, viewportHeight: 600) == 655)
+        #expect(CalendarChrome.reachableViewportStart(
+            1_320, minuteHeight: day, viewportHeight: 600, bottomMargin: CalendarChrome.dayTimelineBottomMargin
+        ) == 970)
+        #expect(CalendarChrome.reachableViewportStart(720, minuteHeight: week, viewportHeight: 600) == 720)
+        #expect(CalendarChrome.reachableViewportStart(720, minuteHeight: week, viewportHeight: 1_400) == 0)
+        for height in [day, week, week * 0.8, week * 1.35] {
+            let compact = CalendarChrome.eventCueLeadInMinutes(minuteHeight: height, viewportHeight: 179)
+            let regular = CalendarChrome.eventCueLeadInMinutes(minuteHeight: height, viewportHeight: 180)
+            #expect(CGFloat(compact) * height >= 52)
+            #expect(CGFloat(compact) * height < 52 + height)
+            #expect(CGFloat(regular) * height >= 80)
+            #expect(CGFloat(regular) * height < 80 + height)
+        }
+    }
+
     @Test("Today anchors near now with a one-hour lead-in")
     func todayAnchorsNearNow() throws {
         let calendar = Calendar.sideSeatBerlin

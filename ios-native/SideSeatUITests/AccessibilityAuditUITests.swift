@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 @MainActor
@@ -69,6 +70,14 @@ final class AccessibilityAuditUITests: XCTestCase {
         me.tap()
         let meProfile = app.descendants(matching: .any)["me-profile"]
         XCTAssertTrue(meProfile.waitForExistence(timeout: 6))
+        let membership = app.buttons["me-membership"]
+        XCTAssertTrue(membership.waitForExistence(timeout: 5))
+        XCTAssertTrue(membership.isHittable)
+        XCTAssertTrue(membership.label.contains("Status and benefits"))
+        let membershipScreen = XCTAttachment(screenshot: app.screenshot())
+        membershipScreen.name = "Membership status on the Me screen"
+        membershipScreen.lifetime = .keepAlways
+        add(membershipScreen)
         try performAudit(in: app)
 
         let courses = app.buttons["me-courses"]
@@ -89,6 +98,10 @@ final class AccessibilityAuditUITests: XCTestCase {
         }
         XCTAssertTrue(settings.exists)
         XCTAssertTrue(settings.isHittable)
+        let settingsScreen = XCTAttachment(screenshot: app.screenshot())
+        settingsScreen.name = "Me after scrolling to settings"
+        settingsScreen.lifetime = .keepAlways
+        add(settingsScreen)
         try performAudit(in: app)
     }
 
@@ -1127,6 +1140,57 @@ final class AccessibilityAuditUITests: XCTestCase {
         XCTAssertNoThrow(try performAudit(in: app))
     }
 
+    // On iOS 17 two light, English profile titles can fail the system
+    // contrast estimate after scrolling, even with solid ink on white.
+    // Remeasure only that single text run. A missing crop, an obscured row,
+    // a different element, or insufficient contrast must still fail.
+    private func verifyProfileInk(_ element: XCUIElement, rowID: String, in app: XCUIApplication) -> Bool {
+        let row = app.buttons[rowID]
+        let frame = element.frame
+        guard row.exists, row.isHittable, row.frame.contains(frame), app.frame.contains(frame) else { return false }
+        for overlay in [app.navigationBars.firstMatch, app.tabBars.firstMatch, app.keyboards.firstMatch]
+        where overlay.exists && overlay.frame.intersects(frame) {
+            return false
+        }
+        let crop = element.screenshot()
+        guard let image = crop.image.cgImage,
+              image.width > 0, image.height > 0 else { return false }
+        let area = image.width * image.height
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                  bytesPerRow: 4 * image.width, space: space,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+              ), let data = context.data else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        func linear(_ byte: UInt8) -> Double {
+            let channel = Double(byte) / 255
+            return channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        // Measure the left, middle and right thirds independently to
+        // catch partial occlusion. Reject isolated dark outlier pixels.
+        var thirds = Array(repeating: [Double](), count: 3)
+        for offset in stride(from: 0, to: area * 4, by: 4) {
+            guard pixels[offset + 3] == 255 else { return false }
+            let ink = 0.2126 * linear(pixels[offset]) + 0.7152 * linear(pixels[offset + 1])
+                + 0.0722 * linear(pixels[offset + 2])
+            thirds[((offset / 4) % image.width) * 3 / image.width].append(ink)
+        }
+        let ratios = thirds.map { values -> Double in
+            guard values.count >= 20 else { return 0 }
+            let sorted = values.sorted()
+            let background = sorted[sorted.count / 2]
+            guard background >= 0.95 else { return 0 }
+            return (background + 0.05) / (sorted[sorted.count / 20] + 0.05)
+        }
+        let sample = XCTAttachment(screenshot: crop)
+        sample.name = "iOS 17 \(rowID) contrast warning, measured ratios \(ratios)"
+        sample.lifetime = .keepAlways
+        add(sample)
+        return ratios.allSatisfy { $0 >= 7 }
+    }
+
     private func performAudit(in app: XCUIApplication) throws {
         try app.performAccessibilityAudit { issue in
             let identifier = issue.element?.identifier ?? ""
@@ -1135,6 +1199,15 @@ final class AccessibilityAuditUITests: XCTestCase {
             // ThemeContrastTests covers resolved light/dark semantic color pairs.
             if issue.auditType.contains(.contrast), issue.element == nil {
                 return true
+            }
+
+            if issue.auditType == .contrast,
+               ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 17,
+               let element = issue.element, element.elementType == .staticText {
+                let profileTitles = ["Status and benefits": "me-membership", "Verification": "me-verification"]
+                if let rowID = profileTitles[element.label] {
+                    return self.verifyProfileInk(element, rowID: rowID, in: app)
+                }
             }
 
             // Audit only visible app pixels. The login view intentionally auto-focuses its

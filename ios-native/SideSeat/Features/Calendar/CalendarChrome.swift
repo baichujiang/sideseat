@@ -22,6 +22,28 @@ enum CalendarChrome {
     /// A small cap keeps the 24:00 boundary label readable without creating a
     /// fake extra scroll region after the day has ended.
     static let timelineEndCapHeight: CGFloat = 10
+    static let dayTimelineBottomMargin: CGFloat = 86
+    static let compactCueHeightThreshold: CGFloat = 180
+
+    /// Keep a jumped-to event below the upper cue even when the week is zoomed out.
+    static func eventCueLeadInMinutes(minuteHeight: CGFloat, viewportHeight: CGFloat) -> Int {
+        let clearance: CGFloat = viewportHeight < compactCueHeightThreshold ? 52 : 80
+        return Int(ceil(clearance / minuteHeight))
+    }
+
+    /// A jump at the bottom may leave the measured scroll offset unchanged,
+    /// so neither geometry observer will fire to correct an unreachable target.
+    static func reachableViewportStart(
+        _ requested: Int, minuteHeight: CGFloat, viewportHeight: CGFloat,
+        bottomMargin: CGFloat = 0, stepMinutes: Int = 5
+    ) -> Int {
+        let contentHeight = 1_440 * minuteHeight + timelineEndCapHeight + bottomMargin
+        let maxOffset = max(0, contentHeight - viewportHeight)
+        let lastMinute = Int(floor(maxOffset / minuteHeight))
+        let minute = min(max(0, requested), lastMinute, 1_440 - stepMinutes)
+        return minute / stepMinutes * stepMinutes
+    }
+
     /// Keep modest — system context-menu chrome already rounds the lifted preview.
     static let eventCornerRadius: CGFloat = 3
     static let nowLineThickness: CGFloat = 2.5
@@ -188,10 +210,52 @@ enum CalendarChrome {
     }
 }
 
+/// Keep both jumps reachable when large text or a short viewport leaves
+/// too little space to place one button at each edge.
+struct CalendarOffscreenEventControls: View {
+    let top: CalendarOffscreenEventHint?
+    let bottom: CalendarOffscreenEventHint?
+    let availableWidth: CGFloat
+    let viewportHeight: CGFloat
+    let identifierPrefix: String
+    let jump: (CalendarOffscreenEventHint) -> Void
+
+    var body: some View {
+        if viewportHeight < CalendarChrome.compactCueHeightThreshold {
+            HStack(spacing: 8) {
+                if let top { button(top, .top, compact: true) }
+                if let bottom { button(bottom, .bottom, compact: true) }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(maxHeight: .infinity, alignment: .top)
+        } else {
+            VStack(spacing: 0) {
+                if let top { button(top, .top) }
+                Spacer(minLength: 0)
+                if let bottom { button(bottom, .bottom) }
+            }
+        }
+    }
+
+    private func button(_ hint: CalendarOffscreenEventHint, _ edge: CalendarOffscreenEventEdge,
+                        compact: Bool = false) -> some View {
+        CalendarOffscreenEventButton(
+            edge: edge,
+            count: hint.hiddenCount,
+            compact: compact,
+            availableWidth: compact ? min(88, max(44, (availableWidth - 8) / 2)) : availableWidth,
+            accessibilityIdentifier: identifierPrefix + (edge == .top ? "-top" : "-bottom"),
+            action: { jump(hint) }
+        )
+        .transition(.opacity)
+    }
+}
+
 /// Explicit direction and count for timed events outside the viewport.
 struct CalendarOffscreenEventButton: View {
     let edge: CalendarOffscreenEventEdge
     let count: Int
+    let compact: Bool
     let availableWidth: CGFloat
     let accessibilityIdentifier: String
     let action: () -> Void
@@ -210,24 +274,35 @@ struct CalendarOffscreenEventButton: View {
             HStack(spacing: 6) {
                 Image(systemName: edge == .top ? "arrow.up" : "arrow.down")
                     .accessibilityHidden(true)
-                Text(title)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+                // Keep the full spoken label when the scaled title cannot
+                // fit across the grid. The arrow still conveys direction.
+                if compact {
+                    Text(count, format: .number).lineLimit(1).minimumScaleFactor(0.5)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        Text(title).fixedSize()
+                        Text(count, format: .number).lineLimit(1).minimumScaleFactor(0.5)
+                    }
+                }
             }
             .font(.footnote.weight(.semibold))
             .foregroundStyle(SideSeatTheme.utilityAction)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(SideSeatTheme.surface, in: Capsule())
-            .shadow(color: .black.opacity(0.08), radius: 4, y: 1)
-            .frame(maxWidth: availableWidth)
-            .frame(minHeight: 44)
+            .background {
+                Capsule()
+                    .fill(SideSeatTheme.surface)
+                    .shadow(color: .black.opacity(0.08), radius: 4, y: 1)
+            }
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(SSPressButtonStyle())
         .accessibilityLabel(title)
         .accessibilityHint("Scrolls to the nearest hidden event")
         .accessibilityIdentifier(accessibilityIdentifier)
+        // Center the cue without covering the timetable on either side.
+        .frame(maxWidth: availableWidth)
     }
 }
 
