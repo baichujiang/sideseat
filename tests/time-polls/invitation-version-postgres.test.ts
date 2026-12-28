@@ -187,3 +187,52 @@ test("An old selected row does not grant entry to a closed roster", { skip: !loc
   await assert.rejects(respondPollInvitation(poll.token, { guestId }, { version: 2, status: "ACCEPTED" }, origin), { status: 403 });
   assert.deepEqual(await db.timePollInvitation.findUnique({ where: { id: invitation.id } }), invitation);
 });
+
+test("publishing, two-device retries and a late acceptance racing cancellation keep exactly one calendar per attendee", { skip: !local }, async t => {
+  const { createTimePoll, publishPollPlan, cancelPollPlan, respondPollInvitation } = await import("../../lib/api/v1/time-poll-service");
+  const db = new PrismaClient();
+  const ids: string[] = [];
+  t.after(async () => {
+    await db.user.deleteMany({ where: { id: { in: ids } } });
+    await db.$disconnect();
+  });
+  for (const role of ["creator", "peer", "other"]) {
+    ids.push((await db.user.create({ data: {
+      username: "test_race_" + role + "_" + randomUUID().slice(0, 8), hashedPassword: "unused", onboardingComplete: true,
+    } })).id);
+  }
+  const [creatorId, peer, other] = ids;
+  const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  const { token } = await createTimePoll(creatorId, {
+    title: "Court", timeZone: "UTC", dates: [day], startMinute: 540, endMinute: 600, durationMinutes: 60,
+    planningMode: "FIXED", fixedStart: day + "T09:00:00.000Z", expectedCount: 2,
+  }, origin);
+  const { id: timePollId } = await db.timePoll.findUniqueOrThrow({ where: { token } });
+  const reply = (actor: string, status: "ACCEPTED" | "DECLINED") =>
+    respondPollInvitation(token, actor, { status, version: 1 }, origin);
+  const calendars = async () => (await db.calendarEntry.findMany({ where: { timePollId } })).map(row => row.userId).sort();
+  const publish = () => publishPollPlan(token, creatorId, 1, origin);
+  const cancel = () => cancelPollPlan(token, creatorId, 1, origin);
+
+  await Promise.all([publish(), reply(peer, "ACCEPTED"), reply(peer, "ACCEPTED"), publish()]);
+  assert.deepEqual(await calendars(), [creatorId, peer].sort());
+  await assert.rejects(reply(other, "ACCEPTED"), { status: 409 });
+
+  await Promise.all([reply(peer, "DECLINED"), reply(peer, "DECLINED")]);
+  assert.deepEqual(await calendars(), [creatorId]);
+  await reply(other, "ACCEPTED");
+  // A lost withdrawal receipt must not reopen or evict the replacement.
+  await reply(peer, "DECLINED");
+  await assert.rejects(reply(peer, "ACCEPTED"), { status: 409 });
+  assert.deepEqual(await calendars(), [creatorId, other].sort());
+
+  await reply(other, "DECLINED");
+  const [racingReply, cancellation] = await Promise.allSettled([reply(peer, "ACCEPTED"), cancel()]);
+  assert.equal(cancellation.status, "fulfilled");
+  if (racingReply.status === "rejected") assert.equal(racingReply.reason.status, 409);
+  await cancel();
+  await assert.rejects(reply(other, "ACCEPTED"), { status: 409 });
+  await assert.rejects(publish(), { status: 409 });
+  assert.equal((await db.timePoll.findUniqueOrThrow({ where: { token } })).phase, "CANCELLED");
+  assert.deepEqual(await calendars(), []);
+});

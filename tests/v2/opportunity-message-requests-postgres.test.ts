@@ -111,7 +111,14 @@ test("bookmark → first message → recipient reply preserves context and opens
     assert.equal(await db.connection.count({ where: { OR: [{ userAId: users[0] }, { userBId: users[0] }] } }), 0);
     await assert.rejects(act(users[0], "REPLY", "Self acceptance"), { code: "DECISION_FINAL" });
     await assert.rejects(service.decideMutualOpportunity({ userId: users[1], opportunityId: row.id, decision: "YES" }), { code: "DECISION_FINAL" });
-    const reply = await act(users[1], "REPLY", "Yes, 3 pm works!");
+    const replies = await Promise.allSettled([
+      act(users[1], "REPLY", "Yes, 3 pm works!"),
+      act(users[1], "REPLY", "Yes, 3 pm works!"),
+    ]);
+    const delivered = replies.filter(result => result.status === "fulfilled");
+    assert.equal(delivered.length, 1, "two surfaces must open just one chat");
+    assert.ok(replies.some(result => result.status === "rejected" && result.reason.code === "NO_LONGER_AVAILABLE"));
+    const reply = delivered[0].value;
     assert.equal(reply.state, "READY_TO_COORDINATE");
     assert.ok(reply.coordination);
     assert.equal((await service.getOpportunityConversation(users[0], row.id)).coordination?.connectionId, reply.coordination.connectionId);
@@ -156,6 +163,57 @@ test("bookmark → first message → recipient reply preserves context and opens
   } finally {
     await db.user.deleteMany({ where: { id: { in: users } } });
     await db.course.deleteMany({ where: { id: detailCourseId } });
+    await db.$disconnect();
+    const { prisma } = await import("../../lib/db/prisma");
+    await prisma.$disconnect();
+  }
+});
+
+test("same-named contacts stay distinct under retry, withdrawal and concurrent sends", { skip: !isLocal }, async () => {
+  const { sharePollWithContacts } = await import("../../lib/api/v1/time-poll-contact-service");
+  const { createDirectMessageRecord, PeerReplyRequiredError } = await import("../../lib/chat/direct-message-service");
+  const db = new PrismaClient();
+  const suffix = randomUUID().slice(0, 8);
+  const users = ["a", "b", "c"].map(k => `same-${suffix}-${k}`);
+  const [owner, chosen, other] = users;
+  try {
+    await db.user.createMany({ data: users.map(id => ({
+      id, username: id, nickname: id === owner ? "Mia" : "Alex", hashedPassword: "fixture",
+    })) });
+    const [target, withdrawn] = await Promise.all([chosen, other].map(userBId => db.connection.create({
+      data: { userAId: owner, userBId, friendLink: { create: {
+        requesterId: owner, responderId: userBId, status: "ACCEPTED",
+      } } },
+    })));
+    const poll = await db.timePoll.create({ data: {
+      token: randomUUID(), creatorId: owner, title: "Berlin seminar",
+      dates: [new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10)],
+      timeZone: "Europe/Berlin", startMinute: 600, endMinute: 660, slots: [],
+      phase: "COLLECTING", invitationVersion: 0,
+    } });
+    const share = (connectionIds: string[]) =>
+      sharePollWithContacts(poll.token, owner, { connectionIds, version: 0 }, "https://example.test");
+    await db.friendLink.update({ where: { connectionId: withdrawn.id }, data: { status: "DECLINED" } });
+    await assert.rejects(share([target.id, withdrawn.id]), { status: 404 });
+    assert.equal(await db.timePollInvitation.count({ where: { pollId: poll.id } }), 0);
+    const sent = await share([target.id, target.id]);
+    assert.deepEqual(sent.deliveries.map(item => item.connectionId), [target.id]);
+    assert.equal((await share([target.id])).deliveries.length, 0);
+    const invitations = await db.timePollInvitation.findMany({ where: { pollId: poll.id }, select: { userId: true } });
+    assert.deepEqual(invitations, [{ userId: chosen }]);
+    assert.equal(await db.message.count({ where: { connectionId: withdrawn.id } }), 0);
+
+    const send = (senderId: string, body: string) => db.$transaction(tx =>
+      createDirectMessageRecord(tx, { senderId, connectionId: target.id, input: { type: "TEXT", body } }));
+    const outcomes = await Promise.allSettled([send(owner, "Second A"), send(owner, "Second B")]);
+    assert.equal(outcomes.filter(item => item.status === "fulfilled").length, 1);
+    assert.ok(outcomes.some(item => item.status === "rejected" && item.reason instanceof PeerReplyRequiredError));
+    assert.equal(await db.message.count({ where: { connectionId: target.id } }), 2);
+    await send(chosen, "Reply");
+    await send(owner, "Unlocked");
+    assert.equal(await db.message.count({ where: { connectionId: target.id } }), 4);
+  } finally {
+    await db.user.deleteMany({ where: { id: { in: users } } });
     await db.$disconnect();
     const { prisma } = await import("../../lib/db/prisma");
     await prisma.$disconnect();

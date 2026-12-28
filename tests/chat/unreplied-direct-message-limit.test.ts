@@ -89,3 +89,13 @@ describe("unreplied send helpers", () => {
     );
   });
 });
+
+it("generated context cards neither consume a slot nor count as a reply", () => {
+  for (const type of ["SYSTEM", "ACTION_INTEREST_CARD", "MUTUAL_OPPORTUNITY_CARD"]) {
+    const rows = [{ senderId: peer, type }, { senderId: viewer, type }, { senderId: viewer, type: "TEXT" }];
+    assert.equal(hasMutualDirectExchange(rows, viewer, peer), false);
+    assert.equal(countUnrepliedDirectStreak(rows, viewer, peer), 1);
+    assert.equal(shouldShowUnrepliedDirectHint(rows, viewer, peer), true);
+    assert.equal(shouldShowUnrepliedDirectHint([{ senderId: viewer, type }, { senderId: peer, type: "TEXT" }], viewer, peer), false);
+  }
+});

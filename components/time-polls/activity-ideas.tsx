@@ -5,7 +5,8 @@ import { ArrowUpLeft, Check, ChevronDown, Heart, MapPin, Plus, X } from "lucide-
 import { Button } from "@/components/ui/button";
 import type { PollActivitySelection } from "@/lib/time-polls/browser-types";
 
-export function ActivityIdeas({ activity, canEdit, busy, language, initiallyExpanded = false, onSuggest, onInterest }: {
+export function ActivityIdeas({ activity, switchingParticipant = false, canEdit, busy, language, initiallyExpanded = false, onSuggest, onInterest }: {
+  switchingParticipant?: boolean;
   activity: PollActivitySelection; canEdit: boolean; busy: boolean; language: PollLanguage; initiallyExpanded?: boolean;
   onSuggest: (title: string, location: string) => Promise<boolean>;
   onInterest: (ideaId: string, interested: boolean) => Promise<boolean>;
@@ -53,7 +54,7 @@ export function ActivityIdeas({ activity, canEdit, busy, language, initiallyExpa
     <div id={id + "-board"} hidden={!expanded} data-testid="activity-ideas">
       <ul className="grid grid-cols-2 items-start gap-2 max-[359px]:grid-cols-1" aria-label={t("活动候选", "Activity options")} data-testid="activity-board">
         {activity.ideas.map(idea => {
-          const interested = idea.interestedBy.some(person => person.isMe);
+          const interested = !switchingParticipant && idea.interestedBy.some(person => person.isMe);
           return <li key={idea.id} className="min-w-0 rounded-xl border bg-muted/30 px-3 pt-3" data-testid={"activity-idea-" + idea.id}>
             <h3 className="break-words text-sm font-semibold">{idea.title}{activity.selectedIdeaId === idea.id ? <span className="ml-1 inline-flex items-center gap-1 text-xs font-medium"><Check className="h-3.5 w-3.5" aria-hidden />{t("已选定", "Chosen")}</span> : null}</h3>
             {idea.location ? <p className="mt-1 flex items-start gap-1 break-words text-xs text-muted-foreground"><MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />{idea.location}</p> : null}

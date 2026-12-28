@@ -1,5 +1,5 @@
 import "server-only";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { activeIosDevices, webLease } from "@/lib/push/lease";
@@ -86,8 +86,15 @@ function present(source: Source, isPlus: boolean, now: Date): WeeklyPlan {
   const title = combined.length > 120 && activity ? activity : combined;
   const window = weeklyWindow(source, row?.occurrenceDate ?? null, now);
   const ready = (row?.occurrenceDate === window.occurrenceDate && row.readyAt !== null) || window.prepareAt <= now;
+  // An occurrence date alone cannot distinguish stopping and restarting the
+  // same week, or edits to the proposed meeting. Never copy a reply into the
+  // revision. Entitlement changes are checked separately at mutation time.
+  const revision = createHash("sha256").update(JSON.stringify([
+    source.id, row?.status, row?.updatedAt, title, source.location, source.timeZone,
+    window.dates, window.startMinute, window.endMinute,
+  ])).digest("hex");
   return {
-    sourceId: source.id, sourceToken: source.token, title, location: source.location, timeZone: source.timeZone,
+    revision, sourceId: source.id, sourceToken: source.token, title, location: source.location, timeZone: source.timeZone,
     ...(window.skippedLocalDate ? { skippedLocalDate: window.skippedLocalDate } : {}),
     dates: window.dates, startMinute: window.startMinute, endMinute: window.endMinute,
     occurrenceDate: window.occurrenceDate, status: (row?.status ?? "PREVIEW") as WeeklyPlan["status"],
@@ -157,11 +164,18 @@ export async function changeWeeklyPlan(userId: string, token: string, input: Wee
     }
     if (occurrenceDate !== current.occurrenceDate) throw conflict();
     if (!isPlus && action !== "PAUSE" && action !== "STOP") throw new WeeklyPlanError(403, "Plus is required for weekly drafts.");
+    // Already-delivered requests are read-only, even if the response was lost.
+    // Once the series has moved on, a stale action cannot change it back.
+    if ((action === "PAUSE" && current.status === "PAUSED") ||
+        (action === "STOP" && current.status === "STOPPED") ||
+        ((action === "ENABLE" || action === "RESUME") && current.status === "ACTIVE")) {
+      return { plan: current, createdPollToken: null };
+    }
+    if (input.expectedRevision !== undefined && input.expectedRevision !== current.revision) throw conflict();
     let createdPollToken: string | null = null;
     switch (action) {
       case "ENABLE":
       case "RESUME": {
-        if (current.status === "ACTIVE") return { plan: current, createdPollToken };
         if ((action === "RESUME") !== (current.status === "PAUSED")) throw conflict();
         // A pause/resume must not bypass a skip by preparing a future week early.
         const firstWeek = weeklyWindow(source, null, now).occurrenceDate;

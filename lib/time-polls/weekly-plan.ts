@@ -5,12 +5,15 @@ import { z } from "zod";
 export const weeklyPlanChange = z.object({
   action: z.enum(["ENABLE", "PAUSE", "RESUME", "SKIP", "STOP", "CONFIRM"]),
   occurrenceDate: z.string().date(),
+  expectedRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).strict();
 
 export type WeeklyPlanChange = z.infer<typeof weeklyPlanChange>;
 export type WeeklyPlan = {
   /** Non-authorizing reference for matching a reminder to the owner's list. */
   sourceId: string;
+  /** Optional for interoperation with clients and servers predating revision checks. */
+  revision?: string;
   sourceToken: string;
   title: string;
   location: string | null;

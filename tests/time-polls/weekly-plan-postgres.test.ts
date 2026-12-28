@@ -250,3 +250,62 @@ test("a confirmed follow-up can restart the same stopped series after the first 
   assert.equal(await db.timePoll.count({ where: { creatorId: owner.id } }), 2);
   assert.equal(await db.weeklyPlanOccurrence.count({ where: { sourceId: source.id } }), 1);
 });
+
+test("same-week stale enable, stop and confirmation cannot overwrite a newer decision; delivered retries are read-only", { skip: !local }, async t => {
+  const db = new PrismaClient();
+  const { getWeeklyPlan, changeWeeklyPlan, listWeeklyPlans } = await import("../../lib/api/v1/weekly-plan-service");
+  const prefix = "race_" + randomUUID().slice(0, 9);
+  const usernames = [prefix + "_a", prefix + "_b"];
+  t.after(async () => {
+    await db.user.deleteMany({ where: { username: { in: usernames } } });
+    await db.$disconnect();
+  });
+  const [owner, peer] = await Promise.all(usernames.map(username =>
+    db.user.create({ data: { username, hashedPassword: "isolated-test-only", onboardingComplete: true } })));
+  const day = moveDate(new Date().toISOString().slice(0, 10), 2);
+  const source = await db.timePoll.create({ data: {
+    creatorId: owner.id, token: randomUUID(), title: "Coffee", location: "Hall", dates: [day],
+    phase: "CONFIRMED", timeZone: "Europe/Berlin", startMinute: 540, endMinute: 600, slots: [],
+    invitationVersion: 1, invitations: { create: { userId: peer.id, displayName: "Peer", status: "ACCEPTED", version: 1 } },
+  } });
+  const read = () => getWeeklyPlan(owner.id, source.token);
+  const act = (action: WeeklyPlanChange["action"], snapshot: Awaited<ReturnType<typeof read>>) =>
+    changeWeeklyPlan(owner.id, source.token, { action, occurrenceDate: snapshot.occurrenceDate, expectedRevision: snapshot.revision });
+  const preview = await read();
+  const plus = new Date(Date.now() + 30 * 86400000);
+  await db.userMembership.create({ data: { userId: owner.id, plusExpiresAt: plus } });
+  // Returning from purchase cannot start a series after the last guest withdrew.
+  const guest = { userId: peer.id, pollId: source.id };
+  await db.timePollInvitation.updateMany({ where: guest, data: { selected: false } });
+  await assert.rejects(act("ENABLE", preview), { status: 404 });
+  await db.timePollInvitation.updateMany({ where: guest, data: { selected: true } });
+  const active = (await act("ENABLE", preview)).plan;
+  const stopped = (await act("STOP", active)).plan;
+  await assert.rejects(act("ENABLE", preview), { status: 409 });
+  assert.equal((await read()).status, "STOPPED");
+  assert.match(stopped.revision!, /^[a-f0-9]{64}$/);
+  assert.equal((await act("STOP", active)).plan.revision, stopped.revision);
+  const restarted = (await act("ENABLE", stopped)).plan;
+  assert.equal((await act("ENABLE", stopped)).plan.revision, restarted.revision);
+  await assert.rejects(act("STOP", active), { status: 409 });
+  await assert.rejects(act("SKIP", active), { status: 409 });
+  const paused = (await act("PAUSE", restarted)).plan;
+  const resumed = (await act("RESUME", paused)).plan;
+  await assert.rejects(act("PAUSE", restarted), { status: 409 });
+  await db.timePoll.update({ where: { id: source.id }, data: { location: "Room 2" } });
+  await assert.rejects(act("CONFIRM", resumed), { status: 409 });
+  const current = await read();
+  const confirmations = await Promise.all([act("CONFIRM", current), act("CONFIRM", current)]);
+  const token = confirmations[0].createdPollToken;
+  assert.ok(token);
+  assert.equal(confirmations[1].createdPollToken, token);
+  await db.timePoll.update({ where: { token }, data: { location: "Room 3" } });
+  await db.userMembership.update({ where: { userId: owner.id }, data: { plusExpiresAt: new Date(0) } });
+  assert.equal((await act("CONFIRM", current)).createdPollToken, token);
+  assert.equal((await db.timePoll.findUniqueOrThrow({ where: { token } })).location, "Room 3");
+  const expired = await read();
+  await act("STOP", expired);
+  await db.userMembership.update({ where: { userId: owner.id }, data: { plusExpiresAt: plus } });
+  assert.deepEqual((await listWeeklyPlans(owner.id)).plans, []);
+  assert.equal(await db.timePoll.count({ where: { creatorId: owner.id } }), 2);
+});

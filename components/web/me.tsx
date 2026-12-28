@@ -641,6 +641,8 @@ function Account({ language }: { language: Language }) {
   );
 }
 function Feedback() {
+  const lastSubmission = useRef<{ body: string; key: string } | null>(null);
+  const sending = useRef(false);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [done, setDone] = useState(false);
@@ -659,35 +661,45 @@ function Feedback() {
         <form
           onSubmit={async (event) => {
             event.preventDefault();
+            if (sending.current) return;
             const form = new FormData(event.currentTarget);
+            const payload = {
+              topic: form.get("topic"),
+              title: form.get("title"),
+              message: form.get("message"),
+            };
+            const body = JSON.stringify(payload);
+            if (lastSubmission.current?.body !== body) {
+              lastSubmission.current = { body, key: crypto.randomUUID() };
+            }
+            sending.current = true;
             setBusy(true);
             setError("");
             try {
-              await webRequest("/api/v1/feedback", "POST", {
-                topic: form.get("topic"),
-                title: form.get("title"),
-                message: form.get("message"),
-              });
+              await webRequest("/api/v1/feedback", "POST", payload, undefined, lastSubmission.current.key);
               setDone(true);
             } catch (cause) {
-              setError(messageOf(cause));
+              setError(cause instanceof WebApiError
+                ? cause.status === 401 ? "登录已变更，请刷新页面并确认账号后再提交。" : messageOf(cause)
+                : "未收到提交确认，内容已保留。请检查网络后重试。");
             } finally {
+              sending.current = false;
               setBusy(false);
             }
           }}
         >
           <Field label="反馈类型">
-            <select name="topic">
+            <select name="topic" disabled={busy}>
               <option value="idea">有个新想法</option>
               <option value="bug">遇到了问题</option>
               <option value="other">其他</option>
             </select>
           </Field>
           <Field label="用一句话概括">
-            <input name="title" minLength={3} maxLength={120} required />
+            <input name="title" minLength={3} maxLength={120} required disabled={busy} />
           </Field>
           <Field label="再详细说说">
-            <textarea name="message" minLength={10} maxLength={4000} required />
+            <textarea name="message" minLength={10} maxLength={4000} required disabled={busy} />
           </Field>
           <ErrorNotice message={error} />
           <button className="sw-button sw-primary" disabled={busy}>

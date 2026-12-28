@@ -71,8 +71,10 @@ test("weekly drafts are account-scoped and expose no prior participants or answe
   assert.deepEqual(schemas.WeeklyPlanChangeRequest.required, ["action", "occurrenceDate"]);
   assert.deepEqual(schemas.WeeklyPlanChangeRequest.properties.action.enum, weeklyPlanChange.shape.action.options);
   assert.equal(schemas.WeeklyPlan.additionalProperties, false);
+  assert.equal(schemas.WeeklyPlanChangeRequest.properties.expectedRevision.pattern, "^[a-f0-9]{64}$");
+  assert.equal(schemas.WeeklyPlan.properties.revision.pattern, schemas.WeeklyPlanChangeRequest.properties.expectedRevision.pattern);
   assert.deepEqual(Object.keys(schemas.WeeklyPlan.properties).sort(), [
-    "dates", "draftReady", "endMinute", "isPlus", "location", "occurrenceDate",
+    "dates", "draftReady", "endMinute", "isPlus", "location", "occurrenceDate", "revision",
     "skippedLocalDate", "sourceId", "sourceToken", "startMinute", "status", "timeZone", "title",
   ]);
   assert.deepEqual(schemas.WeeklyPlanChangeEnvelope.properties.data.properties.createdPollToken.type, ["string", "null"]);

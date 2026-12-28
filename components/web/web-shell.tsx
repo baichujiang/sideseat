@@ -151,7 +151,7 @@ export function WebShell({
   }
   return (
     <UserContext.Provider value={user}>
-      <div className="sw-app">
+      <div className="sw-app" key={user.webSessionId} data-sideseat-session={user.webSessionId}>
         <aside className="sw-sidebar">
           <Link
             href="/web/together"

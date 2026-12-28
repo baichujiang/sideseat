@@ -1,4 +1,5 @@
 "use client";
+import { bindRenderedWebSession } from "@/lib/auth/rendered-web-session";
 import { useCallback, useEffect, useRef, useState } from "react";
 export class WebApiError extends Error {
   constructor(
@@ -32,6 +33,7 @@ export async function webEnvelope<T>(
     "X-SideSeat-Flexible-Timing": "1",
     "X-SideSeat-Discovery-Matching": "1",
   });
+  bindRenderedWebSession(headers, path, method);
   if (method !== "GET") headers.set("Idempotency-Key", idempotencyKey ?? crypto.randomUUID());
   if (body !== undefined) headers.set("Content-Type", "application/json");
   // Web sessions use the shared HttpOnly cookie; an expired in-memory native JWT

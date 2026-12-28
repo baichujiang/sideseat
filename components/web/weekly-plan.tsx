@@ -73,8 +73,9 @@ export function WeeklyPlanEntry({ token }: { token: string }) {
 function WeeklyDialog({ token, close, onManual }: { token: string; close: () => void; onManual?: () => void }) {
   const { data: plan, error, setData, reload } = useWebResource<WeeklyPlan>(weeklyPath(token), 0);
   const [pending, setPending] = useState<WeeklyPlanChange["action"] | null>(null);
-  const [confirmation, setWarning] = useState<{ action: "SKIP" | "STOP"; date: string } | null>(null);
-  const warning = confirmation && confirmation.date === plan?.occurrenceDate ? confirmation.action : null;
+  const [confirmation, setWarning] = useState<{ action: "SKIP" | "STOP"; date: string; revision?: string } | null>(null);
+  const warning = confirmation && confirmation.date === plan?.occurrenceDate && confirmation.revision === plan?.revision
+    ? confirmation.action : null;
   const [issue, setIssue] = useState("");
   const router = useRouter();
 
@@ -84,7 +85,7 @@ function WeeklyDialog({ token, close, onManual }: { token: string; close: () => 
     setPending(action);
     try {
       const result = await webRequest<WeeklyPlanResult>(weeklyPath(plan.sourceToken), "POST", {
-        action, occurrenceDate: plan.occurrenceDate,
+        action, occurrenceDate: plan.occurrenceDate, expectedRevision: plan.revision,
       } satisfies WeeklyPlanChange);
       setData(result.plan);
       setWarning(null);
@@ -143,10 +144,10 @@ function WeeklyDialog({ token, close, onManual }: { token: string; close: () => 
               <div className={styles.actions}>
                 {plan.isPlus && preview && <button className="sw-button sw-primary" disabled={!!pending} onClick={() => void act("ENABLE")}>开启每周草稿</button>}
                 {plan.draftReady && <button className="sw-button sw-primary" disabled={!!pending} onClick={() => void act("CONFIRM")}>确认创建新计划</button>}
-                {plan.draftReady && <button className="sw-button" disabled={!!pending} onClick={() => setWarning({ action: "SKIP", date: plan.occurrenceDate })}>跳过本期</button>}
+                {plan.draftReady && <button className="sw-button" disabled={!!pending} onClick={() => setWarning({ action: "SKIP", date: plan.occurrenceDate, revision: plan.revision })}>跳过本期</button>}
                 {paused && plan.isPlus && <button className="sw-button sw-primary" disabled={!!pending} onClick={() => void act("RESUME")}>恢复每周草稿</button>}
                 {!preview && !paused && <button className="sw-button" disabled={!!pending} onClick={() => void act("PAUSE")}>暂停</button>}
-                {!preview && <button className="sw-button sw-danger" disabled={!!pending} onClick={() => setWarning({ action: "STOP", date: plan.occurrenceDate })}>停止</button>}
+                {!preview && <button className="sw-button sw-danger" disabled={!!pending} onClick={() => setWarning({ action: "STOP", date: plan.occurrenceDate, revision: plan.revision })}>停止</button>}
                 {(preview || !plan.isPlus) && <button className="sw-button" disabled={!!pending} onClick={() => { close(); if (onManual) onManual(); else router.push("/web/plans?create=1"); }}>免费手动发起</button>}
               </div>
             </>

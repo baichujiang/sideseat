@@ -25185,6 +25185,11 @@
           "sourceId"
         ],
         "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Opaque non-authorizing snapshot for same-week edits."
+          },
           "sourceToken": {
             "type": "string"
           },
@@ -25294,6 +25299,11 @@
           "occurrenceDate"
         ],
         "properties": {
+          "expectedRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Echo the revision shown for this action. Superseded writes return 409. Optional for older clients."
+          },
           "action": {
             "type": "string",
             "enum": [

@@ -56,6 +56,10 @@ test("Explicit examples reach ordinary and QA readers without exposing hidden QA
       }
     }
     assert.equal((await listExploreIntents(unverified, 5)).intents.length, 0);
+    await db.user.update({ where: { id: unverified }, data: { verifiedStudent: true } });
+    assert.equal((await listExploreIntents(unverified, 5)).intents.length, 5, "a return after verification uses fresh eligibility");
+    await db.user.update({ where: { id: unverified }, data: { verifiedStudent: false } });
+    assert.equal((await listExploreIntents(unverified, 5)).intents.length, 0, "a prior successful load grants no lasting access");
     const tum = EXPLORE_EXAMPLE_AUTHORS[0];
     const paused = exploreExampleIntentId(tum.id, "coffee");
     await db.weeklyIntent.update({ where: { id: paused }, data: { status: "PAUSED" } });

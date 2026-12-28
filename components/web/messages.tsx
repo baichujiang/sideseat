@@ -334,6 +334,17 @@ export function MessagesPage() {
     </>
   );
 }
+type ChatSendAttempt = {
+  key: string;
+  session: string | null;
+  message: { type: "TEXT"; body: string; revision: number } |
+    { type: "IMAGE"; file: File; uploadKey: string; url?: string };
+};
+
+function renderedChatSession() {
+  return document.querySelector("[data-sideseat-session]")?.getAttribute("data-sideseat-session") ?? null;
+}
+
 function ChatThread({
   connectionId,
   refreshInbox,
@@ -345,9 +356,13 @@ function ChatThread({
     router = useRouter();
   const [data, setData] = useState<ChatData | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [readError, setReadError] = useState("");
+  const [failedSend, setFailedSend] = useState<{ attempt: ChatSendAttempt; reason: string } | null>(null);
+  const activeSend = useRef<AbortController | null>(null);
   const windowRef = useRef<MessageWindow<ChatMessage> | null>(null);
   const activeRequest = useRef<AbortController | null>(null);
   const followLatest = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
   const scrollAnchor = useRef<{ node: HTMLElement; top: number } | null>(null);
   const draftRevision = useRef(0);
   const [text, setText] = useState(""),
@@ -362,7 +377,8 @@ function ChatThread({
     [loadingEarlier, setLoadingEarlier] = useState(false);
   const scroll = useRef<HTMLDivElement>(null),
     file = useRef<HTMLInputElement>(null),
-    lastID = useRef<string | null>(null);
+    lastReadID = useRef<string | null>(null),
+    pendingRead = useRef<{ id: string; controller: AbortController } | null>(null);
   const messages = data?.messages ?? [];
 
   const load = useCallback(async (older = false) => {
@@ -405,6 +421,10 @@ function ChatThread({
         windowRef.current = null;
         setData(null);
         setDirect(null);
+        activeSend.current?.abort();
+        activeSend.current = null;
+        setFailedSend(null);
+        setSending(false);
         setText("");
         if (cause.status === 401) window.location.assign("/web/login");
       }
@@ -422,12 +442,18 @@ function ChatThread({
     void load();
     const timer = window.setInterval(reload, 5000);
     window.addEventListener("focus", reload);
+    document.addEventListener("visibilitychange", reload);
     window.addEventListener("sideseat:web-refresh", reload);
     return () => {
+      activeSend.current?.abort();
+      activeSend.current = null;
+      pendingRead.current?.controller.abort();
+      pendingRead.current = null;
       activeRequest.current?.abort();
       activeRequest.current = null;
       window.clearInterval(timer);
       window.removeEventListener("focus", reload);
+      document.removeEventListener("visibilitychange", reload);
       window.removeEventListener("sideseat:web-refresh", reload);
     };
   }, [load]);
@@ -442,59 +468,86 @@ function ChatThread({
     }
   }, [data?.messages]);
   useEffect(() => {
+    // A cached window may reuse the same messages after a successful reload.
+    // Retry an unacknowledged receipt on that reload, never on a hidden page.
     const id = data?.messages.at(-1)?.id;
-    if (!id || id === lastID.current) return;
-    lastID.current = id;
-    if (document.visibilityState === "visible")
-      void webRequest(`/api/v1/connections/${connectionId}/read`, "POST")
-        .then(() => refreshInbox())
-        .catch((cause) => setError(messageOf(cause)));
-  }, [data?.messages, connectionId, refreshInbox]);
-  async function send(body: { type: "TEXT"; body: string } | { type: "IMAGE"; imageUrl: string }) {
+    const view = scroll.current;
+    // Loading a newer window while reading history does not mean the last
+    // message has reached the viewport. Recheck on return to the bottom.
+    if (!atBottom || !view || !view.clientHeight ||
+        view.scrollHeight - view.scrollTop - view.clientHeight > 2) return;
+    if (!id || document.visibilityState !== "visible" || lastReadID.current === id ||
+        pendingRead.current?.id === id) return;
+    pendingRead.current?.controller.abort();
+    const controller = new AbortController();
+    pendingRead.current = { id, controller };
+    void webRequest(`/api/v1/connections/${connectionId}/read`, "POST", undefined, controller.signal)
+      .then(() => {
+        if (controller.signal.aborted) return;
+        lastReadID.current = id;
+        setReadError("");
+        refreshInbox();
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setReadError("未能同步已读状态，请重试。");
+      })
+      .finally(() => {
+        if (pendingRead.current?.controller === controller) pendingRead.current = null;
+      });
+  }, [data, connectionId, refreshInbox, atBottom]);
+  function sendText() {
     const revision = draftRevision.current;
+    const previous = failedSend?.attempt;
+    if (previous?.message.type === "TEXT" && previous.message.revision === revision) {
+      return send(previous);
+    }
+    return send({ key: crypto.randomUUID(), session: renderedChatSession(),
+      message: { type: "TEXT", body: text.trim(), revision } });
+  }
+  async function send(attempt: ChatSendAttempt) {
+    if (activeSend.current) return;
+    const controller = new AbortController();
+    activeSend.current = controller;
     setSending(true);
     setError("");
+    setFailedSend(null);
+    const currentSession = () => {
+      if (attempt.session !== renderedChatSession()) throw new Error("登录状态已变更，请重新打开对话。");
+    };
+    let message = attempt.message;
     try {
-      await webRequest(
-        `/api/v1/connections/${connectionId}/messages`,
-        "POST",
-        body,
-      );
-      if (body.type === "TEXT" && revision === draftRevision.current) setText("");
+      currentSession();
+      if (message.type === "IMAGE" && !message.url) {
+        const form = new FormData();
+        form.set("file", message.file);
+        const response = await apiFetch(`/api/connections/${connectionId}/chat-images`, {
+          method: "POST", headers: { "Idempotency-Key": message.uploadKey },
+          body: form, signal: controller.signal,
+        });
+        const payload = await response.json();
+        if (!response.ok || !payload.data?.url)
+          throw new Error(typeof payload.error === "string" ? payload.error : "图片上传失败。");
+        message = { ...message, url: payload.data.url };
+      }
+      if (controller.signal.aborted) return;
+      currentSession();
+      const body = message.type === "TEXT" ? { type: "TEXT", body: message.body }
+        : { type: "IMAGE", imageUrl: message.url };
+      await webRequest(`/api/v1/connections/${connectionId}/messages`, "POST", body, controller.signal, attempt.key);
+      if (controller.signal.aborted) return;
+      currentSession();
+      if (message.type === "TEXT" && message.revision === draftRevision.current) setText("");
       followLatest.current = true;
       refreshWebData();
-      return true;
     } catch (cause) {
-      setError(messageOf(cause));
-      return false;
+      if (controller.signal.aborted) return;
+      if (attempt.session !== renderedChatSession()) setError("登录状态已变更，请重新打开对话。");
+      else setFailedSend({ attempt: { ...attempt, message }, reason: messageOf(cause) });
     } finally {
-      setSending(false);
-    }
-  }
-  async function image(selected: File) {
-    setSending(true);
-    setError("");
-    try {
-      const form = new FormData();
-      form.set("file", selected);
-      const response = await apiFetch(
-        `/api/connections/${connectionId}/chat-images`,
-        {
-          method: "POST",
-          headers: { "Idempotency-Key": crypto.randomUUID() },
-          body: form,
-        },
-      );
-      const payload = await response.json();
-      if (!response.ok)
-        throw new Error(
-          typeof payload.error === "string" ? payload.error : "图片上传失败。",
-        );
-      await send({ type: "IMAGE", imageUrl: payload.data.url });
-    } catch (cause) {
-      setError(messageOf(cause));
-    } finally {
-      setSending(false);
+      if (activeSend.current === controller) {
+        activeSend.current = null;
+        setSending(false);
+      }
     }
   }
   return (
@@ -576,10 +629,16 @@ function ChatThread({
           ) : null}
         </div>
       </header>
-      <ErrorNotice message={error || loadError} retry={() => void load()} />
+      {failedSend ? (
+        <ErrorNotice message={failedSend.reason}
+          retryLabel={failedSend.attempt.message.type === "IMAGE" ? "重试原图" : "重试原消息"}
+          retry={() => void send(failedSend.attempt)} />
+      ) : <ErrorNotice message={error || loadError || readError} retry={() => void load()} />}
       <div className="sw-chat-scroll" ref={scroll} onScroll={event => {
         const view = event.currentTarget;
-        followLatest.current = view.scrollHeight - view.scrollTop - view.clientHeight < 48;
+        const remaining = view.scrollHeight - view.scrollTop - view.clientHeight;
+        followLatest.current = remaining < 48;
+        setAtBottom(remaining <= 2);
       }}>
         {!data && !loadError ? (
           <Loading />
@@ -691,7 +750,7 @@ function ChatThread({
         className="sw-chat-composer"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!sending && text.trim()) void send({ type: "TEXT", body: text.trim() });
+          if (!sending && text.trim()) void sendText();
         }}
       >
         <div className="sw-chat-tools">
@@ -718,7 +777,8 @@ function ChatThread({
             type="file"
             accept="image/jpeg,image/png,image/webp"
             onChange={(event) => {
-              if (event.target.files?.[0]) void image(event.target.files[0]);
+              if (event.target.files?.[0]) void send({ key: crypto.randomUUID(), session: renderedChatSession(),
+                message: { type: "IMAGE", file: event.target.files[0], uploadKey: crypto.randomUUID() } });
               event.target.value = "";
             }}
           />
@@ -737,7 +797,7 @@ function ChatThread({
             ) {
               event.preventDefault();
               if (text.trim() && !sending)
-                void send({ type: "TEXT", body: text.trim() });
+                void sendText();
             }
           }}
         />

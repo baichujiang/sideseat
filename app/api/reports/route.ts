@@ -63,6 +63,7 @@ export async function POST(request: Request) {
     // trust the reporter on `reportedUserId` but still verify via the
     // message's owner when a messageId is supplied (keeps `reportedUserId`
     // honest even if the client lies).
+    let connectionId = values.connectionId;
     let verifiedMessageId: string | null = null;
     let verifiedCourseRoomMessageId: string | null = null;
     let verifiedGroupChatMessageId: string | null = null;
@@ -79,9 +80,11 @@ export async function POST(request: Request) {
             OR: [{ userAId: user.id }, { userBId: user.id }],
           },
         },
-        select: { id: true, senderId: true },
+        select: { id: true, senderId: true, connectionId: true },
       });
       if (!msg) return error("Message not found.", 404);
+      // The reporting sheet may outlive the selected conversation.
+      connectionId = msg.connectionId;
       verifiedMessageId = msg.id;
       reportedUserId = msg.senderId;
     } else if (values.courseRoomMessageId) {
@@ -151,8 +154,8 @@ export async function POST(request: Request) {
       data: {
         reporterId: user.id,
         reportedUserId,
-        connectionId: values.connectionId,
-        invitationId: values.invitationId,
+        connectionId,
+        invitationId: verifiedMessageId ? undefined : values.invitationId,
         messageId: verifiedMessageId,
         courseRoomMessageId: verifiedCourseRoomMessageId,
         groupChatMessageId: verifiedGroupChatMessageId,

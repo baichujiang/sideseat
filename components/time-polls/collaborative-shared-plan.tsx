@@ -52,7 +52,9 @@ export function CollaborativeSharedPlan({ token, state, language, setLanguage, r
           {!recoveryPage ? <><a href={`sideseat://time-polls/${encodeURIComponent(token)}`}>App<ArrowUpRight size={13} aria-hidden /></a><Link href={`/web/plans/${encodeURIComponent(token)}`}>{t("用账号参与", "Sign in")}<ArrowUpRight size={13} aria-hidden /></Link></> : null}
         </nav>
       </header>
-      <div className={styles.intro}><span>{phase}</span><h1>{poll.title}</h1>{collecting ? <p>{t("选你倾向的，可多选。最后由发起人确认。", "Choose your preferences. The organizer decides the final arrangement.")}</p> : null}</div>
+      <div className={styles.intro}><span>{phase}</span><h1>{poll.title}</h1>
+        {poll.phase === "EXPIRED" ? <p role="status">{t("计划在确认前已过期，未添加到任何日历。", "This plan expired before confirmation. No calendar entries were added.")}</p> : null}
+        {collecting ? <p>{t("选你倾向的，可多选。最后由发起人确认。", "Choose your preferences. The organizer decides the final arrangement.")}</p> : null}</div>
       {state.error ? <p className={styles.error} role="alert">{pollError(language, state.error)} {state.retryReply && canReply ? <button type="button" className="underline" disabled={disabled} onClick={() => { if (requireName()) void state.retryReply?.(name); }}>{t("重试保存", "Retry save")}</button> : null}</p> : null}
       {!closed ? pendingName || state.editingName ? <div className={styles.identity}>
         <label htmlFor="collaboration-name">{t("你的名字", "Your name")}</label>
@@ -67,7 +69,7 @@ export function CollaborativeSharedPlan({ token, state, language, setLanguage, r
       </div> : null}
 
       {collecting ? <>
-        <CollaborationOptions poll={poll} selected={state.optionIds} onChange={ids => { state.saveOptionSelection(ids); setNotice(""); }} disabled={disabled || state.editingName} language={language} onSuggest={async (kind, value) => {
+        <CollaborationOptions key={editorPoll.viewerId} poll={poll} selected={state.optionIds} onChange={ids => { state.saveOptionSelection(ids); setNotice(""); }} disabled={disabled || state.editingName} language={language} onSuggest={async (kind, value) => {
           if (!requireName()) return false;
           const result = await state.suggestOption(kind, value, name);
           if (result) setNotice(t("提议已添加", "Suggestion added"));
@@ -85,7 +87,7 @@ export function CollaborativeSharedPlan({ token, state, language, setLanguage, r
                   : t("已回复：这些时间都不行", "You replied that none of these times work")}
             </p>
           )}
-          {collaboration.time ? <AvailabilityEditor poll={editorPoll} selected={state.selected} onChange={ids => { state.saveSelection(ids); setNotice(""); }} onEditingChange={state.setEditingAvailability} disabled={disabled || state.editingName} language={language} /> : <p className={styles.fixed}>{time}<small>{poll.timeZone}</small></p>}
+          {collaboration.time ? <AvailabilityEditor key={editorPoll.viewerId} poll={editorPoll} selected={state.selected} onChange={ids => { state.saveSelection(ids); setNotice(""); }} onEditingChange={state.setEditingAvailability} disabled={disabled || state.editingName} language={language} /> : <p className={styles.fixed}>{time}<small>{poll.timeZone}</small></p>}
         </section>
       </> : <dl className={styles.arrangement}>
         <div><dt><Sparkles size={15} aria-hidden />{t("活动", "Activity")}</dt><dd>{collaboration.activityType || poll.title}</dd></div>

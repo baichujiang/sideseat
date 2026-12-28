@@ -65,7 +65,7 @@ export async function lockWebPushSession(tx: Prisma.TransactionClient, request: 
   return session ?? null;
 }
 
-async function getUserFromRefreshCookie() {
+async function getUserFromRefreshCookie(expectedPageSession: string | null) {
   const cookieStore = await cookies();
   const token = readRefreshRaw(cookieStore);
 
@@ -78,9 +78,14 @@ async function getUserFromRefreshCookie() {
   const tokenHash = hashToken(token);
   const now = new Date();
   const user = await prisma.user.findFirst({
-    where: { sessions: { some: { tokenHash, clientKind: "WEB", revokedAt: null, expiresAt: { gt: now } } } },
+    where: { sessions: { some: {
+      tokenHash, clientKind: "WEB", revokedAt: null, expiresAt: { gt: now },
+      ...(expectedPageSession !== null && { id: expectedPageSession }),
+    } } },
   });
 
+  // A stale tab must not discard the new login's cookie on a mismatch.
+  if (!user && expectedPageSession !== null) return null;
   if (!user) {
     await prisma.session.deleteMany({ where: { tokenHash, clientKind: "WEB", expiresAt: { lte: now } } }).catch(() => {
       /* Expired rows can be collected later. */
@@ -187,6 +192,7 @@ export async function destroySession(expectedUserId?: string, expectedSessionId?
 export const getSessionUser = cache(async function getSessionUser() {
   try {
     const headerList = await headers();
+    const expectedPageSession = headerList.get("x-sideseat-page-session");
     const auth = headerList.get("authorization");
     if (auth && /^Bearer(?:\s|$)/i.test(auth)) {
       // An explicit bearer credential is authoritative. Never silently fall
@@ -194,6 +200,10 @@ export const getSessionUser = cache(async function getSessionUser() {
       const identity = await verifyAccessToken(auth.slice(6).trim());
       if (!identity) return null;
       const { binding, userId } = identity;
+      if (expectedPageSession !== null) {
+        if (binding.kind !== "WEB" || expectedPageSession !== binding.sessionId) return null;
+        return await getUserFromRefreshCookie(expectedPageSession);
+      }
       const now = new Date();
       return await prisma.user.findFirst({
         where: {
@@ -208,7 +218,7 @@ export const getSessionUser = cache(async function getSessionUser() {
       });
     }
 
-    const fromCookie = await getUserFromRefreshCookie();
+    const fromCookie = await getUserFromRefreshCookie(expectedPageSession);
     if (fromCookie) {
       return fromCookie;
     }

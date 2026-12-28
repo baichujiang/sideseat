@@ -19,7 +19,7 @@ test("expired invitations and collections close in API and guest UI without cale
       ...(mode === "FIXED" ? { fixedStart: `${future}T12:00:00Z`, durationMinutes: 60 } : {}),
     } });
     expect(result.status()).toBe(201); const poll = (await result.json()).data; polls.push(poll.token);
-    const context = await browser.newContext({ baseURL });
+    const context = await browser.newContext({ baseURL, locale: "zh-CN" });
     const page = await context.newPage();
     const path = `/api/public/time-polls/${poll.token}`;
     const joined = await context.request.post(`${path}/participant`, { data: { displayName: "Expiry guest" } });
@@ -35,7 +35,26 @@ test("expired invitations and collections close in API and guest UI without cale
     expect((await context.request.put(`${path}/${mode === "FIXED" ? "invitation-response" : "response"}`, { data: mode === "FIXED"
       ? { participantId, version: 1, status: "ACCEPTED" } : { participantId, displayName: "Expiry guest", slotIds: [0, 1] } })).status()).toBe(409);
     expect((await request.patch(`/api/v1/time-polls/${poll.token}/display-name`, { headers, data: { displayName: "Changed" } })).status()).toBe(409);
-    expect((await context.request.post(`${path}/participant`, { data: { displayName: "Too late" } })).status()).toBe(409);
+    // A guest cookie resumes a read-only identity. It must not create, rename, or switch the guest.
+    const resume = await context.request.post(`${path}/participant`, { data: { displayName: "Too late" } });
+    expect(resume.status()).toBe(200);
+    expect((await resume.json()).data).toMatchObject({
+      resumed: true, viewerId: participantId, phase: "EXPIRED", myDisplayName: "Expiry guest",
+    });
+    const another = await context.request.post(`${path}/participant`, { data: { displayName: "Too late", newParticipant: true } });
+    expect(another.status()).toBe(409);
+    const rename = await context.request.patch(`${path}/participant`, { data: { participantId, displayName: "Too late" } });
+    expect(rename.status()).toBe(409);
+    const fresh = await browser.newContext({ baseURL });
+    try {
+      expect((await fresh.request.post(`${path}/participant`, { data: { displayName: "Too late" } })).status()).toBe(409);
+    } finally {
+      await fresh.close();
+    }
+    expect(await db.timePollGuest.findMany({
+      where: { poll: { token: poll.token } }, select: { id: true, displayName: true },
+    })).toEqual([{ id: participantId, displayName: "Expiry guest" }]);
+    expect((await (await context.request.get(path)).json()).data.viewerId).toBe(participantId);
     await page.goto(`/time-polls/${poll.token}`);
     await expect(page.getByRole("heading", { name: "计划已过期", exact: true })).toBeVisible();
     await expect(page.getByRole("status")).toContainText("未添加到任何日历");

@@ -345,6 +345,32 @@ test("An in-flight read receipt cannot mark a closed or deleted conversation", {
   }
 });
 
+test("Switching conversations before reporting a withdrawn message keeps its original thread and author", { skip: !local }, async t => {
+  const { prisma, headers, authenticate, account, a, b } = await accounts(t);
+  const c = await account();
+  const reports = await import("../../app/api/reports/route");
+  const thread = await prisma.connection.create({ data: { userAId: a.id, userBId: b.id } });
+  const unrelated = await prisma.connection.create({ data: { userAId: a.id, userBId: c.id } });
+  const original = await prisma.message.create({ data: {
+    senderId: b.id, connectionId: thread.id, body: "old content", deletedAt: new Date(),
+  } });
+  await authenticate(a.id);
+  const write = () => reports.POST(new Request("http://localhost/api/reports", {
+    method: "POST", headers,
+    body: JSON.stringify({
+      messageId: original.id, connectionId: unrelated.id, reportedUserId: c.id, reason: "SPAM",
+    }),
+  }));
+  assert.equal((await write()).status, 201);
+  const saved = await prisma.report.findFirstOrThrow({ where: { reporterId: a.id } });
+  assert.equal(saved.reportedUserId, b.id);
+  assert.equal(saved.connectionId, thread.id);
+  assert.equal(saved.messageId, original.id);
+  await authenticate(c.id);
+  assert.equal((await write()).status, 404);
+  assert.equal(await prisma.report.count({ where: { messageId: original.id } }), 1);
+});
+
 test("Unblocking one of two namesakes preserves the other blocks and never reopens a direct conversation", { skip: !local }, async t => {
   const { prisma, headers, authenticate, account, a, b } = await accounts(t);
   const namesake = await account();

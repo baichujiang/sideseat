@@ -210,10 +210,35 @@ test("a host can distinguish preference-only, unavailable and available replies 
         const responseStatus = guest.getByTestId("availability-response-status");
         const responseText = slots === undefined ? "还未填写空闲时间" : slots.length ? "已提交空闲" : "已回复：这些时间都不行";
         await expect(responseStatus).toHaveText(responseText);
+        await guest.getByRole("button", { name: "提议其他地点", exact: true }).click();
+        await guest.locator("#collaboration-LOCATION").fill("未发送的地点");
+        if (slots?.length) {
+          // A round trip leaves a private undo snapshot even after the
+          // selected cells match the last saved response again.
+          await guest.getByTestId("time-poll-cell-4").click();
+          await guest.getByTestId("time-poll-cell-4").click();
+          await expect(guest.getByTestId("time-poll-undo")).toBeEnabled();
+        }
         await guest.getByRole("button", { name: "其他人填写", exact: true }).click();
+        await expect(guest.getByTestId("time-poll-undo")).toBeDisabled();
+        await expect(guest.locator("#collaboration-LOCATION")).toHaveCount(0);
         await expect(guest.locator("#collaboration-name")).toHaveValue("");
         await expect(responseStatus).toHaveCount(0);
+        await guest.reload();
+        await expect(guest.locator("#collaboration-name")).toHaveValue("");
+        await expect(guest.getByRole("button", { name: /北区/ })).toHaveAttribute("aria-pressed", "false");
+        await expect(guest.getByTestId("time-poll-cell-0")).toHaveAttribute("aria-pressed", "false");
+        await guest.getByRole("button", { name: /南区/ }).click();
+        await guest.getByTestId("time-poll-cell-4").click();
+        await guest.reload();
+        await expect(guest.getByRole("button", { name: /南区/ })).toHaveAttribute("aria-pressed", "true");
+        await expect(guest.getByTestId("time-poll-cell-4")).toHaveAttribute("aria-pressed", "true");
+        await expect(guest.getByTestId("time-poll-cell-0")).toHaveAttribute("aria-pressed", "false");
         await guest.getByRole("button", { name: "取消", exact: true }).click();
+        await expect(guest.getByRole("button", { name: /北区/ })).toHaveAttribute("aria-pressed", "true");
+        await expect(guest.getByRole("button", { name: /南区/ })).toHaveAttribute("aria-pressed", "false");
+        await expect(guest.getByTestId("time-poll-cell-4")).toHaveAttribute("aria-pressed", "false");
+        await expect(guest.getByTestId("time-poll-cell-0")).toHaveAttribute("aria-pressed", String(!!slots?.length));
         await expect(responseStatus).toHaveText(responseText);
       } finally {
         await guest.close();
@@ -317,6 +342,130 @@ test("same-name guests recover only their own votes before a closed four-of-five
     expect((await fixed.json()).data).toMatchObject({ phase: "INVITING", invitationVersion: 1 });
   } finally {
     await Promise.all(clients.map(client => client.dispose()));
+    if (creatorId) await db.user.deleteMany({ where: { id: creatorId, username } });
+    await db.$disconnect();
+  }
+});
+
+test("a late creation receipt leaves a newer plan draft in another tab intact", async ({ baseURL, page }) => {
+  assertLocalTestDatabase();
+  expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
+  const db = new PrismaClient();
+  const username = "planqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
+  let creatorId: string | undefined;
+  const second = await page.context().newPage();
+  let release!: () => void;
+  const paused = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const signup = await page.request.post("/api/auth/signup", { data: {
+      username, password: `QA-${randomUUID()}!`, displayName: "主办人",
+      school: "TUM", studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+    } });
+    expect(signup.status()).toBe(201);
+    creatorId = (await signup.json()).data.userId as string;
+    await page.goto("/web/plans?create=1");
+    await page.getByPlaceholder("想约大家做什么？").fill("第一场预约");
+    // Delay the receipt only after the backend has committed the first plan.
+    await page.route("**/api/v1/time-polls", async route => {
+      if (route.request().method() !== "POST") return route.continue();
+      const response = await route.fetch();
+      await paused;
+      await route.fulfill({ response });
+    });
+    await page.getByTestId("activity-create-submit").click();
+    await expect.poll(() => db.timePoll.count({ where: { creatorId, title: "第一场预约" } })).toBe(1);
+    const first = await db.timePoll.findFirstOrThrow({ where: { creatorId, title: "第一场预约" } });
+    await second.goto("/web/plans?create=1");
+    const title = second.getByPlaceholder("想约大家做什么？");
+    await expect(title).toHaveValue("第一场预约");
+    await title.fill("第二场草稿");
+    await expect(second.getByText("草稿已保存", { exact: true })).toBeVisible();
+    release();
+    await expect(page).toHaveURL(new RegExp("/web/plans/" + first.token));
+    await second.reload();
+    await expect(title).toHaveValue("第二场草稿");
+    expect(await db.timePoll.count({ where: { creatorId } })).toBe(1);
+  } finally {
+    release();
+    await second.close();
+    if (creatorId) await db.user.deleteMany({ where: { id: creatorId, username } });
+    await db.$disconnect();
+  }
+});
+
+test("an anonymous tab never writes into another tab’s newly created guest", async ({ baseURL, browser, request }) => {
+  assertLocalTestDatabase();
+  expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
+  const db = new PrismaClient();
+  const username = "planqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
+  let creatorId: string | undefined;
+  const context = await browser.newContext({ baseURL, locale: "zh-CN" });
+  try {
+    const signup = await request.post("/api/auth/signup", { data: {
+      username, password: `QA-${randomUUID()}!`, displayName: "主办人",
+      school: "TUM", studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+    } });
+    expect(signup.status()).toBe(201);
+    const { userId, accessToken } = (await signup.json()).data;
+    creatorId = userId;
+    const pending = await context.newPage();
+    const first = await context.newPage();
+    for (const collaborative of [false, true]) {
+      const create = await request.post("/api/v1/time-polls", {
+        headers: { Authorization: "Bearer " + accessToken, "Idempotency-Key": randomUUID() },
+        data: {
+          title: "球局", timeZone: "Europe/Berlin", startMinute: 540, endMinute: 720,
+          dates: [new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)],
+          ...(collaborative ? { collaboration: {
+            activity: false, location: true, time: true, activityType: "网球", activityOptions: [], locationOptions: ["北区"],
+          } } : {}),
+        },
+      });
+      expect(create.status()).toBe(201);
+      const { token } = (await create.json()).data;
+      const path = "/api/public/time-polls/" + token;
+      const nickname = collaborative ? "#collaboration-name" : "#poll-nickname";
+      const success = collaborative ? "已提交选择" : "已提交空闲";
+      // Both tabs start with no cookie and the same name. Neither value establishes identity.
+      await pending.goto("/time-polls/" + token);
+      await pending.locator(nickname).fill("小安");
+      await pending.getByTestId("time-poll-cell-2").click();
+      if (collaborative) await pending.getByRole("button", { name: /北区/ }).click();
+      await first.goto("/time-polls/" + token);
+      await first.locator(nickname).fill("小安");
+      await expect(first.getByTestId("time-poll-cell-2")).toHaveAttribute("aria-pressed", "false");
+      await first.getByTestId("time-poll-cell-0").click();
+      await first.getByTestId("availability-submit").click();
+      await expect(first.getByText(success, { exact: true })).toBeVisible();
+      const original = (await (await first.request.get(path)).json()).data;
+      expect(original.mySlotIds).toEqual([0, 1]);
+
+      const resume = pending.waitForResponse(r => r.url().endsWith(path + "/participant") && r.request().method() === "POST");
+      await pending.getByTestId("availability-submit").click();
+      expect((await (await resume).json()).data).toMatchObject({ resumed: true, viewerId: original.viewerId });
+      await expect(pending.getByRole("alert").filter({ hasText: "填写人已变更，本次未提交" })).toBeVisible();
+      await expect(pending.getByTestId("time-poll-cell-2")).toHaveAttribute("aria-pressed", "true");
+      const responses = () => db.timePollResponse.findMany({
+        where: { poll: { token }, guestId: { not: null } }, select: { guestId: true, slotIds: true },
+      });
+      const saved = { guestId: original.viewerId, slotIds: [0, 1] };
+      expect(await responses()).toEqual([saved]);
+
+      await pending.reload();
+      await pending.getByRole("button", { name: "其他人填写", exact: true }).click();
+      await pending.locator(nickname).fill("小安");
+      await expect(pending.getByTestId("time-poll-cell-0")).toHaveAttribute("aria-pressed", "false");
+      await expect(pending.getByTestId("time-poll-cell-2")).toHaveAttribute("aria-pressed", "true");
+      if (collaborative) await expect(pending.getByRole("button", { name: /北区/ })).toHaveAttribute("aria-pressed", "true");
+      await pending.getByTestId("availability-submit").click();
+      await expect(pending.getByText(success, { exact: true })).toBeVisible();
+      const second = (await (await pending.request.get(path)).json()).data;
+      expect(second.viewerId).not.toBe(original.viewerId);
+      expect(await responses()).toEqual(expect.arrayContaining([saved, { guestId: second.viewerId, slotIds: [2, 3] }]));
+      expect(await db.timePollGuest.count({ where: { poll: { token } } })).toBe(2);
+    }
+  } finally {
+    await context.close();
     if (creatorId) await db.user.deleteMany({ where: { id: creatorId, username } });
     await db.$disconnect();
   }

@@ -139,7 +139,7 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
             </details> : null}
 
             {collecting && poll.activitySelection && !choosingName ? <div ref={choosingActivity ? (node) => { table.current = node; } : undefined} className="scroll-mt-4">
-              <ActivityIdeas activity={poll.activitySelection} canEdit={!disabled && choosingActivity} busy={busy} language={language} initiallyExpanded={fixedTime && choosingActivity} onSuggest={(title, location) => requireName() ? state.suggestActivity(title, location, name) : Promise.resolve(false)} onInterest={(idea, interested) => requireName() ? state.setActivityInterest(idea, interested, name) : Promise.resolve(false)} />
+              <ActivityIdeas key={editorPoll!.viewerId} switchingParticipant={switchingParticipant} activity={poll.activitySelection} canEdit={!disabled && choosingActivity} busy={busy} language={language} initiallyExpanded={fixedTime && choosingActivity} onSuggest={(title, location) => requireName() ? state.suggestActivity(title, location, name) : Promise.resolve(false)} onInterest={(idea, interested) => requireName() ? state.setActivityInterest(idea, interested, name) : Promise.resolve(false)} />
             </div> : null}
 
             {collecting && fixedTime && !choosingName && poll.chosenStart && poll.chosenEnd ? <InvitationTimetable start={poll.chosenStart} end={poll.chosenEnd} timeZone={poll.timeZone} language={language} isDraft /> : null}
@@ -151,11 +151,12 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
                 </div>
               </div>
               {saving && needsName ? <p role="status">{t("正在创建填写记录，请稍候再修改。", "Creating your response. Wait before editing.")}</p> : null}
-              <AvailabilityEditor poll={editorPoll!} selected={selected} onChange={state.saveSelection} onEditingChange={state.setEditingAvailability} disabled={busy || (saving && needsName) || editingName} language={language} />
+              <AvailabilityEditor key={editorPoll!.viewerId} poll={editorPoll!} selected={selected} onChange={state.saveSelection} onEditingChange={state.setEditingAvailability} disabled={busy || (saving && needsName) || editingName} language={language} />
             </section> : null}
 
             {!collecting ? <section className="space-y-4 rounded-2xl border bg-background p-5 sm:p-6" data-testid="plan-invitation">
               <h2 className="text-2xl font-semibold">{poll.phase === "CONFIRMED" ? t("计划已确定", "Plan confirmed") : poll.phase === "CANCELLED" ? t("计划已取消", "Plan cancelled") : poll.phase === "EXPIRED" ? t("计划已过期", "Plan expired") : t("拟定时间，待确认", "Proposed time · awaiting confirmation")}</h2>
+              {poll.phase === "EXPIRED" ? <p role="status">{t("计划在确认前已过期，未添加到任何日历。", "This plan expired before confirmation. No calendar entries were added.")}</p> : null}
               {poll.chosenStart && poll.chosenEnd ? <section ref={table} className="scroll-mt-4">
                 <InvitationTimetable start={poll.chosenStart} end={poll.chosenEnd} timeZone={poll.timeZone} language={language} />
               </section> : null}

@@ -7,7 +7,14 @@ export type UnrepliedMessageLike = {
   type?: string | null;
 };
 
-/** True once both participants have sent at least one non-system message. */
+// Shared by the database gate and the conversation composer.
+export const GENERATED_DIRECT_MESSAGE_TYPES = ["SYSTEM", "ACTION_INTEREST_CARD", "MUTUAL_OPPORTUNITY_CARD"] as const;
+
+function countsAsReply(message: UnrepliedMessageLike): boolean {
+  return !GENERATED_DIRECT_MESSAGE_TYPES.some(type => type === message.type);
+}
+
+/** True once both people have sent a message themselves. */
 export function hasMutualDirectExchange(
   messages: UnrepliedMessageLike[],
   viewerId: string,
@@ -17,7 +24,7 @@ export function hasMutualDirectExchange(
   let viewerHasSent = false;
   let peerHasSent = false;
   for (const message of messages) {
-    if (message.type === "SYSTEM") continue;
+    if (!countsAsReply(message)) continue;
     if (message.senderId === viewerId) viewerHasSent = true;
     if (message.senderId === peerId) peerHasSent = true;
     if (viewerHasSent && peerHasSent) return true;
@@ -27,7 +34,7 @@ export function hasMutualDirectExchange(
 
 /**
  * Count viewer messages while the first-contact gate is still active.
- * SYSTEM rows do not count; soft-deleted rows should still be included.
+ * Generated context rows do not count; soft-deleted rows should still be included.
  */
 export function countUnrepliedDirectStreak(
   messagesNewestFirst: UnrepliedMessageLike[],
@@ -38,7 +45,7 @@ export function countUnrepliedDirectStreak(
   if (hasMutualDirectExchange(messagesNewestFirst, viewerId, peerId)) return 0;
   let unreplied = 0;
   for (const message of messagesNewestFirst) {
-    if (message.senderId === viewerId && message.type !== "SYSTEM") {
+    if (message.senderId === viewerId && countsAsReply(message)) {
       unreplied += 1;
     }
   }
@@ -56,7 +63,7 @@ export function shouldShowUnrepliedDirectHint(
   if (hasMutualDirectExchange(messagesNewestFirst, viewerId, peerId)) return false;
   const streak = countUnrepliedDirectStreak(messagesNewestFirst, viewerId, peerId);
   if (streak >= limit) return false;
-  const newest = messagesNewestFirst[0];
+  const newest = messagesNewestFirst.find(countsAsReply);
   if (!newest) return true;
   return newest.senderId !== peerId;
 }

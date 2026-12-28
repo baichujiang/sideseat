@@ -274,7 +274,11 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
           locationOptions: draft.open.location ? locationOptions : [],
         },
       }, undefined, submissionKey);
-      try { localStorage.removeItem(key); } catch { /* The created plan is now the authoritative copy. */ }
+      try {
+        // Another tab may already be drafting the next plan. Only retire
+        // the exact draft acknowledged by this response.
+        if (localStorage.getItem(key) === JSON.stringify(submitting)) localStorage.removeItem(key);
+      } catch { /* The created plan is now the authoritative copy. */ }
       refreshWebData();
       onCreated(result.token);
     } catch (cause) {

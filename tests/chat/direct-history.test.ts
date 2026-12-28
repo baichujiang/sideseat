@@ -40,3 +40,21 @@ test("an unchanged realtime revision avoids a history fetch", async () => {
     throw new Error("unexpected request");
   }), loaded);
 });
+
+test("failed or repeated cursors cannot truncate history before a successful retry", async () => {
+  const prior = page(1, 60);
+  const recent = page(112, 161);
+  await assert.rejects(readMessageWindow(recent, prior, async id => {
+    if (id === "112") return page(62, 111);
+    throw new Error("offline");
+  }), /offline/);
+  let reads = 0;
+  await assert.rejects(readMessageWindow(recent, prior, async () => {
+    reads += 1;
+    return recent;
+  }), /刷新/);
+  assert.equal(reads, 1);
+  assert.deepEqual(prior, page(1, 60));
+  const result = await readMessageWindow(recent, prior, async id => page(Math.max(1, Number(id) - 50), Number(id) - 1));
+  assert.deepEqual(result.messages, page(1, 161).messages);
+});

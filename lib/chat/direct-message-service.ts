@@ -9,7 +9,7 @@ import {
 } from "@prisma/client";
 
 import { RETIRED_SYSTEM_USERNAMES } from "@/lib/auth/retired-system-users";
-import { UNREPLIED_DIRECT_MESSAGE_LIMIT } from "@/lib/chat/unreplied-direct-message-limit";
+import { GENERATED_DIRECT_MESSAGE_TYPES, UNREPLIED_DIRECT_MESSAGE_LIMIT } from "@/lib/chat/unreplied-direct-message-limit";
 import { isAllowedChatImageUrl } from "@/lib/constants/chat-media";
 import { parseActionOriginSnapshot } from "@/lib/v2/action-context-snapshot";
 import { ACTION_COORDINATION_POLICY_SCHEMA_VERSION } from "@/lib/v2/action-coordination/capability";
@@ -112,14 +112,14 @@ export async function assertDirectUnrepliedSendAllowed(
       where: {
         connectionId: options.connectionId,
         senderId: options.senderId,
-        type: { notIn: [MessageType.SYSTEM, MessageType.ACTION_INTEREST_CARD, MessageType.MUTUAL_OPPORTUNITY_CARD] },
+        type: { notIn: [...GENERATED_DIRECT_MESSAGE_TYPES] },
       },
     }),
     db.message.findFirst({
       where: {
         connectionId: options.connectionId,
         senderId: peerId,
-        type: { notIn: [MessageType.SYSTEM, MessageType.ACTION_INTEREST_CARD, MessageType.MUTUAL_OPPORTUNITY_CARD] },
+        type: { notIn: [...GENERATED_DIRECT_MESSAGE_TYPES] },
       },
       select: { id: true },
     }),

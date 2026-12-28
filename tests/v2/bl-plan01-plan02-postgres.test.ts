@@ -144,6 +144,23 @@ test(
         1,
       );
 
+      // A stale device still shows the original offer after the counter was committed.
+      const stale = await fixture.track(
+        plans.acceptActionPlan({
+          actorId: fixture.responderIds[0]!,
+          revisionId: initial.revisionId,
+          idempotencyKey: "bl-plan-accept-superseded",
+          dependencies: fixture.dependencies(fixture.db[1], baseNow),
+        }),
+      );
+      assert.equal(stale.status, 409);
+      assert.equal(
+        await fixture.db[0].calendarEntry.count({
+          where: { planCommitmentId: initial.commitmentId },
+        }),
+        0,
+      );
+
       const accepted = await fixture.track(
         plans.acceptActionPlan({
           actorId: fixture.creatorId,

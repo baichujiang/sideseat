@@ -87,6 +87,84 @@ async function setup(t: TestContext) {
   return { db, cookies, login, a: ids[0], b: ids[1], sub, send, optIn, row, signOut, sent, provider, ordinary, retry };
 }
 
+test("An old settings page cannot use a later browser login or clear its cookie", { skip: !local }, async t => {
+  const { cookies, login, a, b } = await setup(t);
+  const next = createRequire(import.meta.url)("next/headers") as typeof import("next/headers");
+  const headers = new Headers();
+  t.mock.method(next, "headers", async () => headers);
+  const { getSessionUser } = await import("../../lib/auth/session");
+  const first = await login(a);
+  headers.set("X-SideSeat-Page-Session", first.sessionId);
+  assert.equal((await getSessionUser())?.id, a);
+  const nextPerson = await login(b);
+  const activeCookies = new Map(cookies);
+  assert.equal(await getSessionUser(), null);
+  assert.deepEqual(cookies, activeCookies);
+  headers.set("authorization", "Bearer " + nextPerson.token);
+  assert.equal(await getSessionUser(), null);
+  headers.set("X-SideSeat-Page-Session", nextPerson.sessionId);
+  assert.equal((await getSessionUser())?.id, b);
+  headers.delete("authorization");
+  await login(b);
+  assert.equal(await getSessionUser(), null, "same account still has a different login");
+  headers.set("X-SideSeat-Page-Session", "");
+  assert.equal(await getSessionUser(), null);
+  headers.delete("X-SideSeat-Page-Session");
+  assert.equal((await getSessionUser())?.id, b, "a legacy request still works");
+});
+
+test("Switching the browser login rejects old tutorial, privacy and support writes without touching the next person", { skip: !local }, async t => {
+  const { db, login, a, b } = await setup(t);
+  const next = createRequire(import.meta.url)("next/headers") as typeof import("next/headers");
+  const headers = new Headers({ "content-type": "application/json" });
+  t.mock.method(next, "headers", async () => headers);
+  const tutorial = await import("../../app/api/v1/me/product-tutorial/dismiss/route");
+  const privacy = await import("../../app/api/v1/me/profile/route");
+  const feedback = await import("../../app/api/v1/feedback/route");
+  // No delivery provider is used by this test, including when a developer
+  // has an otherwise configured mailbox in their environment.
+  delete process.env.RESEND_API_KEY;
+  const previous = await login(a);
+  headers.set("X-SideSeat-Page-Session", previous.sessionId);
+  const current = await login(b);
+  const firstB = await db.user.findUniqueOrThrow({ where: { id: b } });
+  const request = (path: string, method: string, body: object, key = randomUUID()) => {
+    headers.set("idempotency-key", key);
+    return new Request("http://localhost/api/v1/" + path, { method, headers, body: JSON.stringify(body) });
+  };
+  const draft = { title: "Local test", message: "Private request " + randomUUID() };
+  const key = randomUUID();
+  const post = () => feedback.POST(request("feedback", "POST", draft, key));
+  assert.equal((await tutorial.POST(request("me/product-tutorial/dismiss", "POST", {}))).status, 401);
+  assert.equal((await privacy.PATCH(request("me/profile", "PATCH", { hideFromCourseMembers: true }))).status, 401);
+  assert.equal((await post()).status, 401);
+  const lastB = await db.user.findUniqueOrThrow({ where: { id: b } });
+  assert.equal(lastB.productTutorialDismissedAt, firstB.productTutorialDismissedAt);
+  assert.equal(lastB.hideFromCourseMembers, firstB.hideFromCourseMembers);
+  assert.equal(await db.productFeedback.count({ where: { userId: b } }), 0);
+
+  headers.set("X-SideSeat-Page-Session", current.sessionId);
+  assert.equal((await tutorial.POST(request("me/product-tutorial/dismiss", "POST", {}))).status, 200);
+  assert.notEqual((await db.user.findUniqueOrThrow({ where: { id: b } })).productTutorialDismissedAt, null);
+  const restored = await login(a);
+  headers.set("X-SideSeat-Page-Session", restored.sessionId);
+  assert.equal((await db.user.findUniqueOrThrow({ where: { id: a } })).productTutorialDismissedAt, null);
+  assert.equal((await post()).status, 201);
+  const repeated = await post();
+  assert.equal(repeated.headers.get("idempotency-replayed"), "true");
+  const [saved] = await db.productFeedback.findMany({ where: { message: draft.message } });
+  assert.equal(saved.userId, a);
+  assert.equal(await db.productFeedback.count({ where: { message: draft.message } }), 1);
+  await db.productFeedbackComment.create({ data: {
+    feedbackId: saved.id, userId: b, body: "old private reply", isOfficial: false,
+  } });
+  const switched = await login(b);
+  headers.set("X-SideSeat-Page-Session", switched.sessionId);
+  const otherList = await feedback.GET(new Request("http://localhost/api/v1/feedback", { headers }));
+  assert.equal(otherList.status, 200);
+  assert.ok(!(await otherList.text()).includes(draft.message));
+});
+
 test("Legacy Web push stays paused until opt-in. Logout stops delivery even when both endpoint cleanups fail", { skip: !local }, async t => {
   const { db, a, sub, send, login, row, optIn, ordinary, retry, sent, signOut } = await setup(t);
   const old = await db.pushSubscription.create({ data: { userId: a, endpoint: sub.endpoint, ...sub.keys } });

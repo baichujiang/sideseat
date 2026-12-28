@@ -162,3 +162,71 @@ test("in-app language wins over browser language for private recovery help", asy
     expect(await page.text()).toContain(text);
   }
 });
+
+test("A stale feedback draft cannot cross accounts and a lost acknowledgement cannot duplicate it", async ({ page }) => {
+  const password = "Local-" + randomUUID() + "!";
+  const hashedPassword = await hashPassword(password);
+  const a = randomUUID(), b = randomUUID();
+  ids.push(a, b);
+  await db.user.createMany({ data: [a, b].map(id => ({
+    id, username: "qa_" + id.slice(0, 10), email: id + "@example.invalid", hashedPassword,
+    emailVerifiedAt: new Date(), onboardingComplete: true,
+  })) });
+  const login = async (id: string) => {
+    const response = await page.request.post("/api/auth/login", {
+      data: { identifier: id + "@example.invalid", password }, maxRedirects: 0,
+    });
+    expect(response.status()).toBe(200);
+    expect((await response.json()).data.userId).toBe(id);
+  };
+  const draft = "Synthetic private message " + randomUUID();
+  const openDraft = async () => {
+    await page.goto("/web/me");
+    await page.getByRole("button", { name: "帮助与反馈" }).click();
+    await page.locator('input[name="title"]').fill("Local test");
+    await page.locator('textarea[name="message"]').fill(draft);
+  };
+  const send = page.getByRole("button", { name: "提交反馈" });
+  await login(a);
+  await openDraft();
+  await login(b);
+  await send.click();
+  await expect(page.getByRole("alert").filter({ hasText: "登录已变更" })).toBeVisible();
+  expect(await db.productFeedback.count({ where: { message: draft } })).toBe(0);
+  const current = await page.request.get("/api/v1/me");
+  expect((await current.json()).data.id).toBe(b);
+
+  await login(a);
+  await openDraft();
+  let firstKey: string | null = null;
+  await page.route("**/api/v1/feedback", async route => {
+    firstKey = await route.request().headerValue("Idempotency-Key");
+    const result = await route.fetch();
+    expect(result.status()).toBe(201);
+    await route.abort();
+  }, { times: 1 });
+  await send.click();
+  await expect(page.getByRole("alert").filter({ hasText: "未收到提交确认" })).toBeVisible();
+  await expect(page.locator('textarea[name="message"]')).toHaveValue(draft);
+  const replay = page.waitForResponse(response => response.url().endsWith("/api/v1/feedback"));
+  await send.click();
+  const acknowledgement = await replay;
+  expect(firstKey).toBeTruthy();
+  expect(await acknowledgement.request().headerValue("Idempotency-Key")).toBe(firstKey);
+  expect(await acknowledgement.headerValue("Idempotency-Replayed")).toBe("true");
+  await expect(page.getByText("反馈已提交", { exact: false })).toBeVisible();
+  expect(await db.productFeedback.findMany({ where: { message: draft }, select: { userId: true } })).toEqual([{ userId: a }]);
+
+  // Focusing the previous account's tab must not load a different profile
+  // next to an unsent draft. Reject only the former page's refresh.
+  await openDraft();
+  const oldPage = await page.locator("[data-sideseat-session]").getAttribute("data-sideseat-session");
+  expect(oldPage).toBeTruthy();
+  await login(b);
+  const refresh = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/me" &&
+    response.request().method() === "GET" && response.request().headers()["x-sideseat-page-session"] === oldPage);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  expect((await refresh).status()).toBe(401);
+  const stillSignedIn = await page.request.get("/api/v1/me");
+  expect((await stillSignedIn.json()).data.id).toBe(b);
+});

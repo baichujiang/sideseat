@@ -88,6 +88,66 @@ test("calendar shows skipped items and refuses stale text previews", async ({ pa
   await expect(save).toBeEnabled();
 });
 
+test("a background chat retries a failed receipt on return without marking another chat read", async ({ page }) => {
+  const userId = await register(page);
+  async function seedChat(label: string) {
+    const peer = await db.user.create({ data: {
+      username: "qa_receipt_" + randomUUID().slice(0, 8), hashedPassword: "isolated",
+      school: "TUM", onboardingComplete: true, verifiedStudent: true,
+    } });
+    ids.push(peer.id);
+    const [userAId, userBId] = [userId, peer.id].sort();
+    const { id } = await db.connection.create({ data: { userAId, userBId, replyLimitUnlockedAt: new Date() } });
+    await db.message.create({ data: { connectionId: id, senderId: peer.id, body: label } });
+    return {
+      id,
+      receipt: async () => {
+        const row = await db.connection.findUniqueOrThrow({ where: { id } });
+        return userId === userAId ? row.readByAAt : row.readByBAt;
+      },
+    };
+  }
+  const first = await seedChat("Blue notebook");
+  const second = await seedChat("Other notebook");
+  let dropped = true;
+  let attempts = 0;
+  await page.route("**/api/v1/connections/" + first.id + "/read", route => {
+    attempts++;
+    return dropped ? route.abort() : route.continue();
+  });
+  // Simulate a message fetched while an earlier tab is backgrounded.
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+  });
+  await page.goto("/web/messages?chat=" + first.id);
+  const thread = page.locator(".sw-chat-scroll");
+  await expect(thread.getByText("Blue notebook", { exact: true })).toBeVisible();
+  expect(attempts).toBe(0);
+  expect(await first.receipt()).toBeNull();
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const issue = page.getByText("未能同步已读状态，请重试。", { exact: true });
+  await expect(issue).toBeVisible();
+  expect(await first.receipt()).toBeNull();
+  const input = page.getByRole("textbox", { name: "聊天消息", exact: true });
+  await input.fill("未发送的草稿");
+  dropped = false;
+  await button(page, "重试").click();
+  await expect.poll(first.receipt).not.toBeNull();
+  await expect(issue).toHaveCount(0);
+  expect(await second.receipt()).toBeNull();
+  await expect(input).toHaveValue("未发送的草稿");
+  const settled = attempts;
+  const refreshed = page.waitForResponse(r => r.url().includes("/" + first.id + "/messages?"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await refreshed;
+  await expect(thread.getByText("Blue notebook", { exact: true })).toBeVisible();
+  expect(attempts).toBe(settled);
+  expect(await second.receipt()).toBeNull();
+});
+
 test("older chat stays contiguous, drafts survive late replies and time fields fit", async ({ page }) => {
   const userId = await register(page);
   const peer = await db.user.create({ data: {
@@ -106,8 +166,14 @@ test("older chat stays contiguous, drafts survive late replies and time fields f
   const first = await (await page.request.get(path + "?limit=30")).json();
   const second = await (await page.request.get(path + "?limit=30&cursor=" + first.meta.nextCursor)).json();
   expect(new Set([...first.data.messages, ...second.data.messages].map(m => m.id)).size).toBe(60);
+  let receipts = 0;
+  await page.route("**/api/v1/connections/" + id + "/read", route => {
+    receipts++;
+    return route.continue();
+  });
   await page.goto("/web/messages?chat=" + id);
   const thread = page.locator(".sw-chat-scroll");
+  await expect.poll(() => receipts).toBe(1);
   await button(page, "查看更早的消息").click();
   await expect(thread.locator("[data-chat-row]")).toHaveCount(60);
   await thread.evaluate(view => { view.scrollTop = 100; });
@@ -115,7 +181,15 @@ test("older chat stays contiguous, drafts survive late replies and time fields f
   await expect(thread.locator("[data-chat-row]")).toHaveCount(61);
   await expect(thread.getByText("Line 11", { exact: true })).toHaveCount(1);
   expect(await thread.evaluate(view => view.scrollTop)).toBeLessThan(200);
-  const input = page.getByLabel("聊天消息");
+  // A visible tab can be reading older history. Reloading must not acknowledge
+  // a new arrival below the viewport. The return to the bottom should.
+  const reread = page.waitForResponse(r => r.url().includes(path + "?"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await reread;
+  expect(receipts).toBe(1);
+  await thread.evaluate(view => { view.scrollTop = view.scrollHeight; });
+  await expect.poll(() => receipts).toBe(2);
+  const input = page.getByRole("textbox", { name: "聊天消息", exact: true });
   let release!: () => void;
   const delayed = new Promise<void>(resolve => { release = resolve; });
   await page.route("**" + path, async route => {
@@ -129,17 +203,61 @@ test("older chat stays contiguous, drafts survive late replies and time fields f
   release();
   await expect(thread.getByText("第一条", { exact: true })).toHaveCount(1);
   await expect(input).toHaveValue("请带上借书证。");
-  // Exercise image success without sending a real file or contacting media storage.
-  await page.route("**/api/connections/" + id + "/chat-images", r =>
-    r.fulfill({ status: 201, json: { data: { url: "local-image" } } }), { times: 1 });
-  await page.route("**" + path, r => r.fulfill({ status: 201, json: { data: { id: "local-image" } } }), { times: 1 });
-  const imagePost = page.waitForResponse(r => r.url().endsWith(path) && r.request().method() === "POST");
+  // The text was committed but its receipt never arrived. Retrying the
+  // original text should acknowledge it once and leave the next draft intact.
+  const textKeys: string[] = [];
+  await page.route("**" + path, async route => {
+    textKeys.push(route.request().headers()["idempotency-key"]);
+    if (textKeys.length === 1) {
+      const committed = await route.fetch();
+      expect(committed.ok()).toBe(true);
+      return route.abort("failed");
+    }
+    await route.continue();
+  }, { times: 2 });
+  await button(page, "发送").click();
+  await expect(button(page, "重试原消息")).toBeVisible();
+  await input.fill("这是另一份草稿。");
+  await button(page, "重试原消息").click();
+  await expect(button(page, "发送")).toBeEnabled();
+  await expect(input).toHaveValue("这是另一份草稿。");
+  expect(textKeys).toEqual([expect.any(String), textKeys[0]]);
+  expect(await db.message.count({ where: { connectionId: id, body: "请带上借书证。" } })).toBe(1);
+  // Drop both upload and send acknowledgments. Never touch real media storage.
+  const uploadKeys: string[] = [];
+  const posts: { key: string; body: unknown }[] = [];
+  let resumeUpload!: () => void;
+  const paused = new Promise<void>(resolve => { resumeUpload = resolve; });
+  await page.route("**/api/connections/" + id + "/chat-images", async route => {
+    uploadKeys.push(route.request().headers()["idempotency-key"]);
+    if (uploadKeys.length === 1) {
+      await paused;
+      return route.abort("failed");
+    }
+    await route.fulfill({ status: 201, json: { data: { url: "local-image" } } });
+  });
+  await page.route("**" + path, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    posts.push({ key: route.request().headers()["idempotency-key"], body: route.request().postDataJSON() });
+    if (posts.length === 1) return route.abort("failed");
+    await route.fulfill({ status: 201, json: { data: { id: "local-image" } } });
+  });
   await page.locator('.sw-chat-composer input[type="file"]').setInputFiles({
     name: "test.png", mimeType: "image/png", buffer: Buffer.from("local fixture"),
   });
-  await imagePost;
+  await expect.poll(() => uploadKeys.length).toBe(1);
+  await input.fill("这是新的未发文字。");
+  resumeUpload();
+  await button(page, "重试原图").click();
+  await expect.poll(() => posts.length).toBe(1);
+  await expect(input).toHaveValue("这是新的未发文字。");
+  await input.fill("重试前再次编辑的文字。");
+  await button(page, "重试原图").click();
   await expect(button(page, "发送")).toBeEnabled();
-  await expect(input).toHaveValue("请带上借书证。");
+  await expect(input).toHaveValue("重试前再次编辑的文字。");
+  expect(uploadKeys).toEqual([expect.any(String), uploadKeys[0]]);
+  expect(posts).toEqual([{ key: expect.any(String), body: { type: "IMAGE", imageUrl: "local-image" } }, posts[0]]);
+  expect(posts[0].key).not.toBe(uploadKeys[0]);
   await button(page, "发起双人计划").click();
   for (const width of [320, 390, 768]) {
     await page.setViewportSize({ width, height: 840 });

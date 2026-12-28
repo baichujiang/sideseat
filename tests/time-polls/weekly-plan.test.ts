@@ -128,3 +128,16 @@ test("fixed plans permit midnight exactly, reject unrepresentable ranges and ski
   assert.equal(weeklyWindow({ ...fixed, chosenStart: new Date("2027-03-21T01:30:00Z"),
     chosenEnd: new Date("2027-03-21T02:30:00Z") }, null, now).occurrenceDate, "2027-04-04");
 });
+
+test("Berlin Sunday runs with only the end inside the transition skip exactly one week", () => {
+  for (let year = 2027; year <= 2035; year++) {
+    for (const month of [3, 10]) {
+      const lastDay = new Date(Date.UTC(year, month, 0));
+      const transition = moveDate(lastDay.toISOString().slice(0, 10), -lastDay.getUTCDay());
+      const source = moveDate(transition, -7);
+      const next = weeklyWindow({ ...schedule, dates: [source], startMinute: 105, endMinute: 135 }, null, new Date(source));
+      assert.equal(next.skippedLocalDate, transition);
+      assert.equal(next.occurrenceDate, moveDate(transition, 7));
+    }
+  }
+});
