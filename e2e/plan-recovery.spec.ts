@@ -65,13 +65,27 @@ test("one creation retry, a recovered guest, and a closed roster survive a resch
     try { await expect(guest.getByTestId("time-poll-cell-2")).toBeDisabled(); }
     finally { release(); }
     await expect(guest.getByText("已提交空闲", { exact: true })).toBeVisible();
+    const participantError = guest.getByRole("alert").filter({ hasText: "连接失败" });
+    await guest.getByTestId("guest-recovery-panel").locator("summary").click();
+    await guest.route(url => url.pathname === path + "/participant/recovery", route => route.abort(), { times: 1 });
+    await guest.getByTestId("guest-recovery-copy").click();
+    await expect(participantError).toHaveText("连接失败，请检查网络后重试。");
+    await expect(guest.getByText("已提交空闲", { exact: true })).toBeVisible();
     await guest.getByRole("button", { name: "其他人填写" }).click();
+    await expect(participantError).toHaveCount(0);
     await nickname.fill("小白");
     await guest.getByTestId("time-poll-cell-2").click();
     await guest.route("**" + path + "/participant", route => route.abort(), { times: 1 });
     await submit.click();
     await expect(guest.getByRole("alert").filter({ hasText: "连接失败" })).toBeVisible();
+    await expect(participantError).toHaveText("连接失败，请检查网络后重试。");
+    await expect(guest.getByText("选择仍保留，请联网后重试。", { exact: true })).toBeInViewport();
+    await expect(nickname).toHaveValue("小白");
+    await expect(guest.getByTestId("time-poll-cell-2")).toHaveAttribute("aria-pressed", "true");
+    await expect(submit).toBeEnabled();
+    await guest.screenshot({ path: test.info().outputPath("retained-selection.png") });
     await submit.click();
+    await expect(participantError).toHaveCount(0);
     await expect(guest.getByText("已提交空闲", { exact: true })).toBeVisible();
 
     await page.goto(detail);

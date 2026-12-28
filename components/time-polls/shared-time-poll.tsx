@@ -1,5 +1,5 @@
 "use client";
-import { pollText, pollError, type PollLanguage } from "@/lib/time-polls/poll-language";
+import { pollText, pollError, pollConnectionError, type PollLanguage } from "@/lib/time-polls/poll-language";
 import { LanguagePicker } from "./language-picker";
 import Image from "next/image";
 import Link from "next/link";
@@ -54,6 +54,9 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
   const selectedDays = new Set(selectedSlots.map((slot) => slot.date)).size;
   const selectedHours = new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(selectedSlots.reduce((sum, slot) => sum + (Date.parse(slot.end) - Date.parse(slot.start)) / 3600000, 0));
   const failed = state.submissionFailed && !saving;
+  const failureHint = error === pollConnectionError
+    ? t("选择仍保留，请联网后重试。", "Your choices are kept. Reconnect and try again.")
+    : t("选择仍保留，请重试", "Your choices are kept. Please retry.");
   const saveTitle = saving ? t("提交中…", "Submitting…") : failed ? t("提交失败", "Couldn't submit") : poll?.didRespond && saved
     ? poll.mySlotIds.length ? t("已提交空闲", "Availability submitted") : t("这些时间都不行", "None of these times work")
     : state.restoredDraft ? t("已恢复草稿 · 未提交", "Draft restored · not submitted") : t("未提交", "Not submitted");
@@ -178,7 +181,7 @@ export function SharedTimePoll({ token, language: initialLanguage, recoveryPage 
           <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2.5">
               {saving ? <Loader2 className="h-5 w-5 shrink-0 motion-safe:animate-spin" aria-hidden /> : failed ? <AlertCircle className="h-5 w-5 shrink-0 text-amber-700" aria-hidden /> : poll.didRespond && saved ? <CheckCircle2 className={"h-5 w-5 shrink-0 " + styles.savedText} aria-hidden /> : <Circle className="h-5 w-5 shrink-0" aria-hidden />}
-              <div><p role="status" aria-live="polite" aria-atomic="true" className={"text-sm font-semibold " + (saved && poll.didRespond ? styles.savedText : "")}>{saveTitle}</p><p className="mt-0.5 text-xs text-muted-foreground">{failed ? t("选择仍保留，请重试", "Your choices are kept. Please retry.") : (zh ? "已选 " + selectedDays + " 天 · " + selectedHours + " 小时" : language === "de" ? `${selectedDays} ${selectedDays === 1 ? "Tag" : "Tage"} · ${selectedHours} Std. ausgewählt` : `${selectedDays} ${selectedDays === 1 ? "day" : "days"} · ${selectedHours} ${selectedHours === "1" ? "hour" : "hours"} selected`)}</p></div>
+              <div><p role="status" aria-live="polite" aria-atomic="true" className={"text-sm font-semibold " + (saved && poll.didRespond ? styles.savedText : "")}>{saveTitle}</p><p className="mt-0.5 text-xs text-muted-foreground">{failed ? failureHint : (zh ? "已选 " + selectedDays + " 天 · " + selectedHours + " 小时" : language === "de" ? `${selectedDays} ${selectedDays === 1 ? "Tag" : "Tage"} · ${selectedHours} Std. ausgewählt` : `${selectedDays} ${selectedDays === 1 ? "day" : "days"} · ${selectedHours} ${selectedHours === "1" ? "hour" : "hours"} selected`)}</p></div>
             </div>
             {!saved ? <Button data-testid="availability-submit" disabled={!state.hasChanges || saving || busy} onClick={() => { if (requireName()) void state.submit(name); }} className={"min-h-12 w-full shrink-0 rounded-xl sm:w-auto " + styles.finishButton}>{saving ? t("提交中…", "Submitting…") : poll.didRespond && !switchingParticipant ? t("保存修改", "Save changes") : t("提交我的空闲", "Submit my availability")}</Button> : null}
             <p data-testid="availability-next-step" className="w-full text-xs leading-5 text-muted-foreground">{saved && poll.didRespond ? t("收到邀请后，再确认参加。", "Confirm attendance when the invitation arrives.") : t("提交后，朋友可见。", "Submit to share your availability.")}</p>

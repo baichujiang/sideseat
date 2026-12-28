@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { requestPollData } from "./poll-request";
 import type { SharedTimePoll } from "@/lib/time-polls/browser-types";
 
 type Draft = { version: 1; slotIds: number[]; optionIds?: string[]; availabilityEdited?: boolean };
@@ -53,10 +54,10 @@ export function useSharedTimePoll(token: string) {
   pauseRefresh.current = busy || saving || editingName || (switchingParticipant && !!poll) || editingAvailability;
   const base = `/api/public/time-polls/${encodeURIComponent(token)}`;
   const call = useCallback(async (suffix = "", method = "GET", body?: unknown) => {
-    const response = await fetch(base + suffix, { method, credentials: "same-origin", cache: "no-store", ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
-    const value = await response.json();
-    if (!response.ok) throw new Error(value.error?.message ?? "The plan could not be loaded or saved.");
-    return value.data as SharedTimePoll & { resumed?: boolean };
+    return requestPollData<SharedTimePoll & { resumed?: boolean }>(base + suffix, {
+      method, credentials: "same-origin", cache: "no-store",
+      ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    });
   }, [base]);
   const storageError = () => { setStorageFailed(true); setError("This device could not keep your draft. Keep this page open until you submit."); };
   const adopt = useCallback((data: SharedTimePoll, preserveDraft: boolean) => {
@@ -250,12 +251,13 @@ export function useSharedTimePoll(token: string) {
     const viewer = poll.viewerId;
     setBusy(true); setError("");
     try {
-      const response = await fetch(`${base}/participant/recovery?participantId=${encodeURIComponent(viewer)}`, { cache: "no-store", credentials: "same-origin" });
-      const value = await response.json();
-      if (!response.ok) throw new Error(value.error?.message ?? "Your recovery link could not be opened.");
+      const { recoveryUrl } = await requestPollData<{ recoveryUrl: string }>(
+        `${base}/participant/recovery?participantId=${encodeURIComponent(viewer)}`,
+        { cache: "no-store", credentials: "same-origin" }, "Your recovery link could not be opened.",
+      );
       if (identity.current !== draftKey(token, viewer)) return null;
-      setRecoveryLink(value.data.recoveryUrl as string);
-      return value.data.recoveryUrl as string;
+      setRecoveryLink(recoveryUrl);
+      return recoveryUrl;
     } catch (cause) { setError((cause as Error).message); return null; }
     finally { setBusy(false); }
   };

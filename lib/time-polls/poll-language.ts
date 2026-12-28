@@ -23,6 +23,7 @@ const german = {
   "This plan is full. Contact the organizer.": "Dieser Plan ist voll. Wende dich an die organisierende Person.",
   "Submitting…": "Wird gesendet…",
   "Couldn't submit": "Senden fehlgeschlagen",
+  "Your choices are kept. Reconnect and try again.": "Deine Auswahl bleibt erhalten. Prüfe deine Verbindung und versuche es erneut.",
   "Availability submitted": "Freie Zeiten gesendet",
   "Availability not submitted yet": "Noch keine freien Zeiten angegeben",
   "You replied that none of these times work": "Deine Antwort war, dass keine der Zeiten passt",
@@ -185,7 +186,10 @@ export function pollText(language: PollLanguage) {
     language === "zh-CN" ? zh : language === "de" ? german[en] : en;
 }
 
+export const pollConnectionError = "Connection failed. Check your network and try again.";
+
 const errors: Record<string, [string, string]> = {
+  "The plan could not be loaded or saved.": ["暂时无法读取或保存计划，请稍后重试。", "Der Plan konnte nicht geladen oder gespeichert werden. Versuche es später erneut."],
   "This device could not keep your draft. Keep this page open until you submit.": ["此设备无法保留草稿，请保持页面打开并手动提交。", "Dein Entwurf kann hier nicht gespeichert werden. Lass die Seite bis zum Senden offen."],
   "This recovery link is invalid or has been replaced. Use your personal recovery link.": ["这个恢复链接无效或已被替换，请使用你保存的个人恢复链接。", "Dieser Link ist ungültig oder wurde ersetzt. Nutze deinen persönlichen Wiederherstellungslink."],
   "Use your personal recovery link to restore your response.": ["请使用个人恢复链接恢复你的填写。", "Nutze deinen persönlichen Link, um deine Antwort wiederherzustellen."],
@@ -203,10 +207,11 @@ const errors: Record<string, [string, string]> = {
   "An invitation has been sent. Respond to the proposed time.": ["邀请已发出，请查看时间并回复。", "Die Einladung wurde gesendet. Antworte auf den Zeitvorschlag."],
   "This plan is closed for nickname changes.": ["当前计划已不允许修改昵称。", "Dein Name kann für diesen Plan nicht mehr geändert werden."],
   "Your recovery link could not be opened.": ["无法打开个人恢复链接，请稍后重试。", "Dein persönlicher Link konnte nicht geöffnet werden. Bitte versuche es erneut."],
-  "Failed to fetch": ["连接失败，请检查网络后重试。", "Verbindung fehlgeschlagen. Prüfe dein Netzwerk und versuche es erneut."],
+  [pollConnectionError]: ["连接失败，请检查网络后重试。", "Verbindung fehlgeschlagen. Prüfe dein Netzwerk und versuche es erneut."],
 };
 
 export function pollError(language: PollLanguage, message: string): string {
+  if (message === "Failed to fetch" || message === "Load failed") message = pollConnectionError;
   if (!message || language === "en") return message;
   const local = errors[message]?.[language === "de" ? 1 : 0];
   if (local) return local;
