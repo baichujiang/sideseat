@@ -75,6 +75,50 @@ struct CourseModelsTests {
         #expect(store.issue != nil)
     }
 
+    @Test("A slow course refresh cannot undo a confirmed withdrawal")
+    @MainActor
+    func leaveDuringRefresh() async throws {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseDetailStore()
+        await store.load(courseID: "course-1", using: session)
+        try #require(store.detail?.course.viewer.enrolled == true)
+
+        await transport.holdNextRead()
+        let refresh = Task { await store.load(courseID: "course-1", using: session) }
+        try await transport.waitForHeldRead()
+        #expect(await store.setEnrolled(false, courseID: "course-1", using: session))
+        await transport.releaseRead()
+        await refresh.value
+
+        #expect(store.detail?.course.viewer.enrolled == false)
+        #expect(!store.isLoading)
+        #expect(store.issue == nil)
+    }
+
+    @Test("A late archive search omits restored courses and keeps other results")
+    @MainActor
+    func restoreDuringArchiveSearch() async throws {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseListStore()
+        await store.load(using: session, scope: .archived, school: nil, query: "")
+        try #require(store.payload?.courses.first?.id == "course-1")
+
+        await transport.holdNextRead()
+        let search = Task { await store.load(using: session, scope: .archived, school: nil, query: "Lab") }
+        try await transport.waitForHeldRead()
+        #expect(await store.restoreArchivedCourse("course-1", using: session))
+        await transport.releaseRead()
+        await search.value
+
+        #expect(store.payload?.query == "Lab")
+        #expect(store.payload?.courses.map(\.id) == ["course-2"])
+        #expect(!store.isLoading)
+    }
+
     @MainActor
     private func makeSession(transport: CourseListTestTransport) -> SessionStore {
         SessionStore(
@@ -864,6 +908,34 @@ private actor TogetherMatchingSessionTestTransport: APITransport {
 
 private actor CourseListTestTransport: APITransport {
     private var failingScopes: Set<String> = []
+    private var enrolled = true
+    private var holdRead = false
+    private var heldRead: CheckedContinuation<Void, Never>?
+
+    func holdNextRead() { holdRead = true }
+
+    private func pauseIfNeeded() async {
+        guard holdRead else { return }
+        holdRead = false
+        await withCheckedContinuation { heldRead = $0 }
+    }
+
+    func waitForHeldRead() async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while heldRead == nil {
+            if ContinuousClock.now >= deadline {
+                holdRead = false
+                throw URLError(.timedOut)
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func releaseRead() {
+        heldRead?.resume()
+        heldRead = nil
+    }
+
 
     func setFailingScopes(_ scopes: Set<String>) {
         failingScopes = scopes
@@ -877,9 +949,22 @@ private actor CourseListTestTransport: APITransport {
                 status: 200,
                 body: #"{"data":{"user":{"id":"user-1","username":"test_001","nickname":"Test User","gender":"UNSPECIFIED","onboardingComplete":true,"isGuest":false,"verifiedStudent":true,"studentVerificationStatus":"VERIFIED","locale":"en"},"tokens":{"accessToken":"access-token","accessExpiresIn":900,"refreshToken":"refresh-token","refreshExpiresAt":"2026-08-16T00:00:00.000Z"}}}"#
             )
+        case "/api/v1/courses/course-1/enrollment":
+            enrolled = request.httpMethod == "POST"
+            return response(for: request, status: 200, body: #"{"data":{"courseId":"course-1"}}"#)
+        case "/api/v1/courses/course-1":
+            let body = #"{"data":{"course":{"id":"course-1","name":"Lab","school":"TUM","semesterLabel":"SS 2026","memberCount":3,"viewer":{"enrolled":\#(enrolled),"saved":false},"sessions":[]},"officialScheduleVariants":[],"members":[],"chat":{"available":false,"unreadCount":0}}}"#
+            await pauseIfNeeded()
+            return response(for: request, status: 200, body: body)
         case "/api/v1/courses":
             let components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)
             let scope = components?.queryItems?.first(where: { $0.name == "scope" })?.value ?? "popular"
+            if scope == "archived" {
+                let query = components?.queryItems?.first(where: { $0.name == "q" })?.value ?? ""
+                let body = #"{"data":{"school":"TUM","semesterLabel":"SS 2026","scope":"archived","query":"\#(query)","schools":[],"courses":[{"id":"course-1","name":"Lab I","school":"TUM","semesterLabel":"SS 2026","memberCount":3,"viewer":{"enrolled":false,"saved":false,"canRestore":true},"sessions":[]},{"id":"course-2","name":"Lab II","school":"TUM","semesterLabel":"SS 2026","memberCount":3,"viewer":{"enrolled":false,"saved":false,"canRestore":true},"sessions":[]}]}}"#
+                await pauseIfNeeded()
+                return response(for: request, status: 200, body: body)
+            }
             if failingScopes.contains(scope) {
                 return response(
                     for: request,

@@ -220,7 +220,8 @@ enum PushRegistration {
             return
         }
 
-        await CalendarReminderScheduler.shared.rescheduleLatest()
+        guard let userID = session.currentUser?.id else { return }
+        await CalendarReminderScheduler.shared.rescheduleLatest(for: userID)
         guard epoch == session.authorizationGeneration else { return }
 
         if let token = PushDeviceTokenStore.currentToken,
@@ -324,6 +325,14 @@ struct CalendarReminderCandidate: Hashable, Sendable {
     let eventStart: Date
     let fireDate: Date
     let isAllDay: Bool
+
+    /// A one-time trigger represents an instant. Local components alone lose
+    /// the distinction between the first and second 02:30 in October.
+    var triggerComponents: DateComponents {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = WallClock.utc
+        return calendar.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: fireDate)
+    }
 }
 
 enum CalendarReminderPlanner {
@@ -332,8 +341,14 @@ enum CalendarReminderPlanner {
     static let maximumPendingCount = 48
     static let horizonDays = 45
 
+    static func accountPrefix(for userID: String) -> String {
+        let digest = SHA256.hash(data: Data(("calendar:" + userID).utf8))
+        return notificationPrefix + digest.prefix(16).map { String(format: "%02x", $0) }.joined() + "."
+    }
+
     static func candidates(
         for schedule: NativeHomeSchedule,
+        userID: String,
         now: Date = Date(),
         calendar: Calendar = .sideSeatBerlin,
         limit: Int = maximumPendingCount
@@ -342,6 +357,7 @@ enum CalendarReminderPlanner {
               let horizon = calendar.date(byAdding: .day, value: horizonDays, to: now)
         else { return [] }
 
+        let prefix = accountPrefix(for: userID)
         var candidates: [CalendarReminderCandidate] = schedule.studyEntries.compactMap { entry in
             guard let start = parseISO8601(entry.startISO),
                   let end = parseISO8601(entry.endISO),
@@ -354,7 +370,7 @@ enum CalendarReminderPlanner {
                 calendar: calendar
             )
             return candidate(
-                identity: "event:\(entry.id)",
+                prefix: prefix + (entry.id.hasPrefix("icsfeed:") ? "subscription." : "event."), identity: entry.id,
                 title: entry.title,
                 location: entry.location,
                 start: start,
@@ -369,12 +385,10 @@ enum CalendarReminderPlanner {
         while day <= lastDay {
             let weekday = HomeWeekday(calendar.component(.weekday, from: day)).rawValue
             for block in schedule.classBlocks where block.weekday == weekday {
-                guard let start = calendar.date(byAdding: .minute, value: block.startMinute, to: day) else {
-                    continue
-                }
+                guard let start = block.interval(on: day, calendar: calendar)?.start else { continue }
                 let title = block.courseCode.map { "\($0) · \(block.courseName)" } ?? block.courseName
                 if let reminder = candidate(
-                    identity: "course:\(block.courseId)",
+                    prefix: prefix + "course.", identity: block.courseId,
                     title: title,
                     location: block.location,
                     start: start,
@@ -400,7 +414,36 @@ enum CalendarReminderPlanner {
             .map { $0 }
     }
 
+    /// The API only returns events overlapping the page just loaded. Entries
+    /// absent from another month are not cancellations. Keep those requests,
+    /// sharing the same nearest-first budget with the refreshed page.
+    static func changes(for schedule: NativeHomeSchedule, userID: String, pending: [String: Date],
+                        now: Date = Date(), limit: Int = maximumPendingCount)
+        -> (remove: [String], add: [CalendarReminderCandidate]) {
+        let desired = candidates(for: schedule, userID: userID, now: now, limit: limit)
+        let existing = pending.filter { $0.key.hasPrefix(notificationPrefix) }
+        var times = Dictionary(uniqueKeysWithValues: desired.map { ($0.identifier, $0.fireDate) })
+        if let from = parseISO8601(schedule.window.start), let to = parseISO8601(schedule.window.end), from < to {
+            // The store supplies the full class list and retained subscriptions.
+            // Only ordinary events need the out-of-window preservation rule.
+            let prefix = accountPrefix(for: userID) + "event."
+            let replaced = Set(schedule.studyEntries.map { stableHash($0.id) })
+            for (id, fireDate) in existing where id.hasPrefix(prefix) && fireDate > now && times[id] == nil {
+                let parts = id.dropFirst(prefix.count).split(separator: ".", omittingEmptySubsequences: false)
+                guard parts.count == 2, !replaced.contains(String(parts[0])),
+                      let epoch = Int(parts[1]) else { continue }
+                let start = Date(timeIntervalSince1970: TimeInterval(epoch))
+                if start < from || start >= to { times[id] = fireDate }
+            }
+        }
+        let keep = Set(times.sorted {
+            $0.value == $1.value ? $0.key < $1.key : $0.value < $1.value
+        }.prefix(max(0, limit)).map(\.key))
+        return (existing.keys.filter { !keep.contains($0) }, desired.filter { keep.contains($0.identifier) })
+    }
+
     private static func candidate(
+        prefix: String,
         identity: String,
         title: String,
         location: String?,
@@ -424,7 +467,7 @@ enum CalendarReminderPlanner {
         guard fireDate > now else { return nil }
         let occurrence = String(Int(start.timeIntervalSince1970))
         return CalendarReminderCandidate(
-            identifier: "\(notificationPrefix)\(stableHash(identity)).\(occurrence)",
+            identifier: "\(prefix)\(stableHash(identity)).\(occurrence)",
             title: title,
             location: location?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
             eventStart: start,
@@ -450,46 +493,91 @@ enum CalendarReminderPlanner {
     }
 }
 
+/// Main-actor isolation does not serialize calls across the notification
+/// center's suspension points. A sign-out must run after any in-flight add.
+@MainActor
+final class CalendarReminderUpdates {
+    private var tail: Task<Void, Never>?
+
+    func perform(_ operation: @escaping @MainActor () async -> Void) async {
+        let previous = tail
+        let update = Task {
+            await previous?.value
+            await operation()
+        }
+        tail = update
+        await update.value
+    }
+}
+
 @MainActor
 final class CalendarReminderScheduler {
     static let shared = CalendarReminderScheduler()
 
     private let center: UNUserNotificationCenter
+    private var ownerID: String?
     private var latestSchedule: NativeHomeSchedule?
+    private let updates = CalendarReminderUpdates()
+    private var generation: UInt64 = 0
 
     init(center: UNUserNotificationCenter = .current()) {
         self.center = center
     }
 
-    func synchronize(with schedule: NativeHomeSchedule) async {
-        latestSchedule = schedule
-        await rescheduleLatest()
+    private func bind(to userID: String?) {
+        guard ownerID != userID else { return }
+        generation &+= 1
+        latestSchedule = nil
+        ownerID = userID
     }
 
-    func rescheduleLatest() async {
-        guard let latestSchedule else { return }
+    func synchronize(with schedule: NativeHomeSchedule, for userID: String) async {
+        bind(to: userID)
+        latestSchedule = schedule
+        await rescheduleLatest(for: userID)
+    }
+
+    func rescheduleLatest(for userID: String) async {
+        bind(to: userID)
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
             return
         }
         #endif
 
-        let settings = await center.notificationSettings()
-        guard Self.canDeliverNotifications(settings.authorizationStatus) else { return }
+        let epoch = generation
+        let schedule = latestSchedule
+        await updates.perform {
+            guard epoch == self.generation else { return }
+            await self.apply(schedule, userID: userID, epoch: epoch)
+        }
+    }
 
-        let desired = CalendarReminderPlanner.candidates(for: latestSchedule)
-        let desiredIDs = Set(desired.map(\.identifier))
+    private func apply(_ schedule: NativeHomeSchedule?, userID: String, epoch: UInt64) async {
         let existing = await center.pendingNotificationRequests()
-        let staleIDs = existing
-            .map(\.identifier)
-            .filter {
-                $0.hasPrefix(CalendarReminderPlanner.notificationPrefix) && !desiredIDs.contains($0)
-            }
-        if !staleIDs.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: staleIDs)
+        guard epoch == generation else { return }
+        // Purge unknown and previous owners even before the first calendar
+        // response, including when notification permissions are off.
+        let prefix = CalendarReminderPlanner.accountPrefix(for: userID)
+        let foreign = existing.map(\.identifier).filter {
+            $0.hasPrefix(CalendarReminderPlanner.notificationPrefix) && !$0.hasPrefix(prefix)
+        }
+        if !foreign.isEmpty { center.removePendingNotificationRequests(withIdentifiers: foreign) }
+        guard let schedule else { return }
+        let settings = await center.notificationSettings()
+        guard epoch == generation, Self.canDeliverNotifications(settings.authorizationStatus) else { return }
+        let pending = Dictionary(uniqueKeysWithValues: existing.compactMap { request -> (String, Date)? in
+            guard request.identifier.hasPrefix(prefix) else { return nil }
+            let trigger = request.trigger as? UNCalendarNotificationTrigger
+            return (request.identifier, trigger?.nextTriggerDate() ?? .distantPast)
+        })
+        let changes = CalendarReminderPlanner.changes(for: schedule, userID: userID, pending: pending)
+        if !changes.remove.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: changes.remove)
         }
 
-        for candidate in desired {
+        for candidate in changes.add {
+            guard epoch == generation else { return }
             let content = UNMutableNotificationContent()
             content.title = candidate.title
             let reminderText = candidate.isAllDay
@@ -500,12 +588,7 @@ final class CalendarReminderScheduler {
             content.threadIdentifier = "calendar"
             content.userInfo = ["url": "/home"]
 
-            var components = Calendar.sideSeatBerlin.dateComponents(
-                [.year, .month, .day, .hour, .minute, .second],
-                from: candidate.fireDate
-            )
-            components.timeZone = Calendar.sideSeatBerlin.timeZone
-            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+            let trigger = UNCalendarNotificationTrigger(dateMatching: candidate.triggerComponents, repeats: false)
             let request = UNNotificationRequest(
                 identifier: candidate.identifier,
                 content: content,
@@ -520,13 +603,15 @@ final class CalendarReminderScheduler {
     }
 
     func clear() async {
-        latestSchedule = nil
-        let existing = await center.pendingNotificationRequests()
-        let identifiers = existing
-            .map(\.identifier)
-            .filter { $0.hasPrefix(CalendarReminderPlanner.notificationPrefix) }
-        if !identifiers.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        bind(to: nil)
+        await updates.perform {
+            let existing = await self.center.pendingNotificationRequests()
+            let identifiers = existing
+                .map(\.identifier)
+                .filter { $0.hasPrefix(CalendarReminderPlanner.notificationPrefix) }
+            if !identifiers.isEmpty {
+                self.center.removePendingNotificationRequests(withIdentifiers: identifiers)
+            }
         }
     }
 

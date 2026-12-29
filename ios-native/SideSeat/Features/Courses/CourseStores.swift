@@ -9,6 +9,7 @@ final class CourseListStore {
     private(set) var mutatingCourseID: String?
     private(set) var issue: String?
     private var latestRequestID: UUID?
+    private var removedDuringSearch: Set<String> = []
 
     func load(
         using session: SessionStore,
@@ -18,6 +19,7 @@ final class CourseListStore {
     ) async {
         let requestID = UUID()
         latestRequestID = requestID
+        removedDuringSearch.removeAll()
         if payload?.scope != scope
             || payload?.query != query
             || (school != nil && payload?.school != school)
@@ -29,6 +31,7 @@ final class CourseListStore {
         defer {
             if latestRequestID == requestID {
                 isLoading = false
+                removedDuringSearch.removeAll()
             }
         }
 
@@ -88,7 +91,7 @@ final class CourseListStore {
                 queryItems: queryItems
             )
             guard latestRequestID == requestID else { return }
-            payload = response.data
+            payload = scope == .archived ? excluding(removedDuringSearch, from: response.data) : response.data
         } catch is CancellationError {
             return
         } catch {
@@ -143,14 +146,20 @@ final class CourseListStore {
     }
 
     private func removeCourseFromPayload(_ courseID: String) {
-        guard let payload else { return }
-        self.payload = NativeCourseList(
+        // The user can restore a row while the next search is in flight.
+        if isLoading { removedDuringSearch.insert(courseID) }
+        if let payload { self.payload = excluding([courseID], from: payload) }
+    }
+
+    private func excluding(_ ids: Set<String>, from payload: NativeCourseList) -> NativeCourseList {
+        guard !ids.isEmpty else { return payload }
+        return NativeCourseList(
             school: payload.school,
             semesterLabel: payload.semesterLabel,
             scope: payload.scope,
             query: payload.query,
             schools: payload.schools,
-            courses: payload.courses.filter { $0.id != courseID },
+            courses: payload.courses.filter { !ids.contains($0.id) },
             nextCursor: payload.nextCursor,
             semesterReview: payload.semesterReview
         )
@@ -297,11 +306,17 @@ final class CourseDetailStore {
     private(set) var isMutating = false
     private(set) var issue: String?
 
+    private var latestRequestID: UUID?
+
     func load(courseID: String, using session: SessionStore) async {
-        guard !isLoading else { return }
+        // A post-mutation refresh must supersede an earlier pull-to-refresh.
+        let requestID = UUID()
+        latestRequestID = requestID
         isLoading = true
         issue = nil
-        defer { isLoading = false }
+        defer {
+            if latestRequestID == requestID { isLoading = false }
+        }
 
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
@@ -314,8 +329,10 @@ final class CourseDetailStore {
             let response: APIEnvelope<NativeCourseDetail> = try await session.sendAuthorized(
                 "api/v1/courses/\(courseID)"
             )
+            guard latestRequestID == requestID else { return }
             detail = response.data
         } catch {
+            guard latestRequestID == requestID else { return }
             issue = error.localizedDescription
         }
     }

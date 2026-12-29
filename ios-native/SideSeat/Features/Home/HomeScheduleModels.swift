@@ -24,6 +24,40 @@ struct NativeHomeSchedule: Codable, Sendable {
         )
     }
 
+    /// Reuse an unavailable feed only while its category and URL still match.
+    /// Keep a bounded reminder horizon outside the page, never in the visible agenda.
+    func savedSubscriptionEntries(
+        from previous: NativeHomeSchedule?, failedIDs: Set<String>, in range: DateInterval, now: Date = Date()
+    ) -> (visible: [NativeHomeStudyEntry], upcoming: [NativeHomeStudyEntry]) {
+        guard let previous else { return ([], []) }
+        let reusable = Set(initialCalendarCategories.compactMap { category -> String? in
+            guard let url = category.subscriptionURL,
+                  previous.initialCalendarCategories.contains(where: {
+                      $0.id == category.id && $0.subscriptionURL == url
+                  }) else { return nil }
+            return category.id
+        })
+        guard !reusable.isEmpty else { return ([], []) }
+
+        let calendar = Calendar.sideSeatBerlin
+        let today = calendar.startOfDay(for: now)
+        let horizon = calendar.date(byAdding: .day, value: CalendarReminderPlanner.horizonDays, to: now) ?? now
+        var visible: [NativeHomeStudyEntry] = []
+        var upcoming: [NativeHomeStudyEntry] = []
+        for entry in previous.studyEntries {
+            guard let id = entry.categoryId, reusable.contains(id), entry.id.hasPrefix("icsfeed:\(id):"),
+                  let start = Date.sideSeatISO8601(entry.startISO), let end = Date.sideSeatISO8601(entry.endISO),
+                  end > start else { continue }
+            if start < range.end && end > range.start {
+                if failedIDs.contains(id) { visible.append(entry) }
+            } else if start >= today && end > now && start <= horizon {
+                upcoming.append(entry)
+            }
+        }
+        let nearest = upcoming.sorted { $0.startISO < $1.startISO }.prefix(CalendarReminderPlanner.maximumPendingCount)
+        return (visible, Array(nearest))
+    }
+
     func items(on date: Date, calendar: Calendar = .sideSeatBerlin) -> [HomeAgendaItem] {
         guard
             let dayStart = calendar.dateInterval(of: .day, for: date)?.start,
@@ -128,16 +162,13 @@ struct NativeHomeSchedule: Codable, Sendable {
         on day: Date,
         calendar: Calendar
     ) -> HomeAgendaItem? {
-        guard
-            let start = calendar.date(byAdding: .minute, value: block.startMinute, to: day),
-            let end = calendar.date(byAdding: .minute, value: block.endMinute, to: day)
-        else { return nil }
+        guard let interval = block.interval(on: day, calendar: calendar) else { return nil }
         let title = block.courseCode.map { "\($0) · \(block.courseName)" } ?? block.courseName
         return HomeAgendaItem(
             id: "course-\(block.courseId)-\(day.timeIntervalSince1970)-\(block.startMinute)",
             title: title,
-            start: start,
-            end: end,
+            start: interval.start,
+            end: interval.end,
             location: block.location,
             note: nil,
             colorHex: block.categoryColor,
@@ -205,6 +236,7 @@ struct NativeHomeScheduleWindow: Codable, Sendable {
 
 struct NativeHomeSubscriptionSchedule: Codable, Sendable {
     let studyEntries: [NativeHomeStudyEntry]
+    let failedCategoryIds: [String]?
 }
 
 struct NativeHomeClassBlock: Codable, Sendable {
@@ -216,6 +248,14 @@ struct NativeHomeClassBlock: Codable, Sendable {
     let endMinute: Int
     let location: String?
     let categoryColor: String?
+
+    /// Weekly slots use the same local clock readings as the calendar grid.
+    func interval(on day: Date, calendar: Calendar) -> DateInterval? {
+        guard let start = CalendarTimelineClock.date(on: day, minute: startMinute, calendar: calendar),
+              let end = CalendarTimelineClock.date(on: day, minute: endMinute, calendar: calendar),
+              end > start else { return nil }
+        return DateInterval(start: start, end: end)
+    }
 }
 
 struct NativeHomeStudyEntry: Codable, Hashable, Sendable {
@@ -317,6 +357,12 @@ struct NativeHomeCalendarCategory: Codable, Hashable, Identifiable, Sendable {
     let color: String
     let presetKey: String?
     let icsSubscriptionUrl: String?
+
+    var subscriptionURL: String? {
+        guard let url = icsSubscriptionUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !url.isEmpty else { return nil }
+        return url
+    }
 
     var displayName: String { CalendarCategoryDisplayName.resolve(name: name, presetKey: presetKey) }
 }
@@ -461,8 +507,8 @@ enum CalendarAllDayStyle {
 
         let clippedStart = max(start, dayStart)
         let clippedEnd = min(end, dayEnd)
-        let startMinute = Int(clippedStart.timeIntervalSince(dayStart) / 60)
-        let endMinute = Int(clippedEnd.timeIntervalSince(dayStart) / 60)
+        let startMinute = CalendarTimelineClock.minute(of: clippedStart, calendar: calendar)
+        let endMinute = clippedEnd == dayEnd ? 1_440 : CalendarTimelineClock.minute(of: clippedEnd, calendar: calendar)
         guard endMinute > startMinute else { return false }
 
         let duration = endMinute - startMinute

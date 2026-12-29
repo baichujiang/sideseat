@@ -187,6 +187,13 @@ struct SideSeatApp: App {
                         await PushRegistration.requestAndRegister(using: container.session)
                     }
                 }
+                .task(id: container.session.currentUser?.id) {
+                    // A previous sign-out may have been interrupted before the
+                    // notification center finished removing its requests.
+                    if let userID = container.session.currentUser?.id {
+                        await CalendarReminderScheduler.shared.rescheduleLatest(for: userID)
+                    }
+                }
                 .task(id: container.session.phase) {
                     switch container.session.phase {
                     case .signedIn:

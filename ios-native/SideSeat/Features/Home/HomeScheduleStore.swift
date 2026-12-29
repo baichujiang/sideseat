@@ -20,24 +20,67 @@ final class HomeScheduleStore {
     /// Reload before the user reaches the hard edge of the loaded window.
     private let edgePaddingDays = 3
     private let cache: HomeScheduleCache
+    private let reminders: CalendarReminderScheduler?
     private var restoredCacheForUserID: String?
-    private var pendingLoadFocus: Date?
+    private var upcomingSubscriptions: [NativeHomeStudyEntry] = []
 
-    init(cache: HomeScheduleCache = .shared) {
+    private var scheduleWithReminders: NativeHomeSchedule? {
+        upcomingSubscriptions.isEmpty ? schedule : schedule?.mergingSubscriptionEntries(upcomingSubscriptions)
+    }
+    private var pendingLoadFocus: (date: Date, forceRefresh: Bool)?
+
+    init(cache: HomeScheduleCache = .shared, reminders: CalendarReminderScheduler? = .shared) {
         self.cache = cache
+        self.reminders = reminders
     }
 
     func load(using session: SessionStore, around focus: Date = Date()) async {
         guard !isLoading else {
-            pendingLoadFocus = focus
+            pendingLoadFocus = (focus, true)
             return
         }
+        isLoading = true
+        defer {
+            pendingLoadFocus = nil
+            isLoading = false
+        }
+        var target = focus
+        while true {
+            pendingLoadFocus = nil
+            await fetch(using: session, around: target)
+            guard let next = pendingLoadFocus else { return }
+            if !next.forceRefresh && (covers(next.date) || next.date == target) { return }
+            target = next.date
+        }
+    }
+
+    private func fetch(using session: SessionStore, around focus: Date) async {
         issue = nil
         subscriptionIssue = nil
 
         let userID = session.currentUser?.id
-        if let userID {
-            await restoreCacheIfNeeded(for: userID)
+        let epoch = session.authorizationGeneration
+        func sameLogin() -> Bool {
+            epoch == session.authorizationGeneration && userID == session.currentUser?.id
+        }
+        if restoredCacheForUserID != userID {
+            schedule = nil
+            upcomingSubscriptions = []
+            agendaItemsByDay = [:]
+            loadedWindow = nil
+            lastSyncedAt = nil
+            restoredCacheForUserID = userID
+            if let userID, let cached = await cache.load(for: userID) {
+                guard sameLogin(), lastSyncedAt == nil else { return }
+                replaceSchedule(cached.schedule)
+                loadedWindow = DateInterval(start: cached.windowStart, end: cached.windowEnd)
+                lastSyncedAt = cached.savedAt
+                upcomingSubscriptions = cached.upcomingSubscriptions ?? []
+                if let scheduleWithReminders {
+                    await reminders?.synchronize(with: scheduleWithReminders, for: userID)
+                }
+            }
+            guard sameLogin() else { return }
         }
 
         #if DEBUG
@@ -79,13 +122,6 @@ final class HomeScheduleStore {
             return
         }
 
-        guard !isLoading else {
-            pendingLoadFocus = focus
-            return
-        }
-        isLoading = true
-        defer { finishLoad(using: session) }
-
         let calendar = Calendar.sideSeatBerlin
         let day = calendar.startOfDay(for: focus)
         guard
@@ -104,13 +140,15 @@ final class HomeScheduleStore {
                     URLQueryItem(name: "windowEnd", value: end.ISO8601Format()),
                 ]
             )
+            guard sameLogin() else { return }
+            let refreshedWindow = DateInterval(start: start, end: end)
             var refreshedSchedule = response.data
-            let hasSubscriptions = response.data.initialCalendarCategories.contains(where: { category in
-                guard let url = category.icsSubscriptionUrl else { return false }
-                return !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let feedIDs = Set(response.data.initialCalendarCategories.compactMap { category in
+                category.subscriptionURL == nil ? nil : category.id
             })
-
-            if hasSubscriptions {
+            if !feedIDs.isEmpty {
+                var entries: [NativeHomeStudyEntry] = []
+                let failedIDs: Set<String>
                 do {
                     let subscriptions: APIEnvelope<NativeHomeSubscriptionSchedule> = try await session.sendAuthorized(
                         "api/v1/home/schedule/ics-subscriptions",
@@ -119,26 +157,40 @@ final class HomeScheduleStore {
                             URLQueryItem(name: "windowEnd", value: end.ISO8601Format()),
                         ]
                     )
-                    refreshedSchedule = response.data.mergingSubscriptionEntries(subscriptions.data.studyEntries)
+                    entries = subscriptions.data.studyEntries
+                    failedIDs = feedIDs.intersection(subscriptions.data.failedCategoryIds ?? [])
                 } catch {
-                    subscriptionIssue = AppLocalization.string( "Calendar subscriptions could not be refreshed.")
+                    failedIDs = feedIDs
                 }
+                guard sameLogin() else { return }
+                if !failedIDs.isEmpty {
+                    subscriptionIssue = AppLocalization.string("Calendar subscriptions could not be refreshed.")
+                }
+                let saved = response.data.savedSubscriptionEntries(
+                    from: scheduleWithReminders, failedIDs: failedIDs, in: refreshedWindow
+                )
+                upcomingSubscriptions = saved.upcoming
+                refreshedSchedule = response.data.mergingSubscriptionEntries(saved.visible + entries)
+            } else {
+                upcomingSubscriptions = []
             }
 
-            let refreshedWindow = DateInterval(start: start, end: end)
             replaceSchedule(refreshedSchedule)
             loadedWindow = refreshedWindow
             lastSyncedAt = Date()
-            await CalendarReminderScheduler.shared.synchronize(with: refreshedSchedule)
-            if let userID {
+            if let userID, let scheduleWithReminders {
+                await reminders?.synchronize(with: scheduleWithReminders, for: userID)
+                guard sameLogin() else { return }
                 await cache.save(
                     schedule: refreshedSchedule,
                     window: refreshedWindow,
                     userID: userID,
-                    savedAt: lastSyncedAt ?? Date()
+                    savedAt: lastSyncedAt ?? Date(),
+                    upcomingSubscriptions: upcomingSubscriptions
                 )
             }
         } catch {
+            guard sameLogin() else { return }
             if schedule == nil {
                 issue = error.localizedDescription
             } else {
@@ -158,36 +210,23 @@ final class HomeScheduleStore {
 
     /// Loads (or reloads) when `date` is outside the comfortable interior of `loadedWindow`.
     func ensureCovers(_ date: Date, using session: SessionStore) async {
-        let calendar = Calendar.sideSeatBerlin
-        let day = calendar.startOfDay(for: date)
-        if let window = loadedWindow,
-           let safeStart = calendar.date(byAdding: .day, value: edgePaddingDays, to: window.start),
-           let safeEnd = calendar.date(byAdding: .day, value: -edgePaddingDays, to: window.end),
-           day >= safeStart,
-           day < safeEnd
-        {
+        // A pending page can replace the currently visible window. Check the
+        // latest viewport against the new response, even if it is covered now.
+        if isLoading {
+            pendingLoadFocus = (date, pendingLoadFocus?.forceRefresh == true)
             return
         }
-        await load(using: session, around: date)
+        if !covers(date) { await load(using: session, around: date) }
     }
 
-    private func restoreCacheIfNeeded(for userID: String) async {
-        guard restoredCacheForUserID != userID else { return }
-        restoredCacheForUserID = userID
-        guard let cached = await cache.load(for: userID) else { return }
-        replaceSchedule(cached.schedule)
-        loadedWindow = DateInterval(start: cached.windowStart, end: cached.windowEnd)
-        lastSyncedAt = cached.savedAt
-        await CalendarReminderScheduler.shared.synchronize(with: cached.schedule)
-    }
-
-    private func finishLoad(using session: SessionStore) {
-        isLoading = false
-        guard let pendingLoadFocus else { return }
-        self.pendingLoadFocus = nil
-        Task {
-            await load(using: session, around: pendingLoadFocus)
-        }
+    private func covers(_ date: Date) -> Bool {
+        let calendar = Calendar.sideSeatBerlin
+        let day = calendar.startOfDay(for: date)
+        guard let window = loadedWindow,
+              let safeStart = calendar.date(byAdding: .day, value: edgePaddingDays, to: window.start),
+              let safeEnd = calendar.date(byAdding: .day, value: -edgePaddingDays, to: window.end)
+        else { return false }
+        return day >= safeStart && day < safeEnd
     }
 
     #if DEBUG
@@ -300,6 +339,8 @@ struct CachedHomeSchedule: Codable, Sendable {
     let windowStart: Date
     let windowEnd: Date
     let schedule: NativeHomeSchedule
+    // Optional so caches created before cross-page subscription recovery still load.
+    let upcomingSubscriptions: [NativeHomeStudyEntry]?
 }
 
 actor HomeScheduleCache {
@@ -331,14 +372,16 @@ actor HomeScheduleCache {
         schedule: NativeHomeSchedule,
         window: DateInterval,
         userID: String,
-        savedAt: Date
+        savedAt: Date,
+        upcomingSubscriptions: [NativeHomeStudyEntry] = []
     ) {
         let cached = CachedHomeSchedule(
             userID: userID,
             savedAt: savedAt,
             windowStart: window.start,
             windowEnd: window.end,
-            schedule: schedule
+            schedule: schedule,
+            upcomingSubscriptions: upcomingSubscriptions.isEmpty ? nil : upcomingSubscriptions
         )
         do {
             try fileManager.createDirectory(
