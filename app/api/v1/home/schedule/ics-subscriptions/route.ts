@@ -1,6 +1,6 @@
 import { requireV1User } from "@/lib/api/v1/auth";
 import { v1Error, v1Success } from "@/lib/api/v1/http";
-import { loadIcsSubscriptionStudyEntries } from "@/lib/calendar/load-ics-subscription-entries";
+import { loadIcsSubscriptionSchedule } from "@/lib/calendar/load-ics-subscription-entries";
 import { prisma } from "@/lib/db/prisma";
 
 export const dynamic = "force-dynamic";
@@ -57,13 +57,13 @@ export async function GET(request: Request) {
         icsSubscriptionUrl: true,
       },
     });
-    const studyEntries = await loadIcsSubscriptionStudyEntries({
+    const schedule = await loadIcsSubscriptionSchedule({
       categories,
       windowStart,
       windowEnd,
       maxWaitMs: MAX_FEED_WAIT_MILLISECONDS,
     });
-    return v1Success({ studyEntries }, { request });
+    return v1Success(schedule, { request });
   } catch (cause) {
     console.error("GET /api/v1/home/schedule/ics-subscriptions", cause);
     return v1Error(request, {

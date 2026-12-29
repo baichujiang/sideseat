@@ -26,61 +26,62 @@ export type SubscriptionStudyEntryShape = {
   categoryName: string | null;
 };
 
-export async function loadIcsSubscriptionStudyEntries(args: {
+type SubscriptionLoadOptions = {
   categories: SubscriptionCategoryInput[];
   windowStart: Date;
   windowEnd: Date;
-  /** When set, return partial/empty results instead of blocking page render on slow feeds. */
+  /** Return completed feeds when the shared deadline expires. */
   maxWaitMs?: number;
-}): Promise<SubscriptionStudyEntryShape[]> {
-  const load = async () => {
-    const feeds = args.categories.filter((c) => c.icsSubscriptionUrl?.trim());
-    if (feeds.length === 0) return [];
+};
 
-    const results = await Promise.all(
-      feeds.map(async (cat) => {
-        const url = cat.icsSubscriptionUrl!.trim();
-        try {
-          const raw = await fetchIcsSubscriptionText(url);
-          const { events } = parseIcsForSubscriptionWindow(raw, args.windowStart, args.windowEnd);
-          return events.map((ev, index) => ({
-            id: makeIcsFeedStudyEntryId(cat.id, ev.start.getTime(), index),
-            title: ev.title,
-            location: ev.location,
-            withLabel: null,
-            note: ev.note,
-            repeatRule: "NONE" as const,
-            repeatUntilISO: null,
-            eventParticipants: [],
-            startISO: ev.start.toISOString(),
-            endISO: ev.end.toISOString(),
-            categoryId: cat.id,
-            categoryColor: cat.color,
-            categoryName: cat.name,
-          }));
-        } catch (e) {
-          console.warn(`ICS subscription failed for category ${cat.id}:`, e);
-          return [];
-        }
-      }),
-    );
-
-    return results.flat();
+export async function loadIcsSubscriptionSchedule(args: SubscriptionLoadOptions) {
+  const feeds = args.categories.filter((cat) => cat.icsSubscriptionUrl?.trim());
+  const loadFeed = async (cat: SubscriptionCategoryInput): Promise<SubscriptionStudyEntryShape[] | null> => {
+    try {
+      const raw = await fetchIcsSubscriptionText(cat.icsSubscriptionUrl!.trim());
+      const { events } = parseIcsForSubscriptionWindow(raw, args.windowStart, args.windowEnd);
+      return events.map((ev, index) => ({
+        id: makeIcsFeedStudyEntryId(cat.id, ev.start.getTime(), index),
+        title: ev.title,
+        location: ev.location,
+        withLabel: null,
+        note: ev.note,
+        repeatRule: "NONE" as const,
+        repeatUntilISO: null,
+        eventParticipants: [],
+        startISO: ev.start.toISOString(),
+        endISO: ev.end.toISOString(),
+        categoryId: cat.id,
+        categoryColor: cat.color,
+        categoryName: cat.name,
+      }));
+    } catch {
+      console.warn("ICS subscription could not be refreshed.");
+      return null;
+    }
   };
 
-  if (args.maxWaitMs == null || args.maxWaitMs <= 0) {
-    return load();
-  }
-
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = args.maxWaitMs != null && args.maxWaitMs > 0
+    ? new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), args.maxWaitMs);
+      })
+    : null;
   try {
-    return await Promise.race([
-      load(),
-      new Promise<SubscriptionStudyEntryShape[]>((resolve) => {
-        timer = setTimeout(() => resolve([]), args.maxWaitMs);
-      }),
-    ]);
+    // A successful empty feed must remove its events. Only failures and
+    // unfinished requests should retain the corresponding cached entries.
+    const results = await Promise.all(
+      feeds.map((cat) => deadline ? Promise.race([loadFeed(cat), deadline]) : loadFeed(cat)),
+    );
+    return {
+      studyEntries: results.flatMap((entries) => entries ?? []),
+      failedCategoryIds: feeds.filter((_, index) => results[index] === null).map((cat) => cat.id),
+    };
   } finally {
     if (timer != null) clearTimeout(timer);
   }
+}
+
+export async function loadIcsSubscriptionStudyEntries(args: SubscriptionLoadOptions) {
+  return (await loadIcsSubscriptionSchedule(args)).studyEntries;
 }

@@ -40,6 +40,24 @@ function topicFromInput(raw: string | undefined): ProductFeedbackTopic {
   }
 }
 
+const titleSegments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function feedbackTitle(title: string | null, message: string) {
+  const explicit = title?.trim();
+  if (explicit) return explicit;
+  const firstLine = message.trim().split(/[\r\n\u2028\u2029]/, 1)[0].trimEnd();
+  if (!firstLine) return "Feedback";
+
+  // Match iOS String.prefix(80) without splitting a surrogate pair or a joined emoji.
+  if (firstLine.length <= 80) return firstLine;
+  let length = 0;
+  for (const { index } of titleSegments.segment(firstLine)) {
+    if (length === 80) return firstLine.slice(0, index).trimEnd();
+    length += 1;
+  }
+  return firstLine;
+}
+
 export async function listFeedbackPosts(options: {
   userId: string;
   email: string | null;
@@ -63,7 +81,7 @@ export async function listFeedbackPosts(options: {
     return {
       id: row.id,
       topic: topicLabel(row.topic),
-      title: row.title?.trim() || row.message.split(/\n/)[0]?.slice(0, 80) || "Feedback",
+      title: feedbackTitle(row.title, row.message),
       message: row.message,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
@@ -163,7 +181,7 @@ export async function getFeedbackPost(options: {
     post: {
       id: row.id,
       topic: topicLabel(row.topic),
-      title: row.title?.trim() || row.message.split(/\n/)[0]?.slice(0, 80) || "Feedback",
+      title: feedbackTitle(row.title, row.message),
       message: row.message,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),

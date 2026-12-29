@@ -7825,6 +7825,18 @@
             }
           },
           {
+            "name": "blockId",
+            "in": "query",
+            "required": false,
+            "description": "Match this exact block record. Omit to use the legacy behavior of unblocking by user ID.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "\\S"
+            }
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": true,
@@ -20720,6 +20732,13 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/HomeStudyEntry"
+                }
+              },
+              "failedCategoryIds": {
+                "type": "array",
+                "description": "Subscriptions that failed or timed out. Entries for other categories are authoritative, including empty feeds.",
+                "items": {
+                  "type": "string"
                 }
               }
             },

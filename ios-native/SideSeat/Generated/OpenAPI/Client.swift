@@ -23667,6 +23667,13 @@ internal struct Client: APIProtocol {
                     method: .delete
                 )
                 suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "blockId",
+                    value: input.query.blockId
+                )
                 try converter.setHeaderFieldAsURI(
                     in: &request.headerFields,
                     name: "Idempotency-Key",

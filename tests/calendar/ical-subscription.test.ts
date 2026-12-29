@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import {
+  loadIcsSubscriptionSchedule,
+  loadIcsSubscriptionStudyEntries,
+} from "../../lib/calendar/load-ics-subscription-entries";
 import { parseIcsForSubscriptionWindow } from "../../lib/calendar/ical-import-parse";
 
 function calendar(...events: string[]) {
@@ -164,5 +168,51 @@ describe("parseIcsForSubscriptionWindow", () => {
       ],
     );
     assert.equal(result.skipped, 0);
+  });
+});
+
+describe("loadIcsSubscriptionSchedule", () => {
+  const window = {
+    windowStart: new Date("2026-07-12T00:00:00Z"),
+    windowEnd: new Date("2026-07-13T00:00:00Z"),
+  };
+
+  function feed(id: string) {
+    return { id, name: id, color: "#123456", icsSubscriptionUrl: "https://example.test/" + id };
+  }
+
+  it("keeps ready entries and distinguishes empty, failed and unfinished subscriptions", async (t) => {
+    let finish!: (response: Response) => void;
+    const slow = new Promise<Response>((resolve) => { finish = resolve; });
+    const good = calendar(
+      "BEGIN:VEVENT", "UID:fast", "DTSTART:20260712T100000Z", "DTEND:20260712T110000Z",
+      "SUMMARY:Workshop", "END:VEVENT",
+    );
+    t.mock.method(console, "warn", () => {});
+    t.mock.method(globalThis, "fetch", async (url: string) => {
+      if (url.endsWith("/slow")) return slow;
+      if (url.endsWith("/failed")) return new Response(null, { status: 503 });
+      return new Response(url.endsWith("/empty") ? calendar() : good);
+    });
+
+    try {
+      const result = await loadIcsSubscriptionSchedule({
+        ...window,
+        categories: ["slow", "ready", "empty", "failed"].map(feed),
+        maxWaitMs: 25,
+      });
+      assert.deepEqual(result.failedCategoryIds, ["slow", "failed"]);
+      assert.deepEqual(result.studyEntries.map((entry) => entry.categoryId), ["ready"]);
+      assert.equal(result.studyEntries[0].title, "Workshop");
+    } finally {
+      finish(new Response(good));
+    }
+  });
+
+  it("a valid empty calendar authoritatively clears prior entries", async (t) => {
+    t.mock.method(globalThis, "fetch", async () => new Response(calendar()));
+    const args = { ...window, categories: [feed("empty")] };
+    assert.deepEqual(await loadIcsSubscriptionSchedule(args), { studyEntries: [], failedCategoryIds: [] });
+    assert.deepEqual(await loadIcsSubscriptionStudyEntries(args), []);
   });
 });

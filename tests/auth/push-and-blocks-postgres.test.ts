@@ -423,6 +423,38 @@ test("Switching conversations before reporting a withdrawn message keeps its ori
   assert.equal(await prisma.report.count({ where: { messageId: original.id } }), 1);
 });
 
+test("A stale unblock or a lost receipt cannot delete a later block of the same peer", { skip: !local }, async t => {
+  const { prisma, headers, authenticate, a, b } = await accounts(t);
+  const route = await import("../../app/api/v1/me/blocks/[blockedId]/route");
+  await authenticate(a.id);
+  const pair = { blockerId: a.id, blockedId: b.id };
+  const remove = (query: string, key = randomUUID()) => {
+    const requestHeaders = new Headers(headers);
+    requestHeaders.set("Idempotency-Key", key);
+    return route.DELETE(new Request("http://localhost/api/v1/me/blocks/" + b.id + query, {
+      method: "DELETE", headers: requestHeaders,
+    }), { params: Promise.resolve({ blockedId: b.id }) });
+  };
+  const first = await prisma.block.create({ data: pair });
+  const key = randomUUID();
+  const selected = "?blockId=" + first.id;
+  assert.equal((await remove(selected, key)).status, 200);
+  const replacement = await prisma.block.create({ data: pair });
+  const replay = await remove(selected, key);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.headers.get("Idempotency-Replayed"), "true");
+  assert.equal((await remove("?blockId=" + replacement.id, key)).status, 409);
+  assert.equal((await remove(selected)).status, 404);
+  assert.equal((await remove("?blockId=")).status, 422);
+  assert.equal((await remove(selected + "&blockId=" + replacement.id)).status, 422);
+  assert.equal((await prisma.block.findFirstOrThrow({ where: pair })).id, replacement.id);
+  // Clients that predate conditional deletes can still unblock and replay.
+  const legacyKey = randomUUID();
+  assert.equal((await remove("", legacyKey)).status, 200);
+  assert.equal((await remove("", legacyKey)).headers.get("Idempotency-Replayed"), "true");
+  assert.equal(await prisma.block.count({ where: pair }), 0);
+});
+
 test("Unblocking one of two namesakes preserves the other blocks and never reopens a direct conversation", { skip: !local }, async t => {
   const { prisma, headers, authenticate, account, a, b } = await accounts(t);
   const namesake = await account();

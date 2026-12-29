@@ -2179,10 +2179,12 @@ extension APIProtocol {
     /// - Remark: Generated from `#/paths//api/v1/me/blocks/{blockedId}/delete(unblockUser)`.
     internal func unblockUser(
         path: Operations.UnblockUser.Input.Path,
+        query: Operations.UnblockUser.Input.Query = .init(),
         headers: Operations.UnblockUser.Input.Headers
     ) async throws -> Operations.UnblockUser.Output {
         try await unblockUser(Operations.UnblockUser.Input(
             path: path,
+            query: query,
             headers: headers
         ))
     }
@@ -17160,15 +17162,25 @@ internal enum Components {
             internal struct DataPayload: Codable, Hashable, Sendable {
                 /// - Remark: Generated from `#/components/schemas/HomeSubscriptionScheduleEnvelope/data/studyEntries`.
                 internal var studyEntries: [Components.Schemas.HomeStudyEntry]
+                /// Subscriptions that failed or timed out. Entries for other categories are authoritative, including empty feeds.
+                ///
+                /// - Remark: Generated from `#/components/schemas/HomeSubscriptionScheduleEnvelope/data/failedCategoryIds`.
+                internal var failedCategoryIds: [Swift.String]?
                 /// Creates a new `DataPayload`.
                 ///
                 /// - Parameters:
                 ///   - studyEntries:
-                internal init(studyEntries: [Components.Schemas.HomeStudyEntry]) {
+                ///   - failedCategoryIds: Subscriptions that failed or timed out. Entries for other categories are authoritative, including empty feeds.
+                internal init(
+                    studyEntries: [Components.Schemas.HomeStudyEntry],
+                    failedCategoryIds: [Swift.String]? = nil
+                ) {
                     self.studyEntries = studyEntries
+                    self.failedCategoryIds = failedCategoryIds
                 }
                 internal enum CodingKeys: String, CodingKey {
                     case studyEntries
+                    case failedCategoryIds
                 }
             }
             /// - Remark: Generated from `#/components/schemas/HomeSubscriptionScheduleEnvelope/data`.
@@ -58632,6 +58644,21 @@ internal enum Operations {
                 }
             }
             internal var path: Operations.UnblockUser.Input.Path
+            /// - Remark: Generated from `#/paths/api/v1/me/blocks/{blockedId}/DELETE/query`.
+            internal struct Query: Sendable, Hashable {
+                /// Match this exact block record. Omit to use the legacy behavior of unblocking by user ID.
+                ///
+                /// - Remark: Generated from `#/paths/api/v1/me/blocks/{blockedId}/DELETE/query/blockId`.
+                internal var blockId: Swift.String?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - blockId: Match this exact block record. Omit to use the legacy behavior of unblocking by user ID.
+                internal init(blockId: Swift.String? = nil) {
+                    self.blockId = blockId
+                }
+            }
+            internal var query: Operations.UnblockUser.Input.Query
             /// - Remark: Generated from `#/paths/api/v1/me/blocks/{blockedId}/DELETE/header`.
             internal struct Headers: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/v1/me/blocks/{blockedId}/DELETE/header/Idempotency-Key`.
@@ -58655,12 +58682,15 @@ internal enum Operations {
             ///
             /// - Parameters:
             ///   - path:
+            ///   - query:
             ///   - headers:
             internal init(
                 path: Operations.UnblockUser.Input.Path,
+                query: Operations.UnblockUser.Input.Query = .init(),
                 headers: Operations.UnblockUser.Input.Headers
             ) {
                 self.path = path
+                self.query = query
                 self.headers = headers
             }
         }

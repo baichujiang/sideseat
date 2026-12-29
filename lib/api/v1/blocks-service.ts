@@ -49,6 +49,7 @@ export async function unblockUserForActor(options: {
   db: Prisma.TransactionClient | PrismaClient;
   blockerId: string;
   blockedId: string;
+  blockId?: string;
 }): Promise<{ unblocked: true; blockedId: string } | null> {
   if (options.blockerId === options.blockedId) return null;
   const run = async (tx: Prisma.TransactionClient) => {
@@ -58,6 +59,9 @@ export async function unblockUserForActor(options: {
       where: {
         blockerId: options.blockerId,
         blockedId: options.blockedId,
+        // A later block of the same peer is a new decision. Check the
+        // selected relationship in the DELETE itself, under the pair lock.
+        ...(options.blockId !== undefined && { id: options.blockId }),
       },
     });
     if (deleted.count === 0) return null;
