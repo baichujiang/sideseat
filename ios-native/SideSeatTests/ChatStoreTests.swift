@@ -1183,6 +1183,190 @@ struct ChatSSEClientTests {
 
 @Suite("Inbox store")
 struct InboxStoreTests {
+    @Test("The same visible message retries on connection recovery without another incoming message")
+    @MainActor
+    func visibleReceiptRecovery() async throws {
+        let transport = ChatTestTransport()
+        let session = try await chatSession(transport: transport)
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        let url = try #require(URL(string: "https://api.sideseat.test"))
+        await store.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+        await transport.setReadFailures([0, 503])
+        let (paths, sender) = AsyncStream<Bool>.makeStream()
+        sender.yield(false)
+        sender.yield(true)
+        sender.finish()
+        let recovered = await store.markVisibleMessageRead("msg-1", using: session,
+                                                           retryDelay: .zero, recoveryPaths: paths)
+        #expect(recovered)
+        #expect(await transport.readRequestCount == 3)
+        #expect(await transport.lastReadMessageID == "msg-1")
+        #expect(await store.markVisibleMessageRead("msg-1", using: session))
+        #expect(await transport.readRequestCount == 3)
+    }
+
+    @Test("Repeated online signals, upgrade requirements and permanent rejections do not loop")
+    @MainActor
+    func visibleReceiptRetryBoundaries() async throws {
+        let url = try #require(URL(string: "https://api.sideseat.test"))
+        for status in [503, 422, 404] {
+            let transport = ChatTestTransport()
+            let session = try await chatSession(transport: transport)
+            let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+            await store.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+            await transport.setReadFailures(Array(repeating: status, count: 6))
+            let (paths, sender) = AsyncStream<Bool>.makeStream()
+            for online in [false, true, true, true, false, true] { sender.yield(online) }
+            sender.finish()
+            let success = await store.markVisibleMessageRead("msg-1", using: session,
+                                                             retryDelay: .zero, recoveryPaths: paths)
+            #expect(!success)
+            if status != 503 {
+                let repeated = await store.markVisibleMessageRead("msg-1", using: session,
+                                                                  retryDelay: .zero, recoveryPaths: paths)
+                #expect(!repeated)
+            }
+            #expect(await transport.readRequestCount == (status == 503 ? 4 : 1))
+            #expect(await transport.readMarked == false)
+        }
+    }
+
+    @Test("A pending read recovery stops on disappearance, cancellation or an account switch")
+    @MainActor
+    func visibleReceiptCancellation() async throws {
+        let url = try #require(URL(string: "https://api.sideseat.test"))
+        for action in ["leave", "cancel", "switch"] {
+            let transport = ChatTestTransport()
+            let session = try await chatSession(transport: transport)
+            let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+            await store.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+            await transport.setReadFailures([0, 0])
+            let (paths, sender) = AsyncStream<Bool>.makeStream()
+            sender.yield(false)
+            let pending = Task {
+                await store.markVisibleMessageRead("msg-1", using: session, retryDelay: .zero, recoveryPaths: paths)
+            }
+            for _ in 0..<100 where await transport.readRequestCount < 2 {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(await transport.readRequestCount == 2)
+            switch action {
+            case "leave": store.stop()
+            case "cancel": pending.cancel()
+            default:
+                let other = try await chatSession(transport: ChatTestTransport(loginUserID: "user-2"))
+                await store.load(connectionID: "connection-1", using: other, apiBaseURL: url, enableRealtime: false)
+            }
+            sender.yield(true)
+            sender.finish()
+            #expect(await pending.value == false)
+            #expect(await transport.readRequestCount == 2)
+            #expect(await transport.readMarked == false)
+        }
+    }
+
+    @Test("An outbound preview is temporary, isolated by account and never used as the server read cursor")
+    @MainActor
+    func outboundPreviewIsolation() async throws {
+        let transport = ChatTestTransport()
+        let session = try await chatSession(transport: transport)
+        let other = try await chatSession(transport: ChatTestTransport(loginUserID: "user-2"))
+        let cache = InboxCache(inMemoryOnly: true)
+        let store = InboxStore(cache: cache)
+        let at = "2026-07-17T12:01:00.000Z"
+        func preview(_ id: String) -> Notification {
+            Notification(name: .sideSeatInboxConversationUpdated, userInfo: [
+                "conversationID": "connection-1", "lastMessageID": id, "type": "TEXT",
+                "senderID": "user-1", "senderUsername": "test_001", "createdAt": at, "body": "Outgoing"
+            ])
+        }
+        await store.load(using: session)
+        store.applyOutboundPreview(from: preview("local-never-sent"))
+        #expect(store.visibleConversations.first?.lastMessage?.id == "msg-1")
+        store.applyOutboundPreview(from: preview("msg-2"))
+        #expect(store.visibleConversations.first?.lastMessage?.id == "msg-2")
+        #expect(!store.applyDirectReceipt(conversationID: "connection-1", messageID: "msg-2", account: "user-1"))
+        await store.load(using: session)
+        #expect(store.visibleConversations.first?.lastMessage?.id == "msg-2")
+        let saved = try #require(await cache.load(accountID: "user-1"))
+        #expect(saved.payload.conversations.first { $0.id == "connection-1" }?.lastMessage?.id == "msg-1")
+        let row = try #require(store.visibleConversations.first)
+        #expect(await store.toggleUnread(row, using: session))
+        #expect(await transport.lastReadMessageID == "msg-1")
+
+        await transport.setInboxMessage(id: "msg-2", at: at, unread: 0)
+        await store.load(using: session)
+        #expect(store.visibleConversations.first?.lastMessage?.body == "See you?")
+        store.applyOutboundPreview(from: preview("msg-3"))
+        #expect(store.visibleConversations.first?.lastMessage?.id == "msg-3")
+        await transport.setInboxMessage(id: "msg-4", at: at, unread: 1)
+        await store.load(using: session)
+        store.applyOutboundPreview(from: preview("msg-3"))
+        #expect(store.visibleConversations.first?.lastMessage?.id == "msg-4")
+        #expect(!store.applyDirectReceipt(conversationID: "connection-1", messageID: "msg-3", account: "user-1"))
+        #expect(store.messageBadgeLabel == "1")
+
+        store.applyOutboundPreview(from: preview("msg-5"))
+        await store.load(using: other)
+        store.applyOutboundPreview(from: preview("msg-6"))
+        #expect(store.visibleConversations.first?.lastMessage?.id == "msg-1")
+        store.reset()
+        await store.load(using: session)
+        #expect(store.visibleConversations.first?.lastMessage?.id == "msg-4")
+    }
+
+    @Test("A lost text acknowledgement reuses its key after restart and cannot be retried by another account")
+    @MainActor
+    func lostTextAcknowledgement() async throws {
+        let transport = ChatTestTransport()
+        let session = try await chatSession(transport: transport)
+        let other = try await chatSession(transport: ChatTestTransport(loginUserID: "user-2"))
+        let cache = DirectChatCache(inMemoryOnly: true)
+        let url = try #require(URL(string: "https://api.sideseat.test"))
+        let store = DirectChatStore(cache: cache)
+        await store.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+        await transport.dropNextTextAcknowledgement()
+        #expect(await store.sendText("Already saved", using: session) == false)
+        let failed = try #require(store.messages.first { $0.body == "Already saved" })
+        #expect(await store.retryFailedSend(failed.id, using: other) == false)
+        for _ in 0..<100 {
+            let snapshot = await cache.load(accountID: "user-1", connectionID: "connection-1")
+            if snapshot?.sendStatuses[failed.id] == .failed { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let reopened = DirectChatStore(cache: cache)
+        await reopened.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+        #expect(reopened.sendStatuses[failed.id] == .failed)
+        #expect(await reopened.retryFailedSend(failed.id, using: session))
+        #expect(await transport.writeKeys == [failed.id, failed.id])
+        #expect(await transport.sentBodies == ["Already saved"])
+        #expect(reopened.messages.filter { $0.body == "Already saved" }.count == 1)
+        #expect(await reopened.sendText("Already saved", using: session))
+        #expect(await transport.writeKeys.last != failed.id)
+        #expect(await transport.sentBodies == ["Already saved", "Already saved"])
+    }
+
+    @Test("A delayed send cannot update a different account in the same conversation")
+    @MainActor
+    func previousAccountSend() async throws {
+        let transport = ChatTestTransport(holdTextSends: true)
+        let session = try await chatSession(transport: transport)
+        let other = try await chatSession(transport: ChatTestTransport(loginUserID: "user-2"))
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        let url = try #require(URL(string: "https://api.sideseat.test"))
+        await store.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+        let send = Task { await store.sendText("Old account", using: session) }
+        for _ in 0..<100 where await transport.pendingTextSendCount < 1 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await transport.pendingTextSendCount == 1)
+        await store.load(connectionID: "connection-1", using: other, apiBaseURL: url, enableRealtime: false)
+        #expect(!store.messages.contains { $0.body == "Old account" })
+        await transport.releaseTextSends()
+        #expect(await send.value == false)
+        #expect(!store.messages.contains { $0.body == "Old account" })
+    }
+
     @Test("Manual unread survives refresh and restart without rewinding the server read cursor")
     @MainActor
     func manualUnreadPersistence() async throws {
@@ -2047,7 +2231,7 @@ struct DirectChatStoreTests {
         #expect(store.messages.filter { $0.body == "Retry me" }.count == 1)
         #expect(store.messages.allSatisfy { !$0.id.hasPrefix("local-") })
         #expect(await transport.sentBodies == ["Retry me"])
-        #expect(await transport.writeKeys.count == 2)
+        #expect(await transport.writeKeys == [failed.id, failed.id])
     }
 
     @Test("Sends a reply with replyToId and soft-deletes own messages")
@@ -2764,7 +2948,19 @@ private final class ChatNotificationProbe: @unchecked Sendable {
 private actor ChatTestTransport: APITransport {
     private let loginUserID: String
     private let failDirectRead: Bool
+    private var readFailures: [Int] = []
+    func setReadFailures(_ statuses: [Int]) { readFailures = statuses }
     private var inboxUnreadCount = 1
+    private var inboxMessageID = "msg-1"
+    private var inboxMessageDate = "2026-07-17T12:00:00.000Z"
+    private var loseTextResponse = false
+    private var savedTextResponses: [String: String] = [:]
+    func dropNextTextAcknowledgement() { loseTextResponse = true }
+    func setInboxMessage(id: String, at date: String, unread: Int) {
+        inboxMessageID = id
+        inboxMessageDate = date
+        inboxUnreadCount = unread
+    }
     private(set) var readRequestCount = 0
     private(set) var lastReadMessageID: String?
 
@@ -2875,7 +3071,7 @@ private actor ChatTestTransport: APITransport {
             return response(
                 request,
                 200,
-                #"{"data":{"conversations":[{"kind":"DIRECT","id":"connection-1","displayName":"Mina","avatarUrl":null,"participantAvatars":[],"unreadCount":\#(inboxUnreadCount),"pinned":\#(directPinned),"lastActivityAt":"2026-07-17T12:00:00.000Z","peer":{"id":"peer-1","username":"test_002","nickname":"Mina","avatarUrl":null},"isSelfNotes":false,"course":null,"group":null,"lastMessage":{"id":"msg-1","sender":{"id":"peer-1","username":"test_002","nickname":"Mina","avatarUrl":null},"type":"TEXT","body":"See you?","imageUrl":null,"deletedAt":null,"createdAt":"2026-07-17T12:00:00.000Z"}},{"kind":"COURSE","id":"course-1","displayName":"Algorithms","avatarUrl":null,"participantAvatars":[],"unreadCount":0,"pinned":false,"lastActivityAt":"2026-07-17T13:00:00.000Z","peer":null,"isSelfNotes":false,"course":{"id":"course-1","name":"Algorithms","code":"IN0007","school":"TUM","semesterLabel":"SS26"},"group":null,"lastMessage":{"id":"course-msg-1","sender":{"id":"peer-1","username":"test_002","nickname":"Mina","avatarUrl":null},"type":"TEXT","body":"Tutorial?","imageUrl":null,"deletedAt":null,"createdAt":"2026-07-17T13:00:00.000Z"}},{"kind":"GROUP","id":"group-1","displayName":"Study crew","avatarUrl":null,"participantAvatars":[],"unreadCount":0,"pinned":false,"lastActivityAt":"2026-07-17T14:00:00.000Z","peer":null,"isSelfNotes":false,"course":null,"group":{"id":"group-1","participantCount":2,"participants":[{"id":"user-1","username":"test_001","nickname":"Test User","avatarUrl":null},{"id":"peer-1","username":"test_002","nickname":"Mina","avatarUrl":null}]},"lastMessage":{"id":"group-msg-1","sender":{"id":"peer-1","username":"test_002","nickname":"Mina","avatarUrl":null},"type":"TEXT","body":"Library at 4?","imageUrl":null,"deletedAt":null,"createdAt":"2026-07-17T14:00:00.000Z"}}],"unreadTotal":1,"plansNeedingYourAction":0}}"#
+                #"{"data":{"conversations":[{"kind":"DIRECT","id":"connection-1","displayName":"Mina","avatarUrl":null,"participantAvatars":[],"unreadCount":\#(inboxUnreadCount),"pinned":\#(directPinned),"lastActivityAt":"\#(inboxMessageDate)","peer":{"id":"peer-1","username":"test_002","nickname":"Mina","avatarUrl":null},"isSelfNotes":false,"course":null,"group":null,"lastMessage":{"id":"\#(inboxMessageID)","sender":{"id":"peer-1","username":"test_002","nickname":"Mina","avatarUrl":null},"type":"TEXT","body":"See you?","imageUrl":null,"deletedAt":null,"createdAt":"\#(inboxMessageDate)"}},{"kind":"COURSE","id":"course-1","displayName":"Algorithms","avatarUrl":null,"participantAvatars":[],"unreadCount":0,"pinned":false,"lastActivityAt":"2026-07-17T13:00:00.000Z","peer":null,"isSelfNotes":false,"course":{"id":"course-1","name":"Algorithms","code":"IN0007","school":"TUM","semesterLabel":"SS26"},"group":null,"lastMessage":{"id":"course-msg-1","sender":{"id":"peer-1","username":"test_002","nickname":"Mina","avatarUrl":null},"type":"TEXT","body":"Tutorial?","imageUrl":null,"deletedAt":null,"createdAt":"2026-07-17T13:00:00.000Z"}},{"kind":"GROUP","id":"group-1","displayName":"Study crew","avatarUrl":null,"participantAvatars":[],"unreadCount":0,"pinned":false,"lastActivityAt":"2026-07-17T14:00:00.000Z","peer":null,"isSelfNotes":false,"course":null,"group":{"id":"group-1","participantCount":2,"participants":[{"id":"user-1","username":"test_001","nickname":"Test User","avatarUrl":null},{"id":"peer-1","username":"test_002","nickname":"Mina","avatarUrl":null}]},"lastMessage":{"id":"group-msg-1","sender":{"id":"peer-1","username":"test_002","nickname":"Mina","avatarUrl":null},"type":"TEXT","body":"Library at 4?","imageUrl":null,"deletedAt":null,"createdAt":"2026-07-17T14:00:00.000Z"}}],"unreadTotal":1,"plansNeedingYourAction":0}}"#
             )
         case "/api/v1/connections/connection-1/block":
             return response(request, 200, #"{"data":{"blocked":true}}"#)
@@ -2947,12 +3143,16 @@ private actor ChatTestTransport: APITransport {
                     remainingTextSendFailures -= 1
                     throw URLError(.networkConnectionLost)
                 }
+                let key = request.value(forHTTPHeaderField: "Idempotency-Key")
+                if let key, let replay = savedTextResponses[key] { return response(request, 201, replay) }
                 sentBodies.append(text)
-                return response(
-                    request,
-                    201,
-                    #"{"data":{"id":"\#(messageID)","connectionId":"connection-1","sender":{"id":"user-1","username":"test_001","nickname":"Test User","avatarUrl":null},"type":"TEXT","body":"\#(text)","imageUrl":null,"location":null,"availabilityShareId":null,"planRequestId":null,"replyTo":\#(replyJSON),"deletedAt":null,"createdAt":"2026-07-17T12:01:00.000Z"}}"#
-                )
+                let result = #"{"data":{"id":"\#(messageID)","connectionId":"connection-1","sender":{"id":"user-1","username":"test_001","nickname":"Test User","avatarUrl":null},"type":"TEXT","body":"\#(text)","imageUrl":null,"location":null,"availabilityShareId":null,"planRequestId":null,"replyTo":\#(replyJSON),"deletedAt":null,"createdAt":"2026-07-17T12:01:00.000Z"}}"#
+                if let key { savedTextResponses[key] = result }
+                if loseTextResponse {
+                    loseTextResponse = false
+                    throw URLError(.networkConnectionLost)
+                }
+                return response(request, 201, result)
             }
             if failDirectHistory {
                 throw URLError(.notConnectedToInternet)
@@ -2993,6 +3193,13 @@ private actor ChatTestTransport: APITransport {
             let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: String]
             lastReadMessageID = body?["lastReadMessageId"]
             if failDirectRead { throw URLError(.notConnectedToInternet) }
+            if !readFailures.isEmpty {
+                let status = readFailures.removeFirst()
+                if status == 0 { throw URLError(.notConnectedToInternet) }
+                let code = status == 422 ? "CLIENT_UPDATE_REQUIRED" : status == 404 ? "NOT_FOUND" : "INTERNAL_ERROR"
+                return response(request, status,
+                    #"{"error":{"code":"\#(code)","message":"Read unavailable.","retryable":false}}"#)
+            }
             inboxUnreadCount = 0
             readMarked = true
             return response(request, 200, #"{"data":{"readAt":"2026-07-17T12:00:30.000Z"}}"#)

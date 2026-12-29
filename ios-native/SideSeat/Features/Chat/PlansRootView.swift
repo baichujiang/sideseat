@@ -72,7 +72,9 @@ struct PlansRootView: View {
     @State private var coordinatedPlans: [NativeTimePollList.Item] = []
     @State private var weeklyDrafts: [WeeklyPlanDraft] = []
     @State private var weeklyIssue: String?
-    @State private var linkedDraft: WeeklyPlanDraft?
+    @State private var weeklyPresentation: WeeklyPlanPresentation?
+    @State private var weeklyReadEpoch = 0
+    @State private var showsExpiredReminder = false
     @State private var createdWeeklyToken: String?
     @State private var showsAllWaiting = false
     @State private var waitingScrollID: String?
@@ -91,6 +93,9 @@ struct PlansRootView: View {
 
     private var hasPlans: Bool { !coordinatedPlans.isEmpty || !store.plans.isEmpty }
     private var initiallyLoading: Bool { !hasPlans && (!coordinationLoaded || !store.hasLoaded) }
+    private var weeklyLink: DeepLinkRouter.WeeklyPlanLink? {
+        !isHistory && session.canMakeAuthenticatedRequests ? links.pendingWeeklyPlan : nil
+    }
 
     var body: some View {
         Group {
@@ -125,6 +130,7 @@ struct PlansRootView: View {
             }
         }
         .sheet(isPresented: $showsPlanCreation, onDismiss: {
+            resumePendingReminder()
             if let token = createdPlanToken { createdPlanToken = nil; selectedSection = .waitingResponse; router.openPlan(token: token) }
             Task { await loadCoordinatedPlans() }
         }) {
@@ -136,12 +142,24 @@ struct PlansRootView: View {
             if !old.isEmpty && new.isEmpty { Task { await loadCoordinatedPlans() } }
         }
         .task { await loadCoordinatedPlans() }
-        .task(id: links.pendingWeeklyPlan) {
-            guard !isHistory, links.pendingWeeklyPlan != nil else { return }
+        .task(id: weeklyLink) {
+            guard let link = weeklyLink else { return }
             selectedSection = .waitingResponse
+            showsExpiredReminder = false
+            if let weeklyPresentation {
+                // Coalesce a repeated tap. A different target remains queued
+                // until the active sheet dismisses and refreshes the list.
+                if weeklyPresentation.coalesces(link.reminder) { links.finishWeeklyPlanLink(link) }
+                return
+            }
             await loadWeeklyDrafts()
         }
-        .sheet(item: $linkedDraft, onDismiss: {
+        .alert("This reminder has expired. Select a weekly plan from the list to see its current status.",
+               isPresented: $showsExpiredReminder) {
+            Button("OK", role: .cancel) {}
+        }
+        .sheet(item: $weeklyPresentation, onDismiss: {
+            resumePendingReminder()
             NotificationCenter.default.post(name: .sideSeatPlansNeedsRefresh, object: nil)
             if let token = createdWeeklyToken {
                 createdWeeklyToken = nil
@@ -149,9 +167,9 @@ struct PlansRootView: View {
             }
         }) { draft in
             NavigationStack {
-                WeeklyPlanSheet(token: draft.sourceToken, dismiss: { linkedDraft = nil }) { token in
+                WeeklyPlanSheet(token: draft.sourceToken, opening: draft.opening, dismiss: { weeklyPresentation = nil }) { token in
                     createdWeeklyToken = token
-                    linkedDraft = nil
+                    weeklyPresentation = nil
                 }
             }.tint(SideSeatTheme.utilityAction)
         }
@@ -172,7 +190,7 @@ struct PlansRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .sideSeatPlansNeedsRefresh)) { _ in
             Task { await store.load(using: session); await loadCoordinatedPlans() }
         }
-        .sheet(item: $repeatPlan) { plan in
+        .sheet(item: $repeatPlan, onDismiss: resumePendingReminder) { plan in
             PlanCreateSheet(target: .legacyConnection(connectionID: plan.connectionId),
                             recipientName: otherParticipant(for: plan).displayName,
                             draft: NativePlanDraft(repeating: plan)) { result in
@@ -223,7 +241,9 @@ struct PlansRootView: View {
                 if section != .ended { sectionHeading(section) }
                 if section == .waitingResponse {
                     ForEach(weeklyDrafts) { draft in
-                        WeeklyPlanButton(token: draft.sourceToken, draft: draft)
+                        WeeklyPlanRow(draft: draft) {
+                            weeklyPresentation = WeeklyPlanPresentation(manualToken: draft.sourceToken)
+                        }
                     }
                     if let weeklyIssue {
                         Text(weeklyIssue).font(.footnote).foregroundStyle(SideSeatTheme.textSecondaryStrong)
@@ -500,23 +520,37 @@ struct PlansRootView: View {
                 : $0.updatedAt > $1.updatedAt
         }
     }
+    private var canShowWeeklyPlan: Bool {
+        weeklyPresentation == nil && !showsPlanCreation && repeatPlan == nil
+    }
+
+    private func resumePendingReminder() {
+        if weeklyLink != nil { Task { await loadWeeklyDrafts() } }
+    }
+
     private func loadWeeklyDrafts() async {
-        guard !isHistory, session.canMakeAuthenticatedRequests else { return }
+        guard !isHistory, session.canMakeAuthenticatedRequests, canShowWeeklyPlan else { return }
+        weeklyReadEpoch &+= 1
+        let readEpoch = weeklyReadEpoch
         let epoch = session.authorizationGeneration
         let link = links.pendingWeeklyPlan
         do {
             let response: APIEnvelope<WeeklyPlanList> = try await session.sendAuthorized("api/v1/me/weekly-plans")
-            guard epoch == session.authorizationGeneration, !Task.isCancelled else { return }
+            guard epoch == session.authorizationGeneration, readEpoch == weeklyReadEpoch,
+                  link == links.pendingWeeklyPlan, canShowWeeklyPlan, !Task.isCancelled else { return }
             weeklyDrafts = response.data.plans
             weeklyIssue = nil
-            if let link, link == links.pendingWeeklyPlan {
+            if let link {
                 selectedSection = .waitingResponse
-                linkedDraft = response.data.readyDraft(for: link.sourceID)
+                if let reminder = link.reminder {
+                    weeklyPresentation = response.data.readyDraft(for: reminder).map(WeeklyPlanPresentation.init(reminder:))
+                    showsExpiredReminder = weeklyPresentation == nil
+                }
                 links.finishWeeklyPlanLink(link)
             }
         } catch {
-            guard epoch == session.authorizationGeneration else { return }
-            if Task.isCancelled { return }
+            guard epoch == session.authorizationGeneration, readEpoch == weeklyReadEpoch,
+                  link == links.pendingWeeklyPlan, canShowWeeklyPlan, !Task.isCancelled else { return }
             weeklyIssue = AppLocalization.string("Weekly plans are temporarily unavailable.")
         }
     }

@@ -55,9 +55,22 @@ struct ForegroundPushNotice: Equatable, Sendable {
         userInfo: [AnyHashable: Any]
     ) {
         self.body = body
-        self.url = url
         let notificationKind = Self.string("kind", in: userInfo)
         kind = notificationKind
+        if notificationKind == "weekly_plan_ready" {
+            // Do not infer a week from partial or inconsistent APNs fields.
+            let route = url.flatMap { URLComponents(string: $0) }
+            if let reminder = WeeklyPlanReminder(query: route?.queryItems),
+               route?.path == "/web/plans",
+               reminder.sourceID == Self.string("sourceId", in: userInfo),
+               reminder.weekID == Self.string("weekId", in: userInfo) {
+                self.url = "/web/plans?sourceId=\(reminder.sourceID)&weekId=\(reminder.weekID)"
+            } else {
+                self.url = "/web/plans"
+            }
+        } else {
+            self.url = url
+        }
         connectionID = Self.string("connectionId", in: userInfo)
         courseID = Self.string("courseId", in: userInfo)
         groupChatID = Self.string("groupChatId", in: userInfo)

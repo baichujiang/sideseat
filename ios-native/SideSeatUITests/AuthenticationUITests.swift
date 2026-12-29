@@ -3308,7 +3308,7 @@ final class AuthenticationUITests: XCTestCase {
         }
     }
 
-    func testCalendarHeaderUsesConnectionsAndAvailabilityLivesInChat() {
+    func testCalendarKeepsConnectionsSeparateFromChatPlanning() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-authenticated"]
         app.launch()
@@ -3317,22 +3317,20 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["calendar-share-schedule"].exists)
 
         let chatsTab = app.tabBars.buttons.matching(
-            NSPredicate(format: "label IN %@", ["Chats", "聊天", "Chats"])
+            NSPredicate(format: "label IN %@", ["Messages", "Chats", "聊天", "消息", "Nachrichten"])
         ).firstMatch
         XCTAssertTrue(chatsTab.waitForExistence(timeout: 3))
         chatsTab.tap()
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 3))
-        app.descendants(matching: .any)["inbox-row-ui-connection"].tap()
+        app.buttons["inbox-row-ui-connection"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 3))
 
-        app.buttons["chat-composer-attach"].tap()
-        let availability = app.descendants(matching: .any)["chat-composer-schedule-share"]
-        XCTAssertTrue(availability.waitForExistence(timeout: 3))
-        availability.tap()
-        XCTAssertTrue(
-            app.descendants(matching: .any)["schedule-share-settings"]
-                .waitForExistence(timeout: 3)
-        )
+        XCTAssertFalse(app.buttons["chat-composer-attach"].exists)
+        let plan = app.buttons["chat-composer-plan"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 3))
+        plan.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["plan-create-sheet"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["plan-create-title"].exists)
     }
 
     func testCalendarPrimaryActionsAreClearAndReachable() throws {
@@ -4440,7 +4438,7 @@ final class AuthenticationUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 5))
-        app.descendants(matching: .any)["inbox-row-ui-connection"].tap()
+        app.buttons["inbox-row-ui-connection"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.tabBars.firstMatch.isHittable)
 
@@ -4499,7 +4497,7 @@ final class AuthenticationUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 5))
-        app.descendants(matching: .any)["inbox-row-ui-connection"].tap()
+        app.buttons["inbox-row-ui-connection"].tap()
 
         let latest = app.descendants(matching: .any)["chat-bubble-ui-unread-12"].firstMatch
         XCTAssertTrue(
@@ -4619,7 +4617,7 @@ final class AuthenticationUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 5))
-        app.descendants(matching: .any)["inbox-row-ui-connection"].tap()
+        app.buttons["inbox-row-ui-connection"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 3))
 
         let field = app.descendants(matching: .any)["chat-composer-field"].firstMatch
@@ -4817,7 +4815,7 @@ final class AuthenticationUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 5))
-        app.descendants(matching: .any)["inbox-row-ui-connection"].tap()
+        app.buttons["inbox-row-ui-connection"].tap()
         let directChat = app.descendants(matching: .any)["direct-chat"].firstMatch
         XCTAssertTrue(directChat.waitForExistence(timeout: 3))
 
@@ -4874,7 +4872,7 @@ final class AuthenticationUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 5))
-        app.descendants(matching: .any)["inbox-row-ui-connection"].tap()
+        app.buttons["inbox-row-ui-connection"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 3))
 
         openChatContextAction(
@@ -5049,13 +5047,13 @@ final class AuthenticationUITests: XCTestCase {
         }
     }
 
-    func testDirectChatLocationSendAndReport() {
+    func testDirectChatReportReturnsWithoutOpeningLocation() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-chats"]
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 5))
-        app.descendants(matching: .any)["inbox-row-ui-connection"].tap()
+        app.buttons["inbox-row-ui-connection"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 3))
 
         openChatContextAction(
@@ -5073,41 +5071,33 @@ final class AuthenticationUITests: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 3), .completed)
 
-        app.buttons["chat-composer-attach"].tap()
-        let location = app.descendants(matching: .any)["chat-composer-location"]
-        XCTAssertTrue(location.waitForExistence(timeout: 3))
-        location.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chat-location-picker"].waitForExistence(timeout: 3))
-        let sendLocation = app.buttons["chat-location-send"]
-        XCTAssertTrue(sendLocation.waitForExistence(timeout: 3))
-        XCTAssertTrue(sendLocation.isEnabled)
-        sendLocation.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["chat-location-picker"].waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.descendants(matching: .any)["chat-location-ui-local-location"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["chat-composer-attach"].exists)
+        XCTAssertFalse(app.buttons["chat-composer-location"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["chat-location-picker"].exists)
     }
 
-    func testDirectChatComposesAndSendsScheduleShare() {
+    func testDirectChatDraftDoesNotExposeTheRetiredAttachmentTray() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-chats"]
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 5))
-        app.descendants(matching: .any)["inbox-row-ui-connection"].tap()
+        app.buttons["inbox-row-ui-connection"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 3))
 
-        app.buttons["chat-composer-attach"].tap()
-        let schedule = app.descendants(matching: .any)["chat-composer-schedule-share"]
-        XCTAssertTrue(schedule.waitForExistence(timeout: 3))
-        schedule.tap()
-
-        XCTAssertTrue(app.descendants(matching: .any)["schedule-share-settings"].waitForExistence(timeout: 3))
-        let send = app.buttons["schedule-share-send"]
-        XCTAssertTrue(send.waitForExistence(timeout: 3))
-        XCTAssertTrue(send.isEnabled)
-        send.tap()
-
-        XCTAssertTrue(app.descendants(matching: .any)["schedule-share-compose"].waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.descendants(matching: .any)["chat-bubble-ui-local-schedule-shared"].waitForExistence(timeout: 3))
+        // Existing cards remain readable. The MVP composer starts plans
+        // directly and cannot publish an availability link or location.
+        XCTAssertTrue(app.buttons["chat-composer-plan"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["chat-composer-attach"].exists)
+        XCTAssertFalse(app.buttons["chat-composer-schedule-share"].exists)
+        XCTAssertFalse(app.buttons["chat-composer-photo"].exists)
+        XCTAssertFalse(app.buttons["chat-composer-location"].exists)
+        let field = app.descendants(matching: .any)["chat-composer-field"].firstMatch
+        field.tap()
+        field.typeText("schedule draft")
+        XCTAssertEqual(field.value as? String, "schedule draft")
+        XCTAssertFalse(app.descendants(matching: .any)["schedule-share-compose"].exists)
     }
 
     func testInboxDoesNotExposeCourseChat() {
@@ -5353,15 +5343,21 @@ final class AuthenticationUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 5))
-        app.descendants(matching: .any)["inbox-row-ui-connection"].tap()
+        app.buttons["inbox-row-ui-connection"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 3))
 
-        let scheduleCard = app.descendants(matching: .any)["schedule-share-card"]
+        let scheduleCard = app.buttons["schedule-share-card"].firstMatch
         XCTAssertTrue(scheduleCard.waitForExistence(timeout: 3))
+        let chat = app.scrollViews["chat-message-list"].firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 3))
         for _ in 0..<8 where !scheduleCard.isHittable {
-            app.swipeDown()
+            let below = scheduleCard.frame.midY > chat.frame.midY
+            let from = chat.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: below ? 0.75 : 0.25))
+            let to = chat.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: below ? 0.25 : 0.75))
+            from.press(forDuration: 0.12, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
-        XCTAssertTrue(scheduleCard.isHittable)
+        if !scheduleCard.isHittable { add(XCTAttachment(screenshot: app.screenshot())) }
+        XCTAssertTrue(scheduleCard.isHittable, "Card \(scheduleCard.frame) should be reachable in \(chat.frame)")
         scheduleCard.tap()
 
         let recipient = app.descendants(matching: .any)["schedule-share-recipient"]
@@ -5392,6 +5388,12 @@ final class AuthenticationUITests: XCTestCase {
             ["Meet up", "见面", "Treffen"].contains { proposalText.contains($0) },
             "Unexpected proposal accessibility text: \(proposalText)"
         )
+        let back = app.buttons["smart-time-return-chat"]
+        XCTAssertTrue(back.waitForExistence(timeout: 3))
+        back.tap()
+        XCTAssertTrue(recipient.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(chat.waitForExistence(timeout: 3))
+        XCTAssertTrue(scheduleCard.isHittable, "Returning should preserve the original message position")
     }
 
     func testAcceptingPlanUpdatesTheCardAndOpensCalendar() {
@@ -5730,7 +5732,7 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertTrue(app.textFields["login-identifier"].waitForExistence(timeout: 5))
     }
 
-    func testDirectChatInfoAndContactExchangeFeedback() {
+    func testDirectChatInfoKeepsSearchAndSafetyWithoutContactExchange() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-chats"]
         app.launch()
@@ -5745,40 +5747,34 @@ final class AuthenticationUITests: XCTestCase {
         }
 
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 5))
-        app.descendants(matching: .any)["inbox-row-ui-connection"].tap()
+        app.buttons["inbox-row-ui-connection"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 3))
 
         app.buttons["direct-chat-actions"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat-info"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.descendants(matching: .any)["direct-info-profile"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["direct-info-participant-context"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.descendants(matching: .any)["direct-info-profile"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["direct-info-remark"].waitForExistence(timeout: 3))
 
         let searchItem = app.descendants(matching: .any)["direct-info-search"].firstMatch
         XCTAssertTrue(searchItem.waitForExistence(timeout: 3))
         searchItem.tap()
         XCTAssertTrue(app.descendants(matching: .any)["thread-search-sheet"].waitForExistence(timeout: 3))
+        // The system search bar owns the navigation bar until editing ends.
+        let closeSearch = app.navigationBars.buttons.matching(NSPredicate(
+            format: "label IN %@", ["关闭", "Close", "Schließen", "取消", "Cancel", "Abbrechen"]
+        )).firstMatch
+        if closeSearch.waitForExistence(timeout: 3) { closeSearch.tap() }
         let done = app.buttons["thread-search-done"]
         XCTAssertTrue(done.waitForExistence(timeout: 3))
         done.tap()
 
-        let request = app.descendants(matching: .any)["direct-contact-request"].firstMatch
-        reveal(request)
-        XCTAssertTrue(request.waitForExistence(timeout: 3))
-        request.tap()
-
-        let pending = app.descendants(matching: .any)["direct-contact-status-pending"].firstMatch
-        XCTAssertTrue(pending.waitForExistence(timeout: 3))
-        XCTAssertTrue(app.descendants(matching: .any)["chat-action-notice"].waitForExistence(timeout: 3))
-
-        let cancel = app.descendants(matching: .any)["direct-contact-cancel"].firstMatch
-        reveal(cancel)
-        XCTAssertTrue(cancel.waitForExistence(timeout: 3))
-        cancel.tap()
-
-        reveal(request)
-        XCTAssertTrue(request.waitForExistence(timeout: 3))
-        request.tap()
-        XCTAssertTrue(pending.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.descendants(matching: .any)["thread-search-sheet"].waitForNonExistence(timeout: 3))
+        let block = app.buttons["direct-info-block"].firstMatch
+        reveal(block)
+        XCTAssertTrue(block.isHittable)
+        XCTAssertTrue(app.buttons["direct-info-end"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["direct-contact-request"].exists)
     }
 
     func testGroupChatInfoFromToolbar() {

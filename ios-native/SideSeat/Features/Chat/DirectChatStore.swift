@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 
 @MainActor
@@ -36,9 +37,13 @@ final class DirectChatStore {
     private var connectionID: String = ""
     private var apiBaseURL: URL?
     private var currentUserID: String = ""
+    private var conversationEpoch = UUID()
     /// Set while prepending history so scroll policy does not treat it as new arrivals.
     private var suppressNextScrollDecision = false
     private var lastAcknowledgedMessageID: String?
+    private var readEpoch = UUID()
+    private var rejectedReceiptID: String?
+    private var readUpgradeRequired = false
     private let cache: DirectChatCache
 
     private static let unrepliedDirectMessageLimit = 2
@@ -147,6 +152,7 @@ final class DirectChatStore {
     }
 
     func stop() {
+        readEpoch = UUID()
         streamTask?.cancel()
         streamTask = nil
         initialSideEffectsTask?.cancel()
@@ -165,7 +171,12 @@ final class DirectChatStore {
         enableRealtime: Bool = true
     ) async {
         stop()
-        if self.connectionID != connectionID {
+        if self.connectionID != connectionID || currentUserID != (session.currentUser?.id ?? "") {
+            conversationEpoch = UUID()
+            rejectedReceiptID = nil
+            readUpgradeRequired = false
+            isSending = false
+            sendIssue = nil
             conversation = nil
             messages = []
             sendStatuses = [:]
@@ -179,6 +190,7 @@ final class DirectChatStore {
         self.connectionID = connectionID
         self.apiBaseURL = apiBaseURL
         currentUserID = session.currentUser?.id ?? ""
+        let epoch = conversationEpoch
         hasCachedSnapshot = false
         isLoading = true
         issue = nil
@@ -235,12 +247,14 @@ final class DirectChatStore {
                connectionID: connectionID
            )
         {
+            guard epoch == conversationEpoch else { return }
             restore(snapshot)
             hasCachedSnapshot = true
             applyUnreadJump(unreadCount: stagedUnread)
             isLoading = false
         }
 
+        guard epoch == conversationEpoch else { return }
         if enableRealtime {
             startRealtime(using: session)
         }
@@ -248,12 +262,14 @@ final class DirectChatStore {
 
         do {
             let page = try await fetchPage(cursor: nil, using: session)
+            guard epoch == conversationEpoch else { return }
             applyNetworkPage(page)
             applyUnreadJump(unreadCount: stagedUnread)
             issue = nil
             isLoading = false
             await persistCache()
         } catch {
+            guard epoch == conversationEpoch else { return }
             issue = error.localizedDescription
             if Self.shouldDiscardCachedConversation(after: error) {
                 await discardCachedConversation()
@@ -559,7 +575,9 @@ final class DirectChatStore {
     @discardableResult
     func retryFailedSend(_ messageID: String, using session: SessionStore) async -> Bool {
         guard
+            messageID.hasPrefix("local-"), currentUserID == session.currentUser?.id,
             let message = messages.first(where: { $0.id == messageID }),
+            message.sender.id == currentUserID, message.connectionId == connectionID,
             sendStatuses[messageID] == .failed,
             message.type == "TEXT",
             let body = message.body?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -567,11 +585,12 @@ final class DirectChatStore {
             !isSending
         else { return false }
 
+        let epoch = conversationEpoch
         isSending = true
         sendIssue = nil
         sendStatuses[messageID] = .sending
         scheduleCachePersist()
-        defer { isSending = false }
+        defer { if epoch == conversationEpoch { isSending = false } }
 
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
@@ -589,13 +608,15 @@ final class DirectChatStore {
                     replyToId: message.replyTo?.id,
                     actionContextId: message.actionContextId
                 ),
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: messageID
             )
+            guard epoch == conversationEpoch else { return false }
             messages.removeAll { $0.id == messageID }
             sendStatuses.removeValue(forKey: messageID)
             upsert(response.data)
             return true
         } catch {
+            guard epoch == conversationEpoch else { return false }
             sendStatuses[messageID] = .failed
             scheduleCachePersist()
             noteSendFailure(error)
@@ -646,6 +667,10 @@ final class DirectChatStore {
         }
         #endif
 
+        // The optimistic ID is retained in the per-account chat cache. It
+        // also identifies this logical send after a lost response or restart.
+        guard currentUserID == session.currentUser?.id, !connectionID.isEmpty else { return false }
+        let epoch = conversationEpoch
         let localID = "local-\(UUID().uuidString)"
         let optimistic = NativeDirectMessage(
             id: localID,
@@ -666,7 +691,6 @@ final class DirectChatStore {
         sendStatuses[localID] = .sending
         pendingRemoteCount = 0
         clearReply(ifMatching: replyToId)
-        publishInboxPreview(for: optimistic)
         scheduleCachePersist()
 
         do {
@@ -678,8 +702,9 @@ final class DirectChatStore {
                     replyToId: replyToId,
                     actionContextId: actionContextID
                 ),
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: localID
             )
+            guard epoch == conversationEpoch else { return false }
             // The optimistic row already handled the visible scroll. Replacing its
             // local ID with the server ID must not start a second animation.
             suppressNextScrollDecision = true
@@ -688,6 +713,7 @@ final class DirectChatStore {
             upsert(response.data)
             return true
         } catch {
+            guard epoch == conversationEpoch else { return false }
             sendStatuses[localID] = .failed
             scheduleCachePersist()
             noteSendFailure(error)
@@ -704,14 +730,15 @@ final class DirectChatStore {
         actionContextID: String? = nil,
         using session: SessionStore
     ) async -> Bool {
-        guard !isSending else { return false }
+        guard !isSending, currentUserID == session.currentUser?.id else { return false }
+        let epoch = conversationEpoch
         if isUnrepliedSendBlocked {
             sendIssue = AppLocalization.string( "Wait for a reply before sending more messages.")
             return false
         }
         isSending = true
         sendIssue = nil
-        defer { isSending = false }
+        defer { if epoch == conversationEpoch { isSending = false } }
 
         let reply = replyTarget
         let replyToId = reply?.id
@@ -736,7 +763,6 @@ final class DirectChatStore {
         sendStatuses[localID] = .sending
         pendingRemoteCount = 0
         clearReply(ifMatching: replyToId)
-        publishInboxPreview(for: optimistic)
         scheduleCachePersist()
 
         #if DEBUG
@@ -769,6 +795,7 @@ final class DirectChatStore {
                 ),
                 idempotencyKey: UUID().uuidString
             )
+            guard epoch == conversationEpoch else { return false }
             let response: APIEnvelope<NativeDirectMessage> = try await session.sendAuthorized(
                 "api/v1/connections/\(connectionID)/messages",
                 method: .post,
@@ -780,11 +807,13 @@ final class DirectChatStore {
                 ),
                 idempotencyKey: UUID().uuidString
             )
+            guard epoch == conversationEpoch else { return false }
             messages.removeAll { $0.id == localID }
             sendStatuses.removeValue(forKey: localID)
             upsert(response.data)
             return true
         } catch {
+            guard epoch == conversationEpoch else { return false }
             sendStatuses[localID] = .failed
             scheduleCachePersist()
             noteSendFailure(error)
@@ -800,14 +829,15 @@ final class DirectChatStore {
         actionContextID: String? = nil,
         using session: SessionStore
     ) async -> Bool {
-        guard !isSending else { return false }
+        guard !isSending, currentUserID == session.currentUser?.id else { return false }
+        let epoch = conversationEpoch
         if isUnrepliedSendBlocked {
             sendIssue = AppLocalization.string( "Wait for a reply before sending more messages.")
             return false
         }
         isSending = true
         sendIssue = nil
-        defer { isSending = false }
+        defer { if epoch == conversationEpoch { isSending = false } }
 
         let reply = replyTarget
         let replyToId = reply?.id
@@ -832,7 +862,6 @@ final class DirectChatStore {
         sendStatuses[localID] = .sending
         pendingRemoteCount = 0
         clearReply(ifMatching: replyToId)
-        publishInboxPreview(for: optimistic)
         scheduleCachePersist()
 
         #if DEBUG
@@ -867,11 +896,13 @@ final class DirectChatStore {
                 ),
                 idempotencyKey: UUID().uuidString
             )
+            guard epoch == conversationEpoch else { return false }
             messages.removeAll { $0.id == localID }
             sendStatuses.removeValue(forKey: localID)
             upsert(response.data)
             return true
         } catch {
+            guard epoch == conversationEpoch else { return false }
             sendStatuses[localID] = .failed
             scheduleCachePersist()
             noteSendFailure(error)
@@ -1760,16 +1791,28 @@ final class DirectChatStore {
         )
     }
 
-    /// Only the visible timeline can supply this ID. Fetches, preloads and
-    /// incoming stream events must not move the cursor on their own.
+    /// Only the visible timeline supplies a cursor. Its SwiftUI task owns
+    /// both the bounded retry and any subsequent path observation.
     @discardableResult
-    func markVisibleMessageRead(_ messageID: String, using session: SessionStore) async -> Bool {
+    func markVisibleMessageRead(
+        _ messageID: String,
+        using session: SessionStore,
+        retryDelay: Duration = .milliseconds(2_500),
+        recoveryPaths: AsyncStream<Bool>? = nil,
+        whileVisible: () -> Bool = { true }
+    ) async -> Bool {
         let chat = connectionID
         let account = currentUserID
         let epoch = session.authorizationGeneration
-        guard !Task.isCancelled, !chat.isEmpty, !account.isEmpty, !messageID.hasPrefix("local-"),
-              messages.contains(where: { $0.id == messageID && $0.connectionId == chat })
-        else { return false }
+        let visibleEpoch = readEpoch
+        func current() -> Bool {
+            !Task.isCancelled && visibleEpoch == readEpoch && epoch == session.authorizationGeneration &&
+            !chat.isEmpty && !account.isEmpty && account == session.currentUser?.id &&
+            chat == connectionID && account == currentUserID && !messageID.hasPrefix("local-") &&
+            !readUpgradeRequired && rejectedReceiptID != messageID && whileVisible() &&
+            messages.contains(where: { $0.id == messageID && $0.connectionId == chat })
+        }
+        guard current() else { return false }
         if lastAcknowledgedMessageID == messageID { return true }
 
         func acknowledge() {
@@ -1787,22 +1830,66 @@ final class DirectChatStore {
         }
         #endif
 
-        guard session.currentUser?.id == account else { return false }
         struct ReadBody: Encodable, Sendable { let lastReadMessageId: String }
         struct ReadResult: Decodable, Sendable { let readAt: String }
-        do {
-            let _: APIEnvelope<ReadResult> = try await session.sendAuthorized(
-                "api/v1/connections/\(chat)/read",
-                method: .post,
-                body: ReadBody(lastReadMessageId: messageID)
-            )
-            guard !Task.isCancelled, chat == connectionID, account == currentUserID,
-                  epoch == session.authorizationGeneration else { return false }
-            acknowledge()
-            return true
-        } catch {
-            return false
+        enum Outcome { case acknowledged, transient, stopped }
+        func attempt() async -> Outcome {
+            guard current() else { return .stopped }
+            if lastAcknowledgedMessageID == messageID { return .acknowledged }
+            do {
+                let _: APIEnvelope<ReadResult> = try await session.sendAuthorized(
+                    "api/v1/connections/\(chat)/read",
+                    method: .post,
+                    body: ReadBody(lastReadMessageId: messageID)
+                )
+                guard current() else { return .stopped }
+                acknowledge()
+                return .acknowledged
+            } catch {
+                guard current(), let api = error as? APIClientError else { return .stopped }
+                if case .server(_, let payload) = api, payload.code == "CLIENT_UPDATE_REQUIRED" {
+                    readUpgradeRequired = true
+                    return .stopped
+                }
+                if case .transport = api { return .transient }
+                if let status = api.statusCode {
+                    if status == 408 || status == 429 || (500...599).contains(status) { return .transient }
+                    if (400...499).contains(status) && status != 401 { rejectedReceiptID = messageID }
+                }
+                return .stopped
+            }
         }
+
+        let initial = await attempt()
+        guard initial == .transient else { return initial == .acknowledged }
+        do { try await Task.sleep(for: retryDelay) } catch { return false }
+        let retry = await attempt()
+        guard retry == .transient else { return retry == .acknowledged }
+
+        // A path may already have recovered by the time the second failure
+        // arrives. Try once per connected period, never on a polling timer.
+        let paths: AsyncStream<Bool>
+        var monitor: NWPathMonitor?
+        if let recoveryPaths {
+            paths = recoveryPaths
+        } else {
+            let (events, sender) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(2))
+            let observer = NWPathMonitor()
+            observer.pathUpdateHandler = { path in sender.yield(path.status == .satisfied) }
+            observer.start(queue: DispatchQueue(label: "app.sideseat.chat.read"))
+            monitor = observer
+            paths = events
+        }
+        defer { monitor?.cancel() }
+        var online = false
+        for await connected in paths {
+            guard current() else { return false }
+            defer { online = connected }
+            guard connected, !online else { continue }
+            let result = await attempt()
+            if result != .transient { return result == .acknowledged }
+        }
+        return false
     }
 
     private func startRealtime(using session: SessionStore) {
@@ -2040,7 +2127,7 @@ final class DirectChatStore {
 
     private func publishInboxPreview(for message: NativeDirectMessage) {
         let conversationID = message.connectionId.isEmpty ? connectionID : message.connectionId
-        guard !conversationID.isEmpty else { return }
+        guard !conversationID.isEmpty, !message.id.hasPrefix("local-"), message.sender.id == currentUserID else { return }
         let last = message.asInboxLastMessage()
         NotificationCenter.default.post(
             name: .sideSeatInboxConversationUpdated,

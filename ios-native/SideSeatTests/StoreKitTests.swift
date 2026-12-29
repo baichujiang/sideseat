@@ -299,54 +299,114 @@ struct PlusSubscriptionTests {
         router.handleNotificationURL("/web/plans")
         #expect(router.pendingTab == .plans && router.pendingRoute == nil)
         #expect(router.pendingWeeklyPlan != nil)
-        #expect(router.pendingWeeklyPlan?.sourceID == nil)
+        #expect(router.pendingWeeklyPlan?.reminder == nil)
+        #expect(draft.weekId == nil)
         #expect(list.readyDraft(for: nil) == nil)
         let notice = ForegroundPushNotice(title: "", body: "", url: "/web/plans", userInfo: ["kind": "weekly_plan_ready"])
         #expect(notice.isPlanUpdate && !notice.updatesCalendar)
     }
 
-    @MainActor @Test("Weekly reminders resolve only the latest matching draft in the signed-in organizer's list")
+    @MainActor @Test("A weekly tap requires the same organizer, source, week and entitlement on the list and detail")
     func weeklyReminderSelection() throws {
         let router = DeepLinkRouter()
         let first = "first-series"
         let second = "second-series"
-        func draft(_ id: String, plus: Bool = true, ready: Bool = true) -> WeeklyPlanDraft {
-            WeeklyPlanDraft(sourceId: id, sourceToken: "private-" + id, title: "Study", location: nil,
+        let week = String(repeating: "w_", count: 16)
+        let nextWeek = String(repeating: "X-", count: 16)
+        func draft(_ id: String, plus: Bool = true, ready: Bool = true,
+                   status: WeeklyPlanDraft.Status = .active, token: String? = nil) -> WeeklyPlanDraft {
+            WeeklyPlanDraft(sourceId: id, sourceToken: token ?? "private-" + id, title: "Study", location: nil,
                             timeZone: "Europe/Berlin", dates: ["2027-03-28"], startMinute: 540,
-                            endMinute: 600, occurrenceDate: "2027-03-28", status: .active, isPlus: plus, draftReady: ready)
+                            endMinute: 600, occurrenceDate: "2027-03-28", status: status, isPlus: plus,
+                            draftReady: ready, weekId: week)
         }
-        let list = WeeklyPlanList(plans: [draft(first), draft(second), draft("expired", plus: false), draft("done", ready: false)])
-        router.handleNotificationURL("/web/plans?sourceId=" + first)
+        let list = WeeklyPlanList(plans: [draft(first), draft(second)])
+        router.handleNotificationURL("/web/plans?sourceId=\(first)&weekId=\(week)")
         let stale = try #require(router.pendingWeeklyPlan)
-        let notice = ForegroundPushNotice(title: "", body: "", url: "/web/plans?sourceId=" + second,
-                                          userInfo: ["kind": "weekly_plan_ready", "sourceId": second])
+        let notice = ForegroundPushNotice(title: "", body: "", url: "/web/plans?sourceId=\(second)&weekId=\(week)",
+            userInfo: ["data": ["kind": "weekly_plan_ready", "sourceId": second, "weekId": week]])
         let url = try #require(notice.navigationURL)
-        #expect(!url.contains("private-"))
+        #expect(url == "/web/plans?sourceId=\(second)&weekId=\(week)")
         router.handleNotificationURL(url)
         #expect(router.consumePendingTab() == .plans)
         #expect(router.consumePendingRoute() == nil)
         router.finishWeeklyPlanLink(stale)
         let link = try #require(router.pendingWeeklyPlan)
-        #expect(link.sourceID == second)
-        #expect(list.readyDraft(for: link.sourceID)?.sourceToken == "private-second-series")
-        #expect(WeeklyPlanList(plans: []).readyDraft(for: link.sourceID) == nil)
-        #expect(list.readyDraft(for: "private-second-series") == nil)
-        #expect(list.readyDraft(for: "expired") == nil)
+        let target = try #require(link.reminder)
+        #expect(target.sourceID == second && target.weekID == week)
+        let opening = try #require(list.readyDraft(for: target))
+        #expect(opening.sourceToken == "private-second-series")
+        #expect(opening.accepts(draft(second)))
+        let manual = WeeklyPlanPresentation(manualToken: opening.sourceToken)
+        let active = WeeklyPlanPresentation(reminder: opening)
+        #expect(!manual.coalesces(target))
+        #expect(!manual.coalesces(nil))
+        #expect(active.coalesces(target))
+        #expect(!active.coalesces(WeeklyPlanReminder(sourceID: second, weekID: nextWeek)))
+        #expect(!active.coalesces(nil))
+        #expect(!opening.accepts(draft(second, token: "changed-source")))
+        #expect(WeeklyPlanList(plans: []).readyDraft(for: target) == nil)
+        #expect(list.readyDraft(for: WeeklyPlanReminder(sourceID: "private-second-series", weekID: week)) == nil)
+        var rolled = draft(second)
+        rolled.weekId = nextWeek
+        var legacy = draft(second)
+        legacy.weekId = nil
+        for stalePlan in [draft(first), rolled, legacy, draft(second, plus: false), draft(second, ready: false),
+                          draft(second, status: .paused), draft(second, status: .stopped), draft(second, status: .preview)] {
+            #expect(WeeklyPlanList(plans: [stalePlan]).readyDraft(for: target) == nil)
+            #expect(!opening.accepts(stalePlan))
+        }
         #expect(draft("expired", plus: false).statusLabel == AppLocalization.string("Plus expired · Weekly drafts paused"))
-        #expect(list.readyDraft(for: "done") == nil)
         router.finishWeeklyPlanLink(link)
         #expect(router.pendingWeeklyPlan == nil)
-        router.handleNotificationURL("/web/plans?sourceId=a&sourceId=b")
-        #expect(router.pendingWeeklyPlan?.sourceID == nil)
-        router.handleNotificationURL("/web/plans?sourceId=bad%2Fpath")
-        #expect(router.pendingWeeklyPlan?.sourceID == nil)
-        router.handleNotificationURL("https://www.sideseat.de/web/plans?sourceId=" + first)
-        #expect(router.pendingWeeklyPlan?.sourceID == first)
+    }
+
+    @MainActor @Test("Weekly reminders survive a cold start once and old callbacks cannot consume a later tap")
+    func weeklyReminderColdStart() throws {
+        let delegate = SideSeatAppDelegate()
+        let router = DeepLinkRouter()
+        let week = String(repeating: "a1", count: 16)
+        let url = "https://www.sideseat.de/web/plans?sourceId=first&weekId=\(week)"
+        delegate.routeNotification(url)
+        delegate.installDeepLinkRouter(router)
+        let first = try #require(router.pendingWeeklyPlan)
+        #expect(first.reminder?.sourceID == "first")
+        #expect(first.reminder?.weekID == week)
+        #expect(router.consumePendingTab() == .plans)
+        delegate.installDeepLinkRouter(router)
+        #expect(router.consumePendingTab() == nil)
+        delegate.routeNotification(url)
+        router.finishWeeklyPlanLink(first)
+        let repeated = try #require(router.pendingWeeklyPlan)
+        #expect(repeated.epoch != first.epoch && repeated.reminder == first.reminder)
         router.handleAppPath("/home")
         #expect(router.pendingWeeklyPlan == nil)
         router.handleNotificationURL(url)
         router.reset()
         #expect(router.pendingWeeklyPlan == nil)
+    }
+
+    @MainActor @Test("Legacy, partial, duplicated and inconsistent weekly reminders return only to Plans")
+    func weeklyReminderListFallback() throws {
+        let router = DeepLinkRouter()
+        let week = String(repeating: "B3", count: 16)
+        let fields = ["kind": "weekly_plan_ready", "sourceId": "first", "weekId": week]
+        for query in ["sourceId=first", "weekId=\(week)", "sourceId=a&sourceId=b&weekId=\(week)",
+                      "sourceId=first&weekId=\(week)&weekId=\(week)", "sourceId=bad%2Fpath&weekId=\(week)",
+                      "sourceId=first&weekId=2027-03-28", "sourceId=first&weekId=\(week)A",
+                      "sourceId=first&weekId=\(week.dropLast())%2F"] {
+            let url = "/web/plans?" + query
+            router.handleNotificationURL(url)
+            #expect(router.consumePendingTab() == .plans)
+            #expect(router.pendingWeeklyPlan?.reminder == nil)
+            let notice = ForegroundPushNotice(title: "", body: "", url: url, userInfo: fields)
+            #expect(notice.navigationURL == "/web/plans")
+        }
+        let missing = ForegroundPushNotice(title: "", body: "", url: nil, userInfo: fields)
+        #expect(missing.navigationURL == "/web/plans")
+        let mismatch = ForegroundPushNotice(title: "", body: "", url: "/web/plans?sourceId=other&weekId=\(week)",
+                                             userInfo: fields)
+        #expect(mismatch.navigationURL == "/web/plans")
     }
 
     #if targetEnvironment(simulator)

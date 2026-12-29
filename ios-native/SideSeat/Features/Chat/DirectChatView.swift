@@ -88,6 +88,12 @@ struct DirectChatView: View {
         let focus: DirectChatFocus?
     }
 
+    private struct VisibleReadKey: Equatable {
+        let messageID: String?
+        let accountID: String?
+        let login: UInt64
+    }
+
     private struct MessageReadingGeometry: Equatable {
         let textSize: DynamicTypeSize
         let isAtTop: Bool
@@ -146,10 +152,12 @@ struct DirectChatView: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { planHeaderHeight = $0 }
                 ZStack {
                     if hasPreparedInitialViewport {
-                        messageList
-                            .opacity(isInitialViewportVisible ? 1 : 0)
-                            .allowsHitTesting(isInitialViewportVisible)
-                            .accessibilityHidden(!isInitialViewportVisible)
+                        GeometryReader { viewport in
+                            messageList(viewportHeight: viewport.size.height)
+                        }
+                        .opacity(isInitialViewportVisible ? 1 : 0)
+                        .allowsHitTesting(isInitialViewportVisible)
+                        .accessibilityHidden(!isInitialViewportVisible)
                     }
                     if !hasPreparedInitialViewport || !isInitialViewportVisible {
                         SSLoadingState("Loading conversation").accessibilityIdentifier("chat-initial-loading")
@@ -432,8 +440,19 @@ struct DirectChatView: View {
                     }
                 }
             }
-            .navigationDestination(item: $openedScheduleShareToken) { item in
-                ScheduleShareRecipientView(token: item.id, onReturnToChat: { openedScheduleShareToken = nil })
+            // Older availability cards are still actionable. Keep this thread's
+            // scroll position and avoid a second navigation push on iOS 17.
+            .sheet(item: $openedScheduleShareToken) { item in
+                NavigationStack {
+                    ScheduleShareRecipientView(token: item.id, onReturnToChat: { openedScheduleShareToken = nil })
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Close", systemImage: "xmark") { openedScheduleShareToken = nil }
+                                    .ssToolbarAction()
+                                    .accessibilityIdentifier("schedule-share-close")
+                            }.ssStandaloneAction()
+                        }
+                }
             }
             // Keep the conversation mounted while inspecting its details.
             // Pushing a new destination could stall layout on iOS 17 and
@@ -483,14 +502,17 @@ struct DirectChatView: View {
         return !showsConversationPlans && repeatPlan == nil && pendingDelete == nil && pendingReport == nil
             && previewImageURL == nil && !showLocationPicker && !showChatInfo
             && !showParticipantContext && !showContextDetails && !showPlanCreate && !showScheduleShare
+            && openedScheduleShareToken == nil
             && counterPlan == nil && cancelingPlan == nil && actionPlanDraft == nil
     }
 
-    private var messageList: some View {
+    private func messageList(viewportHeight: CGFloat) -> some View {
         let displayedMessages = DirectChatStore.presentationMessages(from: store.messages)
-        let receiptID = canAcknowledgeTimeline
+        let receiptID = canAcknowledgeTimeline && session.canMakeAuthenticatedRequests
             ? displayedMessages.last(where: { !$0.id.hasPrefix("local-") })?.id
             : nil
+        let receipt = VisibleReadKey(messageID: receiptID, accountID: session.currentUser?.id,
+                                     login: session.authorizationGeneration)
         let usesLazyLayout = store.messages.count > ChatMessageStack<EmptyView>.eagerMessageLimit
         let textSize = dynamicTypeSize
         return ScrollViewReader { proxy in
@@ -658,26 +680,29 @@ struct DirectChatView: View {
                                 if reading.isAtTop { readingAnchorsByTextSize[reading.textSize] = message.id }
                             }
                         }
-                        Color.clear.frame(height: 12).id(ChatScrollAnchor.bottomID)
+                        Color.clear.frame(height: 12).padding(.bottom, 10).id(ChatScrollAnchor.bottomID)
                             .onGeometryChange(for: CGFloat.self) { geometry in
                                 geometry.frame(in: .named("direct-chat-viewport")).maxY
                             } action: { bottom in
                                 messageBottomY = bottom
                                 updateMessageBottomVisibility()
                             }
-                            .task(id: receiptID) {
+                            .task(id: receipt) {
                                 guard let receiptID else { return }
                                 // Let geometry settle after a new row is inserted or a
                                 // sheet closes. Leaving the viewport cancels this task.
-                                for delay in [250, 2_500] {
-                                    try? await Task.sleep(for: .milliseconds(delay))
-                                    guard !Task.isCancelled, canAcknowledgeTimeline else { return }
-                                    if await store.markVisibleMessageRead(receiptID, using: session) { return }
+                                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                                await store.markVisibleMessageRead(receiptID, using: session) {
+                                    canAcknowledgeTimeline && session.canMakeAuthenticatedRequests &&
+                                    receipt.login == session.authorizationGeneration
                                 }
                             }
                     }
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                    .padding(.top, 10)
+                    // A short cached stack has no scroll range on iOS 17.
+                    // Give its last bubble the same bottom edge as a full page.
+                    .frame(minHeight: usesLazyLayout ? nil : viewportHeight, alignment: .bottom)
                     .background {
                         ChatScrollPanObserver {
                             releaseMessageListBottomPin()
@@ -767,6 +792,17 @@ struct DirectChatView: View {
                         proxy: proxy,
                         animated: animated
                     )
+                }
+            }
+            .task(id: hasCompletedInitialLoad) {
+                guard hasCompletedInitialLoad, store.hasCachedSnapshot, initialFocus == nil,
+                      keyboardBottomAnchor.isPinned else { return }
+                await Task.yield()
+                guard !Task.isCancelled, keyboardBottomAnchor.isPinned else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    proxy.scrollTo(ChatScrollAnchor.bottomID, anchor: .bottom)
                 }
             }
             .task(id: hasPreparedInitialViewport && (hasCompletedInitialLoad || store.hasCachedSnapshot)) {
@@ -1467,11 +1503,17 @@ struct DirectChatView: View {
     }
 
     private func handleMessageChange() {
+        // A refresh may prepend older rows, including our own. They are
+        // neither new arrivals nor a reason to interrupt someone reading history.
+        var previousIDs = knownMessageIDs
+        if store.hasCachedSnapshot, let overlap = store.messages.firstIndex(where: { knownMessageIDs.contains($0.id) }) {
+            previousIDs.formUnion(store.messages[..<overlap].map(\.id))
+        }
         let newlyConfirmed = store.messages.contains {
-            !knownMessageIDs.contains($0.id) && $0.type == "PLAN_CONFIRMED_CARD"
+            !previousIDs.contains($0.id) && $0.type == "PLAN_CONFIRMED_CARD"
         }
         let decision = store.consumeScrollDecision(
-            previousIDs: knownMessageIDs,
+            previousIDs: previousIDs,
             isNearBottom: isNearBottom
         )
         knownMessageIDs = Set(store.messages.map(\.id))

@@ -29,7 +29,9 @@ final class InboxStore {
     private let cache: InboxCache
     private let defaults: UserDefaults
     private var locallyReadMessageIDs: [String: String] = [:]
-    private static var outboundPreviews: [String: (lastMessage: NativeInboxLastMessage, lastActivityAt: String)] = [:]
+    // Display only. The server row remains the source of the read cursor and
+    // the only preview persisted to disk. Never share a preview across logins.
+    private var outboundPreviews: [String: NativeInboxLastMessage] = [:]
 
     init(cache: InboxCache = .shared, defaults: UserDefaults = .standard) {
         self.cache = cache
@@ -49,8 +51,16 @@ final class InboxStore {
     /// MVP Messages is the canonical home for mutual, contextual direct conversations.
     /// Legacy course/group rows remain in payload/cache for compatibility but are not surfaced.
     var visibleConversations: [NativeInboxConversation] {
-        (payload?.conversations ?? []).filter {
+        let rows = (payload?.conversations ?? []).filter {
             Self.isMVPVisibleConversationKind($0.kind)
+        }
+        guard !outboundPreviews.isEmpty else { return rows }
+        return rows.map { row in
+            guard let overlay = outboundPreviews[row.id], Self.newer(overlay, than: row.lastMessage) else { return row }
+            return row.withLastMessage(overlay, lastActivityAt: overlay.createdAt)
+        }.sorted { lhs, rhs in
+            if lhs.pinned != rhs.pinned { return lhs.pinned && !rhs.pinned }
+            return lhs.lastActivityAt > rhs.lastActivityAt
         }
     }
 
@@ -142,6 +152,7 @@ final class InboxStore {
         issue = nil
         searchQuery = ""
         accountID = ""
+        outboundPreviews = [:]
         manuallyUnreadIDs = []
         locallyReadMessageIDs = [:]
         handledFixtureRequests = []
@@ -152,6 +163,9 @@ final class InboxStore {
         latestRequestID = requestID
         let nextAccountID = session.currentUser?.id ?? ""
         if accountID != nextAccountID {
+            cacheWriteTask?.cancel()
+            isMutating = false
+            outboundPreviews = [:]
             payload = nil
             locallyReadMessageIDs = [:]
             accountID = nextAccountID
@@ -200,10 +214,10 @@ final class InboxStore {
         }
         #endif
 
-        if !accountID.isEmpty,
+        if payload == nil, !accountID.isEmpty,
            let snapshot = await cache.load(accountID: accountID)
         {
-            guard latestRequestID == requestID else { return }
+            guard latestRequestID == requestID, nextAccountID == session.currentUser?.id else { return }
             payload = Self.applyLocalState(
                 to: snapshot.payload,
                 readMessageIDs: locallyReadMessageIDs
@@ -213,7 +227,11 @@ final class InboxStore {
 
         do {
             let response: APIEnvelope<NativeInboxPayload> = try await session.sendAuthorized("api/v1/inbox")
-            guard latestRequestID == requestID else { return }
+            guard latestRequestID == requestID, nextAccountID == session.currentUser?.id else { return }
+            outboundPreviews = outboundPreviews.filter { id, preview in
+                guard let row = response.data.conversations.first(where: { $0.id == id && $0.kind == .direct }) else { return false }
+                return Self.newer(preview, than: row.lastMessage)
+            }
             reconcileLocalReadMarkers(with: response.data)
             payload = Self.applyLocalState(
                 to: response.data,
@@ -316,23 +334,12 @@ final class InboxStore {
         }
     }
 
-    func applyOutboundPreview(
-        conversationID: String,
-        lastMessage: NativeInboxLastMessage,
-        lastActivityAt: String
-    ) {
-        Self.outboundPreviews[conversationID] = (lastMessage, lastActivityAt)
-        replaceConversations { rows in
-            rows.map { row in
-                row.id == conversationID
-                    ? row.withLastMessage(lastMessage, lastActivityAt: lastActivityAt)
-                    : row
-            }
-            .sorted { lhs, rhs in
-                if lhs.pinned != rhs.pinned { return lhs.pinned && !rhs.pinned }
-                return lhs.lastActivityAt > rhs.lastActivityAt
-            }
-        }
+    private static func newer(_ next: NativeInboxLastMessage, than previous: NativeInboxLastMessage?) -> Bool {
+        guard let previous else { return true }
+        guard next.id != previous.id,
+              let date = Date.sideSeatChatISO8601(next.createdAt),
+              let prior = Date.sideSeatChatISO8601(previous.createdAt) else { return false }
+        return date == prior ? next.id > previous.id : date > prior
     }
 
     func applyOutboundPreview(from note: Notification) {
@@ -342,7 +349,9 @@ final class InboxStore {
               let type = info["type"] as? String,
               let createdAt = info["createdAt"] as? String,
               let senderID = info["senderID"] as? String,
-              let senderUsername = info["senderUsername"] as? String
+              let senderUsername = info["senderUsername"] as? String,
+              !accountID.isEmpty, senderID == accountID, !messageID.hasPrefix("local-"),
+              let row = payload?.conversations.first(where: { $0.id == conversationID && $0.kind == .direct })
         else { return }
 
         let lastMessage = NativeInboxLastMessage(
@@ -359,11 +368,9 @@ final class InboxStore {
             deletedAt: info["deletedAt"] as? String,
             createdAt: createdAt
         )
-        applyOutboundPreview(
-            conversationID: conversationID,
-            lastMessage: lastMessage,
-            lastActivityAt: createdAt
-        )
+        guard Self.newer(lastMessage, than: row.lastMessage),
+              Self.newer(lastMessage, than: outboundPreviews[conversationID]) else { return }
+        outboundPreviews[conversationID] = lastMessage
     }
 
     @discardableResult
@@ -483,6 +490,7 @@ final class InboxStore {
 
     private func persistCache() async {
         guard let payload, !accountID.isEmpty else { return }
+        cacheWriteTask?.cancel()
         await cache.save(
             accountID: accountID,
             snapshot: InboxCacheSnapshot(payload: payload)
@@ -506,11 +514,11 @@ final class InboxStore {
         to payload: NativeInboxPayload,
         readMessageIDs: [String: String]
     ) -> NativeInboxPayload {
-        let conversations = payload.conversations.map { row -> NativeInboxConversation in
+        let conversations = payload.conversations.compactMap { row -> NativeInboxConversation? in
+            // Older caches could contain an unsent local preview. Wait for
+            // the authoritative row instead of showing it or acknowledging it.
+            if row.kind == .direct, row.lastMessage?.id.hasPrefix("local-") == true { return nil }
             var next = row
-            if let overlay = outboundPreviews[row.id] {
-                next = next.withLastMessage(overlay.lastMessage, lastActivityAt: overlay.lastActivityAt)
-            }
             if readMessageIDs[row.id] == (row.lastMessage?.id ?? "") {
                 next = next.withUnreadCount(0)
             }

@@ -29,12 +29,12 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/v1/client-config`.
     /// - Remark: Generated from `#/paths//api/v1/client-config/get(getClientConfig)`.
     func getClientConfig(_ input: Operations.GetClientConfig.Input) async throws -> Operations.GetClientConfig.Output
-    /// Refresh the 30-day lease. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.
+    /// Refresh the 30-day lease with an iOS access token. Even a legacy request without deviceId belongs to the authenticated session family. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.
     ///
     /// - Remark: HTTP `POST /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/post(registerNativePushDevice)`.
     func registerNativePushDevice(_ input: Operations.RegisterNativePushDevice.Input) async throws -> Operations.RegisterNativePushDevice.Output
-    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.
+    /// Removal with an iOS access token, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.
     ///
     /// - Remark: HTTP `DELETE /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/delete(unregisterNativePushDevice)`.
@@ -298,6 +298,8 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/v1/connections/{connectionId}/events`.
     /// - Remark: Generated from `#/paths//api/v1/connections/{connectionId}/events/get(streamDirectConversationEvents)`.
     func streamDirectConversationEvents(_ input: Operations.StreamDirectConversationEvents.Input) async throws -> Operations.StreamDirectConversationEvents.Output
+    /// Advance through the last visible message in this conversation. An empty receipt returns 422 CLIENT_UPDATE_REQUIRED with field lastReadMessageId. The client must update to sync read status and can still send and receive messages. Malformed receipts return 422 INVALID_REQUEST. Neither error advances read status.
+    ///
     /// - Remark: HTTP `POST /api/v1/connections/{connectionId}/read`.
     /// - Remark: Generated from `#/paths//api/v1/connections/{connectionId}/read/post(markDirectConversationRead)`.
     func markDirectConversationRead(_ input: Operations.MarkDirectConversationRead.Input) async throws -> Operations.MarkDirectConversationRead.Output
@@ -742,7 +744,7 @@ extension APIProtocol {
     internal func getClientConfig(headers: Operations.GetClientConfig.Input.Headers = .init()) async throws -> Operations.GetClientConfig.Output {
         try await getClientConfig(Operations.GetClientConfig.Input(headers: headers))
     }
-    /// Refresh the 30-day lease. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.
+    /// Refresh the 30-day lease with an iOS access token. Even a legacy request without deviceId belongs to the authenticated session family. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.
     ///
     /// - Remark: HTTP `POST /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/post(registerNativePushDevice)`.
@@ -755,7 +757,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.
+    /// Removal with an iOS access token, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.
     ///
     /// - Remark: HTTP `DELETE /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/delete(unregisterNativePushDevice)`.
@@ -1655,15 +1657,19 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Advance through the last visible message in this conversation. An empty receipt returns 422 CLIENT_UPDATE_REQUIRED with field lastReadMessageId. The client must update to sync read status and can still send and receive messages. Malformed receipts return 422 INVALID_REQUEST. Neither error advances read status.
+    ///
     /// - Remark: HTTP `POST /api/v1/connections/{connectionId}/read`.
     /// - Remark: Generated from `#/paths//api/v1/connections/{connectionId}/read/post(markDirectConversationRead)`.
     internal func markDirectConversationRead(
         path: Operations.MarkDirectConversationRead.Input.Path,
-        headers: Operations.MarkDirectConversationRead.Input.Headers = .init()
+        headers: Operations.MarkDirectConversationRead.Input.Headers = .init(),
+        body: Operations.MarkDirectConversationRead.Input.Body
     ) async throws -> Operations.MarkDirectConversationRead.Output {
         try await markDirectConversationRead(Operations.MarkDirectConversationRead.Input(
             path: path,
-            headers: headers
+            headers: headers,
+            body: body
         ))
     }
     /// - Remark: HTTP `GET /api/v1/courses/{courseId}/messages`.
@@ -24811,6 +24817,14 @@ internal enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/WeeklyPlan`.
         internal struct WeeklyPlan: Codable, Hashable, Sendable {
+            /// Opaque organizer decision and schedule snapshot, independent of reminder delivery.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/revision`.
+            internal var revision: Swift.String
+            /// Opaque identifier matching a weekly reminder to the current owner's draft for this occurrence. Ignore missing or stale identities.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlan/weekId`.
+            internal var weekId: Swift.String?
             /// - Remark: Generated from `#/components/schemas/WeeklyPlan/sourceToken`.
             internal var sourceToken: Swift.String
             /// - Remark: Generated from `#/components/schemas/WeeklyPlan/title`.
@@ -24853,6 +24867,8 @@ internal enum Components {
             /// Creates a new `WeeklyPlan`.
             ///
             /// - Parameters:
+            ///   - revision: Opaque organizer decision and schedule snapshot, independent of reminder delivery.
+            ///   - weekId: Opaque identifier matching a weekly reminder to the current owner's draft for this occurrence. Ignore missing or stale identities.
             ///   - sourceToken:
             ///   - title:
             ///   - location:
@@ -24867,6 +24883,8 @@ internal enum Components {
             ///   - draftReady:
             ///   - sourceId: Non-secret plan reference. Always resolve within the signed-in organizer's weekly list.
             internal init(
+                revision: Swift.String,
+                weekId: Swift.String? = nil,
                 sourceToken: Swift.String,
                 title: Swift.String,
                 location: Swift.String? = nil,
@@ -24881,6 +24899,8 @@ internal enum Components {
                 draftReady: Swift.Bool,
                 sourceId: Swift.String
             ) {
+                self.revision = revision
+                self.weekId = weekId
                 self.sourceToken = sourceToken
                 self.title = title
                 self.location = location
@@ -24896,6 +24916,8 @@ internal enum Components {
                 self.sourceId = sourceId
             }
             internal enum CodingKeys: String, CodingKey {
+                case revision
+                case weekId
                 case sourceToken
                 case title
                 case location
@@ -24912,6 +24934,14 @@ internal enum Components {
             }
             internal init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.revision = try container.decode(
+                    Swift.String.self,
+                    forKey: .revision
+                )
+                self.weekId = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .weekId
+                )
                 self.sourceToken = try container.decode(
                     Swift.String.self,
                     forKey: .sourceToken
@@ -24965,6 +24995,8 @@ internal enum Components {
                     forKey: .sourceId
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "revision",
+                    "weekId",
                     "sourceToken",
                     "title",
                     "location",
@@ -25058,6 +25090,10 @@ internal enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/WeeklyPlanChangeRequest`.
         internal struct WeeklyPlanChangeRequest: Codable, Hashable, Sendable {
+            /// Required for a state change. Missing or superseded revisions cause 409 STATE_CONFLICT. Legacy clients may still retrieve completed receipts or request the existing state.
+            ///
+            /// - Remark: Generated from `#/components/schemas/WeeklyPlanChangeRequest/expectedRevision`.
+            internal var expectedRevision: Swift.String?
             /// - Remark: Generated from `#/components/schemas/WeeklyPlanChangeRequest/action`.
             internal enum ActionPayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case enable = "ENABLE"
@@ -25076,21 +25112,29 @@ internal enum Components {
             /// Creates a new `WeeklyPlanChangeRequest`.
             ///
             /// - Parameters:
+            ///   - expectedRevision: Required for a state change. Missing or superseded revisions cause 409 STATE_CONFLICT. Legacy clients may still retrieve completed receipts or request the existing state.
             ///   - action:
             ///   - occurrenceDate: Local calendar date in the organizer’s plan time zone.
             internal init(
+                expectedRevision: Swift.String? = nil,
                 action: Components.Schemas.WeeklyPlanChangeRequest.ActionPayload,
                 occurrenceDate: Swift.String
             ) {
+                self.expectedRevision = expectedRevision
                 self.action = action
                 self.occurrenceDate = occurrenceDate
             }
             internal enum CodingKeys: String, CodingKey {
+                case expectedRevision
                 case action
                 case occurrenceDate
             }
             internal init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.expectedRevision = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .expectedRevision
+                )
                 self.action = try container.decode(
                     Components.Schemas.WeeklyPlanChangeRequest.ActionPayload.self,
                     forKey: .action
@@ -25100,6 +25144,7 @@ internal enum Components {
                     forKey: .occurrenceDate
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "expectedRevision",
                     "action",
                     "occurrenceDate"
                 ])
@@ -26541,7 +26586,7 @@ internal enum Operations {
             }
         }
     }
-    /// Refresh the 30-day lease. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.
+    /// Refresh the 30-day lease with an iOS access token. Even a legacy request without deviceId belongs to the authenticated session family. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.
     ///
     /// - Remark: HTTP `POST /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/post(registerNativePushDevice)`.
@@ -26788,7 +26833,7 @@ internal enum Operations {
             }
         }
     }
-    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.
+    /// Removal with an iOS access token, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.
     ///
     /// - Remark: HTTP `DELETE /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/delete(unregisterNativePushDevice)`.
@@ -46584,6 +46629,15 @@ internal enum Operations {
             internal var path: Operations.ListDirectMessages.Input.Path
             /// - Remark: Generated from `#/paths/api/v1/connections/{connectionId}/messages/GET/query`.
             internal struct Query: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/connections/{connectionId}/messages/GET/query/readCursor`.
+                internal enum ReadCursorPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case message = "message"
+                }
+                /// Accepted for compatibility and ignored. Fetching messages never advances read status.
+                ///
+                /// - Remark: Generated from `#/paths/api/v1/connections/{connectionId}/messages/GET/query/readCursor`.
+                @available(*, deprecated)
+                internal var readCursor: Operations.ListDirectMessages.Input.Query.ReadCursorPayload?
                 /// - Remark: Generated from `#/paths/api/v1/connections/{connectionId}/messages/GET/query/cursor`.
                 internal var cursor: Swift.String?
                 /// - Remark: Generated from `#/paths/api/v1/connections/{connectionId}/messages/GET/query/limit`.
@@ -46591,12 +46645,15 @@ internal enum Operations {
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
+                ///   - readCursor: Accepted for compatibility and ignored. Fetching messages never advances read status.
                 ///   - cursor:
                 ///   - limit:
                 internal init(
+                    readCursor: Operations.ListDirectMessages.Input.Query.ReadCursorPayload? = nil,
                     cursor: Swift.String? = nil,
                     limit: Swift.Int? = nil
                 ) {
+                    self.readCursor = readCursor
                     self.cursor = cursor
                     self.limit = limit
                 }
@@ -47353,6 +47410,8 @@ internal enum Operations {
             }
         }
     }
+    /// Advance through the last visible message in this conversation. An empty receipt returns 422 CLIENT_UPDATE_REQUIRED with field lastReadMessageId. The client must update to sync read status and can still send and receive messages. Malformed receipts return 422 INVALID_REQUEST. Neither error advances read status.
+    ///
     /// - Remark: HTTP `POST /api/v1/connections/{connectionId}/read`.
     /// - Remark: Generated from `#/paths//api/v1/connections/{connectionId}/read/post(markDirectConversationRead)`.
     internal enum MarkDirectConversationRead {
@@ -47383,17 +47442,53 @@ internal enum Operations {
                 }
             }
             internal var headers: Operations.MarkDirectConversationRead.Input.Headers
+            /// - Remark: Generated from `#/paths/api/v1/connections/{connectionId}/read/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/v1/connections/{connectionId}/read/POST/requestBody/json`.
+                internal struct JsonPayload: Codable, Hashable, Sendable {
+                    /// Last visible message in this conversation, in server order.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/v1/connections/{connectionId}/read/POST/requestBody/json/lastReadMessageId`.
+                    internal var lastReadMessageId: Swift.String
+                    /// Creates a new `JsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - lastReadMessageId: Last visible message in this conversation, in server order.
+                    internal init(lastReadMessageId: Swift.String) {
+                        self.lastReadMessageId = lastReadMessageId
+                    }
+                    internal enum CodingKeys: String, CodingKey {
+                        case lastReadMessageId
+                    }
+                    internal init(from decoder: any Swift.Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.lastReadMessageId = try container.decode(
+                            Swift.String.self,
+                            forKey: .lastReadMessageId
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "lastReadMessageId"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/v1/connections/{connectionId}/read/POST/requestBody/content/application\/json`.
+                case json(Operations.MarkDirectConversationRead.Input.Body.JsonPayload)
+            }
+            internal var body: Operations.MarkDirectConversationRead.Input.Body
             /// Creates a new `Input`.
             ///
             /// - Parameters:
             ///   - path:
             ///   - headers:
+            ///   - body:
             internal init(
                 path: Operations.MarkDirectConversationRead.Input.Path,
-                headers: Operations.MarkDirectConversationRead.Input.Headers = .init()
+                headers: Operations.MarkDirectConversationRead.Input.Headers = .init(),
+                body: Operations.MarkDirectConversationRead.Input.Body
             ) {
                 self.path = path
                 self.headers = headers
+                self.body = body
             }
         }
         internal enum Output: Sendable, Hashable {

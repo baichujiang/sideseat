@@ -666,7 +666,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Refresh the 30-day lease. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.
+    /// Refresh the 30-day lease with an iOS access token. Even a legacy request without deviceId belongs to the authenticated session family. Versioned iOS registrations require installationId, generation, revocationKey and the authenticated deviceId together. A superseded or revoked generation returns STATE_CONFLICT.
     ///
     /// - Remark: HTTP `POST /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/post(registerNativePushDevice)`.
@@ -801,7 +801,7 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Authenticated removal, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.
+    /// Removal with an iOS access token, or offline cleanup using the exact token and its single-registration revocationKey. A versioned cleanup must include both installationId and generation with its revocationKey. Offline cleanup cannot read or create a delivery registration. Anonymous requests are rate limited.
     ///
     /// - Remark: HTTP `DELETE /api/v1/push/devices`.
     /// - Remark: Generated from `#/paths//api/v1/push/devices/delete(unregisterNativePushDevice)`.
@@ -15510,6 +15510,13 @@ internal struct Client: APIProtocol {
                     in: &request,
                     style: .form,
                     explode: true,
+                    name: "readCursor",
+                    value: input.query.readCursor
+                )
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
                     name: "cursor",
                     value: input.query.cursor
                 )
@@ -16049,6 +16056,8 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Advance through the last visible message in this conversation. An empty receipt returns 422 CLIENT_UPDATE_REQUIRED with field lastReadMessageId. The client must update to sync read status and can still send and receive messages. Malformed receipts return 422 INVALID_REQUEST. Neither error advances read status.
+    ///
     /// - Remark: HTTP `POST /api/v1/connections/{connectionId}/read`.
     /// - Remark: Generated from `#/paths//api/v1/connections/{connectionId}/read/post(markDirectConversationRead)`.
     internal func markDirectConversationRead(_ input: Operations.MarkDirectConversationRead.Input) async throws -> Operations.MarkDirectConversationRead.Output {
@@ -16071,7 +16080,16 @@ internal struct Client: APIProtocol {
                     in: &request.headerFields,
                     contentTypes: input.headers.accept
                 )
-                return (request, nil)
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
             },
             deserializer: { response, responseBody in
                 switch response.status.code {

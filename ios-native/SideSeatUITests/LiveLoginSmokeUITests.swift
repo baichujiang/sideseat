@@ -245,7 +245,7 @@ final class SocialLiveUITests: XCTestCase {
         sender.terminate()
 
         let receiver = launchAndLogin(username: "test_002")
-        let chats = tabButton(in: receiver, labels: ["Chats", "聊天", "消息"])
+        let chats = tabButton(in: receiver, labels: ["Messages", "Chats", "聊天", "消息", "Nachrichten"])
         XCTAssertTrue(chats.waitForExistence(timeout: 8))
         chats.tap()
         XCTAssertTrue(receiver.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 10))
@@ -253,25 +253,22 @@ final class SocialLiveUITests: XCTestCase {
             NSPredicate(format: "label CONTAINS %@", planTitle)
         ).firstMatch
         XCTAssertTrue(planPreview.waitForExistence(timeout: 10))
-        let unread = receiver.staticTexts.matching(
-            NSPredicate(
-                format: "label CONTAINS[c] 'unread' OR label CONTAINS '未读' OR label CONTAINS[c] 'ungelesen'"
-            )
-        ).firstMatch
-        XCTAssertTrue(unread.waitForExistence(timeout: 5))
-
-        receiver.staticTexts["Test 001"].firstMatch.tap()
+        let senderRow = directChatRow(in: receiver, peerName: "Test 001")
+        XCTAssertTrue(senderRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(senderRow.label.localizedCaseInsensitiveContains("unread") ||
+            senderRow.label.contains("未读") || senderRow.label.localizedCaseInsensitiveContains("ungelesen"))
+        senderRow.tap()
         XCTAssertTrue(receiver.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 10))
         XCTAssertTrue(receiver.staticTexts[message].waitForExistence(timeout: 8))
         XCTAssertTrue(receiver.staticTexts[planTitle].waitForExistence(timeout: 8))
 
         let accept = receiver.buttons.matching(
-            NSPredicate(format: "label IN %@", ["Accept", "接受", "Annehmen"])
+            NSPredicate(format: "identifier BEGINSWITH 'plan-card-accept-'")
         ).firstMatch
         XCTAssertTrue(accept.waitForExistence(timeout: 5))
         accept.tap()
         let viewCalendar = receiver.buttons.matching(
-            NSPredicate(format: "label IN %@", ["View calendar", "查看日历", "Kalender anzeigen"])
+            NSPredicate(format: "identifier BEGINSWITH 'plan-card-calendar-'")
         ).firstMatch
         XCTAssertTrue(viewCalendar.waitForExistence(timeout: 12))
         viewCalendar.tap()
@@ -2285,11 +2282,18 @@ final class SocialLiveUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["feedback-root"].waitForExistence(timeout: 10))
     }
 
+    private func directChatRow(in app: XCUIApplication, peerName: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'inbox-row-' AND (label == %@ OR label BEGINSWITH %@)",
+            peerName, peerName + ", "
+        )).firstMatch
+    }
+
     private func openDirectChat(in app: XCUIApplication, peerName: String) {
         let chats = tabButton(in: app, labels: ["Messages", "Chats", "消息", "聊天", "Nachrichten"])
         chats.tap()
         XCTAssertTrue(app.descendants(matching: .any)["inbox-list"].waitForExistence(timeout: 10))
-        let peer = app.staticTexts[peerName].firstMatch
+        let peer = directChatRow(in: app, peerName: peerName)
         XCTAssertTrue(peer.waitForExistence(timeout: 8))
         peer.tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 10))

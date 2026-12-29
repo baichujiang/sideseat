@@ -3277,6 +3277,7 @@
 "Pause weekly drafts" = "Wochenentwürfe pausieren";
 "Weekly plans are temporarily unavailable." = "Wochenpläne sind vorübergehend nicht verfügbar.";
 "This weekly plan is unavailable." = "Dieser Wochenplan ist nicht verfügbar.";
+"This reminder has expired. Select a weekly plan from the list to see its current status." = "Diese Erinnerung ist abgelaufen. Wähle einen Wochenplan aus der Liste aus, um den aktuellen Stand zu sehen.";
 "The weekly draft changed. Refresh to see the next date." = "Der Entwurf hat sich geändert. Aktualisiere die Ansicht, um das nächste Datum zu sehen.";
 "Plus is required for weekly drafts." = "Für Wochenentwürfe ist Plus erforderlich.";
 "Use AI for this preview?" = "KI für diese Vorschau verwenden?";

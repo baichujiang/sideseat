@@ -871,6 +871,6 @@ struct ScheduleShareRecipientView: View {
             object: nil,
             userInfo: [ScheduleShareNotificationKey.linkID: linkID]
         )
-        dismiss()
+        if let onReturnToChat { onReturnToChat() } else { dismiss() }
     }
 }

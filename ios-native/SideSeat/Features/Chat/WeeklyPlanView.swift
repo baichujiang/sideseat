@@ -18,11 +18,17 @@ struct WeeklyPlanDraft: Decodable, Identifiable, Sendable {
     var skippedLocalDate: String? = nil
     // Older servers omit the revision. Those snapshots can be viewed only.
     var revision: String? = nil
+    var weekId: String? = nil
 
     var allowsChanges: Bool { revision?.isEmpty == false }
 
     func matchesDecision(_ shown: WeeklyPlanDraft) -> Bool {
-        allowsChanges && id == shown.id && occurrenceDate == shown.occurrenceDate && revision == shown.revision
+        allowsChanges && id == shown.id && occurrenceDate == shown.occurrenceDate &&
+            weekId == shown.weekId && revision == shown.revision
+    }
+
+    func isReady(for reminder: WeeklyPlanReminder) -> Bool {
+        sourceId == reminder.sourceID && weekId == reminder.weekID && status == .active && isPlus && draftReady
     }
 
     func canSkip(on date: String) -> Bool {
@@ -74,28 +80,55 @@ struct WeeklyPlanDraft: Decodable, Identifiable, Sendable {
     }
 }
 
+struct WeeklyPlanOpening: Identifiable, Sendable {
+    let id: WeeklyPlanReminder
+    let sourceToken: String
+
+    // The week or membership can change between the list and the detail GET.
+    func accepts(_ draft: WeeklyPlanDraft) -> Bool {
+        draft.sourceToken == sourceToken && draft.isReady(for: id)
+    }
+}
+
 struct WeeklyPlanList: Decodable, Sendable {
     let plans: [WeeklyPlanDraft]
 
     /// Only the authenticated list may supply the token used by WeeklyPlanSheet.
-    func readyDraft(for sourceID: String?) -> WeeklyPlanDraft? {
-        guard let sourceID, !sourceID.isEmpty else { return nil }
-        return plans.first {
-            $0.sourceId == sourceID && $0.status == .active && $0.isPlus && $0.draftReady
-        }
+    func readyDraft(for reminder: WeeklyPlanReminder?) -> WeeklyPlanOpening? {
+        guard let reminder, let plan = plans.first(where: { $0.isReady(for: reminder) }) else { return nil }
+        return WeeklyPlanOpening(id: reminder, sourceToken: plan.sourceToken)
     }
 }
 
-struct WeeklyPlanButton: View {
-    @Environment(RouterPath.self) private var router: RouterPath?
-    @Environment(DeepLinkRouter.self) private var links
-    let token: String
-    var draft: WeeklyPlanDraft? = nil
-    @State private var presenting = false
-    @State private var createdToken: String?
+// A manual selection and a reminder share one sheet on the Plans screen.
+// A second presentation must wait until the first is dismissed.
+struct WeeklyPlanPresentation: Identifiable {
+    let sourceToken: String
+    let opening: WeeklyPlanOpening?
+    var id: String { sourceToken }
+
+    init(manualToken: String) {
+        sourceToken = manualToken
+        opening = nil
+    }
+
+    init(reminder: WeeklyPlanOpening) {
+        sourceToken = reminder.sourceToken
+        opening = reminder
+    }
+
+    func coalesces(_ reminder: WeeklyPlanReminder?) -> Bool {
+        guard let reminder else { return false }
+        return opening?.id == reminder
+    }
+}
+
+struct WeeklyPlanRow: View {
+    let draft: WeeklyPlanDraft?
+    let open: () -> Void
 
     var body: some View {
-        Button { presenting = true } label: {
+        Button(action: open) {
             HStack(spacing: SideSeatTheme.spaceMD) {
                 Image(systemName: "calendar.badge.clock").font(.title3)
                 VStack(alignment: .leading, spacing: SideSeatTheme.spaceXS) {
@@ -115,6 +148,18 @@ struct WeeklyPlanButton: View {
             .foregroundStyle(SideSeatTheme.utilityAction)
         }.buttonStyle(SSPressButtonStyle())
         .accessibilityIdentifier(draft == nil ? "weekly-plan-preview" : "weekly-plan-open")
+    }
+}
+
+struct WeeklyPlanButton: View {
+    @Environment(RouterPath.self) private var router: RouterPath?
+    @Environment(DeepLinkRouter.self) private var links
+    let token: String
+    @State private var presenting = false
+    @State private var createdToken: String?
+
+    var body: some View {
+        WeeklyPlanRow(draft: nil) { presenting = true }
         .sheet(isPresented: $presenting, onDismiss: {
             NotificationCenter.default.post(name: .sideSeatPlansNeedsRefresh, object: nil)
             if let createdToken {
@@ -147,7 +192,9 @@ struct WeeklyPlanSheet: View {
     @State private var issue: String?
     @State private var stopDraft: WeeklyPlanDraft?
     @State private var skipDraft: WeeklyPlanDraft?
+    @State private var expiredReminder = false
     let token: String
+    var opening: WeeklyPlanOpening? = nil
     // Keep dismissal with the presenting sheet. Reading the navigation dismiss
     // action here can repeatedly invalidate the root when pushing Plus on iOS 17.
     let dismiss: () -> Void
@@ -166,6 +213,13 @@ struct WeeklyPlanSheet: View {
 
     var body: some View {
         Form {
+            if expiredReminder {
+                Section {
+                    Text("This reminder has expired. Select a weekly plan from the list to see its current status.")
+                        .accessibilityIdentifier("weekly-plan-reminder-expired")
+                    Button("Close") { dismiss() }
+                }
+            }
             if let draft {
                 Section {
                     Text(draft.title).font(.title3.bold())
@@ -302,13 +356,18 @@ struct WeeklyPlanSheet: View {
     }
 
     private func load() async {
-        guard !busy else { return }
+        guard !busy, !expiredReminder else { return }
         busy = true
+        if opening != nil { waitingForPlan = true }
         defer { busy = false }
         let epoch = session.authorizationGeneration
         do {
             let result: APIEnvelope<WeeklyPlanDraft> = try await session.sendAuthorized(path)
-            guard epoch == session.authorizationGeneration else { return }
+            guard epoch == session.authorizationGeneration, !Task.isCancelled else { return }
+            if let opening, !opening.accepts(result.data) {
+                expireReminder()
+                return
+            }
             if let stopDraft, !result.data.matchesDecision(stopDraft) { self.stopDraft = nil }
             if let skipDraft, !result.data.matchesDecision(skipDraft) || !result.data.canSkip(on: skipDraft.occurrenceDate) {
                 self.skipDraft = nil
@@ -317,10 +376,22 @@ struct WeeklyPlanSheet: View {
             if !reloadAfterDelivery { waitingForPlan = false }
             issue = nil
         } catch {
-            guard epoch == session.authorizationGeneration else { return }
+            guard epoch == session.authorizationGeneration, !Task.isCancelled else { return }
+            if opening != nil && WeeklyPlanDraft.needsRefresh(after: error) {
+                expireReminder()
+                return
+            }
             if WeeklyPlanDraft.needsRefresh(after: error) { draft = nil; skipDraft = nil; stopDraft = nil }
             issue = error.localizedDescription
         }
+    }
+
+    private func expireReminder() {
+        expiredReminder = true
+        draft = nil
+        issue = nil
+        skipDraft = nil
+        stopDraft = nil
     }
 
     private func change(_ action: String, from shown: WeeklyPlanDraft) {
@@ -336,9 +407,9 @@ struct WeeklyPlanSheet: View {
                     path, method: .post, body: Change(action: action, occurrenceDate: shown.occurrenceDate,
                         expectedRevision: revision))
                 guard epoch == session.authorizationGeneration else { return }
-                self.draft = response.data.plan
                 if let token = response.data.createdPollToken { onCreate(token) }
-                else if action == "STOP" { dismiss() }
+                else if action == "STOP" || opening != nil { dismiss() }
+                else { self.draft = response.data.plan }
             } catch {
                 guard epoch == session.authorizationGeneration else { return }
                 if WeeklyPlanDraft.needsRefresh(after: error) {

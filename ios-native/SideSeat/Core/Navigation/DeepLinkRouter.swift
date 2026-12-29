@@ -1,12 +1,39 @@
 import Foundation
 import Observation
 
+/// Neither identifier grants access. The signed-in list supplies the private
+/// token only after both parts of the reminder match an eligible occurrence.
+struct WeeklyPlanReminder: Hashable, Sendable {
+    let sourceID: String
+    let weekID: String
+
+    init?(sourceID: String?, weekID: String?) {
+        guard let sourceID, let weekID, (1...128).contains(sourceID.utf8.count), weekID.utf8.count == 32,
+              [sourceID, weekID].allSatisfy({ value in
+                  value.utf8.allSatisfy { byte in
+                      (65...90).contains(byte) || (97...122).contains(byte) ||
+                          (48...57).contains(byte) || byte == 45 || byte == 95
+                  }
+              }) else { return nil }
+        self.sourceID = sourceID
+        self.weekID = weekID
+    }
+
+    init?(query: [URLQueryItem]?) {
+        func unique(_ name: String) -> String? {
+            let values = query?.filter { $0.name == name } ?? []
+            return values.count == 1 ? values.first?.value : nil
+        }
+        self.init(sourceID: unique("sourceId"), weekID: unique("weekId"))
+    }
+}
+
 @MainActor
 @Observable
 final class DeepLinkRouter {
     struct WeeklyPlanLink: Equatable {
         let epoch: Int
-        let sourceID: String?
+        let reminder: WeeklyPlanReminder?
     }
 
     private(set) var pendingRoute: AppRoute?
@@ -49,11 +76,8 @@ final class DeepLinkRouter {
         pendingRoute = target.route
         navigationEpoch += 1
         if path == "/web/plans" {
-            let values = query?.filter { $0.name == "sourceId" } ?? []
-            let id = values.count == 1 ? values.first?.value : nil
-            // Legacy or malformed notifications still reveal the Planning section.
-            let valid = id?.range(of: "^[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil
-            pendingWeeklyPlan = WeeklyPlanLink(epoch: navigationEpoch, sourceID: valid ? id : nil)
+            // Legacy or incomplete notifications select the list only.
+            pendingWeeklyPlan = WeeklyPlanLink(epoch: navigationEpoch, reminder: WeeklyPlanReminder(query: query))
         } else {
             pendingWeeklyPlan = nil
         }

@@ -3278,6 +3278,7 @@
 "Pause weekly drafts" = "暂停每周草稿";
 "Weekly plans are temporarily unavailable." = "每周计划暂时无法使用。";
 "This weekly plan is unavailable." = "此每周计划已不可用。";
+"This reminder has expired. Select a weekly plan from the list to see its current status." = "这条提醒已失效。请在列表里选择每周计划，查看最新状态。";
 "The weekly draft changed. Refresh to see the next date." = "每周草稿已更新，请刷新查看下次日期。";
 "Plus is required for weekly drafts." = "每周草稿需要有效的 Plus 会员。";
 "Use AI for this preview?" = "这次预览使用 AI 吗？";

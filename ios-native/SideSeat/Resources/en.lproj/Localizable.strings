@@ -3278,6 +3278,7 @@
 "Pause weekly drafts" = "Pause weekly drafts";
 "Weekly plans are temporarily unavailable." = "Weekly plans are temporarily unavailable.";
 "This weekly plan is unavailable." = "This weekly plan is unavailable.";
+"This reminder has expired. Select a weekly plan from the list to see its current status." = "This reminder has expired. Select a weekly plan from the list to see its current status.";
 "The weekly draft changed. Refresh to see the next date." = "The weekly draft changed. Refresh to see the next date.";
 "Plus is required for weekly drafts." = "Plus is required for weekly drafts.";
 "Use AI for this preview?" = "Use AI for this preview?";
