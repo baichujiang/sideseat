@@ -467,6 +467,216 @@ struct ProfileStoreTests {
         #expect(profile.usernameNextAllowedAt != nil)
     }
 
+    @Test("An older refresh cannot re-block the selected namesake after a successful unblock")
+    @MainActor
+    func delayedBlockListAfterUnblock() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = BlockedUsersStore()
+        await store.load(using: session)
+        let first = try #require(store.blocks.first)
+        #expect(store.blocks.map(\.identityLabel) == ["Alex · @first", "Alex · @second"])
+
+        await transport.pauseNextRead()
+        let oldList = Task { await store.load(using: session) }
+        await transport.waitForRead()
+        #expect(await store.unblock(first, using: session))
+        await transport.releaseRead()
+        await oldList.value
+        #expect(store.blocks.map(\.blockedId) == ["peer-b"])
+        #expect(!store.isLoading && !store.isMutating)
+        #expect(store.issue == nil)
+    }
+
+    @Test("Lost unblock receipts are scoped to each selected relationship and do not clear a later block")
+    @MainActor
+    func retryUnblockAfterLostReceipt() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = BlockedUsersStore()
+        await store.load(using: session)
+        let first = try #require(store.blocks.first)
+        let second = try #require(store.blocks.last)
+        await transport.loseNextUnblockReceipt()
+        #expect(await store.unblock(first, using: session) == false)
+        #expect(store.issue != nil)
+        await transport.loseNextUnblockReceipt()
+        #expect(await store.unblock(second, using: session) == false)
+        await transport.setBlock("a-new", for: "peer-a")
+
+        #expect(await store.unblock(first, using: session) == false)
+        #expect(store.issue == nil)
+        #expect(store.blocks.map(\.id) == ["a-new"])
+        #expect(await store.unblock(first, using: session) == false)
+        let replacement = try #require(store.blocks.first)
+        #expect(await store.unblock(replacement, using: session))
+        #expect(store.blocks.isEmpty)
+        let keys = await transport.writeKeys
+        try #require(keys.count == 4)
+        #expect(keys[0] != keys[1])
+        #expect(keys[0] == keys[2])
+        #expect(keys[2] != keys[3])
+    }
+
+    @Test("A missing block reconciles the whole list and preserves a replacement with the same peer ID")
+    @MainActor
+    func unblockAfterAnotherDeviceRemovedBlock() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = BlockedUsersStore()
+        await store.load(using: session)
+        let first = try #require(store.blocks.first)
+        await transport.setBlock("a-new", for: "peer-a")
+        await transport.setBlock(nil, for: "peer-b")
+        #expect(await store.unblock(first, using: session) == false)
+        #expect(store.blocks.map(\.id) == ["a-new"])
+        #expect(store.issue == nil)
+        let replacement = try #require(store.blocks.first)
+        await transport.setBlock(nil, for: "peer-a")
+        #expect(await store.unblock(replacement, using: session))
+        #expect(store.blocks.isEmpty && store.issue == nil)
+    }
+
+    @Test("An old unblock confirmation and its retry key cannot cross a login boundary")
+    @MainActor
+    func unblockDoesNotCrossLogin() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = BlockedUsersStore()
+        await store.load(using: session)
+        let first = try #require(store.blocks.first)
+        await transport.loseNextUnblockReceipt()
+        #expect(await store.unblock(first, using: session) == false)
+        await session.login(identifier: "test_001", password: "Password123")
+        #expect(await store.unblock(first, using: session) == false)
+        #expect(await transport.writeKeys.count == 1)
+        await transport.setBlock(first.id, for: first.blockedId)
+        await store.load(using: session)
+        let current = try #require(store.blocks.first)
+        #expect(await store.unblock(current, using: session))
+        let keys = await transport.writeKeys
+        try #require(keys.count == 2)
+        #expect(keys[0] != keys[1])
+    }
+
+    @Test("A delayed feedback list cannot remove a new submission")
+    @MainActor
+    func delayedFeedbackListAfterCreation() async {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = FeedbackStore()
+        await transport.pauseNextRead()
+        let oldList = Task { await store.load(using: session) }
+        await transport.waitForRead()
+        store.insertCreated(NativeFeedbackPost(
+            id: "created", topic: "idea", title: "Timetable", message: "Show the time zone",
+            createdAt: "2026-12-29T08:30:00Z", score: 0, commentCount: 0, up: 0, down: 0,
+            myVote: nil, comments: [],
+            author: NativeFeedbackAuthor(id: "user-1", username: "test_001", nickname: nil, avatarUrl: nil)
+        ))
+        await transport.releaseRead()
+        await oldList.value
+        #expect(store.posts.map(\.id) == ["created"])
+        #expect(store.hasLoaded && !store.isLoading)
+        #expect(store.issue == nil)
+    }
+
+    @Test("An unchanged feedback retry recovers the first receipt, while an edited ticket uses a fresh key")
+    @MainActor
+    func retryFeedbackAfterLostAcknowledgement() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let draft = FeedbackDraft()
+        draft.message = "Show the time zone"
+        await transport.loseNextFeedbackReceipt()
+        #expect(await draft.submit(using: session) == nil)
+        #expect(draft.issue != nil && draft.canSubmit)
+        draft.message += "  "
+        let first = await draft.submit(using: session)
+        #expect(first?.id == "ticket-1")
+        #expect(first?.message == "Show the time zone")
+        #expect(draft.issue == nil)
+        #expect(await transport.feedbackTicketCount == 1)
+
+        // A second tap on the completed form is ignored. A new form is independent.
+        #expect(await draft.submit(using: session) == nil)
+        let copy = FeedbackDraft()
+        copy.message = "Show the time zone"
+        let separate = await copy.submit(using: session)
+        #expect(separate?.id == "ticket-2")
+
+        let other = FeedbackDraft()
+        other.message = "Make the dates clearer"
+        await transport.loseNextFeedbackReceipt()
+        #expect(await other.submit(using: session) == nil)
+        other.title = "Calendar"
+        let second = await other.submit(using: session)
+        #expect(second?.title == "Calendar")
+        let keys = await transport.writeKeys
+        try #require(keys.count == 5)
+        #expect(keys[0] == keys[1])
+        #expect(keys[1] != keys[2])
+        #expect(keys[2] != keys[3])
+        #expect(keys[3] != keys[4])
+    }
+
+    @Test("Feedback retries replay original scalars and preview the first line exactly as the API does")
+    @MainActor
+    func retryFeedbackKeepsOriginalScalarsAndFirstLine() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let draft = FeedbackDraft()
+        let original = "Café 👋🏽   \r\nPlease show the time zone"
+        draft.message = original
+        await transport.loseNextFeedbackReceipt()
+        #expect(await draft.submit(using: session) == nil)
+        draft.message = "Cafe\u{301} 👋🏽   \r\nPlease show the time zone"
+        let result = await draft.submit(using: session)
+        let post = try #require(result)
+        #expect(post.id == "ticket-1")
+        #expect(post.title == "Café 👋🏽")
+        #expect(Data(post.message.utf8) == Data(original.utf8))
+        for separator in ["\r", "\n", "\u{2028}", "\u{2029}"] {
+            let next = FeedbackDraft()
+            next.message = "Café  \(separator)Please show the time zone"
+            let created = await next.submit(using: session)
+            #expect(created?.title == "Café")
+        }
+    }
+
+    @Test("Feedback form limits count emoji the same way as the API")
+    @MainActor
+    func feedbackTextLimits() {
+        let draft = FeedbackDraft()
+        draft.title = "👋🏽?"
+        draft.message = String(repeating: "👋🏽", count: 2_000)
+        #expect(draft.canSubmit)
+        draft.message += "!"
+        #expect(!draft.canSubmit)
+        draft.message = "Show the time zone"
+        draft.title = String(repeating: "👋🏽", count: 61)
+        #expect(!draft.canSubmit)
+    }
+
+    @Test("Private follow-ups preserve emoji and whitespace-trimmed API limits")
+    func feedbackCommentTextLimits() {
+        let exact = String(repeating: "👋🏽", count: 600)
+        #expect(NativeFeedbackCommentRequest(body: "  " + exact + "  ").isValid)
+        let over = NativeFeedbackCommentRequest(body: exact + "📅")
+        #expect(over.exceedsLimit && !over.isValid)
+        #expect(over.body == exact + "📅")
+        #expect(!NativeFeedbackCommentRequest(body: " a ").isValid)
+        #expect(!NativeFeedbackCommentRequest(body: "📅").isValid)
+        #expect(NativeFeedbackCommentRequest(body: "👋🏽").isValid)
+    }
+
     @MainActor
     private func makeSession(transport: ProfileTestTransport) -> SessionStore {
         SessionStore(
@@ -586,6 +796,18 @@ private actor ProfileTestTransport: APITransport {
     private(set) var updatedUsername: String?
     private(set) var writeKeys: [String] = []
     private var shouldFailProfileLoads = false
+    private var loseFeedbackReceipt = false
+    private var feedbackIDs: [String: String] = [:]
+    private var feedbackBodies: [String: [String: Data]] = [:]
+    var feedbackTicketCount: Int { feedbackIDs.count }
+
+    func loseNextFeedbackReceipt() { loseFeedbackReceipt = true }
+
+    private var blockIDs = ["peer-a": "a", "peer-b": "b"]
+    private var unblockReceipts: [String: String] = [:]
+    private var loseUnblockReceipt = false
+    func loseNextUnblockReceipt() { loseUnblockReceipt = true }
+    func setBlock(_ id: String?, for peer: String) { blockIDs[peer] = id }
 
     private var pauseRead = false
     private var reading: CheckedContinuation<Void, Never>?
@@ -605,7 +827,63 @@ private actor ProfileTestTransport: APITransport {
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let blockSnapshot = blockIDs
+        if request.httpMethod == "GET" && pauseRead {
+            pauseRead = false
+            await withCheckedContinuation { continuation in
+                blockedRead = continuation
+                reading?.resume()
+                reading = nil
+            }
+        }
         switch request.url?.path {
+        case "/api/v1/me/blocks":
+            let rows = blockSnapshot.sorted { $0.key < $1.key }.map { peer, id in
+                ["id": id, "blockedId": peer, "nickname": "Alex",
+                 "username": peer == "peer-a" ? "first" : "second", "createdAt": "2026-12-28T00:00:00Z"]
+            }
+            let body = try JSONSerialization.data(withJSONObject: ["data": ["blocks": rows]])
+            return response(request, 200, String(decoding: body, as: UTF8.self))
+        case "/api/v1/me/blocks/peer-a", "/api/v1/me/blocks/peer-b":
+            #expect(request.httpMethod == "DELETE")
+            let key = try #require(request.value(forHTTPHeaderField: "Idempotency-Key"))
+            let url = try #require(request.url)
+            let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            let selected = try #require(items?.first(where: { $0.name == "blockId" })?.value)
+            let peer = url.lastPathComponent
+            recordKey(request)
+            if let original = unblockReceipts[key] {
+                #expect(selected == original)
+            } else {
+                guard blockIDs[peer] == selected else {
+                    return response(request, 404, #"{"error":{"code":"NOT_FOUND","message":"Block gone","retryable":false}}"#)
+                }
+                blockIDs[peer] = nil
+                unblockReceipts[key] = selected
+                if loseUnblockReceipt {
+                    loseUnblockReceipt = false
+                    throw URLError(.networkConnectionLost)
+                }
+            }
+            return response(request, 200, #"{"data":{"unblocked":true,"blockedId":"\#(peer)"}}"#)
+        case "/api/v1/feedback" where request.httpMethod == "POST":
+            let key = try #require(request.value(forHTTPHeaderField: "Idempotency-Key"))
+            recordKey(request)
+            let fields = try JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data())
+            let bytes = fields.mapValues { Data($0.utf8) }
+            if let original = feedbackBodies[key], original != bytes {
+                return response(request, 409, #"{"error":{"code":"IDEMPOTENCY_CONFLICT","message":"Different payload","retryable":false}}"#)
+            }
+            feedbackBodies[key] = bytes
+            let id = feedbackIDs[key] ?? "ticket-\(feedbackIDs.count + 1)"
+            feedbackIDs[key] = id
+            if loseFeedbackReceipt {
+                loseFeedbackReceipt = false
+                throw URLError(.networkConnectionLost)
+            }
+            return response(request, 201, #"{"data":{"id":"\#(id)"}}"#)
+        case "/api/v1/feedback" where request.httpMethod == "GET":
+            return response(request, 200, #"{"data":{"posts":[]}}"#)
         case "/api/v1/auth/login":
             return response(
                 request,
@@ -614,14 +892,6 @@ private actor ProfileTestTransport: APITransport {
             )
         case "/api/v1/me":
             loadedMe = true
-            if pauseRead {
-                pauseRead = false
-                await withCheckedContinuation { continuation in
-                    blockedRead = continuation
-                    reading?.resume()
-                    reading = nil
-                }
-            }
             if shouldFailProfileLoads {
                 throw URLError(.timedOut)
             }

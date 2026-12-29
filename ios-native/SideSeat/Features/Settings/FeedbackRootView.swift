@@ -103,7 +103,7 @@ struct NativeFeedbackCommentPayload: Decodable, Sendable {
     let comment: NativeFeedbackComment
 }
 
-struct NativeFeedbackCreateRequest: Encodable, Sendable {
+struct NativeFeedbackCreateRequest: Encodable, Equatable, Sendable {
     let topic: String
     let title: String?
     let message: String
@@ -121,7 +121,15 @@ struct NativeFeedbackVoteRequest: Encodable, Sendable {
 }
 
 struct NativeFeedbackCommentRequest: Encodable, Sendable {
+    static let maximumLength = 1_200
     let body: String
+
+    init(body: String) {
+        self.body = body.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var exceedsLimit: Bool { body.unicodeScalars.count > Self.maximumLength }
+    var isValid: Bool { (2...Self.maximumLength).contains(body.unicodeScalars.count) }
 }
 
 @MainActor
@@ -129,7 +137,8 @@ struct NativeFeedbackCommentRequest: Encodable, Sendable {
 final class FeedbackStore {
     private(set) var posts: [NativeFeedbackPost] = []
     private(set) var detail: NativeFeedbackPost?
-    private(set) var isLoading = false
+    private var activeLoad: UUID?
+    var isLoading: Bool { activeLoad != nil }
     private(set) var hasLoaded = false
     private(set) var isMutating = false
 
@@ -149,17 +158,24 @@ final class FeedbackStore {
     }
 
     func insertCreated(_ post: NativeFeedbackPost) {
+        // Allow the post-submit refresh even if an older list is still in flight.
+        activeLoad = nil
+        hasLoaded = true
+        issue = nil
         posts.removeAll { $0.id == post.id }
         posts.insert(post, at: 0)
     }
 
     func load(using session: SessionStore) async {
         guard !isLoading else { return }
-        isLoading = true
+        let request = UUID()
+        activeLoad = request
         issue = nil
         defer {
-            isLoading = false
-            hasLoaded = true
+            if activeLoad == request {
+                activeLoad = nil
+                hasLoaded = true
+            }
         }
 
         #if DEBUG
@@ -191,19 +207,24 @@ final class FeedbackStore {
 
         do {
             let response: APIEnvelope<NativeFeedbackListPayload> = try await session.sendAuthorized("api/v1/feedback")
+            guard activeLoad == request else { return }
             posts = response.data.posts
         } catch {
+            guard activeLoad == request else { return }
             issue = error.localizedDescription
         }
     }
 
     func loadDetail(id: String, using session: SessionStore) async {
         guard !isLoading else { return }
-        isLoading = true
+        let request = UUID()
+        activeLoad = request
         issue = nil
         defer {
-            isLoading = false
-            hasLoaded = true
+            if activeLoad == request {
+                activeLoad = nil
+                hasLoaded = true
+            }
         }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
@@ -279,8 +300,8 @@ final class FeedbackStore {
         }
     }
 
-    func comment(id: String, body: String, requestID: UUID, using session: SessionStore) async -> Bool {
-        guard !isMutating else { return false }
+    func comment(id: String, request: NativeFeedbackCommentRequest, requestID: UUID, using session: SessionStore) async -> Bool {
+        guard request.isValid, !isMutating else { return false }
         isMutating = true
         issue = nil
         defer { isMutating = false }
@@ -296,7 +317,7 @@ final class FeedbackStore {
                 detail = post.appending(
                     NativeFeedbackComment(
                         id: "ui-comment-\(requestID.uuidString)",
-                        body: body,
+                        body: request.body,
                         isOfficial: false,
                         createdAt: Date().ISO8601Format(),
                         author: NativeFeedbackAuthor(
@@ -315,7 +336,7 @@ final class FeedbackStore {
             let response: APIEnvelope<NativeFeedbackCommentPayload> = try await session.sendAuthorized(
                 "api/v1/feedback/\(id)/comments",
                 method: .post,
-                body: NativeFeedbackCommentRequest(body: body),
+                body: request,
                 idempotencyKey: requestID.uuidString
             )
             if let post = detail {
@@ -433,6 +454,7 @@ struct FeedbackRootView: View {
                 showCompose = false
                 Task { await store.load(using: session) }
             }
+            .id(session.currentUser?.id)
         }
         .refreshable { await store.load(using: session) }
         .onAppear {
@@ -473,18 +495,18 @@ struct FeedbackDetailView: View {
     @State private var sendingComment = false
     @FocusState private var commentFocused: Bool
 
-    private var commentBody: String {
-        commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var commentRequest: NativeFeedbackCommentRequest {
+        NativeFeedbackCommentRequest(body: commentDraft)
     }
 
     private func sendComment() {
-        guard !sendingComment, !store.isMutating, commentBody.count >= 2 else { return }
-        let body = commentBody
+        let request = commentRequest
+        guard !sendingComment, !store.isMutating, request.isValid else { return }
         let requestID = draftID
         sendingComment = true
         Task {
             defer { sendingComment = false }
-            guard await store.comment(id: feedbackID, body: body, requestID: requestID, using: session),
+            guard await store.comment(id: feedbackID, request: request, requestID: requestID, using: session),
                   requestID == draftID else { return }
             commentDraft = ""
             draftID = UUID()
@@ -516,7 +538,7 @@ struct FeedbackDetailView: View {
                     .ssIconButtonHitTarget()
             }
             .ssConfirmationActionStyle()
-            .disabled(commentBody.count < 2 || sendingComment || store.isMutating)
+            .disabled(!commentRequest.isValid || sendingComment || store.isMutating)
             .accessibilityLabel("Post comment")
             .accessibilityIdentifier("feedback-comment-submit")
             #if DEBUG
@@ -531,7 +553,6 @@ struct FeedbackDetailView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.bar)
     }
 
     var body: some View {
@@ -588,12 +609,34 @@ struct FeedbackDetailView: View {
                 // on the reader also replaces the field and button identifiers.
                 .accessibilityIdentifier("feedback-detail")
                 .scrollDismissesKeyboard(.interactively)
-                .safeAreaInset(edge: .bottom, spacing: 0) { commentComposer }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if commentRequest.exceedsLimit {
+                            let limit = NativeFeedbackCommentRequest.maximumLength
+                            let hint = String(format: AppLocalization.string("Use up to %lld characters."), limit)
+                            SSFieldMessage(
+                                text: "\(hint) (\(commentRequest.body.unicodeScalars.count)/\(limit))",
+                                accessibilityID: "feedback-comment-length"
+                            )
+                            .padding(.horizontal, 16)
+                            .padding(.top, 8)
+                        }
+                        commentComposer
+                    }
+                    .background(.bar)
+                }
                 .onChange(of: post.comments?.last?.id) { _, latest in
                     if let latest { reader.scrollTo(latest, anchor: .bottom) }
                 }
-            } else if store.issue != nil {
-                ContentUnavailableView("Feedback unavailable", systemImage: "exclamationmark.bubble")
+            } else if let issue = store.issue {
+                ContentUnavailableView {
+                    Label("Feedback unavailable", systemImage: "exclamationmark.bubble")
+                } description: {
+                    Text(issue)
+                } actions: {
+                    Button("Try again") { Task { await store.loadDetail(id: feedbackID, using: session) } }
+                        .accessibilityIdentifier("feedback-detail-retry")
+                }
             } else {
                 ProgressView()
             }
@@ -626,28 +669,114 @@ struct FeedbackDetailView: View {
     }
 }
 
+@MainActor
+@Observable
+final class FeedbackDraft {
+    var topic = "idea"
+    var title = ""
+    var message = ""
+    private(set) var isSubmitting = false
+    private var submitted = false
+    private(set) var issue: String?
+    @ObservationIgnored private var pending: (userID: String, request: NativeFeedbackCreateRequest, key: String)?
+
+    private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedMessage: String { message.trimmingCharacters(in: .whitespacesAndNewlines) }
+    // The feedback API counts Unicode code points in trimmed strings.
+    var titleIsValid: Bool { trimmedTitle.isEmpty || (3...120).contains(trimmedTitle.unicodeScalars.count) }
+    var messageLength: Int { trimmedMessage.unicodeScalars.count }
+    var canSubmit: Bool { titleIsValid && (10...4000).contains(messageLength) && !isSubmitting && !submitted }
+
+    func submit(using session: SessionStore) async -> NativeFeedbackPost? {
+        guard canSubmit, let user = session.currentUser else { return nil }
+        guard pending == nil || pending?.userID == user.id else {
+            issue = SessionError.authenticationRequired.localizedDescription
+            return nil
+        }
+        isSubmitting = true
+        issue = nil
+        defer { isSubmitting = false }
+
+        var request = NativeFeedbackCreateRequest(
+            topic: topic,
+            title: trimmedTitle.isEmpty ? nil : trimmedTitle,
+            message: trimmedMessage
+        )
+        let key: String
+        if let pending, pending.request == request {
+            // Swift considers composed and decomposed strings equal. The API
+            // fingerprints their original scalars, so replay the exact draft.
+            request = pending.request
+            key = pending.key
+        } else {
+            key = UUID().uuidString
+        }
+        let id: String
+        do {
+            id = try await create(request, key: key, using: session)
+            pending = nil
+            submitted = true
+        } catch {
+            // A lost response may follow a committed support ticket.
+            pending = (error as? APIClientError)?.shouldPreserveIdempotencyKey == false
+                ? nil : (user.id, request, key)
+            issue = error.localizedDescription
+            return nil
+        }
+        let firstLine = request.message.prefix {
+            $0 != "\n" && $0 != "\r" && $0 != "\r\n" && $0 != "\u{2028}" && $0 != "\u{2029}"
+        }
+        let fallbackTitle = String(firstLine.prefix(80)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return NativeFeedbackPost(
+            id: id,
+            topic: request.topic,
+            title: request.title ?? (fallbackTitle.isEmpty ? "Feedback" : fallbackTitle),
+            message: request.message,
+            createdAt: Date().ISO8601Format(),
+            score: 0,
+            commentCount: 0,
+            up: 0,
+            down: 0,
+            myVote: nil,
+            comments: [],
+            author: NativeFeedbackAuthor(
+                id: user.id,
+                username: user.username,
+                nickname: user.nickname,
+                avatarUrl: user.avatarUrl
+            )
+        )
+    }
+
+    private func create(_ request: NativeFeedbackCreateRequest, key: String, using session: SessionStore) async throws -> String {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+            return "ui-feedback-created-\(key)"
+        }
+        #endif
+        let response: APIEnvelope<NativeFeedbackCreatePayload> = try await session.sendAuthorized(
+            "api/v1/feedback",
+            method: .post,
+            body: request,
+            idempotencyKey: key
+        )
+        return response.data.id
+    }
+}
+
 private struct FeedbackComposeSheet: View {
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
 
     let onSubmitted: (NativeFeedbackPost) -> Void
 
-    @State private var topic = "idea"
-    @State private var title = ""
-    @State private var message = ""
-    @State private var isSubmitting = false
-    @State private var issue: String?
+    @State private var draft = FeedbackDraft()
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable {
         case title
         case message
     }
-
-    private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var trimmedMessage: String { message.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var titleIsValid: Bool { trimmedTitle.isEmpty || (3...120).contains(trimmedTitle.count) }
-    private var canSubmit: Bool { titleIsValid && (10...4000).contains(trimmedMessage.count) }
 
     var body: some View {
         NavigationStack {
@@ -658,7 +787,7 @@ private struct FeedbackComposeSheet: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Topic") {
-                    Picker("Topic", selection: $topic) {
+                    Picker("Topic", selection: $draft.topic) {
                         Text("Idea").tag("idea")
                         Text("Bug").tag("bug")
                         Text("Other").tag("other")
@@ -667,12 +796,12 @@ private struct FeedbackComposeSheet: View {
                 }
                 Section("Details") {
                     VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
-                        TextField("Title (optional)", text: $title)
+                        TextField("Title (optional)", text: $draft.title)
                             .focused($focusedField, equals: .title)
                             .submitLabel(.next)
                             .onSubmit { focusedField = .message }
                             .accessibilityIdentifier("feedback-title")
-                        if !titleIsValid {
+                        if !draft.titleIsValid {
                             SSFieldMessage(
                                 text: AppLocalization.string("Use 3–120 characters, or leave the title blank."),
                                 accessibilityID: "feedback-title-guidance"
@@ -680,18 +809,18 @@ private struct FeedbackComposeSheet: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
-                        TextField("Message", text: $message, axis: .vertical)
+                        TextField("Message", text: $draft.message, axis: .vertical)
                             .focused($focusedField, equals: .message)
                             .lineLimit(4...8)
                             .accessibilityIdentifier("feedback-message")
                         Text("Use 10–4,000 characters.")
                             .font(.footnote)
-                            .foregroundStyle(trimmedMessage.count > 4000 ? SideSeatTheme.danger : SideSeatTheme.textSecondaryStrong)
+                            .foregroundStyle(draft.messageLength > 4000 ? SideSeatTheme.danger : SideSeatTheme.textSecondaryStrong)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("feedback-message-guidance")
                     }
                 }
-                if let issue {
+                if let issue = draft.issue {
                     Section {
                         Text(issue)
                             .font(.footnote)
@@ -700,23 +829,23 @@ private struct FeedbackComposeSheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .disabled(isSubmitting)
+            .disabled(draft.isSubmitting)
             .navigationTitle("New feedback")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark") { dismiss() }.ssToolbarAction()
-                        .disabled(isSubmitting)
+                        .disabled(draft.isSubmitting)
                 }.ssStandaloneAction()
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
                         focusedField = nil
                         Task { await submit() }
                     } label: {
-                        if isSubmitting { ProgressView() }
+                        if draft.isSubmitting { ProgressView() }
                         else { Text("Send") }
                     }
-                    .disabled(!canSubmit || isSubmitting)
+                    .disabled(!draft.canSubmit)
                     .ssConfirmationActionStyle()
                     .accessibilityLabel("Send feedback")
                     .accessibilityIdentifier("feedback-submit")
@@ -724,64 +853,12 @@ private struct FeedbackComposeSheet: View {
             }
             .accessibilityIdentifier("feedback-compose-sheet")
         }
-        .interactiveDismissDisabled(isSubmitting)
+        .interactiveDismissDisabled(draft.isSubmitting)
     }
 
     private func submit() async {
-        isSubmitting = true
-        issue = nil
-        defer { isSubmitting = false }
-
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
-            onSubmitted(submittedPost(id: "ui-feedback-created-\(UUID().uuidString)"))
-            dismiss()
-            return
-        }
-        #endif
-
-        do {
-            let body = NativeFeedbackCreateRequest(
-                topic: topic,
-                title: trimmedTitle.isEmpty ? nil : trimmedTitle,
-                message: trimmedMessage
-            )
-            let response: APIEnvelope<NativeFeedbackCreatePayload> = try await session.sendAuthorized(
-                "api/v1/feedback",
-                method: .post,
-                body: body,
-                idempotencyKey: UUID().uuidString
-            )
-            onSubmitted(submittedPost(id: response.data.id))
-            dismiss()
-        } catch {
-            issue = error.localizedDescription
-        }
-    }
-
-    private func submittedPost(id: String) -> NativeFeedbackPost {
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fallbackTitle = String(trimmedMessage.split(separator: "\n").first?.prefix(80) ?? "Feedback")
-        let user = session.currentUser
-        return NativeFeedbackPost(
-            id: id,
-            topic: topic,
-            title: trimmedTitle.count >= 3 ? trimmedTitle : fallbackTitle,
-            message: trimmedMessage,
-            createdAt: Date().ISO8601Format(),
-            score: 0,
-            commentCount: 0,
-            up: 0,
-            down: 0,
-            myVote: nil,
-            comments: [],
-            author: NativeFeedbackAuthor(
-                id: user?.id ?? "current-user",
-                username: user?.username ?? "user",
-                nickname: user?.nickname,
-                avatarUrl: user?.avatarUrl
-            )
-        )
+        guard let post = await draft.submit(using: session) else { return }
+        onSubmitted(post)
+        dismiss()
     }
 }
