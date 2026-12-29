@@ -38,13 +38,13 @@ const localDatabaseUrl = localPostgresUrl(process.env.DATABASE_URL);
 
 // These cases exercise pre-discovery eligibility. The discovery suite opts
 // into the newer rules independently, even when both run in the same CI job.
-test.beforeEach(t => {
-  const prior = process.env.V2_DISCOVERY_MATCHING_ENABLED;
+const initialDiscoveryFlag = process.env.V2_DISCOVERY_MATCHING_ENABLED;
+test.beforeEach(() => {
   process.env.V2_DISCOVERY_MATCHING_ENABLED = "0";
-  t.after(() => {
-    if (prior === undefined) delete process.env.V2_DISCOVERY_MATCHING_ENABLED;
-    else process.env.V2_DISCOVERY_MATCHING_ENABLED = prior;
-  });
+});
+test.afterEach(() => {
+  if (initialDiscoveryFlag === undefined) delete process.env.V2_DISCOVERY_MATCHING_ENABLED;
+  else process.env.V2_DISCOVERY_MATCHING_ENABLED = initialDiscoveryFlag;
 });
 
 test("automatic matching PostgreSQL test refuses non-local database targets", () => {
