@@ -61,8 +61,12 @@ import XCTest
         XCTAssertTrue(a.isHittable && b.isHittable)
         XCTAssertGreaterThanOrEqual(a.frame.height, 44)
         XCTAssertGreaterThanOrEqual(b.frame.height, 44)
-        XCTAssertLessThan(a.frame.maxX, b.frame.minX)
-        XCTAssertLessThanOrEqual(b.frame.maxX, app.frame.maxX)
+        // The large type layout stacks the two independent actions vertically.
+        XCTAssertLessThanOrEqual(a.frame.maxY, b.frame.minY)
+        for target in [a, b] {
+            XCTAssertGreaterThanOrEqual(target.frame.width, 44)
+            XCTAssertTrue(app.frame.contains(target.frame))
+        }
         capture(app, "shortcuts-accessibility5")
         b.tap()
         XCTAssertTrue(app.buttons["notification-fixture-invitation"].waitForExistence(timeout: 5))

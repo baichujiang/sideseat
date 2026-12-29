@@ -238,13 +238,13 @@ final class SocialLiveUITests: XCTestCase {
         let message = "[live-ui] message \(timestamp)"
         let planTitle = "[live-ui] Coffee plan \(timestamp)"
 
-        let sender = launchAndLogin(username: "test_001")
+        let sender = launchAndLogin(username: "test_001", verifySeededInput: true)
         openDirectChat(in: sender, peerName: "Test 002")
         sendMessage(message, in: sender)
         createPlan(planTitle, in: sender)
         sender.terminate()
 
-        let receiver = launchAndLogin(username: "test_002")
+        let receiver = launchAndLogin(username: "test_002", verifySeededInput: true)
         let chats = tabButton(in: receiver, labels: ["Messages", "Chats", "聊天", "消息", "Nachrichten"])
         XCTAssertTrue(chats.waitForExistence(timeout: 8))
         chats.tap()
@@ -260,25 +260,24 @@ final class SocialLiveUITests: XCTestCase {
         senderRow.tap()
         XCTAssertTrue(receiver.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 10))
         XCTAssertTrue(receiver.staticTexts[message].waitForExistence(timeout: 8))
-        XCTAssertTrue(receiver.staticTexts[planTitle].waitForExistence(timeout: 8))
-
-        let accept = receiver.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH 'plan-card-accept-'")
+        let titlePrefix = "plan-card-"
+        let card = receiver.staticTexts.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", titlePrefix, planTitle)
         ).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        let planID = String(card.identifier.dropFirst(titlePrefix.count))
+        XCTAssertFalse(planID.isEmpty)
+        let accept = receiver.buttons.matching(identifier: "plan-card-accept-\(planID)").firstMatch
         XCTAssertTrue(accept.waitForExistence(timeout: 5))
         accept.tap()
-        let viewCalendar = receiver.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH 'plan-card-calendar-'")
-        ).firstMatch
+        let viewCalendar = receiver.buttons.matching(identifier: "plan-card-calendar-\(planID)").firstMatch
         XCTAssertTrue(viewCalendar.waitForExistence(timeout: 12))
         viewCalendar.tap()
-        XCTAssertTrue(receiver.descendants(matching: .any)["home-week-timetable"].waitForExistence(timeout: 8))
-        XCTAssertTrue(receiver.staticTexts[planTitle].waitForExistence(timeout: 10))
+        assertCalendarPlan(planTitle, in: receiver)
         receiver.terminate()
 
-        let proposer = launchAndLogin(username: "test_001")
-        XCTAssertTrue(proposer.descendants(matching: .any)["home-week-timetable"].waitForExistence(timeout: 10))
-        XCTAssertTrue(proposer.staticTexts[planTitle].waitForExistence(timeout: 10))
+        let proposer = launchAndLogin(username: "test_001", verifySeededInput: true)
+        assertCalendarPlan(planTitle, in: proposer)
     }
 
     func testLayer2FirstParticipantReachesOutcomeFromEveryHistorySurface() throws {
@@ -2225,7 +2224,8 @@ final class SocialLiveUITests: XCTestCase {
     private func launchAndLogin(
         username: String,
         ephemeralCredentials: Bool = true,
-        additionalLaunchArguments: [String] = []
+        additionalLaunchArguments: [String] = [],
+        verifySeededInput: Bool = false
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = [
@@ -2245,7 +2245,18 @@ final class SocialLiveUITests: XCTestCase {
         identifier.typeText(username)
         let passwordField = app.secureTextFields["login-password"]
         passwordField.tap()
-        passwordField.typeText(password)
+        if verifySeededInput {
+            // Validate after focus moves, when any marked text has been committed.
+            XCTAssertTrue(identifier.value as? String == username, "The fixture identifier changed on blur.")
+            // Keep the synthetic password masked and isolate keyboard Shift transitions.
+            for character in password {
+                passwordField.typeText(String(character))
+            }
+            XCTAssertTrue((passwordField.value as? String)?.count == password.count,
+                          "The secure field did not receive the complete fixture password.")
+        } else {
+            passwordField.typeText(password)
+        }
         app.buttons["login-submit"].tap()
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let denyNotifications = system.buttons.matching(NSPredicate(format: "label IN %@",
@@ -2309,14 +2320,19 @@ final class SocialLiveUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists, "Sending must keep the keyboard open for consecutive messages.")
     }
 
+    private func assertCalendarPlan(_ title: String, in app: XCUIApplication) {
+        XCTAssertTrue(app.descendants(matching: .any)["home-week-timetable"].waitForExistence(timeout: 10))
+        let event = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'home-week-event-' AND label == %@", title)
+        ).firstMatch
+        XCTAssertTrue(event.waitForExistence(timeout: 10))
+    }
+
     private func createPlan(_ title: String, in app: XCUIApplication) {
         let plan = app.buttons["chat-composer-plan"]
-        if !plan.exists {
-            let attach = app.buttons["chat-composer-attach"]
-            XCTAssertTrue(attach.waitForExistence(timeout: 5))
-            attach.tap()
-        }
         XCTAssertTrue(plan.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["chat-composer-attach"].exists)
+        XCTAssertFalse(app.buttons["chat-composer-plan-legacy"].exists)
         plan.tap()
         XCTAssertTrue(app.descendants(matching: .any)["plan-create-sheet"].waitForExistence(timeout: 5))
         let titleField = app.textFields["plan-create-title"]

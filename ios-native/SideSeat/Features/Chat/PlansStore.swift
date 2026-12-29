@@ -1,22 +1,53 @@
 import Foundation
 import Observation
 
+/// Keep a single list read in flight. A mutation, push or foreground event
+/// during that read must be represented by a fresh read after it completes.
+@MainActor
+@Observable
+final class PlanListRefresh {
+    private(set) var isLoading = false
+    @ObservationIgnored private var pending: (@MainActor () async -> Void)?
+
+    @discardableResult
+    func run(_ read: @escaping @MainActor () async -> Void) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        if isLoading {
+            pending = read
+            return false
+        }
+        isLoading = true
+        defer { isLoading = false }
+        await read()
+        while let next = pending {
+            pending = nil
+            // A disappearing view may have cancelled the first caller. Do not
+            // let that cancellation absorb a refresh from its replacement.
+            await Task { await next() }.value
+        }
+        return true
+    }
+}
+
 @MainActor
 @Observable
 final class PlansStore {
     private(set) var plans: [NativePlanRequest] = []
-    private(set) var isLoading = false
+    private let refresh = PlanListRefresh()
+    var isLoading: Bool { refresh.isLoading }
     private(set) var hasLoaded = false
     private(set) var issue: String?
     private(set) var mutatingOutcomeID: String?
 
     func load(using session: SessionStore) async {
-        guard !isLoading else { return }
-        isLoading = true
+        await refresh.run { await self.readPlans(using: session) }
+    }
+
+    private func readPlans(using session: SessionStore) async {
+        let generation = session.authorizationGeneration
         issue = nil
         defer {
-            isLoading = false
-            hasLoaded = true
+            if generation == session.authorizationGeneration && !Task.isCancelled { hasLoaded = true }
         }
 
         #if DEBUG
@@ -170,10 +201,12 @@ final class PlansStore {
 
         do {
             let response: APIEnvelope<NativePlansListPayload> = try await session.sendAuthorized("api/v1/plans")
+            guard generation == session.authorizationGeneration, !Task.isCancelled else { return }
             plans = response.data.plans
         } catch is CancellationError {
             return
         } catch {
+            guard generation == session.authorizationGeneration, !Task.isCancelled else { return }
             issue = error.localizedDescription
         }
     }

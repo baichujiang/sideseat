@@ -80,7 +80,7 @@ struct PlansRootView: View {
     @State private var waitingScrollID: String?
     @State private var showsPlanCreation = false
     @State private var createdPlanToken: String?
-    @State private var coordinationLoading = false
+    @State private var coordinationRefresh = PlanListRefresh()
     @State private var coordinationLoaded = false
     @State private var coordinationError: String?
     @State private var repeatPlan: NativePlanRequest?
@@ -245,10 +245,6 @@ struct PlansRootView: View {
                             weeklyPresentation = WeeklyPlanPresentation(manualToken: draft.sourceToken)
                         }
                     }
-                    if let weeklyIssue {
-                        Text(weeklyIssue).font(.footnote).foregroundStyle(SideSeatTheme.textSecondaryStrong)
-                        Button("Try again") { Task { await loadWeeklyDrafts() } }
-                    }
                 }
                 sectionContent(section)
             }
@@ -282,6 +278,20 @@ struct PlansRootView: View {
         }
     }
 
+    // A disconnected device can fail all three reads. Give the user a single
+    // action that refreshes the whole screen, keeping previously loaded rows.
+    private var retryPlans: some View {
+        Button("Try again") {
+            Task {
+                await store.load(using: session)
+                await loadCoordinatedPlans()
+            }
+        }
+        .frame(minHeight: 44)
+        .disabled(store.isLoading || coordinationRefresh.isLoading)
+        .accessibilityIdentifier("plans-retry")
+    }
+
     @ViewBuilder
     private func sectionContent(_ section: MVPPlanSection) -> some View {
         if initiallyLoading {
@@ -289,27 +299,28 @@ struct PlansRootView: View {
                 .frame(maxWidth: .infinity, minHeight: 200)
                 .accessibilityIdentifier("plans-loading")
         } else {
-            if let coordinationError {
-                VStack(alignment: .leading, spacing: SideSeatTheme.spaceXS) {
-                    Text(coordinationError).font(.footnote).foregroundStyle(SideSeatTheme.danger)
-                    Button("Try again") { Task { await loadCoordinatedPlans() } }.frame(minHeight: 44)
-                }
-            }
-            if let issue = store.issue {
-                if hasPlans {
-                    Label(issue, systemImage: "wifi.exclamationmark")
-                        .font(.footnote).foregroundStyle(SideSeatTheme.danger)
-                        .padding(SideSeatTheme.spaceMD)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(SideSeatTheme.danger.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: SideSeatTheme.controlRadius))
-                        .accessibilityIdentifier("plans-issue-banner")
+            let weeklyFailure = section == .waitingResponse ? weeklyIssue : nil
+            if let issue = store.issue ?? coordinationError ?? weeklyFailure {
+                if hasPlans || (section == .waitingResponse && !weeklyDrafts.isEmpty)
+                    || (store.issue == nil && coordinationError == nil) {
+                    VStack(alignment: .leading, spacing: SideSeatTheme.spaceXS) {
+                        Label(issue, systemImage: "wifi.exclamationmark")
+                            .font(.footnote).foregroundStyle(SideSeatTheme.danger)
+                        retryPlans
+                    }
+                    .padding(SideSeatTheme.spaceMD)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(SideSeatTheme.danger.opacity(0.08),
+                        in: RoundedRectangle(cornerRadius: SideSeatTheme.controlRadius))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("plans-issue-banner")
                 } else {
                     ContentUnavailableView {
                         Label("Plans unavailable", systemImage: "calendar.badge.exclamationmark")
                     } description: { Text(issue) } actions: {
-                        Button("Try again") { Task { await store.load(using: session) } }
+                        retryPlans
                     }
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("plans-load-error")
                 }
             }
@@ -556,16 +567,23 @@ struct PlansRootView: View {
     }
 
     private func loadCoordinatedPlans() async {
-        guard !coordinationLoading else { return }
-        coordinationLoading = true
-        defer { coordinationLoading = false; coordinationLoaded = true }
+        let didRead = await coordinationRefresh.run { await readCoordinatedPlans() }
+        // Weekly drafts have their own read epoch. A slow preview must never
+        // block refreshing the list after someone creates or accepts a plan.
+        if didRead && !Task.isCancelled { await loadWeeklyDrafts() }
+    }
+
+    private func readCoordinatedPlans() async {
         let generation = session.authorizationGeneration
         do {
             let result: APIEnvelope<NativeTimePollList> = try await session.sendAuthorized("/api/v1/time-polls")
-            guard generation == session.authorizationGeneration else { return }
+            guard generation == session.authorizationGeneration, !Task.isCancelled else { return }
             coordinatedPlans = result.data.polls; coordinationError = nil
-        } catch { coordinationError = error.localizedDescription }
-        await loadWeeklyDrafts()
+        } catch {
+            guard generation == session.authorizationGeneration, !Task.isCancelled else { return }
+            coordinationError = error.localizedDescription
+        }
+        coordinationLoaded = true
     }
 
     private func overviewHeading(_ title: LocalizedStringKey, count: Int, identifier: String,

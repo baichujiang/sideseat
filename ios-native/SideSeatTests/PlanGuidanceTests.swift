@@ -3,6 +3,25 @@ import Testing
 @testable import SideSeat
 
 struct PlanGuidanceTests {
+    @MainActor
+    @Test("List changes during a read coalesce into one fresh read before weekly previews")
+    func refreshWhileReading() async {
+        let refresh = PlanListRefresh()
+        var reads: [Int] = []
+        let first = await refresh.run {
+            reads.append(1)
+            let duplicate = await refresh.run { reads.append(2) }
+            let latest = await refresh.run { reads.append(3) }
+            #expect(!duplicate && !latest)
+            #expect(refresh.isLoading)
+            #expect(reads == [1])
+        }
+        #expect(first && !refresh.isLoading)
+        #expect(reads == [1, 3])
+        await refresh.run { reads.append(4) }
+        #expect(reads == [1, 3, 4])
+    }
+
     private func item(_ changes: [String: Any] = [:]) throws -> NativeTimePollList.Item {
         var json: [String: Any] = ["token": "plan", "title": "Dinner", "timeZone": "Europe/Berlin", "dates": ["2030-01-02"],
             "updatedAt": "2030-01-01T12:00:00Z", "shareUrl": "https://www.sideseat.de/time-polls/plan",

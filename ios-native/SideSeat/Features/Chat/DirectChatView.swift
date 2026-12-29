@@ -514,6 +514,10 @@ struct DirectChatView: View {
         let receipt = VisibleReadKey(messageID: receiptID, accountID: session.currentUser?.id,
                                      login: session.authorizationGeneration)
         let usesLazyLayout = store.messages.count > ChatMessageStack<EmptyView>.eagerMessageLimit
+        // Keep the bottom fixed in the layout pass that prepends history. A
+        // later scrollTo can expose the first row before it corrects the offset.
+        let anchorCachedPage = store.hasCachedSnapshot && keyboardBottomAnchor.isPinned
+        let startAtBottom = initialFocus == nil && (anchorCachedPage || (usesLazyLayout && !isInitialViewportVisible))
         let textSize = dynamicTypeSize
         return ScrollViewReader { proxy in
             ZStack(alignment: .bottom) {
@@ -717,12 +721,7 @@ struct DirectChatView: View {
                         composerFocus.blur()
                     }
                 )
-                // Lazy rows may not yet expose the last sentinel to scrollTo
-                // on iOS 17. Start long conversations at the bottom, but
-                // leave explicit message targets and later reading alone.
-                .defaultScrollAnchor(
-                    usesLazyLayout && initialFocus == nil && !isInitialViewportVisible ? .bottom : nil
-                )
+                .defaultScrollAnchor(startAtBottom ? .bottom : nil)
                 .scrollDismissesKeyboard(.interactively)
                 .accessibilityIdentifier("chat-message-list")
                 .coordinateSpace(name: "direct-chat-viewport")
@@ -792,17 +791,6 @@ struct DirectChatView: View {
                         proxy: proxy,
                         animated: animated
                     )
-                }
-            }
-            .task(id: hasCompletedInitialLoad) {
-                guard hasCompletedInitialLoad, store.hasCachedSnapshot, initialFocus == nil,
-                      keyboardBottomAnchor.isPinned else { return }
-                await Task.yield()
-                guard !Task.isCancelled, keyboardBottomAnchor.isPinned else { return }
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    proxy.scrollTo(ChatScrollAnchor.bottomID, anchor: .bottom)
                 }
             }
             .task(id: hasPreparedInitialViewport && (hasCompletedInitialLoad || store.hasCachedSnapshot)) {
