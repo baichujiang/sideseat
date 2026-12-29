@@ -13,15 +13,17 @@ const draftKey = (token: string, viewerId: string) => `sideseat:availability-dra
 // in this tab, so another tab cannot load or delete them when it joins.
 const draftStorage = (key: string) => key.endsWith(":" + pendingViewer) ? sessionStorage : localStorage;
 const changedGuest = "The participant changed. Nothing was sent. Reload and select Create another response to continue your own draft.";
-function readDraft(key: string, poll: SharedTimePoll): Draft | null {
+// Filter against the current poll only when restoring a draft. An old
+// acknowledgement may predate a new option added in another tab.
+function readDraft(key: string, poll?: SharedTimePoll): Draft | null {
   const raw = draftStorage(key).getItem(key);
   if (!raw) return null;
   const value = JSON.parse(raw) as Partial<Draft>;
   if (value.version !== 1 || !Array.isArray(value.slotIds) || !value.slotIds.every(Number.isInteger)) return null;
-  const valid = new Set(poll.slots.map(slot => slot.id));
-  const validOptions = new Set(poll.collaboration?.options.map(option => option.id));
-  return { version: 1, slotIds: [...new Set(value.slotIds)].filter(id => valid.has(id)).sort((a, b) => a - b),
-    ...(Array.isArray(value.optionIds) && value.optionIds.every(id => typeof id === "string") ? { optionIds: [...new Set(value.optionIds)].filter(id => validOptions.has(id)).sort() } : {}),
+  const valid = poll && new Set(poll.slots.map(slot => slot.id));
+  const validOptions = poll && new Set(poll.collaboration?.options.map(option => option.id));
+  return { version: 1, slotIds: [...new Set(value.slotIds)].filter(id => !valid || valid.has(id)).sort((a, b) => a - b),
+    ...(Array.isArray(value.optionIds) && value.optionIds.every(id => typeof id === "string") ? { optionIds: [...new Set(value.optionIds)].filter(id => !validOptions || validOptions.has(id)).sort() } : {}),
     ...(typeof value.availabilityEdited === "boolean" ? { availabilityEdited: value.availabilityEdited } : {}) };
 }
 
@@ -34,7 +36,10 @@ export function useSharedTimePoll(token: string) {
   const [storageFailed, setStorageFailed] = useState(false);
   const [actionError, setError] = useState("");
   const [refreshError, setRefreshError] = useState("");
-  const [failedReply, setFailedReply] = useState<{ status: string; version: number; key: string | null } | null>(null);
+  const [failedReply, setFailedReply] = useState<{
+    status: string; version: number; key: string | null; message: string;
+    fromStatus: string | undefined; fromSelected: boolean | undefined;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [submissionFailed, setSubmissionFailed] = useState(false);
@@ -92,7 +97,17 @@ export function useSharedTimePoll(token: string) {
     const keep = key === identity.current && preserveDraft && dirty.current;
     if (identity.current && key !== identity.current) resetParticipantFeedback();
     identity.current = key; setPoll(data); setRefreshError("");
-    setFailedReply(previous => previous?.key === key && previous.version === data.invitationVersion ? previous : null);
+    // A reply may have reached the server even when its receipt was lost.
+    // Keep retry and error together only for an unresolved, current invitation.
+    setFailedReply(previous => {
+      if (!previous || previous.key !== key || previous.version !== data.invitationVersion
+        || (data.phase !== "INVITING" && data.phase !== "CONFIRMED")) return null;
+      // The same version can change from invited to accepted in another tab.
+      // An old decline must not become an unconfirmed release of that place.
+      const mine = data.invitations.find(person => person.isMe);
+      return mine?.status !== previous.status && mine?.status === previous.fromStatus
+        && mine?.selected === previous.fromSelected ? previous : null;
+    });
     if (keep) return;
     let draft: Draft | null = null;
     try { if (key) draft = readDraft(key, data); setStorageFailed(false); }
@@ -227,7 +242,7 @@ export function useSharedTimePoll(token: string) {
       if (submittedRevision === revision.current) { setSelected(data.mySlotIds); setEdited(false); setRestoredDraft(false); }
       // An older acknowledgement must not remove edits made while it was in flight.
       try {
-        const draft = readDraft(key, data);
+        const draft = readDraft(key);
         if (draft?.slotIds.join(",") === slots.join(",")) { localStorage.removeItem(key); setRestoredDraft(false); setEdited(false); }
         setStorageFailed(false);
       } catch { storageError(); }
@@ -280,7 +295,18 @@ export function useSharedTimePoll(token: string) {
       setPoll(data); setRefreshError("");
       if (submittedRevision === revision.current) {
         setSelected(data.mySlotIds); setOptionIds(ownOptions(data)); setEdited(false); setRestoredDraft(false);
-        try { localStorage.removeItem(key); setStorageFailed(false); } catch { storageError(); }
+        // The same participant can keep editing in a second tab while this
+        // reply is in flight. No availability response and an explicit "none"
+        // both have zero slots, so compare the response state as well.
+        try {
+          const stored = readDraft(key);
+          if (stored && stored.slotIds.join(",") === data.mySlotIds.join(",")
+            && (stored.optionIds ?? []).join(",") === ownOptions(data).join(",")
+            && (stored.availabilityEdited === false || data.didRespond)) {
+            localStorage.removeItem(key);
+          }
+          setStorageFailed(false);
+        } catch { storageError(); }
       }
       return true;
     } catch (cause) { if (identity.current === key) { setSubmissionFailed(true); setError((cause as Error).message); } return false; }
@@ -291,6 +317,7 @@ export function useSharedTimePoll(token: string) {
     acting.current = true;
     setFailedReply(null);
     let actingKey = identity.current;
+    let source = poll?.invitations.find(person => person.isMe);
     revision.current += 1; refreshRequest.current += 1; setBusy(true); setError("");
     try {
       let requestBody = body;
@@ -303,6 +330,7 @@ export function useSharedTimePoll(token: string) {
         const pendingKey = draftKey(token, pendingViewer), guestKey = draftKey(token, guest.viewerId);
         try { const draft = sessionStorage.getItem(pendingKey); if (draft) { localStorage.setItem(guestKey, draft); sessionStorage.removeItem(pendingKey); } } catch { storageError(); }
         changeSwitching(false); adopt(guest, false); actingKey = identity.current; setResumed(guest.resumed === true);
+        source = guest.invitations.find(person => person.isMe);
         requestBody = { ...body, participantId: guest.viewerId };
       }
       const data = await call(suffix, method, requestBody);
@@ -320,9 +348,11 @@ export function useSharedTimePoll(token: string) {
     }
     catch (cause) {
       if (identity.current === actingKey) {
-        setError((cause as Error).message);
-        if (suffix === "/invitation-response" && typeof body.version === "number" && typeof body.status === "string")
-          setFailedReply({ key: actingKey, version: body.version, status: body.status });
+        const message = (cause as Error).message;
+        if (suffix === "/invitation-response" && typeof body.version === "number" && typeof body.status === "string") {
+          setFailedReply({ key: actingKey, version: body.version, status: body.status, message,
+            fromStatus: source?.status, fromSelected: source?.selected });
+        } else setError(message);
       }
       return false;
     }
@@ -353,8 +383,8 @@ export function useSharedTimePoll(token: string) {
     if (isCurrent()) setRecovery({ key, link, copied });
   };
   const reply = (status: string, displayName = "") => act("/invitation-response", "PUT", { participantId: poll?.viewerId, status, version: poll?.invitationVersion }, displayName);
-  return { poll, selected, optionIds, preferencesDirty, preferencesSaved, saveOptionSelection, submitPreferences, error: actionError || refreshError, busy, saving, saved, hasChanges, submissionFailed, restoredDraft, editingName, setEditingName, switchingParticipant, resumed, recoveryLink: ownRecovery?.link, recoveryCopied: ownRecovery?.copied, copyRecoveryLink, setEditingAvailability, saveSelection, submit, reply,
-    retryReply: failedReply && failedReply.version === poll?.invitationVersion && failedReply.key === identity.current
+  return { poll, selected, optionIds, preferencesDirty, preferencesSaved, saveOptionSelection, submitPreferences, error: actionError || failedReply?.message || refreshError, busy, saving, saved, hasChanges, submissionFailed, restoredDraft, editingName, setEditingName, switchingParticipant, resumed, recoveryLink: ownRecovery?.link, recoveryCopied: ownRecovery?.copied, copyRecoveryLink, setEditingAvailability, saveSelection, submit, reply,
+    retryReply: !actionError && failedReply && failedReply.version === poll?.invitationVersion && failedReply.key === identity.current
       ? (displayName: string) => reply(failedReply.status, displayName) : null,
     cancelNameEditing: async () => {
       if (acting.current || running.current || busy) return;

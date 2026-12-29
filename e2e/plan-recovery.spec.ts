@@ -11,7 +11,8 @@ test("one creation retry, a recovered guest, and a closed roster survive a resch
   test.setTimeout(240_000);
   const db = new PrismaClient();
   const username = "planqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
-  const guest = await browser.newPage({ baseURL, locale: "zh-CN", viewport: { width: 390, height: 844 } });
+  const guestContext = await browser.newContext({ baseURL, locale: "zh-CN", viewport: { width: 390, height: 844 } });
+  const guest = await guestContext.newPage();
   let creatorId: string | undefined;
   try {
     const signup = await page.request.post("/api/auth/signup", { data: {
@@ -118,6 +119,15 @@ test("one creation retry, a recovered guest, and a closed roster survive a resch
     await capacity.fill("4");
     await send("发送邀请");
     expect((await db.timePoll.findUniqueOrThrow({ where: { token } })).expectedCount).toBe(4);
+    // The first tab's decline never reaches the server. In another tab
+    // this same invitee will accept without the invitation version changing.
+    const earlier = await guestContext.newPage();
+    await earlier.goto("/time-polls/" + token);
+    await earlier.route("**" + path + "/invitation-response", route => route.abort(), { times: 1 });
+    await earlier.getByRole("button", { name: "不参加", exact: true }).click();
+    const earlierRetry = earlier.getByRole("button", { name: "重试保存" });
+    await expect(earlierRetry).toBeVisible();
+    await guest.bringToFront();
     await guest.reload();
     await guest.route("**" + path + "/invitation-response", route => route.abort(), { times: 1 });
     await guest.getByRole("button", { name: "确认参加", exact: true }).click();
@@ -127,18 +137,49 @@ test("one creation retry, a recovered guest, and a closed roster survive a resch
     await guest.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await refresh;
     await expect(retry).toBeVisible();
+    // The retry is committed but its acknowledgement never reaches this tab.
+    // Once a fresh GET confirms the choice, the stale error and retry must go.
+    await guest.route("**" + path + "/invitation-response", async route => {
+      const result = await route.fetch();
+      expect(result.ok()).toBe(true);
+      await route.abort();
+    }, { times: 1 });
+    const lost = guest.waitForEvent("requestfailed", r => r.url().endsWith(path + "/invitation-response"));
     await retry.click();
+    await lost;
+    await expect(retry).toBeVisible();
+    await guest.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(guest.getByRole("button", { name: "取消参加" })).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(participantError).toHaveCount(0);
+    await earlier.bringToFront();
+    await earlier.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(earlier.getByRole("button", { name: "取消参加" })).toBeVisible();
+    await expect(earlierRetry).toHaveCount(0);
+    await expect(earlier.getByRole("alert").filter({ hasText: "连接失败" })).toHaveCount(0);
+    await earlier.close();
+    await guest.bringToFront();
     await guest.route("**" + path, route => route.abort(), { times: 1 });
     await guest.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     const reloadError = guest.getByRole("alert").filter({ hasText: "连接失败" });
     await expect(reloadError).toBeVisible();
     await guest.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(reloadError).toHaveCount(0);
+
+    // In contrast, the decline did not reach the server. A later invitation
+    // must not carry this failed decision over to the new arrangement.
+    await guest.route("**" + path + "/invitation-response", route => route.abort(), { times: 1 });
+    guest.once("dialog", dialog => dialog.accept());
+    await guest.getByRole("button", { name: "取消参加" }).click();
+    await expect(retry).toBeVisible();
     await button("修改邀请").click();
     await page.getByLabel("允许通过链接参加").uncheck();
     await page.getByRole("checkbox", { name: /小白/ }).uncheck();
     await send("重新发送邀请");
+    await guest.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(guest.getByText(/你不在本次邀请名单/)).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(participantError).toHaveCount(0);
     await button("修改邀请").click();
     const allowLink = page.getByLabel("允许通过链接参加");
     await expect(allowLink).not.toBeChecked();
@@ -163,7 +204,7 @@ test("one creation retry, a recovered guest, and a closed roster survive a resch
     expect(poll.expectedCount).toBe(4);
     expect(poll.invitations.filter(i => i.guestId && i.selected).map(i => i.displayName)).toEqual(["小安"]);
   } finally {
-    await guest.close();
+    await guestContext.close();
     if (creatorId) await db.user.deleteMany({ where: { id: creatorId, username } });
     await db.$disconnect();
   }
@@ -404,6 +445,96 @@ test("a late creation receipt leaves a newer plan draft in another tab intact", 
     await db.$disconnect();
   }
 });
+
+for (const scenario of ["owner", "guest", "guest with unchanged location", "guest with a new option"]) {
+  test(`a late preference receipt keeps the ${scenario} draft in another tab`, async ({ baseURL, page, request }) => {
+    const organizer = scenario === "owner";
+    const changePlace = scenario !== "guest with unchanged location";
+    const newOption = scenario === "guest with a new option";
+    assertLocalTestDatabase();
+    expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
+    const db = new PrismaClient();
+    const username = "planqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
+    let creatorId: string | undefined;
+    const second = await page.context().newPage();
+    let release!: () => void;
+    const paused = new Promise<void>(resolve => { release = resolve; });
+    try {
+      const signup = await (organizer ? page.request : request).post("/api/auth/signup", { data: {
+        username, password: `QA-${randomUUID()}!`, displayName: "主办人",
+        school: "TUM", studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+      } });
+      expect(signup.status()).toBe(201);
+      const { userId, accessToken } = (await signup.json()).data;
+      creatorId = userId;
+      const create = await request.post("/api/v1/time-polls", {
+        headers: { Authorization: "Bearer " + accessToken, "Idempotency-Key": randomUUID() },
+        data: {
+          title: "球局", timeZone: "Europe/Berlin", startMinute: 540, endMinute: 720,
+          dates: [new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)],
+          collaboration: {
+            activity: false, location: true, time: true, activityType: "网球", activityOptions: [], locationOptions: ["北区", "南区"],
+          },
+        },
+      });
+      expect(create.status()).toBe(201);
+      const { token } = (await create.json()).data;
+      const path = (organizer ? "/api/v1/time-polls/" : "/api/public/time-polls/") + token;
+      const shared = (organizer ? "/web/plans/" : "/time-polls/") + token;
+      const submit = (tab: typeof page) => organizer ? tab.locator(".sw-poll-submit button") : tab.getByTestId("availability-submit");
+      const saved = organizer ? "选择已提交。" : "已提交选择";
+      await page.goto(shared);
+      if (!organizer) await page.locator("#collaboration-name").fill("小安");
+      await page.getByRole("button", { name: /北区/ }).click();
+      let receiptReady = false;
+      await page.route("**" + path + "/preferences", async route => {
+        const response = await route.fetch();
+        receiptReady = true;
+        await paused;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      await submit(page).click();
+      await expect.poll(() => receiptReady).toBe(true);
+      const current = async () => (await (await page.request.get(path)).json()).data;
+      await expect.poll(current).toMatchObject({ preferenceSubmitted: true, didRespond: false });
+      await expect(page.getByRole("button", { name: /南区/ })).toBeDisabled();
+      await expect(page.getByTestId("time-poll-cell-0")).toBeDisabled();
+      await expect(submit(page)).toBeDisabled();
+      // The user opens the same plan again after the first write, but before
+      // receiving its acknowledgement. Both replies have zero selected slots.
+      // The response in flight only knows the original list. The host can
+      // suggest another place before the guest returns in a second tab.
+      if (newOption) {
+        const suggested = await request.post("/api/v1/time-polls/" + token + "/options", {
+          headers: { Authorization: "Bearer " + accessToken }, data: { kind: "LOCATION", value: "东区" },
+        });
+        expect(suggested.ok()).toBe(true);
+      }
+      await second.goto(shared);
+      const place = second.getByRole("button", { name: newOption ? /东区/ : /南区/ });
+      if (changePlace) await place.click();
+      if (!newOption) await second.getByRole("button", { name: "这些时间都不行", exact: true }).click();
+      await expect(place).toHaveAttribute("aria-pressed", String(changePlace));
+      release();
+      await expect(page.getByText(saved, { exact: true })).toBeVisible();
+      await second.reload();
+      await expect(place).toHaveAttribute("aria-pressed", String(changePlace));
+      await expect(submit(second)).toBeEnabled();
+      expect(await current()).toMatchObject({ didRespond: false });
+      await submit(second).click();
+      await expect(second.getByText(saved, { exact: true })).toBeVisible();
+      await second.reload();
+      await expect(submit(second)).toBeDisabled();
+      await expect(place).toHaveAttribute("aria-pressed", String(changePlace));
+      expect(await current()).toMatchObject({ didRespond: !newOption, mySlotIds: [] });
+    } finally {
+      release();
+      await second.close();
+      if (creatorId) await db.user.deleteMany({ where: { id: creatorId, username } });
+      await db.$disconnect();
+    }
+  });
+}
 
 test("an anonymous tab never writes into another tab’s newly created guest", async ({ baseURL, browser, request }) => {
   assertLocalTestDatabase();

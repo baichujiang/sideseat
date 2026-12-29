@@ -615,7 +615,12 @@ function PollWorkspace({
     if (result) {
       setDirty(false); setChoiceDirty(false);
       try {
-        localStorage.removeItem(draftKey); localStorage.removeItem(choiceKey);
+        // Only clear the choices this tab actually sent. Another tab may
+        // have saved a different place or an explicit empty time selection.
+        if (dirty && localStorage.getItem(draftKey) === JSON.stringify(selected)) localStorage.removeItem(draftKey);
+        if (choiceDirty && localStorage.getItem(choiceKey) === JSON.stringify({ version: 1, ids: choiceIds })) {
+          localStorage.removeItem(choiceKey);
+        }
       } catch {
         /* server acknowledgement remains authoritative */
       }
