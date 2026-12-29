@@ -131,6 +131,9 @@ export function PlansPage() {
     [tab, setTab] = useState("planning"),
     [direct, setDirect] = useState<DirectPlan | null>(null);
   useEffect(() => {
+    if (search.has("sourceId") || search.has("weekId")) setTab("planning");
+  }, [search]);
+  useEffect(() => {
     const open = () => setCreate(true);
     window.addEventListener("sideseat:create-plan", open);
     return () => window.removeEventListener("sideseat:create-plan", open);
@@ -183,7 +186,8 @@ export function PlansPage() {
       {tab === "planning" && (
         <>
           {weekly.error && <ErrorNotice message="每周计划暂时无法刷新。" retry={weekly.reload} />}
-          <WeeklyPlanList plans={weekly.data?.plans} sourceId={search.get("sourceId")} onManual={() => setCreate(true)} />
+          <WeeklyPlanList plans={weekly.data?.plans} sourceId={search.get("sourceId")} weekId={search.get("weekId")}
+            onManual={() => setCreate(true)} />
         </>
       )}
       <div className="sw-tabs">

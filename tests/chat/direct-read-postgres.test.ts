@@ -10,7 +10,7 @@ const local = target && ["postgres:", "postgresql:"].includes(target.protocol)
   && ["localhost", "127.0.0.1"].includes(target.hostname) && target.port && /^\/sideseat_[a-z0-9_]+_test$/.test(target.pathname)
   && [...target.searchParams.keys()].every(key => key === "schema");
 
-test("UC12.7 legacy iOS receipts stay independent when switching chats within a minute", { skip: !local }, async t => {
+test("UC12.7 old iOS receipts cannot borrow a page from either chat, including after a session refresh", { skip: !local }, async t => {
   const resolver = Module as typeof Module & { _resolveFilename: (request: string, ...args: unknown[]) => string };
   const resolve = resolver._resolveFilename;
   t.mock.method(resolver, "_resolveFilename", function (this: typeof resolver, request: string, ...args: unknown[]) {
@@ -50,13 +50,17 @@ test("UC12.7 legacy iOS receipts stay independent when switching chats within a 
     const params = Promise.resolve({ connectionId: id });
     const base = `http://localhost/api/v1/connections/${id}/`;
     const send = () => prisma.message.create({ data: { connectionId: id, senderId: peer, body: "Incoming" } });
-    await send();
+    const initial = await send();
     return {
-      id, send,
+      id, send, initial,
       page: async () => assert.equal((await history.GET(new Request(base + "messages", { headers }), { params })).status, 200),
-      acknowledge: async () => assert.equal((await read.POST(new Request(base + "read", {
-        method: "POST", headers, body: "{}",
-      }), { params })).status, 200),
+      acknowledge: async (messageId?: string) => {
+        const response = await read.POST(new Request(base + "read", {
+          method: "POST", headers, body: JSON.stringify({ lastReadMessageId: messageId }),
+        }), { params });
+        assert.equal(response.status, messageId ? 200 : 422);
+        if (!messageId) assert.equal((await response.json()).error.code, "CLIENT_UPDATE_REQUIRED");
+      },
     };
   }
   const first = await chat(firstPeer);
@@ -65,29 +69,24 @@ test("UC12.7 legacy iOS receipts stay independent when switching chats within a 
     const map = await inboxDirectUnreadCounts(reader, [first.id, second.id]);
     return [map.get(first.id) ?? 0, map.get(second.id) ?? 0];
   }
-  await first.page();
+  const login = { userId: reader, loginId: familyId };
+  await Promise.all([first.page(), second.page()]);
+  assert.equal(await prisma.legacyReadSnapshot.count({ where: login }), 0);
+  // A deployment may still have a live snapshot from an older server.
+  await prisma.legacyReadSnapshot.create({ data: {
+    ...login, connectionId: second.id, messageId: second.initial.id, expiresAt,
+  } });
   await first.acknowledge();
-  assert.deepEqual(await counts(), [0, 1]);
-  await second.page();
-  await second.send();
-  // An ordinary refresh rotates the iOS session row without changing the login.
+  const nextMessage = await second.send();
   const replacement = await session();
   await prisma.session.update({ where: { id: phone.id }, data: { revokedAt: new Date(), replacedBySessionId: replacement.id } });
-  await second.acknowledge();
-  assert.deepEqual(await counts(), [0, 1]);
-  await first.send();
   await Promise.all([first.page(), second.page()]);
-  await Promise.all([first.acknowledge(), second.acknowledge()]);
+  await Promise.all([first.acknowledge(), second.acknowledge(), second.acknowledge()]);
+  assert.deepEqual(await counts(), [1, 2]);
+  assert.equal((await prisma.legacyReadSnapshot.findFirstOrThrow({ where: login })).messageId, second.initial.id);
+  await second.acknowledge(second.initial.id);
   assert.deepEqual(await counts(), [1, 1]);
-
-  const login = { userId: reader, loginId: familyId };
-  await prisma.legacyReadSnapshot.updateMany({ where: login, data: { expiresAt: new Date(0) } });
-  await first.page();
-  assert.equal(await prisma.legacyReadSnapshot.count({ where: login }), 1);
-  await second.page();
-  await second.acknowledge();
-  assert.deepEqual(await counts(), [1, 0]);
-  await first.acknowledge();
+  await Promise.all([first.acknowledge(first.initial.id), second.acknowledge(nextMessage.id)]);
   assert.deepEqual(await counts(), [0, 0]);
 });
 
@@ -126,7 +125,7 @@ test("UC12.7 delayed receipts retain later messages, including ties and out-of-o
     assert.deepEqual(before, [2, 1]);
     assert.equal(await markDirectConversationRead(first.id, other, early), null);
     assert.equal(await markDirectConversationRead(first.id, reader, control.id), null);
-    assert.ok(await markDirectConversationRead(first.id, reader)); // No evidence, no advancement.
+    assert.equal(await markDirectConversationRead(first.id, reader, ""), null);
     assert.deepEqual(await counts(), before);
     assert.ok(await markDirectConversationRead(first.id, reader, visible[0].id));
     assert.deepEqual(await counts(), [1, 1]);

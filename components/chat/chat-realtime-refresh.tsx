@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
+import { watchDirectRead } from "./direct-read-retry";
 import { chatMessageDomId } from "@/lib/chat/chat-message-dom-id";
 import { apiFetch } from "@/lib/auth/api-fetch";
 
@@ -98,6 +99,7 @@ export function ChatRealtimeRefresh(props: ChatRealtimeRefreshProps) {
       : props.kind === "course"
         ? `course:${props.courseId}`
         : `group:${props.groupChatId}`;
+  const [upgrade, setUpgrade] = useState<{ target: string; message: string } | null>(null);
   const staleRefreshAttempts = useRef(0);
   const routeDepartureStarted = useRef(false);
   const latestPropRef = useRef(props.latestMessageId);
@@ -108,6 +110,7 @@ export function ChatRealtimeRefresh(props: ChatRealtimeRefreshProps) {
   }, [props.latestMessageId, targetKey]);
 
   useEffect(() => {
+    routeDepartureStarted.current = false;
     const markRouteDeparture = (event: MouseEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
@@ -125,43 +128,51 @@ export function ChatRealtimeRefresh(props: ChatRealtimeRefreshProps) {
     return () => document.removeEventListener("click", markRouteDeparture, true);
   }, [pathname]);
 
+  const receiptURL = readUrl(props);
+  const latestMessageID = props.latestMessageId;
   useEffect(() => {
-    let cancelled = false;
-
-    async function markRead() {
-      if (props.kind === "direct" && (!props.latestMessageId || document.visibilityState !== "visible")) return;
-      const response = await apiFetch(readUrl(props), {
-        method: "POST",
-        ...(props.kind === "direct" && {
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ lastReadMessageId: props.latestMessageId }),
-        }),
-      }).catch(() => null);
-      if (!cancelled && response?.ok) {
-        window.dispatchEvent(new Event("sideseat:inbox-unread-changed"));
-      }
-    }
-
+    if (upgrade?.target === targetKey) return;
     if (props.kind !== "direct") {
-      void markRead();
-      return () => { cancelled = true; };
+      const request = new AbortController();
+      void apiFetch(receiptURL, { method: "POST", signal: request.signal }).then(response => {
+        if (response.ok && !request.signal.aborted) window.dispatchEvent(new Event("sideseat:inbox-unread-changed"));
+      }).catch(() => undefined);
+      return () => request.abort();
     }
-    const row = props.latestMessageId && document.getElementById(chatMessageDomId(props.latestMessageId));
+    const row = latestMessageID && document.getElementById(chatMessageDomId(latestMessageID));
     if (!row) return;
     let visible = false;
-    const check = () => { if (visible && document.visibilityState === "visible") void markRead(); };
+    const reader = watchDirectRead(
+      () => visible && row.isConnected && !routeDepartureStarted.current &&
+        window.location.pathname === pathname && latestPropRef.current === latestMessageID,
+      async signal => {
+        const response = await apiFetch(receiptURL, {
+          method: "POST", signal, headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lastReadMessageId: latestMessageID }),
+        }).catch(() => null);
+        if (signal.aborted) return "done";
+        if (!response || response.status >= 500) return "retry";
+        if (response.ok) {
+          window.dispatchEvent(new Event("sideseat:inbox-unread-changed"));
+        } else if (response.status === 422) {
+          const payload = await response.json().catch(() => null);
+          if (!signal.aborted && payload?.code === "CLIENT_UPDATE_REQUIRED" && typeof payload.error === "string") {
+            setUpgrade({ target: targetKey, message: payload.error });
+          }
+        }
+        return "done";
+      },
+    );
     const observer = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
-      check();
+      void reader.check();
     });
     observer.observe(row);
-    document.addEventListener("visibilitychange", check);
     return () => {
-      cancelled = true;
+      reader.dispose();
       observer.disconnect();
-      document.removeEventListener("visibilitychange", check);
     };
-  }, [props, props.latestMessageId, targetKey]);
+  }, [props.kind, receiptURL, latestMessageID, pathname, targetKey, upgrade]);
 
   const applyRemoteLatest = useCallback(
     (remoteLatest: string | null) => {
@@ -238,5 +249,7 @@ export function ChatRealtimeRefresh(props: ChatRealtimeRefreshProps) {
     };
   }, [applyRemoteLatest, props]);
 
-  return null;
+  return upgrade?.target === targetKey ? (
+    <p role="status" className="shrink-0 bg-background px-4 py-2 text-sm">{upgrade.message}</p>
+  ) : null;
 }

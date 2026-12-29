@@ -72,11 +72,13 @@ test("weekly drafts are account-scoped and expose no prior participants or answe
   assert.deepEqual(schemas.WeeklyPlanChangeRequest.properties.action.enum, weeklyPlanChange.shape.action.options);
   assert.equal(schemas.WeeklyPlan.additionalProperties, false);
   assert.ok(schemas.WeeklyPlan.required.includes("revision"));
+  assert.ok(!schemas.WeeklyPlan.required.includes("weekId"));
+  assert.equal(schemas.WeeklyPlan.properties.weekId.pattern, "^[A-Za-z0-9_-]{32}$");
   assert.equal(schemas.WeeklyPlanChangeRequest.properties.expectedRevision.pattern, "^[a-f0-9]{64}$");
   assert.equal(schemas.WeeklyPlan.properties.revision.pattern, schemas.WeeklyPlanChangeRequest.properties.expectedRevision.pattern);
   assert.deepEqual(Object.keys(schemas.WeeklyPlan.properties).sort(), [
     "dates", "draftReady", "endMinute", "isPlus", "location", "occurrenceDate", "revision",
-    "skippedLocalDate", "sourceId", "sourceToken", "startMinute", "status", "timeZone", "title",
+    "skippedLocalDate", "sourceId", "sourceToken", "startMinute", "status", "timeZone", "title", "weekId",
   ]);
   assert.deepEqual(schemas.WeeklyPlanChangeEnvelope.properties.data.properties.createdPollToken.type, ["string", "null"]);
 });
@@ -129,14 +131,23 @@ test("expired-account resubscription preflight never returns a membership or the
   for (const code of [401, 409, 422, 429, 503]) assert.ok(operation.responses[code]);
 });
 
-test("direct receipts are bounded and permit earlier clients to omit the body", () => {
+test("direct receipts require an explicit message ID and document the upgrade signal", () => {
   const thread = "/api/v1/connections/{connectionId}/";
-  const request = spec.paths[thread + "read"].post.requestBody;
-  assert.equal(request.required, false);
+  const operation = spec.paths[thread + "read"].post;
+  const request = operation.requestBody;
+  assert.equal(request.required, true);
+  assert.ok(operation.responses[422]);
+  assert.match(operation.description, /422 CLIENT_UPDATE_REQUIRED/);
+  assert.match(operation.description, /422 INVALID_REQUEST/);
   const schema = request.content["application/json"].schema;
   assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(schema.required, ["lastReadMessageId"]);
   assert.deepEqual(Object.keys(schema.properties), ["lastReadMessageId"]);
+  assert.equal(schema.properties.lastReadMessageId.minLength, 1);
   assert.equal(schema.properties.lastReadMessageId.maxLength, 128);
+  assert.equal(schema.properties.lastReadMessageId.pattern, "^\\S+$");
   const params = spec.paths[thread + "messages"].get.parameters;
-  assert.deepEqual(params.find((p: { name: string }) => p.name === "readCursor").schema.enum, ["message"]);
+  const cursor = params.find((p: { name: string }) => p.name === "readCursor");
+  assert.deepEqual(cursor.schema.enum, ["message"]);
+  assert.equal(cursor.deprecated, true);
 });

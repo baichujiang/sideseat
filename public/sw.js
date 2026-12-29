@@ -62,17 +62,23 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  // Legacy chat and calendar payloads refer to retired pages. Only pass a
-  // single bounded identifier, never external URLs, fragments or extra keys.
+  // Only forward a complete reminder pair. Source-only notifications predate
+  // week matching, so they can navigate to the list but never select a draft.
   const path = event.notification?.data?.url;
   const raw = typeof path === "string" ? path : "";
-  const plan = /^\/web\/plans\?sourceId=([A-Za-z0-9_-]{1,128})$/.exec(raw);
+  const plan = /^\/web\/plans\?sourceId=([A-Za-z0-9_-]{1,128})(?:&weekId=([A-Za-z0-9_-]{32}))?$/.exec(raw);
   const chat = /^(?:\/connections\/|\/web\/messages\?chat=)([A-Za-z0-9_-]{1,128})$/.exec(raw);
-  const destination = plan ? "/web/plans?sourceId=" + plan[1]
+  const destination = plan ? (plan[2] ? "/web/plans?sourceId=" + plan[1] + "&weekId=" + plan[2] : "/web/plans")
     : chat ? "/web/messages?chat=" + chat[1]
     : path === "/home" || path === "/web/calendar" ? "/web/calendar"
     : path === "/web/plans" || path === "/web/together" ? path : "/web/messages";
   const target = new URL(destination, self.location.origin).href;
+  // A plan window may have removed the reminder query while its previous
+  // draft is still open. Focusing it would silently retain that selection.
+  if (plan) {
+    event.waitUntil(self.clients.openWindow(target));
+    return;
+  }
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
       const current = windows.find(client => client.url === target);

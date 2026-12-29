@@ -9,17 +9,22 @@ const schedule = { timeZone: "Europe/Berlin", dates: ["2027-03-21"], startMinute
 
 test("the web link and APNs payload identify the source without sharing access", () => {
   const sourceId = "plan/id&other=1";
-  const reminder = weeklyPlanReminder(sourceId, "2027-03-28");
+  const ownerId = "private-owner-id";
+  const reminder = weeklyPlanReminder(ownerId, sourceId, "2027-03-28");
   assert.match(reminder.collapseId, /^[A-Za-z0-9_-]{32}$/);
-  assert.equal(weeklyPlanReminder(sourceId, "2027-03-28").collapseId, reminder.collapseId);
-  assert.notEqual(weeklyPlanReminder(sourceId, "2027-04-04").collapseId, reminder.collapseId);
-  assert.equal(reminder.url, "/web/plans?sourceId=plan%2Fid%26other%3D1");
+  assert.equal(weeklyPlanReminder(ownerId, sourceId, "2027-03-28").collapseId, reminder.collapseId);
+  assert.notEqual(weeklyPlanReminder(ownerId, sourceId, "2027-04-04").collapseId, reminder.collapseId);
+  assert.notEqual(weeklyPlanReminder(ownerId, "other", "2027-03-28").collapseId, reminder.collapseId);
+  assert.notEqual(weeklyPlanReminder("another", sourceId, "2027-03-28").collapseId, reminder.collapseId);
+  assert.equal(reminder.url, "/web/plans?sourceId=plan%2Fid%26other%3D1&weekId=" + reminder.collapseId);
+  assert(!JSON.stringify(reminder).includes(ownerId));
+  assert(!JSON.stringify(reminder).includes("2027-03-28"));
   assert.deepEqual(buildApnsPayload(reminder), {
     aps: {
       alert: { title: "Your weekly draft is ready", body: "Review it in Plans before sharing." },
       sound: "default", category: "PLAN_UPDATE",
     },
-    url: reminder.url, kind: "weekly_plan_ready", sourceId,
+    url: reminder.url, kind: "weekly_plan_ready", sourceId, weekId: reminder.collapseId,
   });
 });
 

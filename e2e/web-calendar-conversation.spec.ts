@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
+import { checkDirectReadReconnect } from "./helpers/direct-read-reconnect";
 import { assertLocalTestDatabase } from "./helpers/local-test-database";
 import { calendarOccurrenceAtIndex } from "../lib/calendar/calendar-recurrence";
 
@@ -823,4 +824,58 @@ test("hidden discovery, five-result cap and returning from block preserve consen
   await expect(page.getByText("这是官方示例，不是真实邀约，不会收到回复。")).toBeVisible();
   await expect(page.getByText(/我也想做/)).toHaveCount(0);
   await expect(page.locator(".sw-opportunity-grid article button")).toHaveCount(0);
+});
+
+test("legacy direct receipts explain the upgrade while sending and receiving remain available", async ({ page }) => {
+  const userId = await register(page);
+  const peer = await db.user.create({ data: {
+    username: "qa_receipt_" + randomUUID().slice(0, 8), hashedPassword: "isolated",
+    school: "TUM", onboardingComplete: true, verifiedStudent: true,
+  } });
+  ids.push(peer.id);
+  const [userAId, userBId] = [userId, peer.id].sort();
+  const { id } = await db.connection.create({ data: { userAId, userBId, replyLimitUnlockedAt: new Date() } });
+  const incoming = (body: string) => db.message.create({ data: { connectionId: id, senderId: peer.id, body } });
+  const cursor = async () => {
+    const row = await db.connection.findUniqueOrThrow({ where: { id } });
+    return userAId === userId ? row.readByAMessageId : row.readByBMessageId;
+  };
+  await incoming("Before upgrade");
+  const receiptPath = "**/api/v1/connections/" + id + "/read";
+  let attempts = 0;
+  // Emulate the older client payload, retaining the actual server response.
+  await page.route(receiptPath, route => {
+    attempts++;
+    return route.continue({ postData: "{}" });
+  });
+  const rejected = page.waitForResponse(response => response.url().endsWith("/" + id + "/read"));
+  await page.goto("/web/messages?chat=" + id);
+  const response = await rejected;
+  expect(response.status()).toBe(422);
+  expect((await response.json()).error).toMatchObject({
+    code: "CLIENT_UPDATE_REQUIRED", field: "lastReadMessageId", retryable: false,
+  });
+  const notice = page.getByText("请刷新网页以同步已读状态。消息仍可正常收发。", { exact: true });
+  await expect(notice).toBeVisible();
+  expect(await cursor()).toBeNull();
+  const thread = page.locator(".sw-chat-scroll");
+  await expect(thread.getByText("Before upgrade", { exact: true })).toBeVisible();
+  await page.getByRole("textbox", { name: "聊天消息", exact: true }).fill("Still here");
+  await button(page, "发送").click();
+  await expect(thread.getByText("Still here", { exact: true })).toBeVisible();
+  const latest = await incoming("New arrival");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(thread.getByText("New arrival", { exact: true })).toBeVisible();
+  await expect(notice).toBeVisible();
+  expect(attempts).toBe(1);
+  expect(await cursor()).toBeNull();
+
+  await page.unroute(receiptPath);
+  await page.reload();
+  await expect.poll(cursor).toBe(latest.id);
+  await expect(notice).toHaveCount(0);
+});
+
+test("direct read reconnects after bounded retries and stops on leaving the chat", async ({ page }) => {
+  await checkDirectReadReconnect(page, db, ids, await register(page), false);
 });

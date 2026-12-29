@@ -304,67 +304,53 @@ test("Refresh cookies resolve in one query even when account deletion races a pa
   assert.equal(await db.session.count({ where: { userId: id } }), 0);
 });
 
-test("An old direct chat client can acknowledge only its earliest outstanding snapshot once", { skip: !local }, async t => {
-  const { prisma, headers, authenticate, usePhone, a, b } = await accounts(t);
+test("Both direct chat receipts require a message ID and keep reading available to older clients", { skip: !local }, async t => {
+  const { prisma, headers, authenticate, a, b } = await accounts(t);
   const history = await import("../../app/api/v1/connections/[connectionId]/messages/route");
   const read = await import("../../app/api/v1/connections/[connectionId]/read/route");
+  const webRead = await import("../../app/api/connections/[connectionId]/read/route");
   const { inboxDirectUnreadCounts } = await import("../../lib/queries/inbox-unread-counts");
   const { id } = await prisma.connection.create({ data: { userAId: a.id, userBId: b.id } });
   const params = Promise.resolve({ connectionId: id });
   const base = `http://localhost/api/v1/connections/${id}/`;
   const page = (suffix = "") => history.GET(new Request(base + "messages" + suffix, { headers }), { params });
-  const receipt = (body?: string) => read.POST(new Request(base + "read", { method: "POST", headers, body }), { params });
   const unread = async () => (await inboxDirectUnreadCounts(a.id, [id])).get(id) ?? 0;
-  const firstLogin = await authenticate(a.id);
-  const firstHeaders = new Headers(headers);
-  const send = (body: string) => prisma.message.create({ data: { connectionId: id, senderId: b.id, body } });
-  await send("First");
-  assert.equal((await page()).status, 200);
-  const later = await send("Later");
-  assert.equal((await page()).status, 200);
   await authenticate(a.id);
-  assert.equal((await receipt("{}")).status, 200);
-  assert.equal(await unread(), 2);
-  headers.set("authorization", firstHeaders.get("authorization")!);
-  assert.equal((await receipt("null")).status, 422);
-  assert.equal((await receipt('{"lastReadMessageId":""}')).status, 422);
-  assert.equal((await receipt('{"lastReadMessageId":"missing"}')).status, 404);
-  assert.equal(await unread(), 2);
-  assert.deepEqual((await Promise.all([receipt(), receipt("{}")])).map(r => r.status), [200, 200]);
-  assert.equal(await unread(), 1);
-  assert.equal((await page()).status, 200);
-  assert.equal((await receipt()).status, 200);
-  assert.equal(await unread(), 1);
-  await prisma.legacyReadSnapshot.updateMany({
-    where: { userId: a.id, connectionId: id, loginId: firstLogin }, data: { expiresAt: new Date(0) },
-  });
-  assert.equal((await page("?readCursor=message")).status, 200);
-  assert.equal((await receipt()).status, 200);
-  assert.equal(await unread(), 1);
-  assert.equal((await receipt(JSON.stringify({ lastReadMessageId: later.id }))).status, 200);
-  assert.equal(await unread(), 0);
-
-  // The old iOS client has no cookies. Its page comes from this device login
-  // alone, not from an unrelated browser session or an older expired hint.
-  const phone = await prisma.session.create({ data: {
-    userId: a.id, tokenHash: randomUUID(), clientKind: "IOS", deviceId: randomUUID(), familyId: randomUUID(),
-    expiresAt: new Date(Date.now() + 600_000), familyExpiresAt: new Date(Date.now() + 600_000),
-  } });
-  await usePhone(phone);
-  await send("Native page");
-  assert.equal((await page()).status, 200);
-  await send("New message");
-  assert.equal((await receipt("{}")).status, 200);
-  assert.equal(await unread(), 1);
-  await prisma.legacyReadSnapshot.updateMany({
-    where: { userId: a.id, connectionId: id, loginId: phone.familyId! }, data: { expiresAt: new Date(0) },
-  });
-  assert.equal((await page()).status, 200);
-  await prisma.legacyReadSnapshot.updateMany({
-    where: { userId: a.id, connectionId: id, loginId: phone.familyId! }, data: { expiresAt: new Date(0) },
-  });
-  assert.equal((await receipt("{}")).status, 200);
-  assert.equal(await unread(), 1);
+  const send = (body: string) => prisma.message.create({ data: { connectionId: id, senderId: b.id, body } });
+  for (const [route, endpoint] of [[read, base + "read"], [webRead, base.replace("/v1/", "/") + "read"]] as const) {
+    const receipt = (body?: string) => route.POST(new Request(endpoint, { method: "POST", headers, body }), { params });
+    const first = await send("First");
+    assert.equal((await page()).status, 200);
+    const later = await send("Later");
+    assert.equal((await page("?readCursor=message")).status, 200);
+    for (const body of [undefined, "", "{}", '{"lastReadMessageId":""}', '{"lastReadMessageId":"   "}']) {
+      const response = await receipt(body);
+      assert.equal(response.status, 422);
+      const payload = await response.json();
+      const issue = route === read ? payload.error : { code: payload.code, message: payload.error };
+      assert.equal(issue.code, "CLIENT_UPDATE_REQUIRED");
+      assert.match(issue.message, /Update SideSeat.*send and receive/);
+      if (route === read) {
+        assert.equal(issue.field, "lastReadMessageId");
+        assert.equal(issue.retryable, false);
+      }
+    }
+    for (const invalid of ["{", "null", '{"lastReadMessageId":123}', '{"lastReadMessageId":"bad id"}', '{"unexpected":true}']) {
+      const response = await receipt(invalid);
+      assert.equal(response.status, 422);
+      const payload = await response.json();
+      assert.equal((route === read ? payload.error : payload).code, "INVALID_REQUEST");
+    }
+    assert.equal((await receipt('{"lastReadMessageId":"missing"}')).status, 404);
+    assert.equal(await unread(), 2);
+    assert.equal((await page()).status, 200);
+    assert.equal((await receipt(JSON.stringify({ lastReadMessageId: first.id }))).status, 200);
+    assert.equal((await receipt()).status, 422);
+    assert.equal(await unread(), 1);
+    assert.equal((await receipt(JSON.stringify({ lastReadMessageId: later.id }))).status, 200);
+    assert.equal(await unread(), 0);
+  }
+  assert.equal(await prisma.legacyReadSnapshot.count({ where: { connectionId: id } }), 0);
 });
 
 test("An in-flight read receipt cannot mark a closed or deleted conversation", { skip: !local }, async t => {

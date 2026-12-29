@@ -14,6 +14,8 @@ export type WeeklyPlanChange = z.infer<typeof weeklyPlanChange>;
 export type WeeklyPlan = {
   /** Non-authorizing reference for matching a reminder to the owner's list. */
   sourceId: string;
+  /** Opaque, owner-specific occurrence identifier. Missing on older servers. */
+  weekId?: string;
   /** Older servers may omit this. Clients display those snapshots read-only. */
   revision?: string;
   sourceToken: string;

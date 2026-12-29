@@ -2,8 +2,121 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import { weeklyPlanReminder } from "../lib/push/weekly-plan";
+import { moveDate } from "../lib/time-polls/weekly-plan";
+import { assertLocalTestDatabase } from "./helpers/local-test-database";
 
 test.use({ locale: "zh-CN" });
+
+test("UC08.4 an old weekly reminder stays on the list after rollover or a Plus lapse", async ({ baseURL, page }) => {
+  assertLocalTestDatabase();
+  expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
+  const db = new PrismaClient();
+  const username = "weeklyqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
+  const signup = await page.request.post("/api/auth/signup", { data: {
+    username, password: `QA-${randomUUID()}!`, displayName: "测试同学", school: "TUM",
+    studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+  } });
+  expect(signup.status()).toBe(201);
+  const { userId } = (await signup.json()).data;
+  try {
+    const active = new Date(Date.now() + 30 * 86_400_000);
+    await db.userMembership.create({ data: { userId, plusExpiresAt: active } });
+    const today = new Date().toISOString().slice(0, 10);
+    const occurrenceDate = moveDate(today, 5);
+    const source = await db.timePoll.create({ data: {
+      token: randomUUID(), creatorId: userId, title: "周末练习", dates: [moveDate(today, -2)],
+      timeZone: "Europe/Berlin", startMinute: 600, endMinute: 660, slots: [], phase: "CONFIRMED",
+      weeklyPlan: { create: { status: "ACTIVE", occurrenceDate, readyAt: new Date() } },
+    } });
+    const details = "/api/v1/time-polls/" + source.token + "/weekly-plan";
+    const dialog = page.getByRole("dialog");
+    const row = page.getByRole("button", { name: /周末练习/ });
+    const notification = weeklyPlanReminder(userId, source.id, occurrenceDate).url;
+    let detailReads = 0;
+    page.on("request", r => { if (r.url().endsWith(details)) detailReads++; });
+    await page.goto("/web/plans?sourceId=" + source.id);
+    await expect(row).toBeVisible();
+    await expect(page).toHaveURL(baseURL + "/web/plans");
+    await expect(dialog).toHaveCount(0);
+    expect(detailReads).toBe(0);
+    await db.userMembership.update({ where: { userId }, data: { plusExpiresAt: new Date(0) } });
+    await page.goto(notification);
+    await expect(page.getByRole("status").filter({ hasText: "Plus 已到期" })).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    expect(detailReads).toBe(0);
+    await db.userMembership.update({ where: { userId }, data: { plusExpiresAt: active } });
+
+    // The list still matches, then a different device advances the series
+    // before the dialog's request reaches the server.
+    await page.route("**" + details, async route => {
+      await db.weeklyPlan.update({ where: { sourceId: source.id }, data: {
+        occurrenceDate: moveDate(occurrenceDate, 7), readyAt: new Date(), decisionVersion: { increment: 1 },
+      } });
+      await route.continue();
+    }, { times: 1 });
+    const expired = page.getByRole("status").filter({ hasText: "这条提醒已过期" });
+    await page.goto(notification);
+    await expect(expired).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    const settled = detailReads;
+    expect(settled).toBeGreaterThan(0);
+    await page.goto(notification);
+    await expect(expired).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    expect(detailReads).toBe(settled);
+    await row.click();
+    await expect(dialog.getByRole("button", { name: "确认创建新计划" })).toBeVisible();
+    await expect(expired).toHaveCount(0);
+
+    // Keep this window and its cached week mounted. A new tap must resolve
+    // the newer occurrence even when the previous detail is still open.
+    const later = moveDate(occurrenceDate, 14);
+    await db.weeklyPlan.update({ where: { sourceId: source.id }, data: {
+      occurrenceDate: later, readyAt: new Date(), decisionVersion: { increment: 1 },
+    } });
+    const updated = weeklyPlanReminder(userId, source.id, later);
+    const pushLink = (url: string) => page.evaluate(path => window.history.pushState(null, "", path), url);
+    const nextDetail = page.waitForResponse(r => r.url().endsWith(details) && r.request().method() === "GET");
+    await pushLink(updated.url);
+    expect((await (await nextDetail).json()).data.weekId).toBe(updated.data.weekId);
+    await expect(dialog.getByRole("button", { name: "确认创建新计划" })).toBeVisible();
+    await expect(page).toHaveURL(baseURL + "/web/plans");
+    await expect(expired).toHaveCount(0);
+    await pushLink("/web/plans?sourceId=" + source.id);
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(baseURL + "/web/plans");
+    const readCount = detailReads;
+    await pushLink(updated.url + "&weekId=" + updated.data.weekId);
+    await expect(page).toHaveURL(baseURL + "/web/plans");
+    await expect(dialog).toHaveCount(0);
+    expect(detailReads).toBe(readCount);
+
+    // Replaying an older link on a slow connection must not dismiss a
+    // deliberate manual selection made while its list request is in flight.
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const waiting = page.waitForRequest("**/api/v1/me/weekly-plans");
+    await page.route("**/api/v1/me/weekly-plans", async route => {
+      await hold;
+      await route.continue().catch(() => undefined); // manual selection cancels this request
+    }, { times: 1 });
+    try {
+      await pushLink(notification);
+      await waiting;
+      await row.click();
+      await expect(page).toHaveURL(baseURL + "/web/plans");
+    } finally {
+      release();
+    }
+    await expect(dialog.getByRole("button", { name: "确认创建新计划" })).toBeVisible();
+    await expect(expired).toHaveCount(0);
+    expect(await db.timePoll.count({ where: { creatorId: userId } })).toBe(1);
+    expect(await db.weeklyPlanOccurrence.count({ where: { sourceId: source.id } })).toBe(0);
+  } finally {
+    await db.user.deleteMany({ where: { id: userId, username } });
+    await db.$disconnect();
+  }
+});
 
 test("organizer previews a real plan and confirms a separate private Plus draft across two weeks", async ({ baseURL, page, browser }, testInfo) => {
   const localDB = process.env.DATABASE_URL;
@@ -194,7 +307,7 @@ test("organizer previews a real plan and confirms a separate private Plus draft 
     await button(page, "关闭").click();
     const { id } = await db.timePoll.findUniqueOrThrow({ where: { token: source }, select: { id: true } });
     expect(preview.sourceId).toBe(id);
-    const notification = weeklyPlanReminder(id, preview.occurrenceDate).url;
+    const notification = weeklyPlanReminder(ownerId, id, preview.occurrenceDate).url;
     await guest.goto(notification);
     await expect(guest).toHaveURL(url => url.pathname === "/web/login" && url.searchParams.get("returnTo") === notification);
     await peer.goto(notification);

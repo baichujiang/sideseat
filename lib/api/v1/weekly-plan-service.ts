@@ -3,7 +3,9 @@ import { createHash, randomBytes } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { activeIosDevices, webLease } from "@/lib/push/lease";
+import { weeklyPlanWeekId } from "@/lib/push/weekly-plan";
 import { getMembership } from "@/lib/membership/service";
+import { hasPlusAccess, membershipSelect } from "@/lib/membership/projection";
 import { buildPollSlots } from "@/lib/time-polls/domain";
 import { readPollCollaboration } from "@/lib/time-polls/collaboration";
 import { publishedTextIssue } from "@/lib/validators/published-text";
@@ -94,6 +96,7 @@ function present(source: Source, isPlus: boolean, now: Date): WeeklyPlan {
     window.dates, window.startMinute, window.endMinute,
   ])).digest("hex");
   return {
+    weekId: weeklyPlanWeekId(source.creatorId, source.id, window.occurrenceDate),
     revision, sourceId: source.id, sourceToken: source.token, title, location: source.location, timeZone: source.timeZone,
     ...(window.skippedLocalDate ? { skippedLocalDate: window.skippedLocalDate } : {}),
     dates: window.dates, startMinute: window.startMinute, endMinute: window.endMinute,
@@ -252,8 +255,28 @@ export async function prepareDueWeeklyPlan(sourceId: string, now: Date) {
   });
 }
 
+type WeeklyClaim = NonNullable<Awaited<ReturnType<typeof prepareDueWeeklyPlan>>>;
+
+// A batch can cross a local start time or be superseded after the claim.
+// Check the organizer, entitlement and live schedule before handing off each alert.
+export async function weeklyReminderCurrent(claim: WeeklyClaim, at?: Date) {
+  const { userId, sourceId, occurrenceDate, decisionVersion, updatedAt, nextRunAt } = claim;
+  const source = await prisma.timePoll.findFirst({
+    where: { id: sourceId, creatorId: userId, creator: { isGuest: false, onboardingComplete: true }, phase: "CONFIRMED", weeklyPlan: {
+      status: "ACTIVE", occurrenceDate, readyAt: { not: null }, decisionVersion, updatedAt, nextRunAt,
+    } },
+    select: { creator: { select: { membership: { select: membershipSelect } } },
+      timeZone: true, dates: true, startMinute: true, endMinute: true,
+      planningMode: true, chosenStart: true, chosenEnd: true },
+  });
+  const now = at ?? new Date();
+  if (!source || !weeklySchedule(source) || !hasPlusAccess(source.creator.membership, now)) return false;
+  const current = weeklyWindow(source, occurrenceDate, now);
+  return current.occurrenceDate === occurrenceDate && current.prepareAt <= now && current.startsAt > now;
+}
+
 export async function finishWeeklyReminder(
-  claim: NonNullable<Awaited<ReturnType<typeof prepareDueWeeklyPlan>>>,
+  claim: WeeklyClaim,
   failed: string[],
 ) {
   const { sourceId, occurrenceDate, updatedAt, decisionVersion, nextRunAt, startsAt } = claim;

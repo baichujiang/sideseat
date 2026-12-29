@@ -52,6 +52,7 @@ async function notifyNativeDevices(
   userId: string,
   payload: UserPushPayload,
   ids?: string[],
+  stillRelevant?: () => Promise<boolean>,
 ): Promise<string[]> {
   if (!ids && !isApnsConfigured()) return [];
 
@@ -61,6 +62,7 @@ async function notifyNativeDevices(
     devices.map(async (device) => {
       const environment = normalizeApnsEnvironment(device.environment);
       if (!isApnsConfigured(environment)) return false;
+      if (stillRelevant && !await stillRelevant()) return true;
       const result = await sendNativePushWithRetry(
         device.token,
         device.binding ? {
@@ -69,7 +71,8 @@ async function notifyNativeDevices(
         environment,
         async () => {
           const [current] = await activeIosDevices(prisma, userId, [device.id]);
-          return current?.token === device.token && current.environment === device.environment;
+          return current?.token === device.token && current.environment === device.environment &&
+            (!stillRelevant || await stillRelevant());
         },
       );
       if (!result || result.ok) return true;
@@ -94,6 +97,7 @@ async function notifyWebDevices(
   userId: string,
   payload: UserPushPayload,
   ids?: string[],
+  stillRelevant?: () => Promise<boolean>,
 ): Promise<string[]> {
   if (!ids && !isWebPushConfigured()) return [];
 
@@ -103,6 +107,7 @@ async function notifyWebDevices(
   const failed = await Promise.all(
     subs.map(async (sub) => {
       try {
+        if (stillRelevant && !await stillRelevant()) return null;
         await sendWebPushNotification(
           { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth },
           payload,
@@ -131,11 +136,13 @@ async function notifyWebDevices(
 
 /** Recheck device ownership on each attempt. Return only references still
  * needing delivery, never endpoints, tokens or provider error messages. */
-export async function notifyPendingUserPush(userId: string, payload: UserPushPayload, pending: string[]) {
+export async function notifyPendingUserPush(
+  userId: string, payload: UserPushPayload, pending: string[], stillRelevant?: () => Promise<boolean>,
+) {
   async function deliver(prefix: string, send: typeof notifyNativeDevices) {
     const ids = pending.filter(id => id.startsWith(prefix)).map(id => id.slice(prefix.length));
     if (!ids.length) return [];
-    const failed = await send(userId, payload, ids).catch(() => ids);
+    const failed = await send(userId, payload, ids, stillRelevant).catch(() => ids);
     return failed.map(id => prefix + id);
   }
   return (await Promise.all([deliver("ios:", notifyNativeDevices), deliver("web:", notifyWebDevices)])).flat();

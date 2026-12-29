@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarRange, ChevronRight, Clock3, MapPin, Repeat2 } from "lucide-react";
 import { minuteLabel, type WeeklyPlan, type WeeklyPlanChange, type WeeklyPlanResult } from "@/lib/time-polls/weekly-plan";
@@ -14,32 +14,75 @@ function weeklyPath(token: string) {
   return `/api/v1/time-polls/${encodeURIComponent(token)}/weekly-plan`;
 }
 
-export function WeeklyPlanList({ plans, sourceId, onManual }: {
+type Reminder = { sourceId: string; weekId: string };
+
+function reminderIssue(plan: WeeklyPlan | undefined, reminder: Reminder) {
+  if (!plan || plan.sourceId !== reminder.sourceId) return "每周计划不可用，请核对登录账号或检查计划是否已停止。";
+  if (plan.weekId !== reminder.weekId) return "这条提醒已过期。要查看最新一周，请从列表中选择计划。";
+  if (!plan.isPlus) return "Plus 已到期，无法打开提醒中的草稿。";
+  if (plan.status !== "ACTIVE" || !plan.draftReady) return "提醒中的草稿已不可用，请在列表中查看计划的当前状态。";
+  return "";
+}
+
+export function WeeklyPlanList({ plans, sourceId, weekId, onManual }: {
   plans?: WeeklyPlan[];
   sourceId: string | null;
+  weekId: string | null;
   onManual: () => void;
 }) {
-  const [selected, setSelected] = useState<string | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
-  useEffect(() => {
-    if (!sourceId || !plans) return;
-    // The notification carries only an identifier. Resolve credentials from the owner's list.
-    const match = plans.find(plan => plan.sourceId === sourceId);
-    setSelected(match?.sourceToken ?? null);
-    setUnavailable(!match);
-    const url = new URL(window.location.href);
+  const [selected, setSelected] = useState<{ token: string; reminder?: Reminder } | null>(null);
+  const [notice, setNotice] = useState("");
+  const [lookupFailed, setLookupFailed] = useState(false);
+  const lookup = useRef<AbortController | null>(null);
+  function clearReminder(url: URL) {
     url.searchParams.delete("sourceId");
+    url.searchParams.delete("weekId");
     window.history.replaceState(null, "", url.pathname + url.search + url.hash);
-  }, [plans, sourceId]);
+  }
+  useEffect(() => {
+    if (lookupFailed || (sourceId === null && weekId === null)) return;
+    // Older reminders only identify the series. Never infer a week from it.
+    const params = new URLSearchParams(window.location.search);
+    const reminder = params.getAll("sourceId").length === 1 && params.getAll("weekId").length === 1 &&
+      sourceId && /^[A-Za-z0-9_-]{1,128}$/.test(sourceId) && weekId && /^[A-Za-z0-9_-]{32}$/.test(weekId)
+      ? { sourceId, weekId } : null;
+    const controller = new AbortController();
+    lookup.current = controller;
+    setSelected(null);
+    setNotice("");
+    async function resolve() {
+      // Same-page navigation can retain the previous week's list. Only use
+      // a response requested for this tap, and leave the URL intact on failure.
+      const fresh = reminder ? await webRequest<{ plans: WeeklyPlan[] }>(
+        "/api/v1/me/weekly-plans", "GET", undefined, controller.signal,
+      ) : null;
+      const url = new URL(window.location.href);
+      if (controller.signal.aborted || url.searchParams.get("sourceId") !== sourceId ||
+          url.searchParams.get("weekId") !== weekId) return;
+      const match = fresh?.plans.find(plan => plan.sourceId === sourceId);
+      const issue = reminder ? reminderIssue(match, reminder) : "";
+      setNotice(issue);
+      setSelected(reminder && match && !issue ? { token: match.sourceToken, reminder } : null);
+      clearReminder(url);
+    }
+    void resolve().catch(() => { if (!controller.signal.aborted) setLookupFailed(true); });
+    return () => controller.abort();
+  }, [lookupFailed, sourceId, weekId]);
+  useEffect(() => { setLookupFailed(false); }, [sourceId, weekId]);
   return (
     <>
-      {unavailable && <p role="status">每周计划不可用，请核对登录账号或检查计划是否已停止。</p>}
+      {lookupFailed && <ErrorNotice message="暂时无法核对这条提醒。" retry={() => setLookupFailed(false)} />}
+      {notice && <p role="status">{notice}</p>}
       {plans && plans.length > 0 && (
         <section className={styles.list} aria-label="每周计划">
           {plans.map(plan => (
             <button type="button" className={styles.row} key={plan.sourceId} onClick={() => {
-              setUnavailable(false);
-              setSelected(plan.sourceToken);
+              // A manual selection wins over an earlier, slower reminder.
+              lookup.current?.abort();
+              if (sourceId !== null || weekId !== null) clearReminder(new URL(window.location.href));
+              setLookupFailed(false);
+              setNotice("");
+              setSelected({ token: plan.sourceToken });
             }}>
               <Repeat2 size={19} aria-hidden />
               <span className={styles.summary}>
@@ -53,7 +96,13 @@ export function WeeklyPlanList({ plans, sourceId, onManual }: {
           ))}
         </section>
       )}
-      {selected && <WeeklyDialog token={selected} onManual={onManual} close={() => setSelected(null)} />}
+      {selected && <WeeklyDialog key={selected.token + ":" + (selected.reminder?.weekId ?? "")}
+        token={selected.token} reminder={selected.reminder} onManual={onManual}
+        close={reason => {
+          setSelected(null);
+          setNotice(reason ?? "");
+          if (reason) refreshWebData();
+        }} />}
     </>
   );
 }
@@ -70,8 +119,17 @@ export function WeeklyPlanEntry({ token }: { token: string }) {
   );
 }
 
-function WeeklyDialog({ token, close, onManual }: { token: string; close: () => void; onManual?: () => void }) {
+function WeeklyDialog({ token, close, onManual, reminder }: {
+  token: string; close: (reason?: string) => void; onManual?: () => void; reminder?: Reminder;
+}) {
   const { data: plan, error, setData, reload } = useWebResource<WeeklyPlan>(weeklyPath(token), 0);
+  // The list and the detail request can straddle a skip, rollover or entitlement
+  // change. Never render a different draft while resolving a notification.
+  const [acted, setActed] = useState(false);
+  const stale = reminder && !acted && plan ? reminderIssue(plan, reminder) : "";
+  useEffect(() => {
+    if (stale) close(stale);
+  }, [close, stale]);
   const [pending, setPending] = useState<WeeklyPlanChange["action"] | null>(null);
   const [confirmation, setWarning] = useState<{ action: "SKIP" | "STOP"; date: string; revision: string } | null>(null);
   const canUseDraft = plan?.isPlus && plan.status === "ACTIVE" && plan.draftReady;
@@ -86,13 +144,14 @@ function WeeklyDialog({ token, close, onManual }: { token: string; close: () => 
   const router = useRouter();
 
   async function act(action: WeeklyPlanChange["action"]) {
-    if (!plan?.revision || pending) return;
+    if (!plan?.revision || pending || stale) return;
     setIssue("");
     setPending(action);
     try {
       const result = await webRequest<WeeklyPlanResult>(weeklyPath(plan.sourceToken), "POST", {
         action, occurrenceDate: plan.occurrenceDate, expectedRevision: plan.revision,
       } satisfies WeeklyPlanChange);
+      setActed(true);
       setData(result.plan);
       setWarning(null);
       refreshWebData();
@@ -109,6 +168,7 @@ function WeeklyDialog({ token, close, onManual }: { token: string; close: () => 
     } finally { setPending(null); }
   }
 
+  if (stale) return null;
   const preview = plan?.status === "PREVIEW" || plan?.status === "STOPPED";
   const revision = plan?.revision;
   const paused = plan?.status === "PAUSED";

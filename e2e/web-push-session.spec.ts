@@ -50,19 +50,22 @@ test("Workspace worker serves JavaScript, leaves fetch alone and only opens loca
   type Click = { notification: { close(): void; data: { url: string } }; waitUntil(action: Promise<void>): void };
   const handlers = new Map<string, (event: Click) => void>();
   const opened: string[] = [];
+  const windows: { url: string; focus(): void }[] = [];
   runInNewContext(script, {
     URL,
     self: {
       location: { origin }, registration: { scope: origin + "/web/" },
       addEventListener(name: string, handler: (event: Click) => void) { handlers.set(name, handler); },
-      clients: { matchAll: async () => [], openWindow(url: string) { opened.push(url); } },
+      clients: { matchAll: async () => windows, async openWindow(url: string) { opened.push(url); } },
     },
   });
   expect(handlers.has("fetch")).toBe(false);
   const destinations = new Map([
     ["/home", "calendar"], ["/web/calendar", "calendar"], ["/inbox", "messages"],
     ["https://example.invalid", "messages"], ["//example.invalid", "messages"], ["/web/plans", "plans"],
-    ["/web/plans?sourceId=qa-Test_1", "plans?sourceId=qa-Test_1"],
+    ["/web/plans?sourceId=qa-Test_1", "plans"],
+    ["/web/plans?sourceId=qa-Test_1&weekId=" + "aZ_-".repeat(8), "plans?sourceId=qa-Test_1&weekId=" + "aZ_-".repeat(8)],
+    ["/web/plans?sourceId=qa-Test_1&weekId=short", "messages"],
     ["/web/plans?sourceId=" + "a".repeat(129), "messages"],
     ["/web/plans?sourceId=qa&next=example", "messages"], ["/web/plans?sourceId=%2F", "messages"],
     ["/connections/qa_1", "messages?chat=qa_1"], ["/web/messages?chat=qa_2", "messages?chat=qa_2"],
@@ -75,6 +78,17 @@ test("Workspace worker serves JavaScript, leaves fetch alone and only opens loca
     await done;
   }
   expect(opened).toEqual([...destinations.values()].map(path => origin + "/web/" + path));
+
+  // An existing Plans tab may still be showing a draft or an unsaved form.
+  // A legacy tap must open the list without focusing or changing that tab.
+  const list = origin + "/web/plans";
+  windows.push({ url: list, focus() { throw new Error("Old draft reused"); } });
+  const before = opened.length;
+  await new Promise<void>(resolve => handlers.get("notificationclick")!({
+    notification: { close() {}, data: { url: "/web/plans?sourceId=qa-Test_1" } },
+    waitUntil(task) { resolve(task); },
+  }));
+  expect(opened.slice(before)).toEqual([list]);
 });
 
 // Exercise the real workspace, cookies, subscription API and PostgreSQL. Only

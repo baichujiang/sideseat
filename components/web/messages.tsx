@@ -1,4 +1,5 @@
 "use client";
+import { watchDirectRead } from "@/components/chat/direct-read-retry";
 import { closeStaleWorkspace } from "@/lib/auth/workspace-change";
 import Link from "next/link";
 import Image from "next/image";
@@ -346,6 +347,8 @@ function renderedChatSession() {
   return document.querySelector("[data-sideseat-session]")?.getAttribute("data-sideseat-session") ?? null;
 }
 
+const readUpdateNotice = "请刷新网页以同步已读状态。消息仍可正常收发。";
+
 function ChatThread({
   connectionId,
   refreshInbox,
@@ -358,6 +361,8 @@ function ChatThread({
   const [data, setData] = useState<ChatData | null>(null);
   const [loadError, setLoadError] = useState("");
   const [readError, setReadError] = useState("");
+  const needsReadUpdate = readError === readUpdateNotice;
+  const [readRetry, setReadRetry] = useState(0);
   const [failedSend, setFailedSend] = useState<{ attempt: ChatSendAttempt; reason: string } | null>(null);
   const activeSend = useRef<AbortController | null>(null);
   const windowRef = useRef<MessageWindow<ChatMessage> | null>(null);
@@ -378,8 +383,7 @@ function ChatThread({
     [loadingEarlier, setLoadingEarlier] = useState(false);
   const scroll = useRef<HTMLDivElement>(null),
     file = useRef<HTMLInputElement>(null),
-    lastReadID = useRef<string | null>(null),
-    pendingRead = useRef<{ id: string; controller: AbortController } | null>(null);
+    lastReadID = useRef<string | null>(null);
   const messages = data?.messages ?? [];
 
   const load = useCallback(async (older = false) => {
@@ -450,8 +454,6 @@ function ChatThread({
     return () => {
       activeSend.current?.abort();
       activeSend.current = null;
-      pendingRead.current?.controller.abort();
-      pendingRead.current = null;
       activeRequest.current?.abort();
       activeRequest.current = null;
       window.clearInterval(timer);
@@ -471,37 +473,36 @@ function ChatThread({
     }
   }, [data?.messages]);
   const chatCovered = plan || direct !== null || remark || blocking;
+  const lastMessageID = messages.at(-1)?.id;
   useEffect(() => {
-    // Keep refreshing behind a modal. Recheck the visible bottom on dismissal,
-    // even if the message window hasn't changed since the last refresh.
-    if (chatCovered) return;
-    // A cached window may reuse the same messages after a successful reload.
-    // Retry an unacknowledged receipt on that reload, never on a hidden page.
-    const id = data?.messages.at(-1)?.id;
-    const view = scroll.current;
-    // Loading a newer window while reading history does not mean the last
-    // message has reached the viewport. Recheck on return to the bottom.
-    if (!atBottom || !view || !view.clientHeight ||
-        view.scrollHeight - view.scrollTop - view.clientHeight > 2) return;
-    if (!id || document.visibilityState !== "visible" || lastReadID.current === id ||
-        pendingRead.current?.id === id) return;
-    pendingRead.current?.controller.abort();
-    const controller = new AbortController();
-    pendingRead.current = { id, controller };
-    void webRequest(`/api/v1/connections/${connectionId}/read`, "POST", { lastReadMessageId: id }, controller.signal)
-      .then(() => {
-        if (controller.signal.aborted) return;
+    // Polling an unchanged window must not reset the retry budget. Every
+    // attempt rechecks the visible bottom, including after reconnecting.
+    const id = lastMessageID;
+    if (!id || chatCovered || needsReadUpdate || !atBottom || lastReadID.current === id) return;
+    const reader = watchDirectRead(() => {
+      const view = scroll.current;
+      return !!view?.isConnected && view.clientHeight > 0 &&
+        windowRef.current?.messages.at(-1)?.id === id &&
+        view.scrollHeight - view.scrollTop - view.clientHeight <= 2;
+    }, async signal => {
+      try {
+        await webRequest(`/api/v1/connections/${connectionId}/read`, "POST", { lastReadMessageId: id }, signal);
+      } catch (cause) {
+        if (signal.aborted) return "done";
+        setReadError(cause instanceof WebApiError && cause.code === "CLIENT_UPDATE_REQUIRED"
+          ? readUpdateNotice : "未能同步已读状态，请重试。");
+        return cause instanceof WebApiError && cause.status < 500 ? "done" : "retry";
+      }
+      if (!signal.aborted) {
         lastReadID.current = id;
         setReadError("");
         refreshInbox();
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setReadError("未能同步已读状态，请重试。");
-      })
-      .finally(() => {
-        if (pendingRead.current?.controller === controller) pendingRead.current = null;
-      });
-  }, [data, connectionId, refreshInbox, atBottom, chatCovered]);
+      }
+      return "done";
+    });
+    void reader.check();
+    return reader.dispose;
+  }, [lastMessageID, connectionId, refreshInbox, atBottom, chatCovered, needsReadUpdate, readRetry]);
   function sendText() {
     const revision = draftRevision.current;
     const previous = failedSend?.attempt;
@@ -640,7 +641,12 @@ function ChatThread({
         <ErrorNotice message={failedSend.reason}
           retryLabel={failedSend.attempt.message.type === "IMAGE" ? "重试原图" : "重试原消息"}
           retry={() => void send(failedSend.attempt)} />
-      ) : <ErrorNotice message={error || loadError || readError} retry={() => void load()} />}
+      ) : !error && !loadError && needsReadUpdate ? (
+        <ErrorNotice message={readUpdateNotice} />
+      ) : <ErrorNotice message={error || loadError || readError} retry={() => {
+        if (!error && !loadError && readError) setReadRetry(value => value + 1);
+        else void load();
+      }} />}
       <div className="sw-chat-scroll" ref={scroll} onScroll={event => {
         const view = event.currentTarget;
         const remaining = view.scrollHeight - view.scrollTop - view.clientHeight;

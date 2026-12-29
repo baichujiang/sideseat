@@ -120,11 +120,6 @@ export default async function ConnectionPage({
   return (
     <ChatMessageSelectionProvider>
     <ChatReplyProvider>
-    <ChatRealtimeRefresh
-      kind="direct"
-      connectionId={connection.id}
-      latestMessageId={latestMessageId}
-    />
     <div className="flex h-full max-h-[100dvh] min-h-0 flex-1 flex-col overflow-hidden bg-[#F6F8FB] dark:bg-[#090B10]">
       {/* Chat app bar */}
       <header className="flex shrink-0 items-center gap-2 border-b border-slate-200/75 bg-white/95 px-2 py-2 backdrop-blur-sm dark:border-border dark:bg-background/95">
@@ -168,6 +163,11 @@ export default async function ConnectionPage({
         </div>
         <ChatThreadSearchButton entries={threadSearchEntries} />
       </header>
+      <ChatRealtimeRefresh
+        kind="direct"
+        connectionId={connection.id}
+        latestMessageId={latestMessageId}
+      />
 
       <DirectMessageList
         messages={messageMetas}

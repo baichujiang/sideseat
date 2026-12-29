@@ -4873,7 +4873,8 @@
             "name": "readCursor",
             "in": "query",
             "required": false,
-            "description": "Use message-specific receipts without recording a legacy delivery snapshot.",
+            "deprecated": true,
+            "description": "Accepted for compatibility and ignored. Fetching messages never advances read status.",
             "schema": {
               "type": "string",
               "enum": [
@@ -5092,14 +5093,17 @@
             }
           }
         ],
-        "description": "Advance through the last message actually seen in this conversation. Legacy clients without a message ID receive best-effort handling using a short-lived snapshot per login and conversation. A missing, consumed or expired snapshot does not advance the cursor. Only an explicit message ID identifies the visible boundary.",
+        "description": "Advance through the last visible message in this conversation. An empty receipt returns 422 CLIENT_UPDATE_REQUIRED with field lastReadMessageId. The client must update to sync read status and can still send and receive messages. Malformed receipts return 422 INVALID_REQUEST. Neither error advances read status.",
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
+                "required": [
+                  "lastReadMessageId"
+                ],
                 "properties": {
                   "lastReadMessageId": {
                     "type": "string",
@@ -25223,6 +25227,11 @@
             "type": "string",
             "pattern": "^[a-f0-9]{64}$",
             "description": "Opaque organizer decision and schedule snapshot, independent of reminder delivery."
+          },
+          "weekId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{32}$",
+            "description": "Opaque identifier matching a weekly reminder to the current owner's draft for this occurrence. Ignore missing or stale identities."
           },
           "sourceToken": {
             "type": "string"

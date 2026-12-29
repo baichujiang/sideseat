@@ -10,7 +10,7 @@ export async function POST(
     const { connectionId } = await params;
     const { connection, user } = await requireConnection(connectionId);
     const input = await parseDirectRead(request);
-    if (!input.success) return error("Invalid read receipt.", 422);
+    if (!input.success) return error(input.error.message, 422, input.error.code);
     const result = await markDirectConversationRead(connection.id, user.id, input.data.lastReadMessageId);
     if (!result) return error("Conversation not found.", 404);
     return ok({ readAt: result.readAt.toISOString() });

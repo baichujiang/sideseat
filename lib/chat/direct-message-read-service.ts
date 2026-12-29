@@ -6,25 +6,44 @@ import { prisma } from "@/lib/db/prisma";
 type DirectMessageReadClient = Pick<PrismaClient, "connection" | "message">;
 
 const readInput = z.object({
-  lastReadMessageId: z.string().min(1).max(128).regex(/^\S+$/).optional(),
+  lastReadMessageId: z.string().min(1).max(128).regex(/^\S+$/),
+}).strict();
+const emptyReceipt = z.object({
+  lastReadMessageId: z.string().trim().length(0).optional(),
 }).strict();
 
 export async function parseDirectRead(request: Request) {
   const raw = await request.text();
+  let body: unknown;
   try {
-    return readInput.safeParse(raw.length ? JSON.parse(raw) : {});
+    body = raw.trim() ? JSON.parse(raw) : {};
   } catch {
-    return readInput.safeParse(null);
+    body = null;
   }
+  const input = readInput.safeParse(body);
+  if (input.success) return input;
+  const zh = /^zh/i.test(request.headers.get("accept-language") ?? "");
+  return {
+    success: false,
+    error: emptyReceipt.safeParse(body).success ? {
+      code: "CLIENT_UPDATE_REQUIRED" as const,
+      message: zh
+        ? "请更新 SideSeat 或刷新网页以同步已读状态。消息仍可正常收发。"
+        : "Update SideSeat or refresh this page to sync read status. You can still send and receive messages.",
+    } : {
+      code: "INVALID_REQUEST" as const,
+      message: zh ? "已读回执格式有误。" : "Invalid read receipt.",
+    },
+  } as const;
 }
 
-/** An unanchored legacy receipt can only report the existing watermark. */
 export async function markDirectConversationRead(
   connectionId: string,
   userId: string,
-  lastReadMessageId?: string,
+  lastReadMessageId: string,
   client: DirectMessageReadClient = prisma,
 ) {
+  if (!lastReadMessageId?.trim()) return null;
   const where = {
     id: connectionId,
     status: ConnectionStatus.ACTIVE,
@@ -34,9 +53,6 @@ export async function markDirectConversationRead(
   const connection = await client.connection.findFirst({ where, select });
   if (!connection) return null;
   const asA = connection.userAId === userId;
-  if (!lastReadMessageId) {
-    return { readAt: (asA ? connection.readByAAt : connection.readByBAt) ?? new Date(0) };
-  }
 
   const message = await client.message.findFirst({
     where: { id: lastReadMessageId, connectionId },

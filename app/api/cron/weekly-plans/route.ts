@@ -1,4 +1,4 @@
-import { finishWeeklyReminder, prepareDueWeeklyPlan } from "@/lib/api/v1/weekly-plan-service";
+import { finishWeeklyReminder, prepareDueWeeklyPlan, weeklyReminderCurrent } from "@/lib/api/v1/weekly-plan-service";
 import { prisma } from "@/lib/db/prisma";
 import { error, ok } from "@/lib/http";
 import { runObservedCron } from "@/lib/ops/cron-observability";
@@ -27,8 +27,8 @@ async function prepareWeeklyDrafts() {
         if (!claim) return;
         if (!claim.retry) prepared++;
         if (!claim.pendingPushIds.length) return;
-        const payload = weeklyPlanReminder(row.sourceId, claim.occurrenceDate);
-        const pending = await notifyPendingUserPush(claim.userId, payload, claim.pendingPushIds);
+        const payload = weeklyPlanReminder(claim.userId, claim.sourceId, claim.occurrenceDate);
+        const pending = await notifyPendingUserPush(claim.userId, payload, claim.pendingPushIds, () => weeklyReminderCurrent(claim));
         await finishWeeklyReminder(claim, pending);
         if (pending.length) throw new Error("Weekly reminder delivery failed.");
       }));

@@ -19,7 +19,8 @@ const local = url && ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
 
 test("weekly cron reports failures, retains private drafts and retries only outstanding destinations", { skip: !local }, async t => {
   const { GET } = await import("../../app/api/cron/weekly-plans/route");
-  const { prepareDueWeeklyPlan, finishWeeklyReminder } = await import("../../lib/api/v1/weekly-plan-service");
+  const { prepareDueWeeklyPlan, finishWeeklyReminder, weeklyReminderCurrent, listWeeklyPlans } =
+    await import("../../lib/api/v1/weekly-plan-service");
   const db = new PrismaClient();
   const marker = randomUUID();
   const user = await db.user.create({ data: {
@@ -52,6 +53,7 @@ test("weekly cron reports failures, retains private drafts and retries only outs
 
   const logs: unknown[] = [], reports: string[] = [], topics: string[] = [];
   const ios: string[] = [], web: string[] = [];
+  const delivered: string[] = [];
   const native = async (label: string) => db.nativePushDevice.create({ data: {
     userId: user.id, platform: "ios", environment: "production", token: marker + label,
   } });
@@ -92,7 +94,8 @@ test("weekly cron reports failures, retains private drafts and retries only outs
         const status = label === "gone" ? 410 : (label === "retry" && failing) || label === "race" ? 503 : 200;
         const req = Object.assign(new EventEmitter(), {
           setEncoding() {}, setTimeout() {},
-          end() {
+          end(body: string) {
+            delivered.push(body);
             if (label === "race") {
               expiryDuringAttempt = db.nativePushDevice.update({
                 where: { token: marker + label }, data: { leaseExpiresAt: new Date(0) },
@@ -112,6 +115,7 @@ test("weekly cron reports failures, retains private drafts and retries only outs
     });
   });
   t.mock.method(webpush, "sendNotification", async ({ endpoint }: webpush.PushSubscription, _body: string, options: webpush.RequestOptions) => {
+    delivered.push(_body);
     const label = endpoint.split(marker)[1];
     web.push(label);
     ttls.push(options.TTL);
@@ -164,6 +168,15 @@ test("weekly cron reports failures, retains private drafts and retries only outs
   assert.deepEqual(web.sort(), ["gone", "ok", "removed", "retry", "retry"]);
   assert.equal(new Set(topics).size, 1);
   assert.match(topics[0], /^[A-Za-z0-9_-]{32}$/);
+  const [{ weekId }] = (await listWeeklyPlans(user.id)).plans;
+  assert.equal(weekId, topics[0]);
+  assert.equal(delivered.length, ios.length + web.length);
+  for (const body of delivered) {
+    const alert = JSON.parse(body);
+    assert.equal(alert.url, `/web/plans?sourceId=${sourceId}&weekId=${weekId}`);
+    if (alert.aps) assert.deepEqual([alert.kind, alert.sourceId, alert.weekId], ["weekly_plan_ready", sourceId, weekId]);
+    for (const value of [marker, occurrenceDate, source.token, user.id]) assert(!body.includes(value));
+  }
   assert.deepEqual(reports.map(body => JSON.parse(body).status), ["failed", "failed", "succeeded", "succeeded"]);
   for (const value of [marker, sourceId, source.token, user.id]) assert(!JSON.stringify({ reports, logs }).includes(value));
 
@@ -171,12 +184,21 @@ test("weekly cron reports failures, retains private drafts and retries only outs
   const due = new Date(occurrenceDate + "T18:00:00Z");
   const orphaned = await prepareDueWeeklyPlan(sourceId, due);
   assert(orphaned && !orphaned.retry);
+  assert.equal(await weeklyReminderCurrent(orphaned, due), true);
+  assert.equal(await weeklyReminderCurrent({ ...orphaned, userId: randomUUID() }, due), false);
+  assert.equal(await weeklyReminderCurrent(orphaned, orphaned.startsAt), false);
+  await db.userMembership.update({ where: { userId: user.id }, data: { plusExpiresAt: new Date(0) } });
+  assert.equal(await weeklyReminderCurrent(orphaned, due), false);
+  await db.userMembership.update({ where: { userId: user.id }, data: { plusExpiresAt: new Date(+due + 30 * 86400000) } });
   assert.equal(await prepareDueWeeklyPlan(sourceId, new Date(+due + 1000)), null);
   const reclaimed = await prepareDueWeeklyPlan(sourceId, new Date(+due + 360000));
   assert(reclaimed?.retry);
+  assert.equal(await weeklyReminderCurrent(orphaned, due), false);
+  assert.equal(await weeklyReminderCurrent(reclaimed, new Date(+due + 360000)), true);
   await finishWeeklyReminder(orphaned, []);
   assert.deepEqual((await current()).pendingPushIds, reclaimed.pendingPushIds);
   await db.weeklyPlan.update({ where: { sourceId }, data: { status: "PAUSED", pendingPushIds: [], nextRunAt: null } });
+  assert.equal(await weeklyReminderCurrent(reclaimed, new Date(+due + 360000)), false);
   await finishWeeklyReminder(reclaimed, reclaimed.pendingPushIds);
   assert.equal((await current()).nextRunAt, null);
 
@@ -185,6 +207,9 @@ test("weekly cron reports failures, retains private drafts and retries only outs
   const { notifyPendingUserPush, notifyUserPush } = await import("../../lib/push/notify-user");
   const payload = { title: "Test", body: "Synthetic only" };
   const last = [ios.length, web.length];
+  assert.deepEqual(await notifyPendingUserPush(user.id, payload, reclaimed.pendingPushIds,
+    () => weeklyReminderCurrent(reclaimed, new Date(+due + 360000))), []);
+  assert.deepEqual([ios.length, web.length], last);
   await db.nativePushDevice.updateMany({ where: { userId: user.id }, data: { leaseExpiresAt: new Date(0) } });
   await db.pushSubscription.updateMany({ where: { userId: user.id }, data: { leaseExpiresAt: new Date(0) } });
   await notifyUserPush(user.id, payload);

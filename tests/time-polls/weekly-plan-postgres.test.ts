@@ -48,6 +48,7 @@ test("only owner can preview, Plus creates one private draft and explicit confir
     assert.equal(await previewTime(), null);
     const preview = await getWeeklyPlan(ownerId, source.token);
     assert.equal(preview.sourceId, source.id);
+    assert.match(preview.weekId!, /^[A-Za-z0-9_-]{32}$/);
     assert.notEqual(preview.sourceId, preview.sourceToken);
     await assert.rejects(getWeeklyPlan(ownerId, preview.sourceId), { status: 404 });
     const first = await previewTime();
@@ -68,6 +69,7 @@ test("only owner can preview, Plus creates one private draft and explicit confir
     assert((await act("ENABLE")).plan.draftReady);
     assert.equal(await db.timePoll.count({ where: { creatorId: ownerId } }), 1);
     const listed = (await listWeeklyPlans(ownerId)).plans;
+    assert.equal(listed[0].weekId, preview.weekId);
     assert.deepEqual(listed.map(p => [p.sourceId, p.sourceToken]), [[source.id, source.token]]);
     assert.deepEqual(await listWeeklyPlans(peerId), { plans: [] });
     assert.equal((await act("PAUSE")).plan.status, "PAUSED");
@@ -106,6 +108,7 @@ test("only owner can preview, Plus creates one private draft and explicit confir
     assert.equal((await act("RESUME", nextDate)).plan.draftReady, false);
     await assert.rejects(act("CONFIRM", nextDate), { status: 409 });
     const snapshot = await getWeeklyPlan(ownerId, source.token);
+    assert.notEqual(snapshot.weekId, preview.weekId);
     const decisionVersion = async () => (await db.weeklyPlan.findUniqueOrThrow({ where: { sourceId: source.id } })).decisionVersion;
     const beforeReminder = await decisionVersion();
     const due = new Date(date + "T06:15:00Z");
@@ -114,6 +117,7 @@ test("only owner can preview, Plus creates one private draft and explicit confir
     assert.deepEqual(pushes.find(Boolean)?.pendingPushIds, []);
     const claim = pushes.find(Boolean);
     assert.ok(claim);
+    assert.equal((await getWeeklyPlan(ownerId, source.token)).weekId, snapshot.weekId);
     assert.equal((await getWeeklyPlan(ownerId, source.token)).revision, snapshot.revision);
     await finishWeeklyReminder(claim, []);
     assert.equal((await getWeeklyPlan(ownerId, source.token)).revision, snapshot.revision);
