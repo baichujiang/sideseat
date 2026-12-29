@@ -21,8 +21,20 @@ test("one creation retry, a recovered guest, and a closed roster survive a resch
     expect(signup.status()).toBe(201);
     const { userId, accessToken } = (await signup.json()).data;
     creatorId = userId;
+    const hydrationErrors: string[] = [];
+    page.on("pageerror", error => {
+      if (/hydration|react error #418/i.test(error.message)) hydrationErrors.push(error.message);
+    });
+    await page.bringToFront();
     await page.goto("/web/plans?create=1");
-    await page.getByPlaceholder("想约大家做什么？").fill("球场预约");
+    const editor = page.getByTestId("activity-create-editor");
+    const title = editor.getByRole("textbox", { name: "活动名称" });
+    await title.click();
+    await expect(title).toBeFocused();
+    await title.fill("球场预约");
+    await expect(title).toHaveValue("球场预约");
+    await expect(editor.getByRole("status")).toHaveText("草稿已保存");
+    expect(hydrationErrors).toEqual([]);
     // Discard the first successful result only after the actual server write.
     await page.evaluate(() => {
       const original = window.fetch;

@@ -132,6 +132,31 @@ function WorkspaceBoundary({ language, user, children }: WorkspaceProps & { lang
   </>;
 }
 
+// WebKit and Node can use different locale punctuation or even different
+// calendar days. Leave the initial markup identical until the browser is ready.
+function WorkspaceDate() {
+  const [label, setLabel] = useState("");
+  useEffect(() => {
+    const format = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "long" });
+    let timer: number;
+    function update() {
+      window.clearTimeout(timer);
+      const now = new Date();
+      setLabel(format.format(now));
+      const midnight = new Date(now);
+      midnight.setHours(24, 0, 0, 0);
+      timer = window.setTimeout(update, midnight.getTime() - now.getTime());
+    }
+    update();
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, []);
+  return <span>{label}</span>;
+}
+
 function SignedInWorkspace({ user, children }: WorkspaceProps) {
   const pathname = usePathname();
   const unread = useWebResource<{
@@ -294,13 +319,7 @@ function SignedInWorkspace({ user, children }: WorkspaceProps) {
             <div className="sw-topbar-right">
               <span className="sw-live-dot" />与 iPhone 共用账号
               <span className="sw-topbar-divider" />
-              <span>
-                {new Intl.DateTimeFormat("zh-CN", {
-                  month: "long",
-                  day: "numeric",
-                  weekday: "long",
-                }).format(new Date())}
-              </span>
+              <WorkspaceDate />
             </div>
           </div>
           <main className="sw-main" id="web-main">
