@@ -164,12 +164,14 @@ struct LoginView: View {
     }
 
     private func login() {
-        guard canSubmit else { return }
+        guard canSubmit, !session.isWorking else { return }
+        let submittedIdentifier = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        let submittedPassword = password
+        // End secure entry before switching roots and asking the system for
+        // notification permission. A failed login restores the same field.
+        focusedField = nil
         Task {
-            await session.login(
-                identifier: identifier.trimmingCharacters(in: .whitespacesAndNewlines),
-                password: password
-            )
+            await session.login(identifier: submittedIdentifier, password: submittedPassword)
             if session.phase == .signedIn {
                 password = ""
             } else {

@@ -457,7 +457,13 @@ import XCTest
         app.launch()
         let username = app.textFields["login-identifier"]
         XCTAssertTrue(username.waitForExistence(timeout: 15)); username.tap(); username.typeText(accounts[n]["identifier"]!)
-        let password = app.secureTextFields["login-password"]; password.tap(); password.typeText(accounts[n]["password"]!)
+        let password = app.secureTextFields["login-password"]
+        password.tap()
+        if api.hasPrefix("http://127.0.0.1") {
+            app.enterLocalFixturePassword(accounts[n]["password"]!, for: accounts[n]["identifier"]!)
+        } else {
+            password.typeText(accounts[n]["password"]!)
+        }
         app.buttons["login-submit"].tap()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30))
     }

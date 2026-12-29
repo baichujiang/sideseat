@@ -10,6 +10,20 @@ func sideSeatLiveEnvironmentValue(_ key: String, fallback: String) -> String {
 
 @MainActor
 extension XCUIApplication {
+    /// Only for local synthetic UI accounts, with the secure field already focused.
+    func enterLocalFixturePassword(_ password: String, for username: String) {
+        let identifier = textFields["login-identifier"]
+        let passwordField = secureTextFields["login-password"]
+        // Validate after focus moves, when any marked text has been committed.
+        XCTAssertTrue(identifier.value as? String == username, "The fixture identifier changed on blur.")
+        // Keep the synthetic password masked and isolate keyboard Shift transitions.
+        for character in password {
+            passwordField.typeText(String(character))
+        }
+        XCTAssertTrue((passwordField.value as? String)?.count == password.count,
+                      "The secure field did not receive the complete fixture password.")
+    }
+
     func configureForSideSeatLiveAPI() {
         launchArguments.append("--ui-testing-local-api")
         launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = sideSeatLiveEnvironmentValue(
@@ -2246,14 +2260,7 @@ final class SocialLiveUITests: XCTestCase {
         let passwordField = app.secureTextFields["login-password"]
         passwordField.tap()
         if verifySeededInput {
-            // Validate after focus moves, when any marked text has been committed.
-            XCTAssertTrue(identifier.value as? String == username, "The fixture identifier changed on blur.")
-            // Keep the synthetic password masked and isolate keyboard Shift transitions.
-            for character in password {
-                passwordField.typeText(String(character))
-            }
-            XCTAssertTrue((passwordField.value as? String)?.count == password.count,
-                          "The secure field did not receive the complete fixture password.")
+            app.enterLocalFixturePassword(password, for: username)
         } else {
             passwordField.typeText(password)
         }
