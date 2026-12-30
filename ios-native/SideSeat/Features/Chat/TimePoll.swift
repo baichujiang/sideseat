@@ -316,6 +316,43 @@ struct PollReplySnapshot: Equatable, Sendable {
     }
 }
 
+struct CancelPollPlanRequest: Encodable, Sendable {
+    enum Phase: String, Encodable, Sendable {
+        case inviting = "INVITING"
+        case confirmed = "CONFIRMED"
+    }
+
+    let version: Int
+    var expectedPhase: Phase? = nil
+}
+
+/// Publishing changes the phase without necessarily changing the invitation version.
+struct PollCancellationSnapshot: Equatable, Sendable {
+    let generation: UInt64
+    let token: String
+    let version: Int
+    let phase: CancelPollPlanRequest.Phase
+    let start: Date
+
+    init?(_ poll: NativeTimePoll?, generation: UInt64, at now: Date = Date()) {
+        guard let poll, poll.isOwner, let version = poll.invitationVersion, version > 0,
+              let start = poll.chosenStart, now < start,
+              let phase = CancelPollPlanRequest.Phase(rawValue: poll.planningPhase(at: now))
+        else { return nil }
+        self.generation = generation
+        token = poll.token
+        self.version = version
+        self.phase = phase
+        self.start = start
+    }
+
+    var request: CancelPollPlanRequest { .init(version: version, expectedPhase: phase) }
+
+    static var changedMessage: String {
+        AppLocalization.string("This plan changed or started. Review it before cancelling.")
+    }
+}
+
 extension TimePollStore {
     func respondToInvitation(_ choice: String, from shown: PollReplySnapshot, session: SessionStore) async -> String? {
         guard canMutate, shown.generation == session.authorizationGeneration else { return nil }
@@ -323,7 +360,7 @@ extension TimePollStore {
               PollReplySnapshot(current, generation: session.authorizationGeneration) == shown
         else { return PollReplySnapshot.changedMessage }
         await mutate("invitation-response", method: .put, body: shown.request(choice), session: session)
-        return await refreshAfterInvitationFailure(shown, session: session)
+        return await refreshAfterInvitationFailure(generation: shown.generation, session: session)
     }
 
     func publishInvitation(from shown: PollReplySnapshot, session: SessionStore) async -> String? {
@@ -332,18 +369,31 @@ extension TimePollStore {
               PollReplySnapshot(current, generation: session.authorizationGeneration) == shown
         else { return PollReplySnapshot.changedMessage }
         await mutate("publish", body: CancelPollPlanRequest(version: shown.version ?? 0), session: session)
-        return await refreshAfterInvitationFailure(shown, session: session)
+        return await refreshAfterInvitationFailure(generation: shown.generation, session: session)
     }
 
-    private func refreshAfterInvitationFailure(_ shown: PollReplySnapshot, session: SessionStore) async -> String? {
-        guard shown.generation == session.authorizationGeneration, let message = error else { return nil }
-        // A conflict or a lost response needs an authoritative read. Never
-        // replay the old choice with the freshly loaded reply revision.
+    func cancelInvitation(from shown: PollCancellationSnapshot, session: SessionStore) async -> String? {
+        guard canMutate, token == shown.token,
+              PollCancellationSnapshot(poll, generation: session.authorizationGeneration) == shown
+        else { return PollCancellationSnapshot.changedMessage }
+        await mutate("cancel", body: shown.request, session: session)
+        let issue = await refreshAfterInvitationFailure(generation: shown.generation, session: session)
+        // A lost cancellation receipt can be resolved by the read without another write.
+        if issue != nil, poll?.token == shown.token, poll?.planningPhase == "CANCELLED" {
+            NotificationCenter.default.post(name: .sideSeatPlansNeedsRefresh, object: nil)
+            NotificationCenter.default.post(name: .sideSeatCalendarNeedsRefresh, object: nil)
+            return nil
+        }
+        return issue
+    }
+
+    private func refreshAfterInvitationFailure(generation: UInt64, session: SessionStore) async -> String? {
+        guard generation == session.authorizationGeneration, let message = error else { return nil }
+        // Read the latest state without replaying the old decision against it.
         await load(session: session)
-        return shown.generation == session.authorizationGeneration ? message : nil
+        return generation == session.authorizationGeneration ? message : nil
     }
 }
-struct CancelPollPlanRequest: Encodable, Sendable { let version: Int }
 struct TimePollDisplayNameRequest: Encodable, Sendable { let displayName: String }
 
 struct SaveTimePollRequest: Codable, Sendable, Equatable {

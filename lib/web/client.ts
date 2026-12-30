@@ -89,7 +89,13 @@ export function useWebResource<T>(path: string | null, interval = 15000) {
     }
     const controller = new AbortController();
     let timer: ReturnType<typeof setInterval> | undefined;
+    // Focus, explicit refreshes and polling can overlap. A newer completed
+    // read (including a failure) wins. Merely starting one must not starve
+    // updates on connections slower than the polling interval.
+    let issued = 0, completed = 0;
     const load = async () => {
+      const request = ++issued;
+      const stale = () => controller.signal.aborted || request < completed;
       try {
         const next = await webRequest<T>(
           path,
@@ -97,19 +103,22 @@ export function useWebResource<T>(path: string | null, interval = 15000) {
           undefined,
           controller.signal,
         );
-        if (!controller.signal.aborted) {
+        if (!stale()) {
           setData(next);
           setError("");
         }
       } catch (cause) {
-        if (controller.signal.aborted) return;
+        if (stale()) return;
         if (cause instanceof WebApiError && cause.status === 401) {
           closeStaleWorkspace();
           return;
         }
         setError(cause instanceof Error ? cause.message : "加载失败，请重试。");
       } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!stale()) {
+          completed = request;
+          setLoading(false);
+        }
       }
     };
     if (previousPath.current !== path) {

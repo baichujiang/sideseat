@@ -12144,7 +12144,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CancelPollPlanRequest"
+                "$ref": "#/components/schemas/PublishPollPlanRequest"
               }
             }
           }
@@ -24852,6 +24852,27 @@
         }
       },
       "CancelPollPlanRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "expectedPhase": {
+            "type": "string",
+            "description": "Phase shown when the organizer opened the cancellation prompt. A phase change or an event that has already started returns 409.",
+            "enum": [
+              "INVITING",
+              "CONFIRMED"
+            ]
+          }
+        }
+      },
+      "PublishPollPlanRequest": {
         "type": "object",
         "additionalProperties": false,
         "required": [

@@ -165,6 +165,80 @@ struct TimePollTests {
         #expect(body["expectedReplyRevision"] as? String == "none")
     }
 
+    @Test("Cancellation includes the displayed phase only before the start and publishing stays version-only")
+    func cancellationEligibility() throws {
+        for phase in ["INVITING", "CONFIRMED"] {
+            let poll = try replyPoll(owner: true, phase: phase)
+            let start = try #require(poll.chosenStart)
+            let shown = try #require(PollCancellationSnapshot(poll, generation: 1, at: start.addingTimeInterval(-1)))
+            let data = try JSONEncoder().encode(shown.request)
+            let body = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            #expect(body["version"] as? Int == 7)
+            #expect(body["expectedPhase"] as? String == phase)
+            #expect(PollCancellationSnapshot(poll, generation: 1, at: start) == nil)
+            #expect(PollCancellationSnapshot(poll, generation: 1, at: start.addingTimeInterval(3600)) == nil)
+        }
+        for poll in [try replyPoll(), try replyPoll(owner: true, version: nil), try replyPoll(owner: true, version: 0),
+                     try replyPoll(owner: true, phase: "COLLECTING"), try replyPoll(owner: true, phase: "CANCELLED"),
+                     try replyPoll(owner: true, phase: "EXPIRED")] {
+            #expect(PollCancellationSnapshot(poll, generation: 1) == nil)
+        }
+        let data = try JSONEncoder().encode(CancelPollPlanRequest(version: 7))
+        let publish = try JSONSerialization.jsonObject(with: data) as! [String: Int]
+        #expect(publish == ["version": 7])
+    }
+
+    @Test("An open cancellation cannot follow a new invitation, plan, account or same-version publication")
+    @MainActor
+    func staleCancellationConfirmation() async throws {
+        let transport = PollReplyConflictTransport()
+        let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: transport),
+                                   credentialStore: EphemeralCredentialStore(), device: .current)
+        session.installUITestingSession()
+        let initial = try replyPoll(owner: true)
+        let generation = session.authorizationGeneration
+        let shown = try #require(PollCancellationSnapshot(initial, generation: generation))
+        let store = TimePollStore(token: initial.token, poll: initial, draftDefaults: nil)
+        for updated in [try replyPoll(owner: true, phase: "CONFIRMED"), try replyPoll(owner: true, version: 8),
+                        try replyPoll(owner: true, token: "another"), try replyPoll(), try replyPoll(owner: true, phase: "CANCELLED")] {
+            store.accept(updated)
+            let issue = await store.cancelInvitation(from: shown, session: session)
+            #expect(issue == PollCancellationSnapshot.changedMessage)
+        }
+        store.accept(initial)
+        let otherLogin = try #require(PollCancellationSnapshot(initial, generation: generation + 1))
+        let issue = await store.cancelInvitation(from: otherLogin, session: session)
+        #expect(issue == PollCancellationSnapshot.changedMessage)
+        #expect(await transport.methods.isEmpty)
+    }
+
+    @Test("Cancellation conflict and lost receipt refresh read-only and cannot retry an availability write")
+    @MainActor
+    func cancellationConflict() async throws {
+        for phase in ["CONFIRMED", "CANCELLED"] {
+            let transport = PollReplyConflictTransport(ownerRefreshPhase: phase)
+            let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: transport),
+                                       credentialStore: EphemeralCredentialStore(), device: .current)
+            session.installUITestingSession()
+            let initial = try replyPoll(owner: true)
+            let shown = try #require(PollCancellationSnapshot(initial, generation: session.authorizationGeneration))
+            let store = TimePollStore(token: initial.token, poll: initial, draftDefaults: nil)
+            store.selected = [1]
+            let issue = await store.cancelInvitation(from: shown, session: session)
+            #expect((issue == nil) == (phase == "CANCELLED"))
+            #expect(store.poll?.planningPhase == phase)
+            #expect(store.failure == nil)
+            #expect(await transport.methods == ["POST", "GET"])
+            #expect(await transport.writePath == "/api/v1/time-polls/poll/cancel")
+            let sent = await transport.sent
+            let body = try JSONSerialization.jsonObject(with: sent) as! [String: Any]
+            #expect(body["version"] as? Int == 7)
+            #expect(body["expectedPhase"] as? String == "INVITING")
+            await store.retry(session: session)
+            #expect(await transport.methods == ["POST", "GET", "GET"])
+        }
+    }
+
     @Test("An unlimited link stays open after more than 20 people join")
     func unlimitedInvitationRemainsOpen() throws {
         let now = try #require(ISO8601DateFormatter().date(from: "2030-10-16T06:00:00Z"))
@@ -1172,9 +1246,10 @@ private func invitationPoll(responses: [[String: Any]], candidates: [[String: An
     return try decoder.decode(NativeTimePoll.self, from: JSONSerialization.data(withJSONObject: object))
 }
 
-private func replyPoll(owner: Bool = false, phase: String = "INVITING", version: Int = 7,
+private func replyPoll(owner: Bool = false, phase: String = "INVITING", version: Int? = 7, token: String = "poll",
                        status: String = "ACCEPTED", revision: String? = "2030-10-12T12:30:00.000Z") throws -> NativeTimePoll {
     var poll = try JSONSerialization.jsonObject(with: collectingPollData()) as! [String: Any]
+    poll["token"] = token
     poll["phase"] = phase
     poll["invitationVersion"] = version
     poll["isOwner"] = owner
@@ -1191,15 +1266,21 @@ private func replyPoll(owner: Bool = false, phase: String = "INVITING", version:
 private actor PollReplyConflictTransport: APITransport {
     private(set) var methods: [String] = []
     private(set) var sent = Data()
+    private(set) var writePath: String?
+    private let ownerRefreshPhase: String?
+    init(ownerRefreshPhase: String? = nil) { self.ownerRefreshPhase = ownerRefreshPhase }
+
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         methods.append(request.httpMethod ?? "")
         if request.httpMethod != "GET" {
             sent = request.httpBody ?? Data()
+            writePath = request.url?.path
+            if ownerRefreshPhase == "CANCELLED" { throw URLError(.networkConnectionLost) }
             return (Data(#"{"error":{"code":"STATE_CONFLICT","message":"Reply changed","retryable":false}}"#.utf8),
                     HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: nil)!)
         }
         var poll = try JSONSerialization.jsonObject(with: collectingPollData()) as! [String: Any]
-        poll["phase"] = "INVITING"; poll["invitationVersion"] = 7; poll["isOwner"] = false
+        poll["phase"] = ownerRefreshPhase ?? "INVITING"; poll["invitationVersion"] = 7; poll["isOwner"] = ownerRefreshPhase != nil
         poll["linkJoinOpen"] = true
         poll["chosenStart"] = "2099-10-16T07:00:00Z"; poll["chosenEnd"] = "2099-10-16T08:00:00Z"
         poll["myReplyRevision"] = "2030-10-12T12:30:00.001Z"

@@ -347,6 +347,8 @@ struct TimePollDetailView: View {
     @State private var store: TimePollStore
     @State private var showsDelete = false
     @State private var showsCancelPlan = false
+    @State private var cancellation: PollCancellationSnapshot?
+    @State private var cancellationIssue: String?
     @State private var deleting = false
     @State private var showsInvitationSettings = false
     @State private var sendingInvitations = false
@@ -374,8 +376,20 @@ struct TimePollDetailView: View {
 
     init(token: String) { _store = State(initialValue: TimePollStore(token: token)) }
 
+    private var cancellationTarget: PollCancellationSnapshot? {
+        PollCancellationSnapshot(store.poll, generation: session.authorizationGeneration, at: max(now, Date()))
+    }
+
     var body: some View {
         VStack(spacing: SideSeatTheme.spaceMD) {
+            if let cancellationIssue {
+                HStack {
+                    Text(cancellationIssue).font(.footnote).foregroundStyle(SideSeatTheme.danger)
+                        .accessibilityIdentifier("time-poll-cancel-issue")
+                    Button("Close", systemImage: "xmark") { self.cancellationIssue = nil }
+                        .labelStyle(.iconOnly).buttonStyle(SSActionButtonStyle(size: .toolbar))
+                }.padding(.horizontal, SideSeatTheme.spaceMD)
+            }
             if let poll = store.poll {
                 if poll.planningPhase(at: now) == "EXPIRED" {
                     ExpiredTimePollView(poll: poll, store: store) { dismiss() }
@@ -428,6 +442,7 @@ struct TimePollDetailView: View {
             }
             if let poll = store.poll, !editingInformation && !editingActivity {
                 if poll.isOwner {
+                if choosingAgain || cancellationTarget != nil || ["COLLECTING", "CANCELLED", "EXPIRED"].contains(poll.planningPhase) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         if (poll.planningPhase == "COLLECTING" || choosingAgain) && !poll.needsWebEditor {
@@ -435,19 +450,35 @@ struct TimePollDetailView: View {
                                 prepareInvitation(poll); showsInvitationSettings = true
                             }.accessibilityIdentifier("unified-plan-edit-invitation")
                         }
-                        if !pickingFinalTime && ["INVITING", "CONFIRMED"].contains(poll.planningPhase) {
-                            Button("Cancel plan", role: .destructive) { showsCancelPlan = true }.accessibilityIdentifier("unified-plan-cancel")
+                        if !pickingFinalTime, let shown = cancellationTarget {
+                            Button("Cancel plan", role: .destructive) {
+                                guard shown == cancellationTarget else {
+                                    cancellationIssue = PollCancellationSnapshot.changedMessage
+                                    return
+                                }
+                                cancellationIssue = nil
+                                cancellation = shown
+                                showsCancelPlan = true
+                            }.accessibilityIdentifier("unified-plan-cancel")
                         }
                         if !pickingFinalTime && ["COLLECTING", "CANCELLED", "EXPIRED"].contains(poll.planningPhase) { Button("Delete poll", role: .destructive) { showsDelete = true } }
                     } label: { Image(systemName: "ellipsis") }
                     .buttonStyle(SSActionButtonStyle(size: .toolbar)).accessibilityIdentifier("time-poll-menu")
-                    .disabled(sendingInvitations || store.acting)
+                    .disabled(sendingInvitations || !store.canMutate || cancellation != nil)
                 }.ssStandaloneAction()
+                }
                 } else if poll.canReportOrganizer == true {
                     ToolbarItem(placement: .topBarTrailing) {
                         PlanSafetyMenu(token: poll.token) { dismiss() }
                     }.ssStandaloneAction()
                 }
+            }
+        }
+        .onChange(of: cancellationTarget) { _, current in
+            if let cancellation, cancellation != current {
+                self.cancellation = nil
+                showsCancelPlan = false
+                cancellationIssue = PollCancellationSnapshot.changedMessage
             }
         }
         .ssActionPrompt(
@@ -456,12 +487,18 @@ struct TimePollDetailView: View {
             message: AppLocalization.string("Everyone will see that this plan is cancelled. Its calendar entries will be removed."),
             systemImage: "calendar.badge.minus",
             tint: SideSeatTheme.danger,
+            onDismiss: { cancellation = nil },
             accessibilityIdentifier: "time-poll-cancel-prompt"
         ) {
-            [
-                SSActionPromptAction(id: "time-poll-cancel-keep", title: AppLocalization.string("Keep plan"), role: .cancel) {},
+            let shown = cancellation
+            return [
+                SSActionPromptAction(id: "time-poll-cancel-keep", title: AppLocalization.string("Keep plan"), role: .cancel) {
+                    if cancellation == shown { cancellation = nil }
+                },
                 SSActionPromptAction(id: "time-poll-cancel-confirm", title: AppLocalization.string("Cancel plan"), systemImage: "calendar.badge.minus", role: .destructive) {
-                    Task { await store.mutate("cancel", body: CancelPollPlanRequest(version: store.poll?.invitationVersion ?? 0), session: session) }
+                    guard let shown, cancellation == shown else { return }
+                    cancellation = nil
+                    Task { cancellationIssue = await store.cancelInvitation(from: shown, session: session) }
                 },
             ]
         }
@@ -534,7 +571,10 @@ struct TimePollDetailView: View {
             }
         }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { date in
-            if let expiry = store.poll?.expirationDate, now < expiry, expiry <= date { now = date }
+            if let poll = store.poll,
+               [poll.expirationDate, poll.chosenStart].compactMap({ $0 }).contains(where: { now < $0 && $0 <= date }) {
+                now = date
+            }
         }
     }
 

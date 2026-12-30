@@ -3324,6 +3324,7 @@
 "Choose a future end time for at least one candidate date." = "Wähle für mindestens einen Terminvorschlag eine Endzeit in der Zukunft.";
 "The selected time does not exist in this time zone. Choose another time." = "Diese Uhrzeit gibt es in dieser Zeitzone nicht. Wähle eine andere Uhrzeit.";
 "The invitation list changed. Reopen it before sending." = "Die Einladungsliste hat sich geändert. Öffne sie vor dem Senden erneut.";
+"This plan changed or started. Review it before cancelling." = "Dieser Plan hat sich geändert oder bereits begonnen. Prüfe ihn vor der Absage.";
 "Your response or invitation changed. Review the current plan before replying." = "Deine Antwort oder die Einladung hat sich geändert. Prüfe den aktuellen Plan, bevor du antwortest.";
 "Confirm link access in the latest invitation editor before reopening this plan." = "Bestätige die Teilnahme per Link in der aktuellen Version der Einladung.";
 "Account created. Sign in with your new username." = "Konto erstellt. Melde dich mit deinem neuen Benutzernamen an.";

@@ -3,13 +3,27 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { ReportReason } from "@prisma/client";
-import { pollOptionInterestSchema, pollPreferencesSchema, respondPollInvitationSchema, suggestPollOptionSchema, saveTimePollResponseSchema, updateTimePollDetailsSchema } from "../../lib/time-polls/domain";
+import { cancelPollPlanSchema, pollOptionInterestSchema, pollPreferencesSchema, publishPollPlanSchema, respondPollInvitationSchema, suggestPollOptionSchema, saveTimePollResponseSchema, updateTimePollDetailsSchema } from "../../lib/time-polls/domain";
 import { weeklyPlanChange } from "../../lib/time-polls/weekly-plan";
 
 const spec = JSON.parse(readFileSync(new URL("../../openapi/v1.json", import.meta.url), "utf8"));
 const { schemas } = spec.components;
 const signedIn = [{ bearerAuth: [] }];
 const poll = "/api/v1/time-polls/{token}/";
+
+test("cancellation can bind the original phase while publication still accepts only the version", () => {
+  for (const [action, schema] of [["publish", "PublishPollPlanRequest"], ["cancel", "CancelPollPlanRequest"]]) {
+    assert.equal(spec.paths[poll + action].post.requestBody.content["application/json"].schema.$ref, "#/components/schemas/" + schema);
+    assert.deepEqual(schemas[schema].required, ["version"]);
+  }
+  assert.deepEqual(schemas.CancelPollPlanRequest.properties.expectedPhase.enum, ["INVITING", "CONFIRMED"]);
+  assert.ok(cancelPollPlanSchema.safeParse({ version: 1 }).success);
+  for (const expectedPhase of ["INVITING", "CONFIRMED", "CANCELLED", null, 0]) {
+    const body = { version: 1, expectedPhase };
+    assert.equal(cancelPollPlanSchema.safeParse(body).success, expectedPhase === "INVITING" || expectedPhase === "CONFIRMED");
+    assert.equal(publishPollPlanSchema.safeParse(body).success, false);
+  }
+});
 
 test("blocking and reporting have distinct bodies and never require the peer's account ID", () => {
   const operation = spec.paths["/api/v1/me/mutual-opportunities/{opportunityId}/safety"].post;

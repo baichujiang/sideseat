@@ -102,7 +102,10 @@ export const respondPollInvitationSchema = z.object({
   version: z.number().int().min(1),
   expectedReplyRevision: z.union([z.literal("none"), z.string().datetime()]).optional(),
 }).strict();
-export const cancelPollPlanSchema = z.object({ version: z.number().int().min(1) }).strict();
+export const publishPollPlanSchema = z.object({ version: z.number().int().min(1) }).strict();
+export const cancelPollPlanSchema = publishPollPlanSchema.extend({
+  expectedPhase: z.enum(["INVITING", "CONFIRMED"]).optional(),
+});
 
 export function buildPollSlots(input: Pick<z.infer<typeof createTimePollSchema>, "dates" | "timeZone" | "startMinute" | "endMinute">, fixed?: FixedPollInstants): PollSlot[] {
   const slots: PollSlot[] = [];

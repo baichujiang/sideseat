@@ -74,6 +74,60 @@ import XCTest
         capture("cancelled-calendars-cleared")
     }
 
+    func testPublicationAndRejoiningInvalidateOldDestructivePrompts() throws {
+        try XCTSkipUnless(URL(string: fixture.api)?.host == "127.0.0.1", "Requires disposable local calendars.")
+        let poll = try create(title: "Calendar race \(UUID().uuidString.prefix(6))",
+                              fixedStart: Date().addingTimeInterval(2 * 86400), count: 3)
+        let token = try XCTUnwrap(poll["token"] as? String)
+        let path = "/api/v1/time-polls/\(token)"
+        func respond(_ choice: String, from revision: String) throws -> String {
+            let result = try call(path + "/invitation-response", auth: fixture.peer, method: "PUT",
+                                  body: ["version": 1, "status": choice, "expectedReplyRevision": revision])
+            return try XCTUnwrap(result["myReplyRevision"] as? String)
+        }
+        func assertCalendars(_ expected: Int) throws {
+            for auth in [fixture.owner, fixture.peer] {
+                XCTAssertEqual(try calendarRows(token, auth: auth).count, expected)
+            }
+        }
+        func openCancellation() {
+            let menu = app.buttons["time-poll-menu"]
+            XCTAssertTrue(menu.waitForExistence(timeout: 20))
+            menu.tap()
+            let cancel = app.buttons["unified-plan-cancel"]
+            XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+            cancel.tap()
+            XCTAssertTrue(app.buttons["time-poll-cancel-confirm"].waitForExistence(timeout: 5))
+        }
+        let first = try respond("ACCEPTED", from: "none")
+        launch(auth: fixture.owner, path: "/time-polls/\(token)")
+        openCancellation()
+        _ = try call(path + "/publish", auth: fixture.owner, method: "POST", body: ["version": 1])
+        XCTAssertTrue(app.buttons["time-poll-cancel-confirm"].waitForNonExistence(timeout: 25))
+        assertConfirmed()
+        try assertCalendars(1)
+
+        launch(auth: fixture.peer, path: "/time-polls/\(token)")
+        let decline = app.buttons["unified-plan-decline"]
+        XCTAssertTrue(decline.waitForExistence(timeout: 20))
+        decline.tap()
+        let release = app.buttons["unified-plan-release-place"]
+        XCTAssertTrue(release.waitForExistence(timeout: 5))
+        let withdrawn = try respond("DECLINED", from: first)
+        let rejoined = try respond("ACCEPTED", from: withdrawn)
+        XCTAssertNotEqual(first, rejoined)
+        XCTAssertTrue(release.waitForNonExistence(timeout: 25))
+        XCTAssertTrue(app.staticTexts["unified-plan-accepted-status"].exists)
+        try assertCalendars(1)
+
+        launch(auth: fixture.owner, path: "/time-polls/\(token)")
+        openCancellation()
+        app.buttons["time-poll-cancel-confirm"].tap()
+        XCTAssertTrue(app.buttons["plan-view-calendar"].waitForNonExistence(timeout: 15))
+        XCTAssertEqual(try get(token)["phase"] as? String, "CANCELLED")
+        try assertCalendars(0)
+    }
+
     func testOpenInvitationExpiresAndReturnsToEndedPlans() throws {
         let poll = try create(title: "Expiry boundary \(UUID().uuidString.prefix(6))", fixedStart: Date().addingTimeInterval(35), count: 3)
         let token = try XCTUnwrap(poll["token"] as? String)

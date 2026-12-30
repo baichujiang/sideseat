@@ -513,7 +513,9 @@ function PollWorkspace({
     [notice, setNotice] = useState("");
   const [showFinal, setShowFinal] = useState(false),
     [showShare, setShowShare] = useState(poll.isOwner && search.get("share") === "1"),
-    [confirm, setConfirm] = useState<"cancel" | "delete" | null>(null),
+    [confirm, setConfirm] = useState<{
+      kind: "cancel" | "delete"; token: string; version: number; phase: string;
+    } | null>(null),
     [edit, setEdit] = useState<{ title: string; location: string } | null>(null);
   useEffect(() => {
     if (search.get("share") !== "1") return;
@@ -638,7 +640,11 @@ function PollWorkspace({
       reload();
       return result;
     } catch (cause) {
-      if (path === "/invitation-response" && cause instanceof WebApiError && cause.status === 409) {
+      if (path === "/cancel" && cause instanceof WebApiError && cause.status === 409) {
+        setConfirm(null);
+        setError("计划已变化或已经开始，请核对最新安排。");
+        reload();
+      } else if (path === "/invitation-response" && cause instanceof WebApiError && cause.status === 409) {
         setError("回复或邀请状态已变化，请核对最新安排后再回复。");
         reload();
       } else setError(messageOf(cause));
@@ -706,6 +712,17 @@ function PollWorkspace({
     (poll.phase === "CONFIRMED" &&
       !!poll.chosenStart &&
       Date.parse(poll.chosenStart) <= Date.now());
+  const askToRemove = () => setConfirm({
+    kind: poll.invitationVersion > 0 ? "cancel" : "delete",
+    token: poll.token, version: poll.invitationVersion, phase: poll.phase,
+  });
+  const changedSincePrompt = confirm !== null && (closed || !poll.isOwner || confirm.token !== poll.token ||
+    confirm.phase !== poll.phase || confirm.version !== poll.invitationVersion);
+  useEffect(() => {
+    if (!changedSincePrompt) return;
+    setConfirm(null);
+    setError("计划已变化或已经开始，请核对最新安排。");
+  }, [changedSincePrompt]);
   const { mine, open: openLink, full, included } = invitationAccess(poll);
   const first = poll.slots.find((slot) => Date.parse(slot.start) > Date.now());
   const firstDayEnd = first && poll.slots.filter((slot) => slot.date === first.date).at(-1)?.end;
@@ -736,7 +753,7 @@ function PollWorkspace({
           <button
             className={isCollaboration && poll.phase !== "COLLECTING" ? "sw-text-button" : "sw-icon-button"}
             aria-label={isCollaboration && poll.phase !== "COLLECTING" ? "取消计划" : "编辑计划"}
-            onClick={() => isCollaboration && poll.phase !== "COLLECTING" ? setConfirm("cancel") : setEdit({ title: poll.title, location: poll.location ?? "" })}
+            onClick={() => isCollaboration && poll.phase !== "COLLECTING" ? askToRemove() : setEdit({ title: poll.title, location: poll.location ?? "" })}
           >
             {isCollaboration && poll.phase !== "COLLECTING" ? "取消计划" : "···"}
           </button>
@@ -1272,7 +1289,7 @@ function PollWorkspace({
                 type="button"
                 onClick={() => {
                   setEdit(null);
-                  setConfirm(poll.invitationVersion > 0 ? "cancel" : "delete");
+                  askToRemove();
                 }}
               >
                 {poll.invitationVersion > 0 ? "取消计划" : "删除计划"}
@@ -1284,13 +1301,13 @@ function PollWorkspace({
           </form>
         </Modal>
       ) : null}
-      {confirm ? (
+      {confirm && !changedSincePrompt ? (
         <Modal
-          title={confirm === "cancel" ? "取消计划？" : "删除计划？"}
+          title={confirm.kind === "cancel" ? "取消计划？" : "删除计划？"}
           onClose={() => setConfirm(null)}
         >
           <p className="sw-muted">
-            {confirm === "cancel"
+            {confirm.kind === "cancel"
               ? "链接仍可查看取消状态，日历安排将移除。"
               : "计划将被删除，分享链接随即失效。"}
           </p>
@@ -1304,16 +1321,16 @@ function PollWorkspace({
               disabled={busy}
               onClick={async () => {
                 const result = await action(
-                  confirm === "cancel" ? "/cancel" : "",
-                  confirm === "cancel" ? "POST" : "DELETE",
-                  confirm === "cancel"
-                    ? { version: poll.invitationVersion }
+                  confirm.kind === "cancel" ? "/cancel" : "",
+                  confirm.kind === "cancel" ? "POST" : "DELETE",
+                  confirm.kind === "cancel"
+                    ? { version: confirm.version, expectedPhase: confirm.phase }
                     : undefined,
                 );
                 if (result) router.push("/web/plans");
               }}
             >
-              确认{confirm === "cancel" ? "取消" : "删除"}
+              确认{confirm.kind === "cancel" ? "取消" : "删除"}
             </button>
           </div>
         </Modal>

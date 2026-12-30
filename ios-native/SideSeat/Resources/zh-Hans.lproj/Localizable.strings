@@ -3325,6 +3325,7 @@
 "Choose a future end time for at least one candidate date." = "候选时段已全部结束，请选择未来的结束时间或更换日期。";
 "The selected time does not exist in this time zone. Choose another time." = "所选时区没有对应的当地钟点，请更换时间。";
 "The invitation list changed. Reopen it before sending." = "邀请名单已变化，请重新打开核对后再发送。";
+"This plan changed or started. Review it before cancelling." = "计划已变化或已经开始，请核对最新安排后再取消。";
 "Your response or invitation changed. Review the current plan before replying." = "回复或邀请状态已变化，请核对最新安排后再回复。";
 "Confirm link access in the latest invitation editor before reopening this plan." = "请在最新版邀请编辑器确认链接报名权限后再开放。";
 "Account created. Sign in with your new username." = "账号已创建。请用新用户名登录。";

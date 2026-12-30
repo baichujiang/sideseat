@@ -7,6 +7,6 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request, context: { params: Promise<{ token: string }> }) {
   const auth = await requireV1User(request); if (!auth.ok) return auth.response;
   const parsed = await parseV1Json(request, cancelPollPlanSchema); if (!parsed.ok) return parsed.response;
-  try { return v1Success(await cancelPollPlan((await context.params).token, auth.user.id, parsed.data.version, requestAppOrigin(request)), { request }); }
+  try { return v1Success(await cancelPollPlan((await context.params).token, auth.user.id, parsed.data.version, requestAppOrigin(request), parsed.data.expectedPhase), { request }); }
   catch (cause) { return timePollFailure(request, cause); }
 }

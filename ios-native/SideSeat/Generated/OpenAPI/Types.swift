@@ -24105,7 +24105,54 @@ internal enum Components {
         internal struct CancelPollPlanRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CancelPollPlanRequest/version`.
             internal var version: Swift.Int
+            /// Phase shown when the organizer opened the cancellation prompt. A phase change or an event that has already started returns 409.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CancelPollPlanRequest/expectedPhase`.
+            internal enum ExpectedPhasePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case inviting = "INVITING"
+                case confirmed = "CONFIRMED"
+            }
+            /// Phase shown when the organizer opened the cancellation prompt. A phase change or an event that has already started returns 409.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CancelPollPlanRequest/expectedPhase`.
+            internal var expectedPhase: Components.Schemas.CancelPollPlanRequest.ExpectedPhasePayload?
             /// Creates a new `CancelPollPlanRequest`.
+            ///
+            /// - Parameters:
+            ///   - version:
+            ///   - expectedPhase: Phase shown when the organizer opened the cancellation prompt. A phase change or an event that has already started returns 409.
+            internal init(
+                version: Swift.Int,
+                expectedPhase: Components.Schemas.CancelPollPlanRequest.ExpectedPhasePayload? = nil
+            ) {
+                self.version = version
+                self.expectedPhase = expectedPhase
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case version
+                case expectedPhase
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.version = try container.decode(
+                    Swift.Int.self,
+                    forKey: .version
+                )
+                self.expectedPhase = try container.decodeIfPresent(
+                    Components.Schemas.CancelPollPlanRequest.ExpectedPhasePayload.self,
+                    forKey: .expectedPhase
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "version",
+                    "expectedPhase"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PublishPollPlanRequest`.
+        internal struct PublishPollPlanRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PublishPollPlanRequest/version`.
+            internal var version: Swift.Int
+            /// Creates a new `PublishPollPlanRequest`.
             ///
             /// - Parameters:
             ///   - version:
@@ -77263,7 +77310,7 @@ internal enum Operations {
             /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/publish/POST/requestBody`.
             internal enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/v1/time-polls/{token}/publish/POST/requestBody/content/application\/json`.
-                case json(Components.Schemas.CancelPollPlanRequest)
+                case json(Components.Schemas.PublishPollPlanRequest)
             }
             internal var body: Operations.PublishPollPlan.Input.Body
             /// Creates a new `Input`.

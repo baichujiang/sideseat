@@ -392,7 +392,7 @@ export async function renameTimePollParticipant(token: string, actor: TimePollAc
   return getTimePoll(token, actor, appOrigin);
 }
 
-export async function cancelPollPlan(token: string, userId: string, version: number, appOrigin: string) {
+export async function cancelPollPlan(token: string, userId: string, version: number, appOrigin: string, expectedPhase?: "INVITING" | "CONFIRMED") {
   await accessiblePoll(token, userId);
   let recipients: string[] = [];
   await prisma.$transaction(async (tx) => {
@@ -400,6 +400,11 @@ export async function cancelPollPlan(token: string, userId: string, version: num
     if (!poll || poll.creatorId !== userId) throw new TimePollError(404, "Plan unavailable.");
     if (poll.invitationVersion !== version) throw new TimePollError(409, "This plan changed. Reopen it.");
     if (poll.phase === "CANCELLED") return;
+    // Publishing does not increment the invitation version. Never convert an
+    // old invitation withdrawal into removing a published plan from Calendar.
+    if ((expectedPhase !== undefined && poll.phase !== expectedPhase) || (poll.chosenStart && poll.chosenStart <= new Date())) {
+      throw new TimePollError(409, "This plan changed or started. Review it before cancelling.");
+    }
     if (["INVITING", "CONFIRMED"].includes(poll.phase)) {
       recipients = poll.invitations.flatMap(person => person.selected && person.version === version
         && ["INVITED", "ACCEPTED"].includes(person.status) && person.userId && person.userId !== userId ? [person.userId] : []);

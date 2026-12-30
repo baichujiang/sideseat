@@ -1,8 +1,113 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
+import { assertLocalTestDatabase } from "./helpers/local-test-database";
 
 test.use({ locale: "zh-CN", viewport: { width: 390, height: 844 } });
+
+test("a delayed Free membership read cannot replace Plus or mask a newer refresh failure", async ({ baseURL, page }) => {
+  assertLocalTestDatabase();
+  expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
+  const db = new PrismaClient();
+  const username = "memberqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
+  let userId: string | undefined;
+  const url = "/api/v1/me/membership";
+  const panel = page.getByRole("region", { name: "SideSeat 会员" });
+  const status = panel.getByRole("status");
+  const error = panel.getByText("暂时无法刷新会员状态。", { exact: true });
+  const refresh = (event: "focus" | "sideseat:web-refresh") =>
+    page.evaluate(name => window.dispatchEvent(new Event(name)), event);
+  const releases: (() => void)[] = [];
+  let nextRead: ((route: Route) => Promise<void>) | undefined;
+
+  // Capture the real projection at the start of each request. Delay only
+  // delivery, so each read can observe a different state of the same account.
+  async function holdRead(event: "focus" | "sideseat:web-refresh", tier: "FREE" | "PLUS" | 401) {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    releases.push(release);
+    let captured: string | 401 | undefined;
+    nextRead = async route => {
+      const response = tier === 401 ? null : await route.fetch();
+      captured = response ? (await response.json()).data.tier : 401;
+      await gate;
+      if (response) await route.fulfill({ response });
+      else await route.fulfill({ status: 401, json: { success: false, error: { code: "AUTHENTICATION_REQUIRED" } } });
+    };
+    const started = page.waitForRequest(r => r.url().endsWith(url) && r.method() === "GET");
+    await refresh(event);
+    const request = await started;
+    await expect.poll(() => captured).toBe(tier);
+    return async () => {
+      release();
+      const response = await request.response();
+      expect(response?.status()).toBe(tier === 401 ? 401 : 200);
+      await response!.finished();
+      // Observe after the delivered response has had a chance to render.
+      await page.evaluate(() => new Promise<void>(resolve =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    };
+  }
+
+  try {
+    const signed = await page.request.post("/api/auth/signup", { data: {
+      username, password: `QA-${randomUUID()}!`, displayName: "会员回放",
+      school: "TUM", studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+    } });
+    expect(signed.status()).toBe(201);
+    const account: { userId: string } = (await signed.json()).data;
+    userId = account.userId;
+    await page.goto("/web/me");
+    await page.getByRole("button", { name: "账号与会员" }).click();
+    await expect(status).toContainText("免费版");
+    // Keep interception active until all outstanding reads have finished.
+    // Removing the final one-shot route can release a previously held read.
+    await page.route("**" + url, route => {
+      const handle = nextRead;
+      nextRead = undefined;
+      return handle ? handle(route) : route.continue();
+    });
+    const oldFree = await holdRead("focus", "FREE");
+    const expiry = new Date(Date.now() + 2 * 86_400_000);
+    await db.userMembership.create({ data: { userId, plusExpiresAt: expiry } });
+    const plus = await holdRead("sideseat:web-refresh", "PLUS");
+    const stillPending = await holdRead("focus", "PLUS");
+
+    // A newer pending request must not starve a valid completed refresh.
+    await plus();
+    await expect(status).toContainText("SideSeat Plus");
+    await expect(status.locator("time")).toHaveAttribute("datetime", expiry.toISOString());
+    await oldFree();
+    await expect(status).toContainText("SideSeat Plus");
+    await expect(status.locator("time")).toHaveAttribute("datetime", expiry.toISOString());
+
+    nextRead = route => route.abort();
+    await refresh("sideseat:web-refresh");
+    await expect(error).toBeVisible();
+    await stillPending();
+    await expect(error).toBeVisible();
+    // An obsolete 401 must not even suspend the current session. A fast
+    // workspace check could reopen it before a visibility assertion runs.
+    await page.evaluate(() => window.addEventListener("sideseat:workspace-stale", () => {
+      performance.mark("membership-stale");
+    }, { once: true }));
+    const oldUnauthorized = await holdRead("sideseat:web-refresh", 401);
+    await refresh("focus");
+    await expect(status).toContainText("SideSeat Plus");
+    await expect(error).toHaveCount(0);
+    await oldUnauthorized();
+    expect(await page.evaluate(() => performance.getEntriesByName("membership-stale").length)).toBe(0);
+    await expect(page.locator("[data-sideseat-session]")).toBeVisible();
+    await expect(status).toContainText("SideSeat Plus");
+  } finally {
+    for (const release of releases) release();
+    try { if (!page.isClosed()) await page.unrouteAll({ behavior: "wait" }); }
+    finally {
+      try { if (userId) await db.user.deleteMany({ where: { id: userId, username } }); }
+      finally { await db.$disconnect(); }
+    }
+  }
+});
 
 test("web membership reflects the same account's Plus access without selling or redeeming", async ({ baseURL, page }) => {
   const local = (url?: string) => !!url && ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
