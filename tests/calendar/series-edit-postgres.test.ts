@@ -272,9 +272,29 @@ async function reminderFixture(t: TestContext) {
   // Restrict both the owner scan and expiry sweep to these fixtures. Neither
   // account has subscriptions and the transport is stubbed as a second guard.
   const owner = { userId: { in: ids } };
+  // The loader reads both lists in parallel. Interleave a real transaction
+  // only once both old results are in memory, before the loader returns them.
+  let pendingEdit: (() => Promise<void>) | undefined;
+  const beforeFirstClaim = (edit: () => Promise<void>) => { pendingEdit = edit; };
+  const captured = new Set<"overrides" | "cancellations">();
+  async function afterRead(kind: "overrides" | "cancellations") {
+    if (!pendingEdit) return;
+    captured.add(kind);
+    if (captured.size !== 2) return;
+    const edit = pendingEdit;
+    pendingEdit = undefined;
+    await edit();
+  }
   globalDb.prisma = db.$extends({ query: {
-    calendarEntry: { findMany({ args, query }) {
-      return query({ ...args, where: { AND: [args.where ?? {}, owner] } });
+    calendarEntry: { async findMany({ args, query }) {
+      const rows = await query({ ...args, where: { AND: [args.where ?? {}, owner] } });
+      if (args.where?.userId === userId && args.where.recurrenceMasterId != null) await afterRead("overrides");
+      return rows;
+    } },
+    calendarRecurrenceCancellation: { async findMany({ args, query }) {
+      const rows = await query(args);
+      if (args.where?.userId === userId) await afterRead("cancellations");
+      return rows;
     } },
     calendarRecurrenceReminderReceipt: { deleteMany({ args, query }) {
       return query({ ...args, where: { AND: [args.where ?? {}, owner] } });
@@ -295,7 +315,8 @@ async function reminderFixture(t: TestContext) {
     loadCalendarEntryOccurrences(db, {
       userId: id, windowStart: new Date(+when - lead), windowEnd: new Date(+when + tail),
     });
-  return { db, master, peer, first, until, hour, day, userId, peerID, owner, around, provider, runCalendarReminderCron };
+  return { db, master, peer, first, until, hour, day, userId, peerID, owner, around, provider,
+    runCalendarReminderCron, beforeFirstClaim };
 }
 
 test("UC07.9 moved exceptions outside the series still load and claim only their new reminder", {
@@ -424,3 +445,52 @@ test("UC07.9 postponing one occurrence re-arms only its own previously claimed r
   }
   assert.equal(provider.mock.calls.length, 0);
 });
+
+for (const action of ["postpone", "cancel"] as const) {
+  test("UC07.9 browser reminder skips a stale occurrence when the user edits before claim (" + action + ")", {
+    skip: !isolated && "requires an isolated local test database",
+  }, async t => {
+    const { updateCalendarEventForUser, deleteCalendarEventForUser } =
+      await import("../../lib/api/v1/calendar-event-service");
+    const { db, master, peer, first, until, hour, userId, owner, around, provider, runCalendarReminderCron,
+      beforeFirstClaim } = await reminderFixture(t);
+    // Keep the other calendar outside both reminder windows.
+    await db.calendarEntry.update({ where: { id: peer.id }, data: {
+      startAt: new Date(+first + 5 * hour), endAt: new Date(+first + 6 * hour),
+    } });
+    const [event] = await around(first);
+    assert.ok(event);
+    const eventId = calendarOccurrenceId(master.id, first);
+    const later = new Date(+first + 3 * hour);
+    let commits = 0;
+    beforeFirstClaim(async () => {
+      if (action === "cancel") {
+        assert.ok(await db.$transaction(tx => deleteCalendarEventForUser(tx, { userId, eventId, scope: "this" })));
+      } else {
+        const values = calendarEventSchema.parse({
+          title: "Seminar", location: "A", repeat: "WEEKLY", repeatUntil: until.toISOString(),
+          startAt: later.toISOString(), endAt: new Date(+later + hour).toISOString(),
+        });
+        assert.ok(await db.$transaction(tx => updateCalendarEventForUser(tx, {
+          userId, eventId, values, scope: "this", editRevision: calendarEditRevision(eventId, event),
+        })));
+      }
+      commits += 1;
+    });
+
+    const due = new Date(+later - 15 * 60000);
+    const original = await runCalendarReminderCron(new Date(+first - 15 * 60000));
+    assert.equal(commits, 1);
+    const stale = await db.calendarRecurrenceReminderReceipt.count({ where: owner });
+    // Two workers can both have an empty receipt lookup. Only one can claim
+    // this occurrence after the new time is due.
+    const next = await Promise.all([runCalendarReminderCron(due), runCalendarReminderCron(due)]);
+    const repeat = await runCalendarReminderCron(new Date(+due + 60000));
+    assert.deepEqual({ original: original.claimed, stale, next: next.map(result => result.claimed).sort(), repeat: repeat.claimed },
+      { original: 0, stale: 0, next: action === "postpone" ? [0, 1] : [0, 0], repeat: 0 });
+    const receipts = await db.calendarRecurrenceReminderReceipt.findMany({ where: owner });
+    assert.deepEqual(receipts.map(r => [r.userId, r.recurrenceMasterId, r.originalStartAt, r.sentAt]),
+      action === "postpone" ? [[userId, master.id, first, due]] : []);
+    assert.equal(provider.mock.calls.length, 0);
+  });
+}

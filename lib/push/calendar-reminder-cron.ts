@@ -1,8 +1,6 @@
 import "server-only";
 
-import { Prisma } from "@prisma/client";
-
-import { loadCalendarEntryOccurrences } from "@/lib/calendar/load-calendar-entry-occurrences";
+import { loadCalendarEntryOccurrences, type CalendarEntryOccurrence } from "@/lib/calendar/load-calendar-entry-occurrences";
 import { prisma } from "@/lib/db/prisma";
 import { calendarReminderMessage } from "@/lib/push/calendar-reminder-message";
 import { notifyUserWebPush } from "@/lib/push/notify-user";
@@ -19,10 +17,36 @@ function reminderWindow(now: Date) {
   return { startAtMin: new Date(center - half), startAtMax: new Date(center + half) };
 }
 
-/**
- * Claims due calendar rows and sends one Web Push per owner.
- * Uses `reminder15mSentAt` so repeats are skipped even if the cron overlaps the window.
- */
+async function claimRecurringReminder(
+  candidate: CalendarEntryOccurrence, now: Date, startAtMin: Date, startAtMax: Date,
+) {
+  const { seriesMasterId, originalStartAt, userId } = candidate;
+  if (!seriesMasterId || !originalStartAt) return null;
+  const key = { recurrenceMasterId: seriesMasterId, originalStartAt };
+  // Avoid expanding an already notified series on every overlapping scan.
+  if (await prisma.calendarRecurrenceReminderReceipt.findUnique({
+    where: { recurrenceMasterId_originalStartAt: key }, select: { id: true },
+  })) return null;
+  return prisma.$transaction(async tx => {
+    // Use the same lock as scoped edits and cancellations. The scan is only
+    // a hint. A move can change the start without changing the occurrence ID.
+    const [master] = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "CalendarEntry"
+      WHERE id = ${seriesMasterId} AND "userId" = ${userId} FOR UPDATE`;
+    if (!master) return null;
+    const fresh = await loadCalendarEntryOccurrences(tx, {
+      userId, windowStart: startAtMin, windowEnd: new Date(+startAtMax + 1),
+    });
+    const current = fresh.find(row => row.id === candidate.id && row.seriesMasterId === seriesMasterId
+      && row.startAt >= startAtMin && row.startAt <= startAtMax && row.endAt > now);
+    if (!current) return null;
+    const result = await tx.calendarRecurrenceReminderReceipt.createMany({
+      data: [{ ...key, userId, sentAt: now }], skipDuplicates: true,
+    });
+    return result.count === 1 ? current : null;
+  });
+}
+
+/** Claim each due event before sending. Never hold a calendar lock during Web Push. */
 export async function runCalendarReminderCron(now = new Date()): Promise<{ claimed: number }> {
   const { startAtMin, startAtMax } = reminderWindow(now);
 
@@ -83,22 +107,11 @@ export async function runCalendarReminderCron(now = new Date()): Promise<{ claim
   let claimed = 0;
   for (const entry of candidates) {
     if (entry.startAt < startAtMin || entry.startAt > startAtMax || entry.endAt <= now) continue;
+    let reminder = entry;
     if (entry.seriesMasterId && entry.originalStartAt) {
-      try {
-        await prisma.calendarRecurrenceReminderReceipt.create({
-          data: {
-            userId: entry.userId,
-            recurrenceMasterId: entry.seriesMasterId,
-            originalStartAt: entry.originalStartAt,
-            sentAt: now,
-          },
-        });
-      } catch (cause) {
-        if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === "P2002") {
-          continue;
-        }
-        throw cause;
-      }
+      const current = await claimRecurringReminder(entry, now, startAtMin, startAtMax);
+      if (!current) continue;
+      reminder = current;
     } else {
       const updated = await prisma.calendarEntry.updateMany({
         where: {
@@ -115,7 +128,7 @@ export async function runCalendarReminderCron(now = new Date()): Promise<{ claim
 
     // Native iOS reminders are scheduled locally during calendar sync. Keep
     // this scan browser-only so enabling a recovery cron cannot notify twice.
-    await notifyUserWebPush(entry.userId, calendarReminderMessage(entry));
+    await notifyUserWebPush(reminder.userId, calendarReminderMessage(reminder));
   }
 
   return { claimed };
