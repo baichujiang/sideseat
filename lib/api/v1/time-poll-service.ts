@@ -192,12 +192,18 @@ export async function saveTimePollResponse(token: string, actor: TimePollActor, 
     const validIds = new Set((poll.slots as unknown as PollSlot[]).map((slot) => slot.id));
     if (slotIds.some((id) => !validIds.has(id))) throw new TimePollError(422, "Choose time slots from this poll.");
     const previous = poll.responses.find((response) => isActor(response, actor));
+    // A time-only edit can arrive after a rename on another device. Read the
+    // latest name under the same plan lock as renameTimePollParticipant.
+    const displayName = typeof actor !== "string"
+      ? (await tx.timePollGuest.findFirstOrThrow({ where: { id: actor.guestId, pollId: poll.id } })).displayName
+      : input.preserveDisplayName
+        ? previous?.displayName ?? poll.invitations.find(item => isActor(item, actor))?.displayName ?? input.displayName
+        : input.displayName;
     // A repeated snapshot is already durable; keep reads/validation but avoid writes.
-    if (previous?.displayName === input.displayName && previous.slotIds.length === slotIds.length
+    if (previous?.displayName === displayName && previous.slotIds.length === slotIds.length
       && previous.slotIds.every((id, index) => id === slotIds[index])) return;
     await tx.timePollResponse.upsert({ where: typeof actor === "string" ? { pollId_userId: { pollId: poll.id, userId: actor } } : { pollId_guestId: { pollId: poll.id, guestId: actor.guestId } },
-      create: { pollId: poll.id, ...(typeof actor === "string" ? { userId: actor } : { guestId: actor.guestId }), displayName: input.displayName, slotIds }, update: { displayName: input.displayName, slotIds } });
-    if (typeof actor !== "string") await tx.timePollGuest.update({ where: { id: actor.guestId }, data: { displayName: input.displayName } });
+      create: { pollId: poll.id, ...(typeof actor === "string" ? { userId: actor } : { guestId: actor.guestId }), displayName, slotIds }, update: { displayName, slotIds } });
     await tx.timePoll.update({ where: { id: poll.id }, data: { updatedAt: new Date() } });
   });
   return getTimePoll(token, actor, appOrigin);
@@ -346,8 +352,8 @@ export async function updateTimePollDetails(token: string, userId: string, input
       throw new TimePollError(409, "Plan details can only be edited before an activity or invitation is confirmed.");
     }
     await tx.timePoll.update({ where: { id: poll.id }, data: {
-      title: input.title, location: input.location || null,
-      ...(poll.activityTopic ? { activityTopic: input.title } : {}),
+      ...(input.title !== undefined ? { title: input.title, ...(poll.activityTopic ? { activityTopic: input.title } : {}) } : {}),
+      ...(input.location !== undefined ? { location: input.location || null } : {}),
     } });
   });
   return getTimePoll(token, userId, appOrigin);
@@ -406,10 +412,10 @@ export async function deleteTimePoll(token: string, userId: string) {
   return { deleted: true };
 }
 
-async function activityActorName(tx: Prisma.TransactionClient, pollId: string, actor: TimePollActor) {
-  const response = await tx.timePollResponse.findFirst({ where: { pollId, ...(typeof actor === "string" ? { userId: actor } : { guestId: actor.guestId }) } });
-  if (response) return response.displayName;
-  if (typeof actor !== "string") return (await tx.timePollGuest.findFirstOrThrow({ where: { id: actor.guestId, pollId } })).displayName;
+async function activityActorName(tx: Prisma.TransactionClient, poll: NonNullable<Awaited<ReturnType<typeof lockPollPlan>>>, actor: TimePollActor) {
+  const existing = poll.responses.find(item => isActor(item, actor)) ?? poll.invitations.find(item => isActor(item, actor));
+  if (existing) return existing.displayName;
+  if (typeof actor !== "string") return (await tx.timePollGuest.findFirstOrThrow({ where: { id: actor.guestId, pollId: poll.id } })).displayName;
   const user = await tx.user.findUniqueOrThrow({ where: { id: actor }, select: { nickname: true, username: true } });
   return (user.nickname?.trim() || user.username).slice(0, 60);
 }
@@ -424,7 +430,7 @@ export async function suggestPollActivity(token: string, actor: TimePollActor, i
     if (count >= 20) throw new TimePollError(422, "Choose from the existing twenty suggestions.");
     if (await tx.timePollActivityIdea.findFirst({ where: { pollId: poll.id, kind: "ACTIVITY", title: { equals: input.title, mode: "insensitive" } } })) throw new TimePollError(409, "This activity is already suggested. Mark your interest on that option.");
     await tx.timePollActivityIdea.create({ data: { pollId: poll.id, ...(typeof actor === "string" ? { userId: actor } : { guestId: actor.guestId }),
-      displayName: await activityActorName(tx, poll.id, actor), title: input.title, location: input.location || null } });
+      displayName: await activityActorName(tx, poll, actor), title: input.title, location: input.location || null } });
     await tx.timePoll.update({ where: { id: poll.id }, data: { updatedAt: new Date() } });
   });
   return getTimePoll(token, actor, appOrigin);
@@ -442,7 +448,7 @@ export async function setPollActivityInterest(token: string, actor: TimePollActo
     if (input.interested) {
       await tx.timePollActivityInterest.upsert({
         where: typeof actor === "string" ? { ideaId_userId: { ideaId: idea.id, userId: actor } } : { ideaId_guestId: { ideaId: idea.id, guestId: actor.guestId } },
-        create: { ideaId: idea.id, ...own, displayName: await activityActorName(tx, poll.id, actor) }, update: {},
+        create: { ideaId: idea.id, ...own, displayName: await activityActorName(tx, poll, actor) }, update: {},
       });
     } else await tx.timePollActivityInterest.deleteMany({ where: { ideaId: idea.id, ...own } });
     await tx.timePoll.update({ where: { id: poll.id }, data: { updatedAt: new Date() } });
@@ -484,7 +490,7 @@ export async function suggestPollOption(token: string, actor: TimePollActor, inp
     if (await hasPlanningBlock(tx, [poll.creatorId, accountId(actor)].filter((id): id is string => id !== null))) throw new TimePollError(404, "Plan unavailable.");
     if (await tx.timePollActivityIdea.count({ where: { pollId: poll.id, kind: input.kind } }) >= 20) throw new TimePollError(422, "Choose from the existing twenty suggestions.");
     if (await tx.timePollActivityIdea.findFirst({ where: { pollId: poll.id, kind: input.kind, title: { equals: input.value, mode: "insensitive" } } })) throw new TimePollError(409, "This option is already suggested. Select it to express your preference.");
-    const displayName = await activityActorName(tx, poll.id, actor);
+    const displayName = await activityActorName(tx, poll, actor);
     const own = typeof actor === "string" ? { userId: actor } : { guestId: actor.guestId };
     const option = await tx.timePollActivityIdea.create({ data: { pollId: poll.id, ...own,
       kind: input.kind, title: input.value, displayName } });
@@ -509,7 +515,7 @@ export async function setPollOptionInterest(token: string, actor: TimePollActor,
     if (!pollOptionIsOpen(config, option.kind as PollOptionKind)) throw new TimePollError(409, "The organizer has already set this part of the plan.");
     if (await hasPlanningBlock(tx, [poll.creatorId, option.userId, accountId(actor)].filter((id): id is string => id !== null))) throw new TimePollError(404, "Plan unavailable.");
     const own = typeof actor === "string" ? { userId: actor } : { guestId: actor.guestId };
-    const displayName = await activityActorName(tx, poll.id, actor);
+    const displayName = await activityActorName(tx, poll, actor);
     if (input.interested) await tx.timePollActivityInterest.upsert({
       where: typeof actor === "string" ? { ideaId_userId: { ideaId: option.id, userId: actor } } : { ideaId_guestId: { ideaId: option.id, guestId: actor.guestId } },
       create: { ideaId: option.id, ...own, displayName }, update: {},
@@ -529,9 +535,13 @@ export async function savePollPreferences(token: string, actor: TimePollActor, i
     const config = readPollCollaboration(poll?.collaboration);
     if (!poll || !config || timePollPhase(poll) !== "COLLECTING" || config.finalized) throw new TimePollError(409, "Preferences are closed for this plan.");
     if (input.slotIds !== undefined && (!config.time || poll.planningMode === "FIXED")) throw new TimePollError(409, "The time is already set for this plan.");
+    // Legacy clients replace both open groups. New clients declare which
+    // groups they edited, including an explicit clear of a single group.
+    const kinds = input.optionKinds ?? (["ACTIVITY", "LOCATION"] as PollOptionKind[]).filter(kind => pollOptionIsOpen(config, kind));
+    if (kinds.some(kind => !pollOptionIsOpen(config, kind))) throw new TimePollError(422, "Choose open options from this plan.");
     const optionIds = [...new Set(input.optionIds)];
     const options = await tx.timePollActivityIdea.findMany({ where: { pollId: poll.id, id: { in: optionIds } }, select: { id: true, kind: true, userId: true } });
-    if (options.length !== optionIds.length || options.some(option => !pollOptionIsOpen(config, option.kind as PollOptionKind))) throw new TimePollError(422, "Choose open options from this plan.");
+    if (options.length !== optionIds.length || options.some(option => !kinds.includes(option.kind as PollOptionKind))) throw new TimePollError(422, "Choose open options from this plan.");
     if (await hasPlanningBlock(tx, [poll.creatorId, accountId(actor), ...options.map(option => option.userId)].filter((id): id is string => id !== null))) throw new TimePollError(404, "Plan unavailable.");
     const slotIds = input.slotIds === undefined ? undefined : [...new Set(input.slotIds)].sort((a, b) => a - b);
     if (slotIds !== undefined) {
@@ -540,10 +550,9 @@ export async function savePollPreferences(token: string, actor: TimePollActor, i
       if (accountId(actor) !== poll.creatorId && !poll.responses.some(r => isActor(r, actor))
         && poll.responses.filter(r => r.userId !== poll.creatorId).length >= (poll.expectedCount ?? 20) - 1) throw new TimePollError(409, "This plan's participant list is full.");
     }
-    const displayName = await activityActorName(tx, poll.id, actor);
+    const displayName = await activityActorName(tx, poll, actor);
     const own = typeof actor === "string" ? { userId: actor } : { guestId: actor.guestId };
-    const kinds = [config.activity ? "ACTIVITY" : null, config.location ? "LOCATION" : null].filter((kind): kind is PollOptionKind => kind !== null);
-    await tx.timePollActivityInterest.deleteMany({ where: { ...own, idea: { pollId: poll.id, kind: { in: kinds } } } });
+    if (kinds.length) await tx.timePollActivityInterest.deleteMany({ where: { ...own, idea: { pollId: poll.id, kind: { in: kinds } } } });
     for (const ideaId of optionIds) await tx.timePollActivityInterest.create({ data: { ideaId, ...own, displayName } });
     if (slotIds !== undefined) await tx.timePollResponse.upsert({
       where: typeof actor === "string" ? { pollId_userId: { pollId: poll.id, userId: actor } } : { pollId_guestId: { pollId: poll.id, guestId: actor.guestId } },

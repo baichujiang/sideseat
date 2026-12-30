@@ -23669,6 +23669,10 @@ internal enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/SaveTimePollResponseRequest`.
         internal struct SaveTimePollResponseRequest: Codable, Hashable, Sendable {
+            /// Use the latest existing participant name when saving availability. The supplied name remains a fallback for first participation.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveTimePollResponseRequest/preserveDisplayName`.
+            internal var preserveDisplayName: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/SaveTimePollResponseRequest/displayName`.
             internal var displayName: Swift.String
             /// - Remark: Generated from `#/components/schemas/SaveTimePollResponseRequest/slotIds`.
@@ -23676,21 +23680,29 @@ internal enum Components {
             /// Creates a new `SaveTimePollResponseRequest`.
             ///
             /// - Parameters:
+            ///   - preserveDisplayName: Use the latest existing participant name when saving availability. The supplied name remains a fallback for first participation.
             ///   - displayName:
             ///   - slotIds:
             internal init(
+                preserveDisplayName: Swift.Bool? = nil,
                 displayName: Swift.String,
                 slotIds: [Swift.Int]
             ) {
+                self.preserveDisplayName = preserveDisplayName
                 self.displayName = displayName
                 self.slotIds = slotIds
             }
             internal enum CodingKeys: String, CodingKey {
+                case preserveDisplayName
                 case displayName
                 case slotIds
             }
             internal init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.preserveDisplayName = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .preserveDisplayName
+                )
                 self.displayName = try container.decode(
                     Swift.String.self,
                     forKey: .displayName
@@ -23700,6 +23712,7 @@ internal enum Components {
                     forKey: .slotIds
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "preserveDisplayName",
                     "displayName",
                     "slotIds"
                 ])
@@ -24276,6 +24289,19 @@ internal enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/SaveTimePollPreferencesRequest`.
         internal struct SaveTimePollPreferencesRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SaveTimePollPreferencesRequest/OptionKindsPayload`.
+            internal enum OptionKindsPayloadPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case activity = "ACTIVITY"
+                case location = "LOCATION"
+            }
+            /// Replace choices only in these open groups. Omit to replace all open groups. An empty array keeps all groups unchanged.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveTimePollPreferencesRequest/optionKinds`.
+            internal typealias OptionKindsPayload = [Components.Schemas.SaveTimePollPreferencesRequest.OptionKindsPayloadPayload]
+            /// Replace choices only in these open groups. Omit to replace all open groups. An empty array keeps all groups unchanged.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SaveTimePollPreferencesRequest/optionKinds`.
+            internal var optionKinds: Components.Schemas.SaveTimePollPreferencesRequest.OptionKindsPayload?
             /// - Remark: Generated from `#/components/schemas/SaveTimePollPreferencesRequest/optionIds`.
             internal var optionIds: [Swift.String]
             /// Omit to preserve availability. Send an empty array to report no availability.
@@ -24285,21 +24311,29 @@ internal enum Components {
             /// Creates a new `SaveTimePollPreferencesRequest`.
             ///
             /// - Parameters:
+            ///   - optionKinds: Replace choices only in these open groups. Omit to replace all open groups. An empty array keeps all groups unchanged.
             ///   - optionIds:
             ///   - slotIds: Omit to preserve availability. Send an empty array to report no availability.
             internal init(
+                optionKinds: Components.Schemas.SaveTimePollPreferencesRequest.OptionKindsPayload? = nil,
                 optionIds: [Swift.String],
                 slotIds: [Swift.Int]? = nil
             ) {
+                self.optionKinds = optionKinds
                 self.optionIds = optionIds
                 self.slotIds = slotIds
             }
             internal enum CodingKeys: String, CodingKey {
+                case optionKinds
                 case optionIds
                 case slotIds
             }
             internal init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.optionKinds = try container.decodeIfPresent(
+                    Components.Schemas.SaveTimePollPreferencesRequest.OptionKindsPayload.self,
+                    forKey: .optionKinds
+                )
                 self.optionIds = try container.decode(
                     [Swift.String].self,
                     forKey: .optionIds
@@ -24309,6 +24343,7 @@ internal enum Components {
                     forKey: .slotIds
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "optionKinds",
                     "optionIds",
                     "slotIds"
                 ])
@@ -24789,10 +24824,12 @@ internal enum Components {
                 case data
             }
         }
+        /// Send only edited fields. Omit a field to preserve it. An empty location removes the location.
+        ///
         /// - Remark: Generated from `#/components/schemas/UpdateTimePollDetailsRequest`.
         internal struct UpdateTimePollDetailsRequest: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/UpdateTimePollDetailsRequest/title`.
-            internal var title: Swift.String
+            internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/UpdateTimePollDetailsRequest/location`.
             internal var location: Swift.String?
             /// Creates a new `UpdateTimePollDetailsRequest`.
@@ -24801,7 +24838,7 @@ internal enum Components {
             ///   - title:
             ///   - location:
             internal init(
-                title: Swift.String,
+                title: Swift.String? = nil,
                 location: Swift.String? = nil
             ) {
                 self.title = title
@@ -24813,7 +24850,7 @@ internal enum Components {
             }
             internal init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.title = try container.decode(
+                self.title = try container.decodeIfPresent(
                     Swift.String.self,
                     forKey: .title
                 )

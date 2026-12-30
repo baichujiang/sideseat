@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { ReportReason } from "@prisma/client";
-import { pollOptionInterestSchema, pollPreferencesSchema, suggestPollOptionSchema } from "../../lib/time-polls/domain";
+import { pollOptionInterestSchema, pollPreferencesSchema, suggestPollOptionSchema, saveTimePollResponseSchema, updateTimePollDetailsSchema } from "../../lib/time-polls/domain";
 import { weeklyPlanChange } from "../../lib/time-polls/weekly-plan";
 
 const spec = JSON.parse(readFileSync(new URL("../../openapi/v1.json", import.meta.url), "utf8"));
@@ -54,8 +54,25 @@ test("authenticated collaborative updates accept the domain request fields and r
   }
   assert.deepEqual(schemas.SuggestTimePollOptionRequest.properties.kind.enum, suggestPollOptionSchema.shape.kind.options);
   assert.deepEqual(schemas.SaveTimePollPreferencesRequest.required, ["optionIds"]);
+  assert.deepEqual(schemas.SaveTimePollPreferencesRequest.properties.optionKinds.items.enum, ["ACTIVITY", "LOCATION"]);
+  assert.equal(schemas.SaveTimePollPreferencesRequest.properties.optionKinds.maxItems, 2);
   assert.equal(schemas.SaveTimePollPreferencesRequest.properties.slotIds.maxItems, 3100);
   assert.equal(schemas.TimePoll.properties.collaboration.$ref, "#/components/schemas/TimePollCollaboration");
+});
+
+test("editing plan details requires a change and availability can keep a newer participant name", () => {
+  const details = schemas.UpdateTimePollDetailsRequest;
+  assert.equal(details.additionalProperties, false);
+  assert.equal(details.minProperties, 1);
+  assert.equal(details.required, undefined);
+  for (const invalid of [{}, { title: " " }, { location: null }, { title: "Chess", extra: true }]) {
+    assert.equal(updateTimePollDetailsSchema.safeParse(invalid).success, false);
+  }
+  assert.deepEqual(updateTimePollDetailsSchema.parse({ location: " " }), { location: "" });
+  assert.deepEqual(updateTimePollDetailsSchema.parse({ title: " Chess " }), { title: "Chess" });
+  assert.deepEqual(schemas.SaveTimePollResponseRequest.required, ["displayName", "slotIds"]);
+  assert.equal(schemas.SaveTimePollResponseRequest.properties.preserveDisplayName.type, "boolean");
+  assert.equal(saveTimePollResponseSchema.safeParse({ displayName: "Jo", slotIds: [], preserveDisplayName: true }).success, true);
 });
 
 test("weekly drafts are account-scoped and expose no prior participants or answers", () => {

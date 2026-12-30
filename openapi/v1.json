@@ -24664,6 +24664,10 @@
           "slotIds"
         ],
         "properties": {
+          "preserveDisplayName": {
+            "type": "boolean",
+            "description": "Use the latest existing participant name when saving availability. The supplied name remains a fallback for first participation."
+          },
           "displayName": {
             "type": "string",
             "minLength": 1,
@@ -24948,6 +24952,18 @@
           "optionIds"
         ],
         "properties": {
+          "optionKinds": {
+            "type": "array",
+            "description": "Replace choices only in these open groups. Omit to replace all open groups. An empty array keeps all groups unchanged.",
+            "maxItems": 2,
+            "items": {
+              "type": "string",
+              "enum": [
+                "ACTIVITY",
+                "LOCATION"
+              ]
+            }
+          },
           "optionIds": {
             "type": "array",
             "items": {
@@ -25208,9 +25224,8 @@
       "UpdateTimePollDetailsRequest": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "title"
-        ],
+        "minProperties": 1,
+        "description": "Send only edited fields. Omit a field to preserve it. An empty location removes the location.",
         "properties": {
           "title": {
             "type": "string",

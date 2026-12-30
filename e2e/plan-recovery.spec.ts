@@ -536,6 +536,205 @@ for (const scenario of ["owner", "guest", "guest with unchanged location", "gues
   });
 }
 
+type GuestPreferences = { token: string; path: string; viewerId: string; ids: Record<string, string> };
+const preferenceTest = test.extend<{ guestPlan: GuestPreferences }>({
+  guestPlan: async ({ baseURL, page, request }, runGuestPlan) => {
+    assertLocalTestDatabase();
+    expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);
+    const db = new PrismaClient();
+    const username = "planqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
+    let creatorId: string | undefined;
+    try {
+      const signup = await request.post("/api/auth/signup", { data: {
+        username, password: `QA-${randomUUID()}!`, displayName: "主办人",
+        school: "TUM", studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+      } });
+      expect(signup.status()).toBe(201);
+      const { userId, accessToken } = (await signup.json()).data;
+      creatorId = userId;
+      const create = await request.post("/api/v1/time-polls", {
+        headers: { Authorization: "Bearer " + accessToken, "Idempotency-Key": randomUUID() },
+        data: {
+          title: "球局", timeZone: "Europe/Berlin", startMinute: 540, endMinute: 720,
+          dates: [new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10)],
+          collaboration: {
+            activity: true, location: true, time: true, activityType: "", activityOptions: ["网球", "羽球"], locationOptions: ["北区", "南区"],
+          },
+        },
+      });
+      expect(create.status()).toBe(201);
+      const { token } = (await create.json()).data;
+      const path = "/api/public/time-polls/" + token;
+      const joined = await page.request.post(path + "/participant", { data: { displayName: "小安" } });
+      expect(joined.ok()).toBe(true);
+      const { viewerId, collaboration } = (await joined.json()).data;
+      const ids = Object.fromEntries(collaboration.options.map((option: { value: string; id: string }) => [option.value, option.id]));
+      await runGuestPlan({ token, path, viewerId, ids });
+    } finally {
+      if (creatorId) await db.user.deleteMany({ where: { id: creatorId, username } });
+      await db.$disconnect();
+    }
+  },
+});
+
+for (const update of ["refresh", "reload"]) for (const edit of ["location", "time"]) {
+  preferenceTest(`a guest editing only ${edit} preserves the other device’s response on ${update}`, async ({ page, guestPlan }) => {
+    const { token, path, viewerId, ids } = guestPlan;
+    const placeId = ids["南区"];
+    await page.goto("/time-polls/" + token);
+    const place = page.getByRole("button", { name: /南区/ });
+    const time = page.getByTestId("time-poll-cell-2");
+    const submit = page.getByTestId("availability-submit");
+    await (edit === "location" ? place : time).click();
+
+    // A second device has the same guest identity, but no access to this draft.
+    const remote = await page.request.post(path + "/preferences", { data: {
+      participantId: viewerId,
+      ...(edit === "location" ? { optionIds: [], slotIds: [2, 3] } : { optionIds: [placeId] }),
+    } });
+    expect(remote.ok()).toBe(true);
+    if (update === "reload") await page.reload();
+    else await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(time).toHaveAttribute("aria-pressed", "true");
+    await expect(place).toHaveAttribute("aria-pressed", "true");
+    const sent = page.waitForRequest(r => r.url().endsWith(path + "/preferences") && r.method() === "POST");
+    await submit.click();
+    const body = (await sent).postDataJSON();
+    if (edit === "location") {
+      expect(body.optionKinds).toEqual(["LOCATION"]);
+      expect(body.optionIds).toEqual([placeId]);
+      expect(body).not.toHaveProperty("slotIds");
+    } else {
+      expect(body).toMatchObject({ optionKinds: [], optionIds: [], slotIds: [2, 3] });
+    }
+    await expect(page.getByText("已提交选择", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(submit).toBeDisabled();
+    await expect(time).toHaveAttribute("aria-pressed", "true");
+    await expect(place).toHaveAttribute("aria-pressed", "true");
+    const current = (await (await page.request.get(path)).json()).data;
+    expect(current).toMatchObject({ didRespond: true, mySlotIds: [2, 3] });
+    expect(current.collaboration.options).toContainEqual(
+      expect.objectContaining({ id: placeId, interestedBy: expect.arrayContaining([expect.objectContaining({ isMe: true })]) }),
+    );
+  });
+}
+
+for (const kind of ["ACTIVITY", "LOCATION"]) {
+  preferenceTest(`a guest clearing only ${kind} preserves another device’s choices`, async ({ page, guestPlan }) => {
+    const { token, path, viewerId, ids } = guestPlan;
+    const activity = kind === "ACTIVITY";
+    const chosen = page.getByRole("button", { name: activity ? /网球/ : /北区/ });
+    const other = page.getByRole("button", { name: activity ? /南区/ : /羽球/ });
+    const submit = page.getByTestId("availability-submit");
+    for (const update of ["refresh", "reload", "before refresh"]) {
+      // The original client sends both groups. A fresh client clears exactly one.
+      const initial = await page.request.post(path + "/preferences", { data: {
+        participantId: viewerId, optionIds: [ids["网球"], ids["北区"]], slotIds: [2, 3],
+      } });
+      expect(initial.ok()).toBe(true);
+      await page.goto("/time-polls/" + token);
+      await expect(chosen).toHaveAttribute("aria-pressed", "true");
+      await chosen.click();
+      const remote = await page.request.post(path + "/preferences", { data: {
+        participantId: viewerId, optionIds: activity ? [ids["网球"], ids["南区"]] : [ids["羽球"], ids["北区"]],
+      } });
+      expect(remote.ok()).toBe(true);
+      if (update === "reload") await page.reload();
+      if (update === "refresh") await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      if (update !== "before refresh") await expect(other).toHaveAttribute("aria-pressed", "true");
+      await expect(chosen).toHaveAttribute("aria-pressed", "false");
+      const sent = page.waitForRequest(r => r.url().endsWith(path + "/preferences") && r.method() === "POST");
+      await submit.click();
+      const body = (await sent).postDataJSON();
+      expect(body).toMatchObject({ optionKinds: [kind], optionIds: [] });
+      expect(body).not.toHaveProperty("slotIds");
+      await expect(page.getByText("已提交选择", { exact: true })).toBeVisible();
+      await page.reload();
+      await expect(submit).toBeDisabled();
+      await expect(chosen).toHaveAttribute("aria-pressed", "false");
+      await expect(other).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("time-poll-cell-2")).toHaveAttribute("aria-pressed", "true");
+    }
+  });
+}
+
+preferenceTest("a matching refresh retires a lost guest receipt but not an unsent empty draft", async ({ page, guestPlan }) => {
+  const { token, path, viewerId, ids } = guestPlan;
+  await page.goto("/time-polls/" + token);
+  const time = page.getByTestId("time-poll-cell-2");
+  const submit = page.getByTestId("availability-submit");
+  await page.getByRole("button", { name: /北区/ }).click();
+  await time.click();
+  await page.route("**" + path + "/preferences", async route => {
+    const committed = await route.fetch();
+    expect(committed.ok()).toBe(true);
+    await route.abort();
+  }, { times: 1 });
+  await submit.click();
+  await expect(page.getByText("提交失败，选择仍保留", { exact: true })).toBeVisible();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText("已提交选择", { exact: true })).toBeVisible();
+  await expect(submit).toBeDisabled();
+
+  const saveElsewhere = async (slotIds: number[]) => {
+    const response = await page.request.post(path + "/preferences", { data: {
+      participantId: viewerId, optionIds: [ids["南区"]], slotIds,
+    } });
+    expect(response.ok()).toBe(true);
+  };
+  await saveElsewhere([0, 1]);
+  await page.reload();
+  await expect(page.getByRole("button", { name: /南区/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: /北区/ })).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("time-poll-cell-0")).toHaveAttribute("aria-pressed", "true");
+  await expect(time).toHaveAttribute("aria-pressed", "false");
+  await expect(submit).toBeDisabled();
+
+  // Matching values alone cannot acknowledge a local edit that was never sent.
+  await page.getByRole("button", { name: "这些时间都不行", exact: true }).click();
+  await saveElsewhere([]);
+  await page.reload();
+  await expect(submit).toBeEnabled();
+  await saveElsewhere([2, 3]);
+  await page.reload();
+  await expect(time).toHaveAttribute("aria-pressed", "false");
+  await expect(submit).toBeEnabled();
+});
+
+preferenceTest("empty first preferences and an older explicit clear have different meanings", async ({ page, guestPlan }) => {
+  const { token, path, viewerId, ids } = guestPlan;
+  await page.goto("/time-polls/" + token);
+  const submit = page.getByTestId("availability-submit");
+  const sent = page.waitForRequest(r => r.url().endsWith(path + "/preferences") && r.method() === "POST");
+  await submit.click();
+  expect((await sent).postDataJSON()).toMatchObject({ optionKinds: [], optionIds: [] });
+  await expect(page.getByText("已提交选择", { exact: true })).toBeVisible();
+  expect((await (await page.request.get(path)).json()).data).toMatchObject({ preferenceSubmitted: true, didRespond: false });
+  const remote = await page.request.post(path + "/preferences", { data: {
+    participantId: viewerId, optionIds: [ids["网球"], ids["北区"]], slotIds: [2, 3],
+  } });
+  expect(remote.ok()).toBe(true);
+  // A v1 draft predating scoped choices contains an explicit empty option set,
+  // but no edit to the stored time snapshot.
+  await page.evaluate(({ token, viewerId }) => {
+    localStorage.setItem("sideseat:availability-draft:v1:" + encodeURIComponent(token) + ":" + encodeURIComponent(viewerId),
+      JSON.stringify({ version: 1, slotIds: [], availabilityEdited: false, optionIds: [] }));
+  }, { token, viewerId });
+  await page.reload();
+  await expect(page.getByTestId("time-poll-cell-2")).toHaveAttribute("aria-pressed", "true");
+  for (const name of [/网球/, /北区/]) await expect(page.getByRole("button", { name })).toHaveAttribute("aria-pressed", "false");
+  const clear = page.waitForRequest(r => r.url().endsWith(path + "/preferences") && r.method() === "POST");
+  await submit.click();
+  const body = (await clear).postDataJSON();
+  expect(body).toMatchObject({ optionKinds: ["ACTIVITY", "LOCATION"], optionIds: [] });
+  expect(body).not.toHaveProperty("slotIds");
+  await expect(page.getByText("已提交选择", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(submit).toBeDisabled();
+  await expect(page.getByTestId("time-poll-cell-2")).toHaveAttribute("aria-pressed", "true");
+});
+
 test("an anonymous tab never writes into another tab’s newly created guest", async ({ baseURL, browser, request }) => {
   assertLocalTestDatabase();
   expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);

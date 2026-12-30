@@ -21,6 +21,7 @@ import { ActivityIdeas } from "@/components/time-polls/activity-ideas";
 import { PlanSafety } from "@/components/time-polls/plan-safety";
 import { SafetyActions } from "./safety-actions";
 import { CollaborationOptions, ownCollaborationChoices } from "@/components/time-polls/collaboration-options";
+import { choiceDraft, choiceDraftMatches, readChoiceDraft, restoreChoiceDraft, type ChoiceDraft } from "@/lib/time-polls/choice-draft";
 import { ActivityCreateEditor } from "./activity-create-editor";
 import { WeeklyPlanList, WeeklyPlanEntry } from "./weekly-plan";
 import { CollaborativeFinalFields } from "./collaboration-final-fields";
@@ -479,6 +480,17 @@ export function PlanDetailPage({ token }: { token: string }) {
     </>
   );
 }
+// A reply to this tab must never remove or mark a newer draft in another tab.
+function replacePlanDraft(key: string, previous: string, next?: string) {
+  try {
+    if (localStorage.getItem(key) !== previous) return;
+    if (next === undefined) localStorage.removeItem(key);
+    else localStorage.setItem(key, next);
+  } catch {
+    // Keep the in-memory draft until the server confirms the submission.
+  }
+}
+
 function PollWorkspace({
   poll,
   reload,
@@ -492,37 +504,53 @@ function PollWorkspace({
   const isCollaboration = !!poll.collaboration;
   const initialSlots = useRef(poll.slots);
   const draftKey = `sideseat:web:availability:${user.id}:${poll.token}`;
-  const [selected, setSelected] = useState<number[]>(poll.mySlotIds),
-    [dirty, setDirty] = useState(false),
-    [restoredDraftKey, setRestoredDraftKey] = useState<string | null>(null),
-    [busy, setBusy] = useState(false),
+  const [timeEdit, setTimeEdit] = useState<{ ids: number[]; raw: string; pending: boolean } | null>(null);
+  const selected = timeEdit?.ids ?? poll.mySlotIds;
+  const dirty = timeEdit !== null;
+  const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
   const [showFinal, setShowFinal] = useState(false),
     [showShare, setShowShare] = useState(poll.isOwner && search.get("share") === "1"),
     [confirm, setConfirm] = useState<"cancel" | "delete" | null>(null),
-    [edit, setEdit] = useState(false);
+    [edit, setEdit] = useState<{ title: string; location: string } | null>(null);
   useEffect(() => {
     if (search.get("share") !== "1") return;
     const params = new URLSearchParams(search.toString()); params.delete("share");
     router.replace(`/web/plans/${poll.token}${params.size ? "?" + params : ""}`, { scroll: false });
   }, [search, router, poll.token]);
   const choiceKey = `sideseat:web:choices:v1:${user.id}:${poll.token}`;
-  const initialOptions = useRef(poll.collaboration?.options ?? []);
-  const [choiceIds, setChoiceIds] = useState<string[]>(() => ownCollaborationChoices(poll));
-  const [choiceDirty, setChoiceDirty] = useState(false);
-  const [choicesReady, setChoicesReady] = useState(false);
+  const [choiceEdit, setChoiceEdit] = useState<{ draft: ChoiceDraft; raw: string; pending: boolean } | null>(null);
+  const options = poll.collaboration?.options ?? [];
+  const savedChoices = ownCollaborationChoices(poll);
+  const choiceIds = restoreChoiceDraft(options, savedChoices, choiceEdit?.draft ?? null);
+  const pendingChoices = choiceDraft(options, choiceIds, savedChoices);
+  const choiceDirty = pendingChoices.optionKinds.length > 0;
+  const alreadySubmitted = poll.didRespond || (isCollaboration && (poll.preferenceSubmitted || savedChoices.length > 0 || poll.invitations.some(person => person.isMe)));
   useEffect(() => {
     try {
       const raw = localStorage.getItem(choiceKey);
-      if (raw) { const draft = JSON.parse(raw); if (draft.version === 1 && Array.isArray(draft.ids) && draft.ids.every((id: unknown) => typeof id === "string")) { const valid = new Set(initialOptions.current.map(option => option.id)); setChoiceIds(draft.ids.filter((id: string) => valid.has(id))); setChoiceDirty(true); } }
+      const value = raw && JSON.parse(raw);
+      const draft = readChoiceDraft(value);
+      setChoiceEdit(raw && draft ? { draft, raw, pending: value.pending === true } : null);
     } catch { setError("浏览器无法恢复选择草稿，请保持页面打开并手动提交。"); }
-    setChoicesReady(true);
   }, [choiceKey]);
-  useEffect(() => { if (choicesReady && !choiceDirty) setChoiceIds(ownCollaborationChoices(poll)); }, [choicesReady, choiceDirty, poll]);
-  function chooseOptions(ids: string[]) {
-    const next = [...new Set(ids)].sort(); setChoiceIds(next); setChoiceDirty(true); setNotice("");
-    try { localStorage.setItem(choiceKey, JSON.stringify({ version: 1, ids: next })); }
+  useEffect(() => {
+    if (choiceEdit?.pending && alreadySubmitted &&
+        choiceDraftMatches(poll.collaboration?.options ?? [], ownCollaborationChoices(poll), choiceEdit.draft)) {
+      replacePlanDraft(choiceKey, choiceEdit.raw);
+      setChoiceEdit(null);
+    }
+  }, [choiceEdit, choiceKey, alreadySubmitted, poll]);
+  function chooseOptions(ids: string[], source = poll) {
+    const draft = choiceDraft(source.collaboration?.options ?? [], ids, ownCollaborationChoices(source));
+    const raw = JSON.stringify({ version: 1, ...draft, editId: crypto.randomUUID() });
+    setChoiceEdit(draft.optionKinds.length ? { draft, raw, pending: false } : null);
+    setNotice("");
+    try {
+      if (draft.optionKinds.length) localStorage.setItem(choiceKey, raw);
+      else if (choiceEdit && localStorage.getItem(choiceKey) === choiceEdit.raw) localStorage.removeItem(choiceKey);
+    }
     catch { setError("此浏览器无法保留选择草稿，离开前请手动提交。"); }
   }
   const [openInviteLink, setOpenInviteLink] = useState(true),
@@ -551,7 +579,9 @@ function PollWorkspace({
     try {
       const raw = localStorage.getItem(draftKey);
       if (raw) {
-        const ids: unknown = JSON.parse(raw);
+        const value = JSON.parse(raw);
+        // The original format was the array alone.
+        const ids: unknown = Array.isArray(value) ? value : value?.version === 1 ? value.ids : null;
         if (
           Array.isArray(ids) &&
           ids.every(
@@ -560,26 +590,31 @@ function PollWorkspace({
               initialSlots.current.some((slot) => slot.id === id),
           )
         ) {
-          setSelected(ids);
-          setDirty(true);
-          setNotice("草稿已恢复，尚未提交。");
+          setTimeEdit({ ids, raw, pending: value.pending === true });
+          if (!value.pending) setNotice("草稿已恢复，尚未提交。");
         }
       }
     } catch {
       setError("浏览器无法读取草稿，请保持页面打开并手动提交。");
-    } finally {
-      setRestoredDraftKey(draftKey);
     }
   }, [draftKey]); // one account + plan, never shared across accounts
   useEffect(() => {
-    if (restoredDraftKey === draftKey && !dirty) setSelected(poll.mySlotIds);
-  }, [draftKey, restoredDraftKey, poll.mySlotIds, dirty]);
+    if (timeEdit?.pending && poll.didRespond && timeEdit.ids.join() === poll.mySlotIds.join()) {
+      replacePlanDraft(draftKey, timeEdit.raw);
+      setTimeEdit(null);
+    }
+  }, [draftKey, timeEdit, poll.mySlotIds, poll.didRespond]);
   function choose(ids: number[]) {
-    setSelected(ids);
-    setDirty(true);
     setNotice("");
+    if (!timeEdit?.pending && poll.didRespond && ids.join() === poll.mySlotIds.join()) {
+      if (timeEdit) replacePlanDraft(draftKey, timeEdit.raw);
+      setTimeEdit(null);
+      return;
+    }
+    const raw = JSON.stringify({ version: 1, ids, editId: crypto.randomUUID() });
+    setTimeEdit({ ids, raw, pending: false });
     try {
-      localStorage.setItem(draftKey, JSON.stringify(ids));
+      localStorage.setItem(draftKey, raw);
     } catch {
       setError("此浏览器无法保留草稿，离开前请手动提交。");
     }
@@ -609,21 +644,26 @@ function PollWorkspace({
     }
   }
   async function submit() {
+    // An interrupted response may still have committed. Mark only what this
+    // request sends, so a later server read can resolve that uncertainty.
+    const submittedTime = timeEdit && (!isCollaboration || poll.collaboration?.time)
+      ? JSON.stringify({ version: 1, ids: selected, pending: true, editId: crypto.randomUUID() }) : null;
+    const submittedChoices = choiceEdit && choiceDirty
+      ? JSON.stringify({ version: 1, ...pendingChoices, pending: true, editId: crypto.randomUUID() }) : null;
+    if (timeEdit && submittedTime) {
+      replacePlanDraft(draftKey, timeEdit.raw, submittedTime);
+      setTimeEdit({ ids: selected, raw: submittedTime, pending: true });
+    }
+    if (choiceEdit && submittedChoices) {
+      replacePlanDraft(choiceKey, choiceEdit.raw, submittedChoices);
+      setChoiceEdit({ draft: pendingChoices, raw: submittedChoices, pending: true });
+    }
     const result = isCollaboration
-      ? await action("/preferences", "POST", { optionIds: choiceIds, ...(dirty && poll.collaboration?.time ? { slotIds: selected } : {}) })
-      : await action("/response", "PUT", { displayName: poll.myDisplayName || user.nickname || user.username, slotIds: selected });
+      ? await action("/preferences", "POST", { ...pendingChoices, ...(dirty && poll.collaboration?.time ? { slotIds: selected } : {}) })
+      : await action("/response", "PUT", { displayName: poll.myDisplayName || user.nickname || user.username, preserveDisplayName: true, slotIds: selected });
     if (result) {
-      setDirty(false); setChoiceDirty(false);
-      try {
-        // Only clear the choices this tab actually sent. Another tab may
-        // have saved a different place or an explicit empty time selection.
-        if (dirty && localStorage.getItem(draftKey) === JSON.stringify(selected)) localStorage.removeItem(draftKey);
-        if (choiceDirty && localStorage.getItem(choiceKey) === JSON.stringify({ version: 1, ids: choiceIds })) {
-          localStorage.removeItem(choiceKey);
-        }
-      } catch {
-        /* server acknowledgement remains authoritative */
-      }
+      if (submittedTime) { replacePlanDraft(draftKey, submittedTime); setTimeEdit(null); }
+      if (submittedChoices) { replacePlanDraft(choiceKey, submittedChoices); setChoiceEdit(null); }
       setNotice("");
       if (!isCollaboration && poll.isOwner && !poll.didRespond) setShowShare(true);
       if (isCollaboration) setNotice("选择已提交。");
@@ -692,7 +732,7 @@ function PollWorkspace({
           <button
             className={isCollaboration && poll.phase !== "COLLECTING" ? "sw-text-button" : "sw-icon-button"}
             aria-label={isCollaboration && poll.phase !== "COLLECTING" ? "取消计划" : "编辑计划"}
-            onClick={() => isCollaboration && poll.phase !== "COLLECTING" ? setConfirm("cancel") : setEdit(true)}
+            onClick={() => isCollaboration && poll.phase !== "COLLECTING" ? setConfirm("cancel") : setEdit({ title: poll.title, location: poll.location ?? "" })}
           >
             {isCollaboration && poll.phase !== "COLLECTING" ? "取消计划" : "···"}
           </button>
@@ -746,7 +786,10 @@ function PollWorkspace({
           {isCollaboration && poll.phase === "COLLECTING" ? <CollaborationOptions poll={poll} selected={choiceIds} onChange={chooseOptions} disabled={busy} language="zh-CN" onSuggest={async (kind, value) => {
             const result = await action("/options", "POST", { kind, value });
             const added = result?.collaboration?.options.find(option => option.kind === kind && option.value === value && option.isMine);
-            if (added) chooseOptions([...choiceIds, added.id]);
+            if (added && result) {
+              const latest = restoreChoiceDraft(result.collaboration?.options ?? [], ownCollaborationChoices(result), choiceEdit?.draft ?? null);
+              chooseOptions([...latest, added.id], result);
+            }
             return !!result;
           }} /> : null}
           {!isCollaboration && poll.activitySelection ? (
@@ -814,7 +857,7 @@ function PollWorkspace({
                 </p>
                 <button
                   className={"sw-button " + (isCollaboration && poll.isOwner ? "" : "sw-primary")}
-                  disabled={busy || (!dirty && !choiceDirty && (poll.didRespond || (isCollaboration && poll.invitations.some(person => person.isMe))))}
+                  disabled={busy || (!dirty && !choiceDirty && alreadySubmitted)}
                   onClick={() => void submit()}
                 >
                   {busy
@@ -829,7 +872,7 @@ function PollWorkspace({
               </div>
             </>
           ) : null}
-          {isCollaboration && !poll.collaboration?.time && poll.phase === "COLLECTING" ? <div className="sw-poll-submit"><span className="sw-muted">{choiceDirty ? "选择尚未提交" : "未选择的项目视为未表态"}</span><button className="sw-button" disabled={busy || (!choiceDirty && poll.invitations.some(person => person.isMe))} onClick={() => void submit()}>提交我的选择</button></div> : null}
+          {isCollaboration && !poll.collaboration?.time && poll.phase === "COLLECTING" ? <div className="sw-poll-submit"><span className="sw-muted">{choiceDirty ? "选择尚未提交" : "未选择的项目视为未表态"}</span><button className="sw-button" disabled={busy || (!choiceDirty && alreadySubmitted)} onClick={() => void submit()}>提交我的选择</button></div> : null}
           {!poll.isOwner &&
           !closed &&
           ["INVITING", "CONFIRMED"].includes(poll.phase) ? (
@@ -1187,22 +1230,25 @@ function PollWorkspace({
         </InvitationEditor>
       ) : null}
       {edit ? (
-        <Modal title="编辑计划" onClose={() => setEdit(false)}>
+        <Modal title="编辑计划" onClose={() => setEdit(null)}>
           <form
             onSubmit={async (event) => {
               event.preventDefault();
               const data = new FormData(event.currentTarget);
-              const result = await action("/details", "PATCH", {
-                title: data.get("title"),
-                location: data.get("location"),
-              });
-              if (result) setEdit(false);
+              const title = String(data.get("title") ?? "").trim();
+              const location = String(data.get("location") ?? "").trim();
+              if (!title) { setError("请填写计划名称。"); return; }
+              const changes = {
+                ...(title !== edit.title ? { title } : {}),
+                ...(location !== edit.location ? { location } : {}),
+              };
+              if (!Object.keys(changes).length || await action("/details", "PATCH", changes)) setEdit(null);
             }}
           >
             <Field label="计划名称">
               <input
                 name="title"
-                defaultValue={poll.title}
+                defaultValue={edit.title}
                 required
                 maxLength={120}
               />
@@ -1210,7 +1256,7 @@ function PollWorkspace({
             <Field label="地点（选填）">
               <input
                 name="location"
-                defaultValue={poll.location ?? ""}
+                defaultValue={edit.location}
                 maxLength={200}
               />
             </Field>
@@ -1220,7 +1266,7 @@ function PollWorkspace({
                 className="sw-button sw-danger"
                 type="button"
                 onClick={() => {
-                  setEdit(false);
+                  setEdit(null);
                   setConfirm(poll.invitationVersion > 0 ? "cancel" : "delete");
                 }}
               >

@@ -17,6 +17,77 @@ const url = process.env.DATABASE_URL;
 const local = !!url && ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
 const origin = "http://localhost";
 
+test("saving or clearing one choice group leaves the other group intact", { skip: !local }, async t => {
+  const { createTimePoll, savePollPreferences, renameTimePollParticipant } = await import("../../lib/api/v1/time-poll-service");
+  const db = new PrismaClient();
+  const owner = await db.user.create({ data: { username: "test_choices_" + randomUUID().slice(0, 8), hashedPassword: "unused" } });
+  t.after(async () => {
+    await db.user.delete({ where: { id: owner.id } });
+    await db.$disconnect();
+  });
+  const { token, collaboration } = await createTimePoll(owner.id, {
+    title: "Meet up", timeZone: "UTC", dates: [new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10)],
+    startMinute: 540, endMinute: 720,
+    collaboration: { time: true, location: true, activity: true, activityOptions: ["Study"], locationOptions: ["Library"] },
+  }, origin);
+  const activity = collaboration!.options.find(x => x.kind === "ACTIVITY")!.id;
+  const place = collaboration!.options.find(x => x.kind === "LOCATION")!.id;
+  const save = (optionIds: string[], optionKinds?: ("ACTIVITY" | "LOCATION")[]) =>
+    savePollPreferences(token, owner.id, { optionIds, optionKinds }, origin);
+  const selected = async () => (await db.timePollActivityInterest.findMany({ where: { userId: owner.id } })).map(item => item.ideaId).sort();
+  await Promise.all([save([place], ["LOCATION"]), save([activity], ["ACTIVITY"])]);
+  await renameTimePollParticipant(token, owner.id, "Renamed", origin);
+  const timed = await savePollPreferences(token, owner.id, { optionIds: [], optionKinds: [], slotIds: [1] }, origin);
+  assert.equal(timed.myDisplayName, "Renamed");
+  await assert.rejects(save([activity], ["LOCATION"]), { status: 422 });
+  await assert.rejects(save([place], []), { status: 422 });
+  await save([], []);
+  assert.deepEqual(await selected(), [activity, place].sort());
+  await save([], ["ACTIVITY"]);
+  assert.deepEqual(await selected(), [place]);
+  await save([activity]);
+  assert.deepEqual(await selected(), [activity]);
+  await save([]);
+  assert.deepEqual(await selected(), []);
+});
+
+test("editing one plan field or saving availability preserves changes from another device", { skip: !local }, async t => {
+  const { createTimePoll, updateTimePollDetails, saveTimePollResponse, renameTimePollParticipant } = await import("../../lib/api/v1/time-poll-service");
+  const db = new PrismaClient();
+  const { id } = await db.user.create({ data: {
+    username: "test_edit_" + randomUUID().slice(0, 8), hashedPassword: "unused", onboardingComplete: true,
+  } });
+  t.after(async () => {
+    await db.user.delete({ where: { id } });
+    await db.$disconnect();
+  });
+  const day = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+  const { token } = await createTimePoll(id, {
+    title: "Study", location: "Library", timeZone: "UTC", dates: [day], startMinute: 540, endMinute: 720,
+    chooseActivityTogether: true,
+  }, origin);
+  await updateTimePollDetails(token, id, { location: "West Hall" }, origin);
+  const renamed = await updateTimePollDetails(token, id, { title: "Chess" }, origin);
+  assert.equal(renamed.location, "West Hall");
+  const edited = await updateTimePollDetails(token, id, { location: "" }, origin);
+  assert.equal(edited.title, "Chess");
+  assert.equal(edited.location, null);
+  const poll = await db.timePoll.findUniqueOrThrow({ where: { token } });
+  assert.equal(poll.activityTopic, "Chess");
+  const guestId = (await db.timePollGuest.create({ data: { pollId: poll.id, credentialHash: randomUUID(), displayName: "Guest" } })).id;
+  for (const actor of [id, { guestId }]) {
+    await saveTimePollResponse(token, actor, { slotIds: [1], displayName: "Old" }, origin);
+    await renameTimePollParticipant(token, actor, "New", origin);
+    const saved = await saveTimePollResponse(token, actor, {
+      displayName: "Old", slotIds: [2], ...(typeof actor === "string" ? { preserveDisplayName: true } : {}),
+    }, origin);
+    assert.deepEqual(saved.mySlotIds, [2]);
+    assert.equal(saved.myDisplayName, "New");
+  }
+  const legacy = await saveTimePollResponse(token, id, { slotIds: [], displayName: "Legacy" }, origin);
+  assert.equal(legacy.myDisplayName, "Legacy");
+});
+
 test("closing link admission and moving a poll preserve the roster and its original survey window", { skip: !local }, async t => {
   const { createTimePoll, getTimePoll, renameTimePollParticipant, sendPollInvitations, respondPollInvitation, publishPollPlan } = await import("../../lib/api/v1/time-poll-service");
   const { getWeeklyPlan } = await import("../../lib/api/v1/weekly-plan-service");

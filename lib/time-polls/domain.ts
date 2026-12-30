@@ -49,7 +49,8 @@ export const suggestPollActivitySchema = z.object({
   title: z.string().trim().min(1).max(120).superRefine(checkPublishedText),
   location: z.string().trim().max(200).superRefine(checkPublishedText).optional(),
 }).strict();
-export const updateTimePollDetailsSchema = suggestPollActivitySchema;
+export const updateTimePollDetailsSchema = suggestPollActivitySchema.partial()
+  .refine(value => value.title !== undefined || value.location !== undefined, "Choose a plan detail to change.");
 export const pollActivityInterestSchema = z.object({
   ideaId: z.string().cuid(), interested: z.boolean(),
 }).strict();
@@ -58,10 +59,12 @@ export const suggestPollOptionSchema = z.object({ kind: z.enum(["ACTIVITY", "LOC
 export const pollOptionInterestSchema = z.object({ optionId: z.string().cuid(), interested: z.boolean() }).strict();
 export const pollPreferencesSchema = z.object({
   optionIds: z.array(z.string().cuid()).max(40),
+  optionKinds: z.array(z.enum(["ACTIVITY", "LOCATION"])).max(2).optional(),
   slotIds: z.array(z.number().int().min(0)).max(3100).optional(),
 }).strict();
 export const saveTimePollResponseSchema = z.object({
   displayName: z.string().trim().min(1).max(60).superRefine(checkPublishedText),
+  preserveDisplayName: z.boolean().optional(),
   slotIds: z.array(z.number().int().min(0)).max(3100),
 }).strict();
 export const timePollDisplayNameSchema = z.object({ displayName: saveTimePollResponseSchema.shape.displayName }).strict();

@@ -3,8 +3,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { requestPollData } from "./poll-request";
 import type { GuestCreation } from "@/lib/time-polls/guest-credentials";
 import type { SharedTimePoll } from "@/lib/time-polls/browser-types";
+import { choiceDraft, choiceDraftMatches, readChoiceDraft, restoreChoiceDraft, type ChoiceDraft } from "@/lib/time-polls/choice-draft";
 
-type Draft = { version: 1; slotIds: number[]; optionIds?: string[]; availabilityEdited?: boolean };
+type Draft = { version: 1; slotIds: number[]; availabilityEdited?: boolean; awaitingReceipt?: boolean } & Partial<ChoiceDraft>;
+type DraftEdits = { times: boolean; choices: ChoiceDraft | null };
 const ownOptions = (poll: SharedTimePoll) => (poll.collaboration?.options ?? []).filter(option => option.interestedBy.some(person => person.isMe)).map(option => option.id).sort();
 const pendingViewer = "__pending_guest__";
 const switchingKey = (token: string) => `sideseat:switching-participant:v1:${encodeURIComponent(token)}`;
@@ -15,16 +17,31 @@ const draftStorage = (key: string) => key.endsWith(":" + pendingViewer) ? sessio
 const changedGuest = "The participant changed. Nothing was sent. Reload and select Create another response to continue your own draft.";
 // Filter against the current poll only when restoring a draft. An old
 // acknowledgement may predate a new option added in another tab.
-function readDraft(key: string, poll?: SharedTimePoll): Draft | null {
-  const raw = draftStorage(key).getItem(key);
+function readDraft(key: string, raw = draftStorage(key).getItem(key)) {
   if (!raw) return null;
   const value = JSON.parse(raw) as Partial<Draft>;
   if (value.version !== 1 || !Array.isArray(value.slotIds) || !value.slotIds.every(Number.isInteger)) return null;
-  const valid = poll && new Set(poll.slots.map(slot => slot.id));
-  const validOptions = poll && new Set(poll.collaboration?.options.map(option => option.id));
-  return { version: 1, slotIds: [...new Set(value.slotIds)].filter(id => !valid || valid.has(id)).sort((a, b) => a - b),
-    ...(Array.isArray(value.optionIds) && value.optionIds.every(id => typeof id === "string") ? { optionIds: [...new Set(value.optionIds)].filter(id => !validOptions || validOptions.has(id)).sort() } : {}),
-    ...(typeof value.availabilityEdited === "boolean" ? { availabilityEdited: value.availabilityEdited } : {}) };
+  return {
+    key, raw, awaitingReceipt: value.awaitingReceipt === true,
+    slotIds: [...new Set(value.slotIds)].sort((a, b) => a - b),
+    // Older drafts had no flag and always represented a time edit, including [].
+    times: value.availabilityEdited !== false,
+    choices: readChoiceDraft(value),
+  };
+}
+type StoredDraft = NonNullable<ReturnType<typeof readDraft>>;
+function restoredTimes(draft: StoredDraft, data: SharedTimePoll) {
+  const valid = new Set(data.slots.map(slot => slot.id));
+  return draft.slotIds.filter(id => valid.has(id));
+}
+function received(draft: StoredDraft, data: SharedTimePoll) {
+  if (!draft.awaitingReceipt || !data.viewerId) return false;
+  if (draft.times && (!data.didRespond || draft.slotIds.join(",") !== data.mySlotIds.join(","))) return false;
+  return !draft.choices || (data.preferenceSubmitted && choiceDraftMatches(data.collaboration?.options ?? [], ownOptions(data), draft.choices));
+}
+function removeExactDraft(draft: StoredDraft) {
+  const store = draftStorage(draft.key);
+  if (store.getItem(draft.key) === draft.raw) store.removeItem(draft.key);
 }
 
 export function useSharedTimePoll(token: string) {
@@ -74,14 +91,18 @@ export function useSharedTimePoll(token: string) {
   const recoveryRequest = useRef<Promise<SharedTimePoll & { resumed?: boolean }> | null>(null);
   const [editingAvailability, setEditingAvailability] = useState(false);
   const hasChanges = !!poll && (switchingParticipant || !poll.viewerId ? edited || restoredDraft : restoredDraft || (!poll.didRespond && edited) || selected.join(",") !== poll.mySlotIds.join(","));
-  const preferencesDirty = !!poll?.collaboration && optionIds.join(",") !== (switchingParticipant ? "" : ownOptions(poll).join(","));
+  const options = poll?.collaboration?.options ?? [];
+  const savedOptions = !poll || switchingParticipant ? [] : ownOptions(poll);
+  const changes = choiceDraft(options, optionIds, savedOptions);
+  const preferencesDirty = changes.optionKinds.length > 0;
   const preferencesSaved = !!poll?.collaboration && !switchingParticipant && !saving && !hasChanges && !preferencesDirty && (poll.preferenceSubmitted || poll.didRespond || poll.invitations.some(person => person.isMe) || ownOptions(poll).length > 0);
   const saved = !switchingParticipant && !saving && !!poll?.didRespond && !hasChanges;
   const running = useRef(false), acting = useRef(false);
   const revision = useRef(0), refreshRequest = useRef(0);
   const identity = useRef<string | null>(null);
-  const dirty = useRef(false);
-  dirty.current = hasChanges || preferencesDirty;
+  const activeDraft = useRef<StoredDraft | null>(null);
+  const dirty = useRef<DraftEdits>({ times: false, choices: null });
+  dirty.current = { times: hasChanges, choices: preferencesDirty ? changes : null };
   const pauseRefresh = useRef(false);
   pauseRefresh.current = busy || saving || editingName || (switchingParticipant && !!poll) || editingAvailability;
   const base = `/api/public/time-polls/${encodeURIComponent(token)}`;
@@ -92,9 +113,31 @@ export function useSharedTimePoll(token: string) {
     });
   }, [base]);
   const storageError = () => { setStorageFailed(true); setError("This device could not keep your draft. Keep this page open until you submit."); };
+  const storeDraft = (key: string, draft: Draft) => {
+    const previous = activeDraft.current;
+    // Equal choices can still be a new edit in another tab. Give each
+    // write its own identity and only mark the snapshot this tab owns.
+    const raw = JSON.stringify({ ...draft, editId: crypto.randomUUID() });
+    activeDraft.current = readDraft(key, raw);
+    const store = draftStorage(key);
+    if (draft.awaitingReceipt) {
+      const current = store.getItem(key);
+      if (current && (previous?.key !== key || previous.raw !== current)) return;
+    }
+    store.setItem(key, raw);
+    if (draft.awaitingReceipt && previous?.key === draftKey(token, pendingViewer)) removeExactDraft(previous);
+  };
+  const finishDraft = (key: string, data?: SharedTimePoll) => {
+    const draft = activeDraft.current;
+    if (draft?.key !== key || (data && !received(draft, data))) return;
+    activeDraft.current = null;
+    removeExactDraft(draft);
+  };
   const adopt = useCallback((data: SharedTimePoll, preserveDraft: boolean) => {
     const key = draftKey(token, switchingRef.current ? pendingViewer : data.viewerId ?? pendingViewer);
-    const keep = key === identity.current && preserveDraft && dirty.current;
+    const confirmed = activeDraft.current?.key === key && received(activeDraft.current, data);
+    if (confirmed) { setSubmissionFailed(false); setError(""); }
+    const keep = !confirmed && key === identity.current && preserveDraft && (dirty.current.times || dirty.current.choices);
     if (identity.current && key !== identity.current) resetParticipantFeedback();
     identity.current = key; setPoll(data); setRefreshError("");
     // A reply may have reached the server even when its receipt was lost.
@@ -108,18 +151,31 @@ export function useSharedTimePoll(token: string) {
       return mine?.status !== previous.status && mine?.status === previous.fromStatus
         && mine?.selected === previous.fromSelected ? previous : null;
     });
-    if (keep) return;
-    let draft: Draft | null = null;
-    try { if (key) draft = readDraft(key, data); setStorageFailed(false); }
+    // Keep only the edited part. A preference-only draft must not turn
+    // another device's newly submitted slots into an explicit "none".
+    const times = switchingRef.current ? [] : data.mySlotIds;
+    const saved = switchingRef.current ? [] : ownOptions(data);
+    const available = data.collaboration?.options ?? [];
+    if (keep) {
+      if (!dirty.current.times) { setSelected(times); setEdited(false); setRestoredDraft(false); }
+      setOptionIds(restoreChoiceDraft(available, saved, dirty.current.choices));
+      return;
+    }
+    let draft: ReturnType<typeof readDraft> = null;
+    try {
+      draft = readDraft(key);
+      if (draft && received(draft, data)) { removeExactDraft(draft); draft = null; }
+      setStorageFailed(false);
+    }
     catch { storageError(); }
+    activeDraft.current = draft;
     // While handing the device to another guest, the cookie still belongs
     // to the previous participant. Only the pending guest's draft may
     // populate this form, including after reload or storage failure.
-    setSelected(draft?.slotIds ?? (switchingRef.current ? [] : data.mySlotIds));
-    setOptionIds(draft?.optionIds ?? (switchingRef.current ? [] : ownOptions(data)));
-    const isDirty = !!draft && (draft.availabilityEdited ?? true);
-    setEdited(isDirty);
-    dirty.current = isDirty; setRestoredDraft(isDirty);
+    dirty.current = { times: draft?.times ?? false, choices: draft?.choices ?? null };
+    setSelected(draft?.times ? restoredTimes(draft, data) : times);
+    setOptionIds(restoreChoiceDraft(available, saved, dirty.current.choices));
+    setEdited(dirty.current.times); setRestoredDraft(dirty.current.times);
   }, [token, resetParticipantFeedback]);
 
   useEffect(() => {
@@ -152,7 +208,7 @@ export function useSharedTimePoll(token: string) {
               ? changedGuest : "Your participant session changed. Reload this page before editing.");
             return;
           }
-          adopt(data, dirty.current || current !== revision.current);
+          adopt(data, true);
         }
       } catch (cause) { if (alive && request === refreshRequest.current && !running.current && current === revision.current) setRefreshError((cause as Error).message); }
     };
@@ -226,7 +282,6 @@ export function useSharedTimePoll(token: string) {
       let current = poll;
       if (!current.viewerId || switchingParticipant) {
         if (!displayName.trim()) return false;
-        const pendingKey = draftKey(token, pendingViewer);
         const guest = await joinForWrite(displayName);
         if (!guest) return false;
         if (identity.current !== key) return false;
@@ -234,32 +289,28 @@ export function useSharedTimePoll(token: string) {
         if (!current.viewerId) throw new Error("The participant could not be created.");
         key = draftKey(token, current.viewerId);
         identity.current = key; setPoll(current); changeSwitching(false); setResumed(guest.resumed === true);
-        try { localStorage.setItem(key, JSON.stringify({ version: 1, slotIds: slots } satisfies Draft)); sessionStorage.removeItem(pendingKey); } catch { storageError(); }
       }
+      try { storeDraft(key, { version: 1, slotIds: slots, awaitingReceipt: true }); } catch { storageError(); }
       const data = await call("/response", "PUT", { participantId: current.viewerId, displayName: current.myDisplayName, slotIds: slots });
       if (identity.current !== key) return false;
       setPoll(data); setRefreshError("");
       if (submittedRevision === revision.current) { setSelected(data.mySlotIds); setEdited(false); setRestoredDraft(false); }
-      // An older acknowledgement must not remove edits made while it was in flight.
-      try {
-        const draft = readDraft(key);
-        if (draft?.slotIds.join(",") === slots.join(",")) { localStorage.removeItem(key); setRestoredDraft(false); setEdited(false); }
-        setStorageFailed(false);
-      } catch { storageError(); }
+      try { finishDraft(key, data); setStorageFailed(false); } catch { storageError(); }
       return true;
-    } catch (cause) { if (identity.current === key) { setSubmissionFailed(true); setError((cause as Error).message); } return false; }
+    } catch (cause) { if (identity.current === key && revision.current === submittedRevision) { setSubmissionFailed(true); setError((cause as Error).message); } return false; }
     finally { running.current = false; setSaving(false); }
   };
   const saveSelection = (slots: number[]) => {
     if (!poll || (running.current && (!poll.viewerId || switchingParticipant))) return;
     revision.current += 1;
     const next = [...new Set(slots)].sort((a, b) => a - b);
-    dirty.current = true;
+    const changed = running.current || switchingParticipant || restoredDraft || !poll.didRespond || next.join(",") !== poll.mySlotIds.join(",");
+    dirty.current.times = changed;
     setSelected(next); setEdited(true); setSubmissionFailed(false); setError("");
     try {
       const key = draftKey(token, switchingParticipant ? pendingViewer : poll.viewerId ?? pendingViewer);
-      if (!running.current && !switchingParticipant && !restoredDraft && !preferencesDirty && poll.didRespond && next.join(",") === poll.mySlotIds.join(",")) draftStorage(key).removeItem(key);
-      else draftStorage(key).setItem(key, JSON.stringify({ version: 1, slotIds: next, optionIds, availabilityEdited: true } satisfies Draft));
+      if (!changed && !preferencesDirty) finishDraft(key);
+      else storeDraft(key, { version: 1, slotIds: next, availabilityEdited: changed, ...changes });
       setStorageFailed(false);
     } catch { storageError(); }
   };
@@ -267,16 +318,16 @@ export function useSharedTimePoll(token: string) {
     if (!poll?.collaboration || running.current) return;
     revision.current += 1;
     const next = [...new Set(ids)].sort();
-    setOptionIds(next); setSubmissionFailed(false); setError(""); dirty.current = true;
+    const choices = choiceDraft(options, next, savedOptions);
+    setOptionIds(next); setSubmissionFailed(false); setError(""); dirty.current.choices = choices;
     const key = draftKey(token, switchingParticipant ? pendingViewer : poll.viewerId ?? pendingViewer);
-    try { draftStorage(key).setItem(key, JSON.stringify({ version: 1, slotIds: selected, optionIds: next, availabilityEdited: edited || restoredDraft } satisfies Draft)); setStorageFailed(false); }
+    try { storeDraft(key, { version: 1, slotIds: selected, availabilityEdited: hasChanges, ...choices }); setStorageFailed(false); }
     catch { storageError(); }
   };
   const submitPreferences = async (displayName = "") => {
     if (!poll?.collaboration || poll.phase !== "COLLECTING" || acting.current || running.current) return false;
     running.current = true; setSaving(true); setSubmissionFailed(false); setError(""); refreshRequest.current += 1;
-    const submittedRevision = revision.current, slots = [...selected], choices = [...optionIds];
-    const draft: Draft = { version: 1, slotIds: slots, optionIds: choices, availabilityEdited: hasChanges };
+    const submittedRevision = revision.current, slots = [...selected];
     let key = draftKey(token, switchingParticipant ? pendingViewer : poll.viewerId ?? pendingViewer);
     try {
       let current = poll;
@@ -288,25 +339,20 @@ export function useSharedTimePoll(token: string) {
         if (identity.current !== key) return false;
         current = guest; key = draftKey(token, guest.viewerId); identity.current = key;
         setPoll(guest); changeSwitching(false); setResumed(guest.resumed === true);
-        try { localStorage.setItem(key, JSON.stringify(draft)); sessionStorage.removeItem(draftKey(token, pendingViewer)); } catch { storageError(); }
       }
-      const data = await call("/preferences", "POST", { participantId: current.viewerId, optionIds: choices, ...(hasChanges && current.collaboration?.time ? { slotIds: slots } : {}) });
+      // Submit only edited groups, even if another device's changes have
+      // not reached this page yet.
+      const withTimes = hasChanges && current.collaboration?.time;
+      try { storeDraft(key, { version: 1, slotIds: slots, availabilityEdited: !!withTimes, awaitingReceipt: true, ...changes }); }
+      catch { storageError(); }
+      const data = await call("/preferences", "POST", {
+        participantId: current.viewerId, ...changes, ...(withTimes ? { slotIds: slots } : {}),
+      });
       if (identity.current !== key) return false;
       setPoll(data); setRefreshError("");
       if (submittedRevision === revision.current) {
         setSelected(data.mySlotIds); setOptionIds(ownOptions(data)); setEdited(false); setRestoredDraft(false);
-        // The same participant can keep editing in a second tab while this
-        // reply is in flight. No availability response and an explicit "none"
-        // both have zero slots, so compare the response state as well.
-        try {
-          const stored = readDraft(key);
-          if (stored && stored.slotIds.join(",") === data.mySlotIds.join(",")
-            && (stored.optionIds ?? []).join(",") === ownOptions(data).join(",")
-            && (stored.availabilityEdited === false || data.didRespond)) {
-            localStorage.removeItem(key);
-          }
-          setStorageFailed(false);
-        } catch { storageError(); }
+        try { finishDraft(key, data); setStorageFailed(false); } catch { storageError(); }
       }
       return true;
     } catch (cause) { if (identity.current === key) { setSubmissionFailed(true); setError((cause as Error).message); } return false; }
@@ -335,11 +381,12 @@ export function useSharedTimePoll(token: string) {
       }
       const data = await call(suffix, method, requestBody);
       if (identity.current !== actingKey) return false;
-      if (suffix === "/options" && dirty.current) {
+      if (suffix === "/options" && dirty.current.choices) {
         const added = data.collaboration?.options.find(option => option.value === body.value && option.kind === body.kind && option.isMine);
-        if (added) {
-          const next = [...new Set([...optionIds, added.id])].sort(); setOptionIds(next);
-          try { localStorage.setItem(draftKey(token, data.viewerId ?? pendingViewer), JSON.stringify({ version: 1, slotIds: selected, optionIds: next, availabilityEdited: edited || restoredDraft } satisfies Draft)); } catch { storageError(); }
+        if (added && dirty.current.choices.optionKinds.includes(added.kind)) {
+          const next = { ...dirty.current.choices, optionIds: [...new Set([...dirty.current.choices.optionIds, added.id])].sort() };
+          dirty.current.choices = next;
+          try { storeDraft(draftKey(token, data.viewerId ?? pendingViewer), { version: 1, slotIds: selected, availabilityEdited: hasChanges, ...next }); } catch { storageError(); }
         }
       }
       changeSwitching(false); adopt(data, true); setEditingName(false);
@@ -417,11 +464,13 @@ export function useSharedTimePoll(token: string) {
       resetParticipantFeedback();
       changeSwitching(true, poll?.viewerId); setResumed(false);
       identity.current = draftKey(token, pendingViewer);
-      let draft: Draft | null = null;
-      try { if (poll) draft = readDraft(identity.current, poll); } catch { storageError(); }
-      setSelected(draft?.slotIds ?? []); setOptionIds(draft?.optionIds ?? []);
-      const availabilityDirty = !!draft && (draft.availabilityEdited ?? true);
-      setEdited(availabilityDirty); setRestoredDraft(availabilityDirty); dirty.current = !!draft;
+      let draft: ReturnType<typeof readDraft> = null;
+      try { if (poll) draft = readDraft(identity.current); } catch { storageError(); }
+      activeDraft.current = draft;
+      dirty.current = { times: draft?.times ?? false, choices: draft?.choices ?? null };
+      setSelected(draft?.times && poll ? restoredTimes(draft, poll) : []);
+      setOptionIds(restoreChoiceDraft(poll?.collaboration?.options ?? [], [], dirty.current.choices));
+      setEdited(dirty.current.times); setRestoredDraft(dirty.current.times);
     },
     join: (displayName: string) => act("/participant", "POST", joinBody(displayName)),
     rename: (displayName: string) => act("/participant", "PATCH", { participantId: poll?.viewerId, displayName }),
