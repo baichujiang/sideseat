@@ -1,0 +1,349 @@
+{
+  "date": "2026-12-30",
+  "production": false,
+  "physicalDeviceRuns": 0,
+  "iosSimulators": [
+    {
+      "iOS": "17.0",
+      "tests": [
+        "SideSeatTests"
+      ],
+      "passedTests": 631,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "totalTestCount": 631,
+      "startTime": "2026-12-30T01:09:25+00:00",
+      "finishTime": "2026-12-30T01:09:38+00:00"
+    },
+    {
+      "iOS": "17.0",
+      "tests": [
+        "PlanReliabilityUITests/testPublicationAndRejoiningInvalidateOldDestructivePrompts"
+      ],
+      "passedTests": 1,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "totalTestCount": 1,
+      "startTime": "2026-12-30T01:08:31+00:00",
+      "finishTime": "2026-12-30T01:09:18+00:00"
+    },
+    {
+      "iOS": "26.5",
+      "tests": [
+        "TimePollTests",
+        "PlusSubscriptionTests",
+        "MembershipPreviewTests",
+        "StoreKitTests"
+      ],
+      "passedTests": 76,
+      "failedTests": 2,
+      "skippedTests": 0,
+      "totalTestCount": 78,
+      "startTime": "2026-12-30T01:13:39+00:00",
+      "finishTime": "2026-12-30T01:13:49+00:00",
+      "failedCases": [
+        "PlusSubscriptionTests/localStoreKit",
+        "PlusSubscriptionTests/localAskToBuy"
+      ]
+    },
+    {
+      "iOS": "26.5",
+      "tests": [
+        "PlanReliabilityUITests/testPublicationAndRejoiningInvalidateOldDestructivePrompts",
+        "PlanReliabilityUITests/testRealInvitationNotificationConfirmCalendarAndCancellation"
+      ],
+      "passedTests": 2,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "totalTestCount": 2,
+      "startTime": "2026-12-30T01:10:45+00:00",
+      "finishTime": "2026-12-30T01:13:28+00:00"
+    }
+  ],
+  "node": {
+    "replyRed": {
+      "tests": 1,
+      "pass": 0,
+      "fail": 1,
+      "cancelled": 0,
+      "skipped": 0
+    },
+    "cancelRed": {
+      "tests": 2,
+      "pass": 0,
+      "fail": 2,
+      "cancelled": 0,
+      "skipped": 0
+    },
+    "seriesRed": {
+      "tests": 7,
+      "pass": 2,
+      "fail": 5,
+      "cancelled": 0,
+      "skipped": 0
+    },
+    "receiptRed": {
+      "tests": 3,
+      "pass": 0,
+      "fail": 3,
+      "cancelled": 0,
+      "skipped": 0
+    },
+    "raceRed": {
+      "tests": 2,
+      "pass": 0,
+      "fail": 2,
+      "cancelled": 0,
+      "skipped": 0
+    },
+    "finalCalendar": {
+      "tests": 197,
+      "pass": 197,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0
+    }
+  },
+  "playwright": [
+    {
+      "project": "chromium",
+      "file": "e2e/plan-cancellation-snapshot.spec.ts",
+      "case": "publishing on another device closes the old cancellation prompt without deleting either calendar",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/plan-reply-version.spec.ts",
+      "case": "late replies cannot reclaim or release a published seat for a signed-in participant",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/plan-reply-version.spec.ts",
+      "case": "late replies cannot reclaim or release a published seat for a guest",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/web-membership.spec.ts",
+      "case": "a delayed Free membership read cannot replace Plus or mask a newer refresh failure",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/web-membership.spec.ts",
+      "case": "web membership reflects the same account's Plus access without selling or redeeming",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/plan-cancellation-snapshot.spec.ts",
+      "case": "publishing on another device closes the old cancellation prompt without deleting either calendar",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/plan-reply-version.spec.ts",
+      "case": "late replies cannot reclaim or release a published seat for a signed-in participant",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/plan-reply-version.spec.ts",
+      "case": "late replies cannot reclaim or release a published seat for a guest",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/web-membership.spec.ts",
+      "case": "a delayed Free membership read cannot replace Plus or mask a newer refresh failure",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/web-membership.spec.ts",
+      "case": "web membership reflects the same account's Plus access without selling or redeeming",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/plan-recovery.spec.ts",
+      "case": "one creation retry, a recovered guest, and a closed roster survive a reschedule",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/plan-recovery.spec.ts",
+      "case": "same-name guests recover only their own votes before a closed four-of-five invitation",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/plan-recovery.spec.ts",
+      "case": "handoff survives a lost creation receipt, a reload and simultaneous retries",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/plan-recovery.spec.ts",
+      "case": "handoff clears recovery and failed submissions for availability",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/plan-recovery.spec.ts",
+      "case": "handoff clears recovery and failed submissions for preferences",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/weekly-plan.spec.ts",
+      "case": "UC08.4 an old weekly reminder stays on the list after rollover or a Plus lapse",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/weekly-plan.spec.ts",
+      "case": "organizer previews a real plan and confirms a separate private Plus draft across two weeks",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/plan-recovery.spec.ts",
+      "case": "one creation retry, a recovered guest, and a closed roster survive a reschedule",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/plan-recovery.spec.ts",
+      "case": "same-name guests recover only their own votes before a closed four-of-five invitation",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/plan-recovery.spec.ts",
+      "case": "handoff survives a lost creation receipt, a reload and simultaneous retries",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/plan-recovery.spec.ts",
+      "case": "handoff clears recovery and failed submissions for availability",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/plan-recovery.spec.ts",
+      "case": "handoff clears recovery and failed submissions for preferences",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/weekly-plan.spec.ts",
+      "case": "UC08.4 an old weekly reminder stays on the list after rollover or a Plus lapse",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/weekly-plan.spec.ts",
+      "case": "organizer previews a real plan and confirms a separate private Plus draft across two weeks",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/web-calendar-conversation.spec.ts",
+      "case": "a background chat retries a failed receipt on return without marking another chat read",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/web-calendar-conversation.spec.ts",
+      "case": "a covered chat waits until the plan dialog closes before acknowledging a new arrival",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/web-calendar-conversation.spec.ts",
+      "case": "older chat stays contiguous, drafts survive late replies and time fields fit",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/web-calendar-conversation.spec.ts",
+      "case": "R7 rejects an old rename when another editor moves the selected exception, then allows a fresh rename",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/web-calendar-conversation.spec.ts",
+      "case": "R7 shows exception dates, rejects stale consent and detaches only on explicit confirmation",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "case": "API v1 Calendar events › stores one never-ending master and expands its DST-safe occurrences by window",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "case": "API v1 Calendar events › extends an old materialized never-ending series beyond its stored rows",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "case": "API v1 Calendar events › stores a moved instance as an exception and a deleted instance as a tombstone",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "case": "API v1 Calendar events › splits this-and-future without pre-generating the new series",
+      "passed": true
+    },
+    {
+      "project": "chromium",
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "case": "API v1 Calendar events › keeps the legacy Web create, scoped update and delete contracts working",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/web-calendar-conversation.spec.ts",
+      "case": "clock choices across time zones › renaming the second Berlin occurrence preserves seconds and the original offset",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/web-calendar-conversation.spec.ts",
+      "case": "clock choices across time zones › smart input keeps a Berlin range from the first 02:50 to the second 02:10",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/web-calendar-conversation.spec.ts",
+      "case": "clock choices across time zones › calendar keeps Berlin time in manual and smart drafts, including after removing a sibling",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/web-calendar-conversation.spec.ts",
+      "case": "renaming the series from an edited date preserves its anchor, cancellation and overrides",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/web-calendar-conversation.spec.ts",
+      "case": "R7 rejects an old rename when another editor moves the selected exception, then allows a fresh rename",
+      "passed": true
+    },
+    {
+      "project": "webkit",
+      "file": "e2e/web-calendar-conversation.spec.ts",
+      "case": "R7 shows exception dates, rejects stale consent and detaches only on explicit confirmation",
+      "passed": true
+    }
+  ]
+}
