@@ -1,14 +1,9 @@
-import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { requireV1User } from "@/lib/api/v1/auth";
-import { parseV1Json, v1Error, v1Success } from "@/lib/api/v1/http";
-import {
-  claimIdempotency,
-  completeIdempotency,
-  hashIdempotencyRequest,
-  readIdempotencyKey,
-} from "@/lib/api/v1/idempotency";
+import { parseV1Json, v1Error } from "@/lib/api/v1/http";
+import { readIdempotencyKey } from "@/lib/api/v1/idempotency";
+import { runTransactionalV1Mutation } from "@/lib/api/v1/transactional-mutation";
 import {
   consumeV1RateLimit,
   rateLimitHeaders,
@@ -20,7 +15,6 @@ import {
   persistCalendarIcsImport,
   prepareCalendarIcsImport,
 } from "@/lib/calendar/import-ics-events";
-import { prisma } from "@/lib/db/prisma";
 
 export const dynamic = "force-dynamic";
 
@@ -48,9 +42,19 @@ export async function POST(request: Request) {
   const parsed = await parseV1Json(request, importSchema);
   if (!parsed.ok) return parsed.response;
 
-  let prepared: ReturnType<typeof prepareCalendarIcsImport>;
+  const replayOnly = request.headers.get("Idempotency-Replay-Only");
+  if (replayOnly !== null && replayOnly !== "true") {
+    return v1Error(request, {
+      code: "INVALID_REQUEST", field: "Idempotency-Replay-Only", status: 422,
+      message: "Only true is valid for Idempotency-Replay-Only.",
+    });
+  }
+
+  // A receipt still describes the original write if its dates have since
+  // moved outside the import window. Only prepare events for a new write.
+  let prepared: ReturnType<typeof prepareCalendarIcsImport> | undefined;
   try {
-    prepared = prepareCalendarIcsImport(parsed.data.ics);
+    if (!replayOnly) prepared = prepareCalendarIcsImport(parsed.data.ics);
   } catch (cause) {
     if (cause instanceof CalendarIcsImportError) {
       return v1Error(request, {
@@ -71,7 +75,7 @@ export async function POST(request: Request) {
 
   try {
     const rateLimit = await consumeV1RateLimit({
-      scope: "native-calendar-import",
+      scope: replayOnly ? "native-calendar-import-check" : "native-calendar-import",
       subject: rateLimitSubject(auth.user.id),
       limit: WRITE_LIMIT,
       windowMs: WRITE_WINDOW_MS,
@@ -86,48 +90,14 @@ export async function POST(request: Request) {
       });
     }
 
-    const result = await prisma.$transaction(async (tx) => {
-      await tx.apiIdempotencyRecord.deleteMany({ where: { expiresAt: { lt: new Date() } } });
-      const claim = await claimIdempotency(tx, {
-        scope: "native-calendar-import",
-        actorId: auth.user.id,
-        key: idempotencyKey,
-        requestHash: hashIdempotencyRequest(parsed.data),
-      });
-      if (claim.kind !== "owner") return claim;
-
-      const body = await persistCalendarIcsImport(tx, auth.user.id, prepared);
-      await completeIdempotency(tx, claim, {
-        status: 201,
-        body: body as Prisma.InputJsonValue,
-      });
-      return { kind: "created", body } as const;
+    return await runTransactionalV1Mutation({
+      request, actorId: auth.user.id, scope: "native-calendar-import",
+      requestBody: parsed.data, status: 201, replayOnly: replayOnly === "true",
+      execute: tx => {
+        if (!prepared) throw new Error("Missing prepared calendar import.");
+        return persistCalendarIcsImport(tx, auth.user.id, prepared);
+      },
     });
-
-    if (result.kind === "conflict") {
-      return v1Error(request, {
-        code: "IDEMPOTENCY_CONFLICT",
-        message: "This Idempotency-Key was already used for another request.",
-        status: 409,
-      });
-    }
-    if (result.kind === "in_progress") {
-      return v1Error(request, {
-        code: "REQUEST_IN_PROGRESS",
-        message: "The matching request is still being processed.",
-        status: 409,
-        retryable: true,
-        headers: { "Retry-After": "1" },
-      });
-    }
-    if (result.kind === "replay") {
-      return v1Success(result.body, {
-        request,
-        status: result.status,
-        headers: { "Idempotency-Replayed": "true" },
-      });
-    }
-    return v1Success(result.body, { request, status: 201 });
   } catch (cause) {
     console.error("POST /api/v1/calendar/import", cause);
     return v1Error(request, {

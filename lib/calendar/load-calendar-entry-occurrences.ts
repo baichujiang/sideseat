@@ -28,6 +28,28 @@ function intersects(startAt: Date, endAt: Date, windowStart: Date, windowEnd: Da
   return startAt < windowEnd && endAt > windowStart;
 }
 
+// repeatUntil bounds occurrence starts. The last event can still be in progress
+// at the left edge, e.g. a weekly Dec 31 class ending on Jan 1. Check the real
+// duration in PostgreSQL rather than loading every expired series or guessing a
+// maximum duration. The recurrence expander still checks exact dates below.
+async function seriesAcrossStart(db: CalendarDb, userId: string, start: Date) {
+  const rows = await db.$queryRaw<Array<{ master: boolean; series: string }>>`
+    SELECT DISTINCT "isRecurrenceMaster" AS master,
+      CASE WHEN "isRecurrenceMaster" THEN "id" ELSE "recurrenceGroupId" END AS series
+    FROM "CalendarEntry"
+    WHERE "userId" = ${userId} AND "projectionStatus" = 'ACTIVE'
+      AND ("isRecurrenceMaster" OR (
+        "recurrenceMasterId" IS NULL AND "recurrenceGroupId" IS NOT NULL AND "repeatRule" <> 'NONE'
+      ))
+      AND "repeatUntil" < (${start}::timestamptz AT TIME ZONE 'UTC')
+      AND "repeatUntil" + ("endAt" - "startAt") > (${start}::timestamptz AT TIME ZONE 'UTC')
+  `;
+  return {
+    masterIDs: rows.filter(row => row.master).map(row => row.series),
+    legacyGroups: rows.filter(row => !row.master).map(row => row.series),
+  };
+}
+
 function privacySafeEntry(entry: StoredCalendarEntry): StoredCalendarEntry {
   if (!entry.planCommitment?.safetyRestrictedAt) return entry;
   return {
@@ -84,7 +106,7 @@ export async function loadCalendarEntryOccurrences(
   args: { userId: string; windowStart: Date; windowEnd: Date },
 ): Promise<CalendarEntryOccurrence[]> {
   const { userId, windowStart, windowEnd } = args;
-  const [concreteRows, masters, legacySeriesRows] = await Promise.all([
+  const [concreteRows, crossing] = await Promise.all([
     db.calendarEntry.findMany({
       where: {
         userId,
@@ -97,6 +119,9 @@ export async function loadCalendarEntryOccurrences(
       include: calendarEntryInclude,
       orderBy: { startAt: "asc" },
     }),
+    seriesAcrossStart(db, userId, windowStart),
+  ]);
+  const [masters, legacySeriesRows] = await Promise.all([
     db.calendarEntry.findMany({
       where: {
         userId,
@@ -106,6 +131,7 @@ export async function loadCalendarEntryOccurrences(
         // last series date. Its original identity still belongs to this master.
         OR: [
           { startAt: { lt: windowEnd }, OR: [{ repeatUntil: null }, { repeatUntil: { gte: windowStart } }] },
+          { id: { in: crossing.masterIDs } },
           { recurrenceOverrides: { some: {
             userId,
             projectionStatus: "ACTIVE",
@@ -129,7 +155,10 @@ export async function loadCalendarEntryOccurrences(
         recurrenceGroupId: { not: null },
         repeatRule: { not: "NONE" },
         startAt: { lt: windowEnd },
-        OR: [{ repeatUntil: null }, { repeatUntil: { gte: windowStart } }],
+        OR: [
+          { repeatUntil: null }, { repeatUntil: { gte: windowStart } },
+          { recurrenceGroupId: { in: crossing.legacyGroups } },
+        ],
       },
       include: calendarEntryInclude,
       orderBy: [{ recurrenceGroupId: "asc" }, { startAt: "asc" }],

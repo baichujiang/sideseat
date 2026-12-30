@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { addDays, addMonths, startOfMonth, startOfWeek } from "date-fns";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import {
@@ -36,6 +36,11 @@ import {
   webRequest,
 } from "@/lib/web/client";
 import { Empty, ErrorNotice, Field, Loading, Modal, PageHeading } from "./ui";
+import { useWebUser } from "./web-shell";
+import { closeStaleWorkspace } from "@/lib/auth/workspace-change";
+import {
+  calendarExportFilename, calendarYearInBerlin, MAX_CALENDAR_EXPORT_YEAR, MIN_CALENDAR_EXPORT_YEAR,
+} from "@/lib/calendar/calendar-export-window";
 import { SCHEDULE_DISPLAY_TZ as zone } from "@/lib/calendar/schedule-berlin";
 import { localMinute } from "@/lib/time-polls/local-time";
 import { focusClockGap, ZonedTimeRange, resolveZonedRange } from "./poll-local-time";
@@ -471,29 +476,170 @@ function SmartCalendar({
     </Modal>
   );
 }
+// Same limits as the import endpoint. Its parser depends on Node APIs.
+const maxImportBytes = 512 * 1024;
+const maxImportEvents = 200;
+type ImportAttempts = Map<string, string>;
+
+async function readCalendarFile(file: File) {
+  if (file.size > maxImportBytes) throw new Error("文件超过 512 KB，请拆分后再导入。");
+  let bytes: ArrayBuffer;
+  try { bytes = await file.arrayBuffer(); }
+  catch { throw new Error("无法读取此文件，请重新选择可访问的 ICS 文件。"); }
+  if (bytes.byteLength > maxImportBytes) throw new Error("文件超过 512 KB，请拆分后再导入。");
+  let ics: string;
+  try { ics = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+  catch { throw new Error("文件编码无效，请使用 UTF-8 格式的 ICS 文件。"); }
+  if (!ics.trim()) throw new Error("文件为空，请选择包含日程的 ICS 文件。");
+  if (!/BEGIN:VCALENDAR/i.test(ics)) throw new Error("无法识别日历格式，请选择有效的 ICS 文件。");
+  return ics;
+}
+
+// Only the session-bound digest and random key survive a reload.
+// In private browsers the page-local map still covers closing and reopening.
+function importAttempt(attempts: ImportAttempts, signature: string) {
+  const local = attempts.get(signature);
+  if (local) return local;
+  try {
+    const key = sessionStorage.getItem(signature);
+    if (key && /^[\da-f-]{36}$/i.test(key)) return key;
+  } catch { /* Optional tab storage. */ }
+}
+
+function rememberImport(attempts: ImportAttempts, signature: string, value?: string) {
+  if (value) attempts.set(signature, value);
+  else attempts.delete(signature);
+  try {
+    if (value) sessionStorage.setItem(signature, value);
+    else sessionStorage.removeItem(signature);
+  } catch { /* Keep using the page-local map. */ }
+}
+
 function CalendarSettings({
   payload,
   close,
   saved,
+  attempts,
 }: {
   payload: HomeSchedulePayload;
   close: () => void;
   saved: () => void;
+  attempts: ImportAttempts;
 }) {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
+  const [year, setYear] = useState(() => calendarYearInBerlin());
+  const [review, setReview] = useState<{ signature: string; confirmed: boolean }>();
+  const user = useWebUser();
   const file = useRef<HTMLInputElement>(null);
-  async function run(work: () => Promise<void>) {
+  const current = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => current.current?.abort(), []);
+
+  async function run(work: (signal: AbortSignal) => Promise<void>) {
+    if (current.current) return;
+    const request = new AbortController();
+    current.current = request;
     setBusy(true);
     setNotice("");
     setError("");
+    setReview(active => active?.confirmed ? active : undefined);
     try {
-      await work();
+      await work(request.signal);
     } catch (cause) {
-      setError(messageOf(cause));
+      if (request.signal.aborted) return;
+      if (cause instanceof WebApiError && cause.status === 401) {
+        setError("请核对登录状态后重试。");
+        closeStaleWorkspace();
+      } else setError(messageOf(cause));
     } finally {
-      setBusy(false);
+      if (!request.signal.aborted) {
+        current.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  async function importFile(selected: File, signal: AbortSignal) {
+    const ics = await readCalendarFile(selected);
+    if (signal.aborted) return;
+    const input = new TextEncoder().encode(JSON.stringify([user.id, user.webSessionId, ics]));
+    const digest = await crypto.subtle.digest("SHA-256", input);
+    if (signal.aborted) return;
+    if (document.querySelector<HTMLElement>("[data-sideseat-session]")?.dataset.sideseatSession !== user.webSessionId) {
+      closeStaleWorkspace();
+      return;
+    }
+    const signature = "sideseat:ics:v1:" + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+    const previous = importAttempt(attempts, signature);
+    // Confirmation belongs to the reviewed file. A wrong or unreadable
+    // choice must not become an ordinary first import of a different file.
+    if (review?.confirmed && (review.signature !== signature || !previous)) {
+      throw new Error("所选文件与上次文件不一致，请选择原文件或取消重新导入。");
+    }
+    setReview(undefined);
+    // Only the server knows whether a receipt still exists. Keep the same
+    // key after confirmation too, in case the original write is still running.
+    const replayOnly = !!previous && !review?.confirmed;
+    const key = previous ?? crypto.randomUUID();
+    rememberImport(attempts, signature, key);
+    try {
+      const { imported, skipped } = await webRequest<{ imported: number; skipped: number }>(
+        "/api/v1/calendar/import", "POST", { ics }, signal, key, { replayOnly },
+      );
+      if (signal.aborted) return;
+      if (!Number.isSafeInteger(imported) || imported < 1 || imported > maxImportEvents ||
+          !Number.isSafeInteger(skipped) || skipped < 0) {
+        throw new Error("Invalid import receipt");
+      }
+      rememberImport(attempts, signature);
+      saved();
+      refreshWebData();
+      setNotice(`日历已导入 ${imported} 项，跳过 ${skipped} 项。` +
+        (skipped ? "请核对原文件。已取消、格式不支持或超过单次 200 项上限的日程可能被跳过。" : ""));
+    } catch (cause) {
+      if (signal.aborted) return;
+      if (cause instanceof WebApiError) {
+        if (cause.status === 401) throw cause;
+        // Only a rejected first submission rules out an earlier commit.
+        if (!previous && (cause.status === 422 || cause.status === 429)) rememberImport(attempts, signature);
+        if (replayOnly && cause.status === 404 && cause.code === "NOT_FOUND" &&
+            cause.field === "Idempotency-Key" && cause.retryable === false) {
+          setReview({ signature, confirmed: false });
+          throw new Error("未找到上次导入的回执。请先核对日历，避免重复导入。");
+        }
+        if (cause.status === 422) {
+          throw new Error("没有可导入的日程，请检查文件格式、日期范围和重复或取消的日程。");
+        }
+        if (cause.status === 429) throw new Error("导入过于频繁，请稍后重新选择原文件。");
+      }
+      throw new Error("未收到导入确认，请在本页重新选择原文件核对结果。");
+    }
+  }
+
+  async function exportFile(signal: AbortSignal) {
+    try {
+      const data = await webRequest<{ filename: string; ics: string }>(
+        `/api/v1/calendar/export?year=${year}`, "GET", undefined, signal,
+      );
+      if (signal.aborted) return;
+      if (data.filename !== calendarExportFilename(year) || typeof data.ics !== "string" ||
+          !/^BEGIN:VCALENDAR\r?\n/.test(data.ics) || !/\nEND:VCALENDAR\s*$/.test(data.ics)) {
+        throw new Error("Incomplete calendar export");
+      }
+      const url = URL.createObjectURL(new Blob([data.ics], { type: "text/calendar;charset=utf-8" }));
+      try {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = data.filename;
+        anchor.click();
+        setNotice(`已请求下载 ${year} 年日历，请在浏览器的下载列表中查看。`);
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch (cause) {
+      if (cause instanceof WebApiError && cause.status === 401) throw cause;
+      throw new Error(`${year} 年日历导出失败，请重试。`);
     }
   }
   return (
@@ -552,32 +698,25 @@ function CalendarSettings({
         </form>
       </details>
       <div className="sw-line" />
-      <div className="sw-row">
-        <button
-          className="sw-button"
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              const data = await webRequest<{
-                filename: string;
-                ics: string;
-              }>(`/api/v1/calendar/export?year=${new Date().getFullYear()}`);
-              const url = URL.createObjectURL(
-                new Blob([data.ics], { type: "text/calendar;charset=utf-8" }),
-              );
-              const anchor = document.createElement("a");
-              anchor.href = url;
-              anchor.download = data.filename;
-              anchor.click();
-              setTimeout(() => URL.revokeObjectURL(url), 1000);
-              setNotice("日历已导出。");
-            })
-          }
-        >
+      <Field label="导出年份" hint="按柏林时间导出所选年份的日程。">
+        <select value={year} disabled={busy} onChange={event => {
+          setYear(Number(event.target.value));
+          setNotice("");
+          setError("");
+          setReview(active => active?.confirmed ? active : undefined);
+        }}>
+          {Array.from({ length: MAX_CALENDAR_EXPORT_YEAR - MIN_CALENDAR_EXPORT_YEAR + 1 },
+            (_, offset) => MIN_CALENDAR_EXPORT_YEAR + offset).map(value =>
+            <option key={value} value={value}>{value} 年</option>)}
+        </select>
+      </Field>
+      <div className="sw-row" style={{ flexWrap: "wrap" }}>
+        <button type="button" className="sw-button" disabled={busy} onClick={() => void run(exportFile)}>
           <Download size={15} />
-          导出今年日历
+          导出日历
         </button>
         <button
+          type="button"
           className="sw-button"
           disabled={busy}
           onClick={() => file.current?.click()}
@@ -588,26 +727,29 @@ function CalendarSettings({
         <input
           ref={file}
           hidden
+          disabled={busy}
           type="file"
           accept=".ics,text/calendar"
-          onChange={(event) => {
+          onChange={event => {
             const selected = event.target.files?.[0];
             event.target.value = "";
-            if (selected)
-              void run(async () => {
-                const ics = await selected.text();
-                const { imported, skipped } = await webRequest<{ imported: number; skipped: number }>(
-                  "/api/v1/calendar/import", "POST", { ics },
-                );
-                saved();
-                refreshWebData();
-                setNotice(`日历已导入 ${imported} 项，跳过 ${skipped} 项。` +
-                  (skipped ? "请核对原文件。已取消、格式不支持或超过单次 200 项上限的日程可能被跳过。" : ""));
-              });
+            if (selected) void run(signal => importFile(selected, signal));
           }}
         />
       </div>
+      <p className="sw-muted">导入文件需采用 UTF-8 编码，最大 512 KB，每次最多导入 200 项。</p>
       <ErrorNotice message={error} />
+      {review && !review.confirmed && <button type="button" className="sw-button sw-soft" onClick={() => {
+        setError("");
+        setReview({ ...review, confirmed: true });
+      }}>已核对日历，允许重新导入</button>}
+      {review?.confirmed && <div className="sw-row">
+        <p className="sw-muted">请再次选择同一个 ICS 文件，确认导入。</p>
+        <button type="button" className="sw-text-button" disabled={busy} onClick={() => {
+          setError("");
+          setReview(undefined);
+        }}>取消重新导入</button>
+      </div>}
       {notice ? (
         <p className="sw-save-status" role="status">
           {notice}
@@ -617,6 +759,7 @@ function CalendarSettings({
   );
 }
 export function CalendarPage() {
+  const [importAttempts] = useState<ImportAttempts>(() => new Map());
   const [anchor, setAnchor] = useState(() => new Date()),
     [selectedDay, setSelectedDay] = useState(() => dayID(new Date())),
     [view, setView] = useState("month"),
@@ -1083,6 +1226,7 @@ export function CalendarPage() {
       ) : null}
       {settings && schedule.data ? (
         <CalendarSettings
+          attempts={importAttempts}
           payload={schedule.data}
           close={() => setSettings(false)}
           saved={schedule.reload}

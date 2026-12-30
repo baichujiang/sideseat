@@ -95,20 +95,20 @@ export async function persistCalendarIcsImport(
   userId: string,
   prepared: PreparedCalendarIcsImport,
 ) {
-  for (const event of prepared.events) {
-    await tx.calendarEntry.create({
-      data: {
-        userId,
-        title: event.title,
-        location: event.location,
-        note: event.note,
-        source: "ical",
-        startAt: event.start,
-        endAt: event.end,
-        repeatRule: "NONE",
-        repeatUntil: null,
-      },
-    });
-  }
-  return { imported: prepared.events.length, skipped: prepared.skipped };
+  // Keep the entire file and its receipt inside the same transaction without
+  // spending its timeout on up to 200 sequential database round trips.
+  const { count } = await tx.calendarEntry.createMany({
+    data: prepared.events.map(event => ({
+      userId,
+      title: event.title,
+      location: event.location,
+      note: event.note,
+      source: "ical",
+      startAt: event.start,
+      endAt: event.end,
+      repeatRule: "NONE" as const,
+      repeatUntil: null,
+    })),
+  });
+  return { imported: count, skipped: prepared.skipped };
 }

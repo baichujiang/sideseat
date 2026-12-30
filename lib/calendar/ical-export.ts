@@ -72,9 +72,11 @@ function expandClassOccurrences(
       const end = new Date(d);
       end.setHours(eh, em, 0, 0);
       if (end > start) {
+        // This is a floating class date, not a stored instant to convert to Berlin.
+        const classDay = formatIcsFloatingLocal(start).slice(0, 8);
         out.push({
           uid: stableIcsUid(
-            `course-session:${block.sessionId ?? `${block.courseId}:${block.weekday}:${block.startMinute}:${block.endMinute}`}:${formatIcsDate(start)}`,
+            `course-session:${block.sessionId ?? `${block.courseId}:${block.weekday}:${block.startMinute}:${block.endMinute}`}:${classDay}`,
           ),
           start,
           end,

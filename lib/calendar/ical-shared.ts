@@ -7,7 +7,7 @@ import { SCHEDULE_DISPLAY_TZ } from "@/lib/calendar/schedule-berlin";
 export function escapeIcsText(value: string): string {
   return value
     .replace(/\\/g, "\\\\")
-    .replace(/\n/g, "\\n")
+    .replace(/\r\n?|\n/g, "\\n")
     .replace(/;/g, "\\;")
     .replace(/,/g, "\\,");
 }
@@ -23,19 +23,23 @@ export function unescapeIcsText(value: string): string {
 
 /** Fold a single logical line to max 75 octets per physical line (UTF-8 safe). */
 export function foldIcsLine(line: string): string {
-  const encoder = new TextEncoder();
+  // Iterate Unicode scalar values so a fold can never split an emoji in two.
+  // A continuation line includes its leading space in the 75-byte budget.
   const parts: string[] = [];
-  let rest = line;
-  while (rest.length > 0) {
-    let cut = rest.length;
-    while (cut > 0 && encoder.encode(rest.slice(0, cut)).length > 75) {
-      cut -= 1;
+  let part = "";
+  let size = 0;
+  for (const character of line) {
+    const bytes = Buffer.byteLength(character, "utf8");
+    if (size + bytes > 75) {
+      parts.push(part);
+      part = " ";
+      size = 1;
     }
-    if (cut === 0) cut = 1;
-    parts.push(rest.slice(0, cut));
-    rest = rest.slice(cut);
+    part += character;
+    size += bytes;
   }
-  return parts.join("\r\n ");
+  parts.push(part);
+  return parts.join("\r\n");
 }
 
 export function unfoldIcs(raw: string): string {

@@ -1,6 +1,7 @@
 import { fromZonedTime } from "date-fns-tz";
 import ical, { type ParameterValue, type VEvent } from "node-ical";
 
+import { unfoldIcs } from "@/lib/calendar/ical-shared";
 import { SCHEDULE_DISPLAY_TZ } from "@/lib/calendar/schedule-berlin";
 
 export type ParsedIcsEvent = {
@@ -14,6 +15,11 @@ export type ParsedIcsEvent = {
 
 function isAllDayEvent(event: VEvent): boolean {
   return event.datetype === "date" || event.start.dateOnly === true;
+}
+
+function isCancelled(event: VEvent): boolean {
+  // Calendar invitations can be cancelled by METHOD alone.
+  return String(event.method).toUpperCase() === "CANCEL" || String(event.status).toUpperCase() === "CANCELLED";
 }
 
 function localDateKey(date: Date): string {
@@ -68,17 +74,33 @@ function eventInterval(event: VEvent): { start: Date; end: Date; allDay: boolean
   return { start, end, allDay };
 }
 
-/**
- * Parses non-recurring VEVENTs from raw .ics text. node-ical preserves TZID
- * semantics; date-only values are normalized to the calendar's Berlin civil day.
- */
+// Resolve floating class times before node-ical can interpret them in the
+// server's zone. Recurrence keys and exclusions must use the same wall clock.
+// Keep explicit zones, UTC, all-day dates and embedded timezone rules intact.
+function parseCalendar(raw: string) {
+  // node-ical expands \n before decoding literal backslashes, turning a
+  // path like C:\\new into a line break. Reserve NUL (not valid iCalendar
+  // text) while parsing these fields, then restore it in subscriptionText.
+  const unfolded = unfoldIcs(raw).replaceAll("\0", "\uFFFD").replace(
+    /^(?:SUMMARY|LOCATION|DESCRIPTION)[;:].*$/gim,
+    line => line.replaceAll("\\\\", "\0"),
+  );
+  if (/^BEGIN:VTIMEZONE$/im.test(unfolded)) return ical.sync.parseICS(unfolded);
+  const local = unfolded.replace(
+    /^(DTSTART|DTEND|RECURRENCE-ID|EXDATE|RDATE)((?:;VALUE=DATE-TIME)?):(\d{8}T\d{6}(?:,\d{8}T\d{6})*)$/gim,
+    "$1$2;TZID=" + SCHEDULE_DISPLAY_TZ + ":$3",
+  );
+  return ical.sync.parseICS(local);
+}
+
+/** Import standalone events. Subscription expansion is handled separately. */
 export function parseIcsForImport(raw: string): { events: ParsedIcsEvent[]; skipped: number } {
   const events: ParsedIcsEvent[] = [];
   let skipped = 0;
   let parsed: ReturnType<typeof ical.sync.parseICS>;
 
   try {
-    parsed = ical.sync.parseICS(raw);
+    parsed = parseCalendar(raw);
   } catch {
     return { events, skipped: 1 };
   }
@@ -86,7 +108,7 @@ export function parseIcsForImport(raw: string): { events: ParsedIcsEvent[]; skip
   for (const component of Object.values(parsed)) {
     if (!component || component.type !== "VEVENT") continue;
     const event = component as VEvent;
-    if (event.status === "CANCELLED" || event.rrule) {
+    if (isCancelled(event) || event.rrule || event.exdate || "rdate" in event) {
       skipped += 1;
       continue;
     }
@@ -118,8 +140,10 @@ function parameterText(value: ParameterValue | undefined): string | null {
 }
 
 function subscriptionText(value: ParameterValue | undefined, maxLength: number): string | null {
-  const normalized = parameterText(value)?.trim();
-  return normalized ? normalized.slice(0, maxLength) : null;
+  const normalized = parameterText(value)?.replaceAll("\0", "\\").trim();
+  if (!normalized) return null;
+  const clipped = normalized.slice(0, maxLength);
+  return /[\uD800-\uDBFF]$/.test(clipped) ? clipped.slice(0, -1) || null : clipped;
 }
 
 /**
@@ -132,14 +156,14 @@ export function parseIcsForSubscriptionWindow(
   windowStart: Date,
   windowEnd: Date,
 ): { events: ParsedIcsEvent[]; skipped: number } {
-  const parsed = ical.sync.parseICS(raw);
+  const parsed = parseCalendar(raw);
   const events: ParsedIcsEvent[] = [];
   let skipped = 0;
 
   for (const component of Object.values(parsed)) {
     if (!component || component.type !== "VEVENT") continue;
     const event = component as VEvent;
-    if (event.status === "CANCELLED") {
+    if (isCancelled(event)) {
       skipped += 1;
       continue;
     }
@@ -161,7 +185,7 @@ export function parseIcsForSubscriptionWindow(
     let accepted = 0;
     for (const instance of instances) {
       if (events.length >= MAX_SUBSCRIPTION_EVENTS) break;
-      if (instance.event.status === "CANCELLED") continue;
+      if (isCancelled(instance.event)) continue;
 
       const allDay = instance.isFullDay || instance.start.dateOnly === true;
       const start = allDay ? normalizeAllDayBoundary(instance.start) : new Date(instance.start);

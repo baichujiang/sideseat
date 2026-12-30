@@ -1667,6 +1667,13 @@
         ],
         "parameters": [
           {
+            "name": "Idempotency-Replay-Only",
+            "in": "header",
+            "required": false,
+            "description": "Check the original calendar and key without importing any events. A missing or expired receipt returns 404 with error.field Idempotency-Key. Review the calendar before explicitly submitting the same file and key again.",
+            "schema": { "type": "string", "enum": ["true"] }
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": true,
@@ -1702,6 +1709,9 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
             "$ref": "#/components/responses/Error"
           },
           "409": {
