@@ -79,7 +79,7 @@ struct PlansRootView: View {
     @State private var showsAllWaiting = false
     @State private var waitingScrollID: String?
     @State private var showsPlanCreation = false
-    @State private var createdPlanToken: String?
+    @State private var createdPlan: (token: String, login: PlanLogin, section: MVPPlanSection)?
     @State private var coordinationRefresh = PlanListRefresh()
     @State private var coordinationLoaded = false
     @State private var coordinationError: String?
@@ -135,11 +135,21 @@ struct PlansRootView: View {
         }
         .sheet(isPresented: $showsPlanCreation, onDismiss: {
             resumePendingReminder()
-            if let token = createdPlanToken { createdPlanToken = nil; selectedSection = .waitingResponse; router.openPlan(token: token) }
+            if let result = createdPlan {
+                createdPlan = nil
+                if result.login == PlanLogin(session) {
+                    selectedSection = result.section
+                    router.openPlan(token: result.token)
+                }
+            }
             Task { await loadCoordinatedPlans() }
         }) {
             NavigationStack {
-                TimePollCreateView { poll in createdPlanToken = poll.token; showsPlanCreation = false }
+                TimePollCreateView { poll in
+                    let upcoming = poll.planningPhase == "CONFIRMED" && (poll.chosenEnd ?? .distantPast) > Date()
+                    createdPlan = (poll.token, PlanLogin(session), upcoming ? .upcoming : .waitingResponse)
+                    showsPlanCreation = false
+                }
             }.tint(SideSeatTheme.utilityAction).dynamicTypeSize(dynamicTypeSize)
         }
         .onChange(of: router.path) { old, new in

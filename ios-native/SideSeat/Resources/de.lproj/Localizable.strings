@@ -2476,6 +2476,15 @@
 "%d of %d available" = "%d von %d können teilnehmen";
 
 "Create a plan" = "Plan erstellen";
+"Create another plan?" = "Weiteren Plan erstellen?";
+"I checked my plans. Create a new one." = "Pläne geprüft. Neuen Plan erstellen.";
+"Retry" = "Erneut versuchen";
+"We couldn't confirm creation. Retry to check the same plan." = "Es ist unklar, ob der Plan erstellt wurde. Versuche es erneut, um denselben Plan zu prüfen.";
+"Unconfirmed plans" = "Unbestätigte Pläne";
+"Back to my draft" = "Zurück zu meinem Entwurf";
+"No receipt was found. Check your plans before creating another one." = "Keine Bestätigung gefunden. Prüfe deine Pläne, bevor du einen weiteren erstellst.";
+"This plan is no longer available. You can create a new plan." = "Dieser Plan ist nicht mehr verfügbar. Du kannst einen neuen erstellen.";
+"Check your plans before creating another one. This retry has expired." = "Die Frist für einen erneuten Versuch ist abgelaufen. Prüfe deine Pläne, bevor du einen neuen erstellst.";
 
 "Your plans" = "Deine Pläne";
 

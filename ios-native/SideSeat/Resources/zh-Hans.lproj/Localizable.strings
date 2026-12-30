@@ -2477,6 +2477,15 @@
 "%d of %d available" = "%d / %d 人可以参加";
 
 "Create a plan" = "发起计划";
+"Create another plan?" = "确定另建计划吗？";
+"I checked my plans. Create a new one." = "已核对计划，确认新建";
+"Retry" = "重试";
+"We couldn't confirm creation. Retry to check the same plan." = "暂未确认是否创建成功。重试可核对同一份计划。";
+"Unconfirmed plans" = "尚未确认的计划";
+"Back to my draft" = "返回我的草稿";
+"No receipt was found. Check your plans before creating another one." = "未找到创建回执。请先核对计划列表，再决定是否另建。";
+"This plan is no longer available. You can create a new plan." = "这份计划已不可用，你可以创建新计划。";
+"Check your plans before creating another one. This retry has expired." = "重试期限已过。请先查看已有计划，再决定是否新建。";
 
 "Your plans" = "你的计划";
 

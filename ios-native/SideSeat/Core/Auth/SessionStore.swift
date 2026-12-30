@@ -14,10 +14,17 @@ final class SessionStore {
     private let credentialStore: any CredentialStore
     private let device: NativeDevice
     private var refreshOperation: (id: UUID, epoch: UInt64, task: Task<AuthPayload, Error>)?
-    private var sessionEpoch: UInt64 = 0
+    @ObservationIgnored private(set) var pollCreationRecovery = TimePollCreationStore.Recovery()
+    private var sessionEpoch: UInt64 = 0 {
+        didSet { pollCreationRecovery = .init() }
+    }
 
     private(set) var phase: SessionPhase = .restoring
-    private(set) var currentUser: CurrentUser?
+    private(set) var currentUser: CurrentUser? {
+        didSet {
+            if oldValue?.id != currentUser?.id { pollCreationRecovery = .init() }
+        }
+    }
     private(set) var accessToken: String?
     private(set) var isWorking = false
     private(set) var isRestoringConnection = false
@@ -400,6 +407,14 @@ final class SessionStore {
                 idempotencyKey: idempotencyKey
             )
         }
+    }
+
+    func submitTimePoll(_ request: CreateTimePollRequest, key: String, replayOnly: Bool) async throws -> NativeTimePoll {
+        let response: APIEnvelope<NativeTimePoll> = try await authorizedRequest { token in
+            try await apiClient.send("/api/v1/time-polls", method: .post, body: request, accessToken: token,
+                                     idempotencyKey: key, pollCreation: replayOnly ? .replayOnly : .create)
+        }
+        return response.data
     }
 
     func uploadAuthorized<Response: Decodable & Sendable>(

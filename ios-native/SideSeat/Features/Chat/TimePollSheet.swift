@@ -106,9 +106,12 @@ struct TimePollCreateView: View {
     @State private var endMinute = 17 * 60
     @State private var chooseActivityTogether = false
     @State private var showsDateOptions = false
-    @State private var creating = false
-    @State private var error: String?
-    @State private var createKey = UUID().uuidString
+    @State private var creation: TimePollCreationStore?
+    @State private var lastBoundary = Date()
+    @State private var showsPending = false
+    @State private var restored: TimePollCreationStore.Pending?
+    @State private var confirmsAnother = false
+    @State private var expiredConfirmation: TimePollCreationStore.ExpiredConfirmation?
     @FocusState private var titleFocused: Bool
     @FocusState private var locationFocused: Bool
     private let calendar: Calendar
@@ -126,7 +129,7 @@ struct TimePollCreateView: View {
     private var candidateDateKeys: [String] {
         let formatter = DateFormatter(); formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.timeZone = calendar.timeZone; formatter.dateFormat = "yyyy-MM-dd"
-        return Array(Set(dates.compactMap { calendar.date(from: $0) }.map { formatter.string(from: $0) })).sorted()
+        return dates.compactMap { calendar.date(from: $0) }.map { formatter.string(from: $0) }
     }
     private var candidateDateSummary: String {
         let values = dates.compactMap { Calendar.current.date(from: $0) }.sorted()
@@ -138,10 +141,32 @@ struct TimePollCreateView: View {
     }
 
     var body: some View {
+        let pending = creation?.pending(session: session) ?? []
+        let recovery = restored.flatMap { pending.contains($0) ? $0 : nil }
+        let request = recovery?.request ?? CreateTimePollRequest.collection(title: title, location: location,
+            timeZone: calendar.timeZone.identifier, dates: candidateDateKeys, startMinute: startMinute,
+            endMinute: endMinute, chooseActivityTogether: chooseActivityTogether)
+        let now = max(lastBoundary, Date())
+        let step = creation?.step(for: request, at: now) ?? .fresh
+        let retryDeadline = creation?.retryDeadline(for: request)
+        let validation = validate(at: now, recovery: recovery)
+        let creating = creation?.creating == true
         Form {
-            informationFields
-            if let message = validationMessage { Text(message).font(.caption).foregroundStyle(SideSeatTheme.danger) }
-            if let error { Text(error).font(.caption).foregroundStyle(SideSeatTheme.danger) }
+            if let recovery {
+                Section {
+                    pendingSummary(recovery.request)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("time-poll-create-restored")
+                    Button("Back to my draft") { restored = nil }
+                        .accessibilityIdentifier("time-poll-create-back-to-draft")
+                }
+            } else {
+                if !pending.isEmpty { pendingPlans(pending) }
+                informationFields
+            }
+            if let message = validation.message, step != .retry {
+                Text(message).font(.caption).foregroundStyle(SideSeatTheme.danger)
+            }
         }
         .scrollContentBackground(.hidden)
         .contentMargins(.top, SideSeatTheme.spaceLG, for: .scrollContent)
@@ -157,14 +182,104 @@ struct TimePollCreateView: View {
                 .accessibilityIdentifier("time-poll-create-cancel")
         }.ssStandaloneAction() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !titleFocused && !locationFocused {
-                SSFlowActionDock(title: AppLocalization.string("Next: fill my availability"), detail: "",
-                                 isLoading: creating, isEnabled: canCreate,
-                                 accessibilityID: "time-poll-create-confirm") { Task { await create() } }
+            if !titleFocused && !locationFocused, let creation {
+                VStack(spacing: 0) {
+                    if let issue = step.message, !creating {
+                        Text(issue).font(.footnote).foregroundStyle(SideSeatTheme.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(SideSeatTheme.spaceSM)
+                            .accessibilityIdentifier("time-poll-create-error")
+                    }
+                    SSFlowActionDock(title: step.buttonTitle, detail: "", isLoading: creating,
+                                     isEnabled: creation.login == PlanLogin(session) && !creation.completed && expiredConfirmation == nil &&
+                                        !request.title.isEmpty && (step == .retry || validation.message == nil),
+                                     accessibilityID: "time-poll-create-confirm") {
+                        if step.requiresConfirmation {
+                            guard expiredConfirmation == nil else { return }
+                            expiredConfirmation = creation.expiredConfirmation(for: request, session: session)
+                            confirmsAnother = expiredConfirmation != nil
+                        } else {
+                            submit(request, shown: step, deadline: validation.deadline)
+                        }
+                    }
+                }.background(SideSeatTheme.surface)
             }
         }
         .ssFlowSheet(isSaving: creating)
-        .onChange(of: "\(title)|\(location)|\(dates)|\(startMinute)|\(endMinute)|\(chooseActivityTogether)") { _, _ in createKey = UUID().uuidString }
+        .onAppear { if creation == nil { creation = TimePollCreationStore(session: session) } }
+        .onChange(of: PlanLogin(session)) { _, _ in
+            confirmsAnother = false; expiredConfirmation = nil; restored = nil; dismiss()
+        }
+        .onChange(of: request) { _, _ in
+            confirmsAnother = false; expiredConfirmation = nil
+        }
+        .ssActionPrompt(
+            isPresented: $confirmsAnother,
+            title: AppLocalization.string("Create another plan?"),
+            message: step.message,
+            systemImage: "calendar.badge.plus",
+            onDismiss: { expiredConfirmation = nil },
+            accessibilityIdentifier: "time-poll-create-expired-prompt"
+        ) {
+            let shown = expiredConfirmation
+            return [
+                SSActionPromptAction(id: "time-poll-create-expired-cancel", title: AppLocalization.string("Cancel"), role: .cancel) {
+                    if expiredConfirmation == shown { expiredConfirmation = nil }
+                },
+                SSActionPromptAction(id: "time-poll-create-expired-confirm", title: AppLocalization.string("I checked my plans. Create a new one.")) {
+                    guard let shown, expiredConfirmation == shown else { return }
+                    expiredConfirmation = nil
+                    submit(request, shown: step, deadline: validation.deadline, confirmation: shown)
+                },
+            ]
+        }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { date in
+            if (now < validation.deadline && validation.deadline <= date) ||
+                retryDeadline.map({ now < $0 && $0 <= date }) == true { lastBoundary = date }
+        }
+    }
+
+    private func pendingPlans(_ pending: [TimePollCreationStore.Pending]) -> some View {
+        Section {
+            Button {
+                titleFocused = false; locationFocused = false; showsPending.toggle()
+            } label: {
+                Label("Unconfirmed plans", systemImage: showsPending ? "chevron.up" : "chevron.down")
+            }.accessibilityIdentifier("time-poll-create-pending")
+            if showsPending {
+                ForEach(Array(pending.enumerated()), id: \.element.request) { index, item in
+                    Button {
+                        titleFocused = false; locationFocused = false
+                        restored = item
+                        showsPending = false
+                    } label: {
+                        pendingSummary(item.request)
+                    }.accessibilityIdentifier("time-poll-create-restore-\(index)")
+                }
+            }
+        }
+    }
+
+    // Keep the original civil dates and zone, even when today's picker can no
+    // longer represent the request. The editable draft stays untouched.
+    private func pendingSummary(_ request: CreateTimePollRequest) -> some View {
+        VStack(alignment: .leading, spacing: SideSeatTheme.spaceXS) {
+            Text(verbatim: request.title).font(.headline)
+            if let location = request.location, !location.isEmpty { Text(verbatim: location) }
+            Text(verbatim: request.dates.joined(separator: ", ")).font(.footnote)
+            Text(verbatim: "\(clock(request.startMinute)) – \(clock(request.endMinute)) · \(request.timeZone)")
+                .font(.footnote)
+            if request.chooseActivityTogether == true { Text("Friends can suggest activities").font(.footnote) }
+        }.fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func submit(_ request: CreateTimePollRequest, shown: TimePollCreationStore.Step, deadline: Date,
+                        confirmation: TimePollCreationStore.ExpiredConfirmation? = nil) {
+        guard let creation else { return }
+        Task {
+            if let poll = await creation.submit(request, shown: shown, deadline: deadline, session: session, confirmation: confirmation),
+               creation.login == PlanLogin(session) { onCreate(poll) }
+        }
     }
 
     private func hourPicker(_ label: LocalizedStringKey, selection: Binding<Int>, minutes: ClosedRange<Int>, id: String) -> some View {
@@ -283,43 +398,33 @@ struct TimePollCreateView: View {
                 .accessibilityElement(children: .contain).accessibilityIdentifier("plan-create-schedule")
         }.listRowBackground(SideSeatTheme.surface)
     }
-    private var validationMessage: String? {
-        if title.count > 120 { return AppLocalization.string("Keep the plan title within 120 characters.") }
-        if location.count > 200 { return AppLocalization.string("Keep the location within 200 characters.") }
-        if dates.isEmpty { return AppLocalization.string("Choose at least one date.") }
-        if dates.count > 31 { return AppLocalization.string("Choose up to 31 dates.") }
-        if endMinute <= startMinute { return AppLocalization.string("End time must be after start time.") }
+    private func validate(at now: Date, recovery: TimePollCreationStore.Pending?) -> (message: String?, deadline: Date) {
+        if let recovery {
+            let ended = recovery.deadline <= now
+            return (ended ? AppLocalization.string("Choose a future end time for at least one candidate date.") : nil,
+                    recovery.deadline)
+        }
+        if title.count > 120 { return (AppLocalization.string("Keep the plan title within 120 characters."), .distantPast) }
+        if location.count > 200 { return (AppLocalization.string("Keep the location within 200 characters."), .distantPast) }
+        if dates.isEmpty { return (AppLocalization.string("Choose at least one date."), .distantPast) }
+        if dates.count > 31 { return (AppLocalization.string("Choose up to 31 dates."), .distantPast) }
+        if endMinute <= startMinute { return (AppLocalization.string("End time must be after start time."), .distantPast) }
         let missing = AppLocalization.string("The selected time does not exist in this time zone. Choose another time.")
         var deadline = Date.distantPast
         for components in dates {
-            guard let day = calendar.date(from: components) else { return missing }
+            guard let day = calendar.date(from: components) else { return (missing, .distantPast) }
             for minute in [startMinute, endMinute] {
                 switch TimePollLocalBoundary.resolve(day: day, minute: minute, calendar: calendar) {
-                case .missing: return missing
-                case .repeated: return AppLocalization.string("This local time occurs twice. Choose another start or end time.")
+                case .missing: return (missing, .distantPast)
+                case .repeated: return (AppLocalization.string("This local time occurs twice. Choose another start or end time."), .distantPast)
                 case .unique(let time): if minute == endMinute { deadline = max(deadline, time) }
                 }
             }
         }
-        if deadline <= Date() {
-            return AppLocalization.string("Choose a future end time for at least one candidate date.")
+        if deadline <= now {
+            return (AppLocalization.string("Choose a future end time for at least one candidate date."), deadline)
         }
-        return nil
-    }
-    private var canCreate: Bool {
-        !creating && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && validationMessage == nil
-    }
-    private func create() async {
-        guard canCreate else { return }
-        titleFocused = false; locationFocused = false; creating = true; defer { creating = false }
-        do {
-            let response: APIEnvelope<NativeTimePoll> = try await session.sendAuthorized(
-                "/api/v1/time-polls", method: .post,
-                body: CreateTimePollRequest(title: title, timeZone: calendar.timeZone.identifier, dates: candidateDateKeys,
-                    startMinute: startMinute, endMinute: endMinute, location: location, planningMode: "COLLECT",
-                    chooseActivityTogether: chooseActivityTogether ? true : nil), idempotencyKey: createKey)
-            onCreate(response.data)
-        } catch { self.error = error.localizedDescription }
+        return (nil, deadline)
     }
 }
 

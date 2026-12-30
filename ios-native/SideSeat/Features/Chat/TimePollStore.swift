@@ -1,6 +1,143 @@
 import Foundation
 import Observation
 
+/// A login may have several unresolved requests across creation sheets. Editing A,
+/// sending B, then returning to A must still recover A's original receipt.
+@MainActor @Observable
+final class TimePollCreationStore {
+    enum Step: Equatable {
+        case fresh, retry, unavailable, missing, expired, failed(String)
+
+        var requiresConfirmation: Bool { self == .expired || self == .unavailable || self == .missing }
+
+        var message: String? {
+            switch self {
+            case .fresh: nil
+            case .retry: AppLocalization.string("We couldn't confirm creation. Retry to check the same plan.")
+            case .unavailable: AppLocalization.string("This plan is no longer available. You can create a new plan.")
+            case .missing: AppLocalization.string("No receipt was found. Check your plans before creating another one.")
+            case .expired: AppLocalization.string("Check your plans before creating another one. This retry has expired.")
+            case .failed(let issue): issue
+            }
+        }
+        var buttonTitle: String {
+            switch self {
+            case .retry: AppLocalization.string("Retry")
+            case .unavailable, .missing, .expired: AppLocalization.string("Create a plan")
+            default: AppLocalization.string("Next: fill my availability")
+            }
+        }
+    }
+
+    fileprivate struct Attempt {
+        let key: String
+        let expires: Date
+        let deadline: Date
+        var step: Step
+    }
+
+    struct Pending: Equatable {
+        let request: CreateTimePollRequest
+        let deadline: Date
+    }
+
+    struct ExpiredConfirmation: Equatable {
+        fileprivate let login: PlanLogin
+        fileprivate let request: CreateTimePollRequest
+        fileprivate let previousKey: String
+        fileprivate let step: Step
+    }
+
+    // Owned by SessionStore. Never retain the session, a callback or the sheet.
+    @MainActor @Observable final class Recovery {
+        fileprivate var attempts: [CreateTimePollRequest: Attempt] = [:]
+        fileprivate var sending = Set<CreateTimePollRequest>()
+    }
+
+    private let recovery: Recovery
+    private(set) var creating = false
+    private(set) var completed = false
+    let login: PlanLogin
+
+    init(session: SessionStore) {
+        login = PlanLogin(session)
+        recovery = session.pollCreationRecovery
+    }
+
+    func pending(session: SessionStore) -> [Pending] {
+        guard login == PlanLogin(session), recovery === session.pollCreationRecovery else { return [] }
+        return recovery.attempts.filter { $0.value.step == .retry || $0.value.step.requiresConfirmation }
+            .sorted { a, b in
+                a.value.expires == b.value.expires ? a.value.key < b.value.key : a.value.expires > b.value.expires
+            }
+            .map { Pending(request: $0.key, deadline: $0.value.deadline) }
+    }
+
+    func retryDeadline(for request: CreateTimePollRequest) -> Date? {
+        guard let attempt = recovery.attempts[request], attempt.step == .retry || attempt.step == .missing else { return nil }
+        return attempt.expires
+    }
+
+    func step(for request: CreateTimePollRequest, at now: Date = Date()) -> Step {
+        if let end = retryDeadline(for: request), now >= end { return .expired }
+        return recovery.attempts[request]?.step ?? .fresh
+    }
+
+    func expiredConfirmation(for request: CreateTimePollRequest, session: SessionStore,
+                             at now: Date = Date()) -> ExpiredConfirmation? {
+        let step = step(for: request, at: now)
+        guard login == PlanLogin(session), recovery === session.pollCreationRecovery, step.requiresConfirmation,
+              let prior = recovery.attempts[request], prior.deadline > now else { return nil }
+        return ExpiredConfirmation(login: login, request: request, previousKey: prior.key, step: step)
+    }
+
+    func submit(_ request: CreateTimePollRequest, shown: Step, deadline: Date, session: SessionStore,
+                confirmation: ExpiredConfirmation? = nil, at now: Date = Date()) async -> NativeTimePoll? {
+        guard !creating, !completed, login == PlanLogin(session), login.userID != nil, !Task.isCancelled,
+              recovery === session.pollCreationRecovery, !recovery.sending.contains(request),
+              !request.title.isEmpty, shown == step(for: request, at: now),
+              deadline > now || shown == .retry else { return nil }
+        if shown.requiresConfirmation {
+            guard let confirmation, confirmation == expiredConfirmation(for: request, session: session, at: now) else { return nil }
+        } else if confirmation != nil { return nil }
+        // A retry can recover a plan that has since started. After the server's
+        // 24-hour receipt lifetime require an explicit new creation instead.
+        var attempt: Attempt
+        // A missing receipt may still be in flight. If the owner explicitly
+        // confirms a write during that window, it must race on the same key.
+        if (shown == .retry || shown == .missing), let prior = recovery.attempts[request] {
+            attempt = prior
+        } else {
+            attempt = Attempt(key: UUID().uuidString, expires: now.addingTimeInterval(24 * 3600), deadline: deadline, step: .fresh)
+        }
+        creating = true
+        recovery.sending.insert(request)
+        defer { creating = false; recovery.sending.remove(request) }
+        do {
+            let result = try await session.submitTimePoll(request, key: attempt.key, replayOnly: shown == .retry)
+            guard login == PlanLogin(session), recovery === session.pollCreationRecovery else { return nil }
+            try Task.checkCancellation()
+            guard result.isOwner, !result.token.isEmpty else { throw APIClientError.invalidResponse }
+            completed = true
+            recovery.attempts[request] = nil
+            return result
+        } catch {
+            guard login == PlanLogin(session), recovery === session.pollCreationRecovery else { return nil }
+            let failure = error as? APIClientError
+            if let receipt = error as? APIClient.PollReceiptError {
+                attempt.step = receipt == .missing ? .missing : .unavailable
+            } else if shown == .retry || failure == nil || failure?.shouldPreserveIdempotencyKey == true ||
+                        [401, 403, 404, 429].contains(failure?.statusCode ?? 0) {
+                attempt.step = .retry
+            } else {
+                attempt.step = .failed(error.localizedDescription)
+            }
+            recovery.attempts[request] = attempt
+            return nil
+        }
+    }
+}
+
 /// Freeze what the organizer reviewed. Replies and unrelated deliveries can
 /// refresh without changing this plan or invalidating the selected recipients.
 struct PlanContactSnapshot: Equatable, Sendable {

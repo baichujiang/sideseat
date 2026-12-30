@@ -1381,6 +1381,255 @@ struct TimePollTests {
         }
     }
 
+    private func creationRequest(_ title: String = "Dinner", location: String = "Campus",
+                                 dates: [String] = ["2099-10-16", "2099-10-17"]) -> CreateTimePollRequest {
+        .collection(title: title, location: location, timeZone: "Europe/Berlin",
+                    dates: dates, startMinute: 540, endMinute: 720, chooseActivityTogether: false)
+    }
+
+    @MainActor private func creationSession(_ api: PollCreationTransport) -> SessionStore {
+        let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: api),
+                                   credentialStore: EphemeralCredentialStore(), device: .current)
+        session.installUITestingSession()
+        return session
+    }
+
+    @Test("Unconfirmed A, B and restored A keep separate keys across sheets and use the latest receipt")
+    @MainActor
+    func creationRetryAcrossSheets() async throws {
+        let api = PollCreationTransport()
+        let session = creationSession(api)
+        let first = TimePollCreationStore(session: session)
+        let a = creationRequest("Dinner|A", location: "B")
+        let b = creationRequest("Dinner", location: "A|B")
+        let restored = creationRequest(" Dinner|A ", location: "B ", dates: ["2099-10-17", "2099-10-16"])
+        #expect(a == restored && a != b)
+        #expect(await first.submit(a, shown: .fresh, deadline: .distantFuture, session: session) == nil)
+        #expect(await first.submit(b, shown: .fresh, deadline: .distantFuture, session: session) == nil)
+        let reopened = TimePollCreationStore(session: session)
+        #expect(reopened.step(for: restored) == .retry)
+        await api.respond(201)
+        let result = await reopened.submit(restored, shown: .retry, deadline: .distantFuture, session: session)
+        #expect(result?.title == "Updated dinner" && result?.planningPhase == "CONFIRMED")
+        #expect(reopened.completed && reopened.step(for: b) == .retry)
+        #expect(await reopened.submit(a, shown: .fresh, deadline: .distantFuture, session: session) == nil)
+        let next = TimePollCreationStore(session: session)
+        #expect(next.step(for: a) == .fresh)
+        await api.respond(201)
+        #expect(await next.submit(a, shown: .fresh, deadline: .distantFuture, session: session) != nil)
+        let keys = await api.keys
+        try #require(keys.count == 4)
+        #expect(keys[0] == keys[2] && Set(keys).count == 3)
+        #expect(await api.replayHeaders == [nil, nil, "true", nil])
+        let bodies = await api.bodies
+        let original = try JSONSerialization.jsonObject(with: bodies[0]) as! NSDictionary
+        let repeated = try JSONSerialization.jsonObject(with: bodies[2]) as! NSDictionary
+        #expect(original.isEqual(repeated))
+        #expect(original["title"] as? String == "Dinner|A")
+        #expect(original["dates"] as? [String] == ["2099-10-16", "2099-10-17"])
+    }
+
+    @Test("A deleted receipt cannot silently create another plan on a queued retry")
+    @MainActor
+    func creationDeletedReceipt() async throws {
+        let api = PollCreationTransport()
+        let session = creationSession(api)
+        let store = TimePollCreationStore(session: session)
+        let request = creationRequest()
+        #expect(await store.submit(request, shown: .fresh, deadline: .distantFuture, session: session) == nil)
+        await api.respond(404)
+        #expect(await store.submit(request, shown: .retry, deadline: .distantFuture, session: session) == nil)
+        #expect(store.step(for: request) == .unavailable && !store.completed)
+        #expect(await store.submit(request, shown: .retry, deadline: .distantFuture, session: session) == nil)
+        #expect(await store.submit(request, shown: .unavailable, deadline: .distantFuture, session: session) == nil)
+        #expect(await api.keys.count == 2)
+        let approval = try #require(store.expiredConfirmation(for: request, session: session))
+        await api.respond(201)
+        #expect(await store.submit(request, shown: .unavailable, deadline: .distantFuture, session: session, confirmation: approval) != nil)
+        let keys = await api.keys
+        try #require(keys.count == 3)
+        #expect(keys[0] == keys[1] && keys[2] != keys[1])
+        #expect(await api.replayHeaders == [nil, "true", nil])
+    }
+
+    @Test("A missing receipt races on its original key until expiry and a late confirmation requires a new review")
+    @MainActor
+    func creationMissingReceipt() async throws {
+        for late in [false, true] {
+            let api = PollCreationTransport()
+            let session = creationSession(api)
+            let store = TimePollCreationStore(session: session)
+            let request = creationRequest()
+            let now = Date(), expiry = now.addingTimeInterval(86_400)
+            #expect(await store.submit(request, shown: .fresh, deadline: .distantFuture, session: session, at: now) == nil)
+            await api.respond(404, body: #"{"error":{"code":"NOT_FOUND","message":"Missing","field":"Idempotency-Key","retryable":false}}"#)
+            let before = expiry.addingTimeInterval(-1)
+            #expect(await store.submit(request, shown: .retry, deadline: .distantFuture, session: session, at: before) == nil)
+            #expect(store.step(for: request, at: before) == .missing)
+            #expect(await store.submit(request, shown: .missing, deadline: .distantFuture, session: session, at: before) == nil)
+            let initial = try #require(store.expiredConfirmation(for: request, session: session, at: before))
+            let confirmedAt = late ? expiry : before
+            if late {
+                #expect(await store.submit(request, shown: .missing, deadline: .distantFuture, session: session,
+                                           confirmation: initial, at: expiry) == nil)
+                #expect(await store.submit(request, shown: .expired, deadline: .distantFuture, session: session,
+                                           confirmation: initial, at: expiry) == nil)
+            }
+            let approved = try #require(store.expiredConfirmation(for: request, session: session, at: confirmedAt))
+            await api.respond(201)
+            let result = await store.submit(request, shown: late ? .expired : .missing, deadline: .distantFuture,
+                                            session: session, confirmation: approved, at: confirmedAt)
+            #expect(result != nil)
+            let keys = await api.keys
+            try #require(keys.count == 3)
+            #expect(keys[0] == keys[1] && (keys[1] != keys[2]) == late)
+            #expect(await api.replayHeaders == [nil, "true", nil])
+        }
+    }
+
+    @Test("A refresh 404 and untrusted or temporary failures preserve the original read-only retry before and after refresh")
+    @MainActor
+    func creationRetryAfterRefresh() async throws {
+        let api = PollCreationTransport()
+        let credentials = EphemeralCredentialStore()
+        await credentials.save(refreshToken: "synthetic-refresh")
+        let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: api),
+                                   credentialStore: credentials, device: .current)
+        session.installUITestingSession()
+        let store = TimePollCreationStore(session: session)
+        let request = creationRequest()
+        let now = Date(), expiry = now.addingTimeInterval(86_400)
+        #expect(await store.submit(request, shown: .fresh, deadline: .distantFuture, session: session, at: now) == nil)
+        for (status, body) in [
+            (404, "<html>Not found</html>"),
+            (404, #"{"error":"Not found","code":"NOT_FOUND"}"#),
+            (404, #"{"error":{"code":"NOT_FOUND","message":"Retry","retryable":true}}"#),
+            (404, #"{"error":{"code":"NOT_FOUND","message":"Other field","field":"title","retryable":false}}"#),
+            (404, #"{"error":{"code":"OTHER","message":"Other","retryable":false}}"#),
+            (403, #"{"error":{"code":"FORBIDDEN","message":"Temporary","retryable":false}}"#),
+        ] {
+            await api.respond(status, body: body)
+            #expect(await store.submit(request, shown: .retry, deadline: .distantFuture, session: session) == nil)
+            #expect(store.step(for: request) == .retry && store.retryDeadline(for: request) == expiry)
+        }
+        await api.respond(401)
+        await api.respond(404) // A structured NOT_FOUND from the login refresh, not from creation.
+        #expect(await store.submit(request, shown: .retry, deadline: .distantFuture, session: session) == nil)
+        #expect(store.step(for: request) == .retry && store.retryDeadline(for: request) == expiry)
+        await api.respond(200) // restore login after the previous refresh failed
+        await api.respond(401)
+        await api.respond(200)
+        await api.respond(201)
+        #expect(await store.submit(request, shown: .retry, deadline: .distantFuture, session: session) != nil)
+        let headers = await api.replayHeaders
+        let keys = await api.keys
+        #expect(headers.count == 10 && headers[0] == nil && headers.dropFirst().allSatisfy { $0 == "true" })
+        #expect(Set(keys).count == 1)
+        #expect(await api.refreshHeaders == [nil, nil, nil])
+    }
+
+    @Test("The recovery picker keeps separate civil dates and zones across midnight but never across logins")
+    @MainActor
+    func creationPendingCivilDates() async throws {
+        let api = PollCreationTransport()
+        let session = creationSession(api)
+        let first = TimePollCreationStore(session: session)
+        let original = CreateTimePollRequest.collection(title: "Late dinner", location: "Campus", timeZone: "America/New_York",
+            dates: ["2030-10-16"], startMinute: 1380, endMinute: 1425, chooseActivityTogether: true)
+        let other = creationRequest("Lecture")
+        let deadline = try #require(ISO8601DateFormatter().date(from: "2030-10-17T03:45:00Z"))
+        #expect(await first.submit(original, shown: .fresh, deadline: deadline, session: session, at: deadline.addingTimeInterval(-60)) == nil)
+        #expect(await first.submit(other, shown: .fresh, deadline: .distantFuture, session: session, at: deadline) == nil)
+        let reopened = TimePollCreationStore(session: session)
+        let pending = reopened.pending(session: session)
+        #expect(pending.map(\.request) == [other, original])
+        let selected = try #require(pending.last)
+        #expect(selected.deadline == deadline && selected.request.timeZone == "America/New_York")
+        let later = deadline.addingTimeInterval(3600)
+        await api.respond(201)
+        let result = await reopened.submit(selected.request, shown: .retry, deadline: selected.deadline, session: session, at: later)
+        #expect(result != nil && reopened.pending(session: session).map(\.request) == [other])
+        let bodies = await api.bodies
+        try #require(bodies.count == 3)
+        let restored = try JSONSerialization.jsonObject(with: bodies[2]) as! [String: Any]
+        #expect(restored["dates"] as? [String] == ["2030-10-16"])
+        #expect(restored["chooseActivityTogether"] as? Bool == true)
+        #expect(restored["timeZone"] as? String == "America/New_York")
+        #expect(await api.replayHeaders == [nil, nil, "true"])
+        #expect(first.pending(session: creationSession(PollCreationTransport())).isEmpty)
+        session.installUITestingSession()
+        #expect(first.pending(session: session).isEmpty)
+        #expect(TimePollCreationStore(session: session).pending(session: session).isEmpty)
+    }
+
+    @Test("Only a pending receipt can be read after the survey closes, never a fresh creation")
+    @MainActor
+    func creationSurveyDeadline() async throws {
+        let api = PollCreationTransport()
+        let session = creationSession(api)
+        let store = TimePollCreationStore(session: session)
+        let request = creationRequest()
+        let end = Date()
+        #expect(await store.submit(request, shown: .fresh, deadline: end, session: session, at: end) == nil)
+        #expect(await api.keys.isEmpty)
+        #expect(await store.submit(request, shown: .fresh, deadline: end, session: session, at: end.addingTimeInterval(-1)) == nil)
+        await api.respond(201)
+        #expect(await store.submit(request, shown: .retry, deadline: end, session: session, at: end) != nil)
+        let keys = await api.keys
+        #expect(keys.count == 2 && Set(keys).count == 1)
+    }
+
+    @Test("Expired recovery requires a second approval bound to the same login, form and prior receipt")
+    @MainActor
+    func creationExpiredConfirmation() async throws {
+        let api = PollCreationTransport()
+        let session = creationSession(api)
+        let store = TimePollCreationStore(session: session)
+        let a = creationRequest(), b = creationRequest("Lunch")
+        let start = Date(), expiry = start.addingTimeInterval(86_400)
+        for request in [a, b] {
+            #expect(await store.submit(request, shown: .fresh, deadline: .distantFuture, session: session, at: start) == nil)
+        }
+        #expect(store.step(for: a, at: expiry.addingTimeInterval(-1)) == .retry)
+        #expect(store.step(for: a, at: expiry) == .expired)
+        let approval = try #require(store.expiredConfirmation(for: a, session: session, at: expiry))
+        #expect(await store.submit(a, shown: .expired, deadline: .distantFuture, session: session, at: expiry) == nil)
+        #expect(await store.submit(b, shown: .expired, deadline: .distantFuture, session: session, confirmation: approval, at: expiry) == nil)
+        #expect(await store.submit(a, shown: .expired, deadline: expiry, session: session, confirmation: approval, at: expiry) == nil)
+        #expect(await api.keys.count == 2)
+        #expect(await store.submit(a, shown: .expired, deadline: .distantFuture, session: session, confirmation: approval, at: expiry) == nil)
+        let later = expiry.addingTimeInterval(86_400)
+        #expect(await store.submit(a, shown: .expired, deadline: .distantFuture, session: session, confirmation: approval, at: later) == nil)
+        let stale = try #require(store.expiredConfirmation(for: a, session: session, at: later))
+        session.installUITestingSession()
+        let reopened = TimePollCreationStore(session: session)
+        #expect(reopened.step(for: a, at: later) == .fresh && reopened.step(for: b, at: later) == .fresh)
+        #expect(await store.submit(a, shown: .expired, deadline: .distantFuture, session: session, confirmation: stale, at: later) == nil)
+        let keys = await api.keys
+        #expect(keys.count == 3 && Set(keys).count == 3)
+    }
+
+    @Test("Double taps across sheets cannot duplicate a creation or open an old receipt after login replacement")
+    @MainActor
+    func creationDoubleTapAndLogin() async throws {
+        let api = PollCreationTransport()
+        let session = creationSession(api)
+        let first = TimePollCreationStore(session: session), second = TimePollCreationStore(session: session)
+        let request = creationRequest()
+        await api.respond(201, hold: true)
+        let pending = Task { await first.submit(request, shown: .fresh, deadline: .distantFuture, session: session) }
+        try await api.waitForHold()
+        #expect(first.creating)
+        #expect(await first.submit(request, shown: .fresh, deadline: .distantFuture, session: session) == nil)
+        #expect(await second.submit(request, shown: .fresh, deadline: .distantFuture, session: session) == nil)
+        session.installUITestingSession()
+        #expect(await second.submit(request, shown: .fresh, deadline: .distantFuture, session: session) == nil)
+        await api.release()
+        #expect(await pending.value == nil)
+        #expect(!first.completed && !first.creating)
+        #expect(await api.keys.count == 1)
+    }
+
     @Test("Creation hands its unsubmitted availability to the existing durable draft")
     @MainActor
     func creationAvailabilityDraft() async throws {
@@ -1607,6 +1856,55 @@ private func contactReceipt(_ peers: [String], version: Int = 0, owner: Bool = t
         object["chosenEnd"] = "2099-10-16T08:00:00Z"
     }
     return try JSONSerialization.data(withJSONObject: ["poll": object])
+}
+
+private actor PollCreationTransport: APITransport {
+    private var replies: [(status: Int, body: String?, hold: Bool)] = []
+    private var held: CheckedContinuation<Void, Never>?
+    private(set) var keys: [String] = []
+    private(set) var bodies: [Data] = []
+    private(set) var replayHeaders: [String?] = []
+    private(set) var refreshHeaders: [String?] = []
+
+    func respond(_ status: Int, body: String? = nil, hold: Bool = false) { replies.append((status, body, hold)) }
+    func release() { held?.resume(); held = nil }
+    func waitForHold() async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while held == nil {
+            if ContinuousClock.now >= deadline { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let url = request.url, request.httpMethod == "POST" else { throw URLError(.unsupportedURL) }
+        let header = request.value(forHTTPHeaderField: "Idempotency-Replay-Only")
+        if url.path == "/api/v1/auth/refresh" {
+            refreshHeaders.append(header)
+        } else {
+            guard url.path == "/api/v1/time-polls",
+                  let key = request.value(forHTTPHeaderField: "Idempotency-Key"), let body = request.httpBody
+            else { throw URLError(.unsupportedURL) }
+            keys.append(key); bodies.append(body); replayHeaders.append(header)
+        }
+        guard !replies.isEmpty else { throw URLError(.networkConnectionLost) }
+        let (status, payload, hold) = replies.removeFirst()
+        if hold {
+            await withCheckedContinuation { held = $0 }
+        }
+        var object = try JSONSerialization.jsonObject(with: collectingPollData()) as! [String: Any]
+        object["title"] = "Updated dinner"; object["phase"] = "CONFIRMED"
+        object["chosenStart"] = "2099-10-16T07:00:00Z"; object["chosenEnd"] = "2099-10-16T08:00:00Z"
+        let data: Data
+        if let payload { data = Data(payload.utf8) }
+        else if status == 201 { data = try JSONSerialization.data(withJSONObject: ["data": object]) }
+        else if status == 200 {
+            data = Data(#"{"data":{"user":{"id":"ui-test-user","username":"test_001","nickname":"Test User","gender":"UNSPECIFIED","onboardingComplete":true,"isGuest":false,"verifiedStudent":true,"studentVerificationStatus":"VERIFIED","locale":"en"},"tokens":{"accessToken":"synthetic-access","accessExpiresIn":900,"refreshToken":"synthetic-refresh","refreshExpiresAt":"2099-10-17T00:00:00Z"}}}"#.utf8)
+        } else {
+            data = Data(#"{"error":{"code":"NOT_FOUND","message":"Plan unavailable","retryable":false}}"#.utf8)
+        }
+        return (data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
 }
 
 private actor PollContactTransport: APITransport {

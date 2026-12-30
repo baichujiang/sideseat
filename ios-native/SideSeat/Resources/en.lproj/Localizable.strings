@@ -2477,6 +2477,15 @@
 "%d of %d available" = "%d of %d available";
 
 "Create a plan" = "Create a plan";
+"Create another plan?" = "Create another plan?";
+"I checked my plans. Create a new one." = "I checked my plans. Create a new one.";
+"Retry" = "Retry";
+"We couldn't confirm creation. Retry to check the same plan." = "We couldn't confirm creation. Retry to check the same plan.";
+"Unconfirmed plans" = "Unconfirmed plans";
+"Back to my draft" = "Back to my draft";
+"No receipt was found. Check your plans before creating another one." = "No receipt was found. Check your plans before creating another one.";
+"This plan is no longer available. You can create a new plan." = "This plan is no longer available. You can create a new plan.";
+"Check your plans before creating another one. This retry has expired." = "Check your plans before creating another one. This retry has expired.";
 
 "Your plans" = "Your plans";
 

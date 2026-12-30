@@ -248,7 +248,7 @@ struct NativeTimePollList: Decodable, Sendable {
     }
 }
 
-struct CreateTimePollRequest: Encodable, Sendable {
+struct CreateTimePollRequest: Encodable, Hashable, Sendable {
     let title: String
     let timeZone: String
     let dates: [String]
@@ -260,6 +260,18 @@ struct CreateTimePollRequest: Encodable, Sendable {
     var planningMode: String? = nil
     var fixedStart: String? = nil
     var chooseActivityTogether: Bool? = nil
+
+    // Match the server's trimming and keep the wire bytes stable when the
+    // user reselects dates in another order or edits and restores the title.
+    static func collection(title: String, location: String, timeZone: String, dates: [String],
+                           startMinute: Int, endMinute: Int, chooseActivityTogether: Bool) -> Self {
+        func clean(_ value: String) -> String {
+            value.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+        }
+        return Self(title: clean(title), timeZone: timeZone, dates: Set(dates).sorted(),
+                    startMinute: startMinute, endMinute: endMinute, location: clean(location),
+                    planningMode: "COLLECT", chooseActivityTogether: chooseActivityTogether ? true : nil)
+    }
 }
 
 struct SuggestPlanActivityRequest: Encodable, Sendable { let title: String; let location: String }

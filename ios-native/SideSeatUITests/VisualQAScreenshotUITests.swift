@@ -2914,6 +2914,146 @@ final class VisualQAScreenshotUITests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    // The test runner supplies a temporary local account. Its loopback fixture
+    // intercepts the first 201 and edits or deletes the just-created plan.
+    @MainActor
+    func testLocalCreatePlanRecoveryAfterLostReceipt() throws {
+        let env = ProcessInfo.processInfo.environment
+        let action = env["SIDESEAT_QA_CREATE_ACTION"]
+        let marker = env["SIDESEAT_QA_CREATE_TOKEN"]
+        let largeGerman = env["SIDESEAT_QA_CREATE_LARGE_GERMAN"] == "1"
+        try XCTSkipIf(action == nil && marker == nil, "Requires the isolated plan creation fixture.")
+        guard let action, ["rename", "remove", "late"].contains(action),
+              let marker, marker.hasPrefix("local-qa:") else {
+            return XCTFail("Provide the complete local creation fixture.")
+        }
+        let token = String(marker.dropFirst("local-qa:".count))
+        guard !token.isEmpty, !token.contains(where: \.isWhitespace), token != "ui-test-access-token" else {
+            return XCTFail("A synthetic local session is required.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-testing-authenticated", "--ui-testing-ephemeral-credentials", "--ui-testing-skip-tutorial",
+            largeGerman ? "--ui-testing-language=de" : "--ui-testing-language=en",
+            "--ui-testing-local-api", "--ui-testing-time-poll-live",
+            largeGerman ? "--ui-testing-appearance=dark" : "--ui-testing-appearance=light"
+        ]
+        if largeGerman {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        }
+        app.launchEnvironment = [
+            "SIDESEAT_API_BASE_URL_OVERRIDE": "http://127.0.0.1:3942",
+            "SIDESEAT_QA_ACCESS_TOKEN": token
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let retryTitle = largeGerman ? "Erneut versuchen" : "Retry"
+        let plans = app.tabBars.buttons[largeGerman ? "Pläne" : "Plans"]
+        XCTAssertTrue(plans.waitForExistence(timeout: 15))
+        plans.tap()
+        let start = app.buttons.matching(NSPredicate(format: "identifier IN %@",
+            ["plans-create-primary", "plans-create-unified"])).firstMatch
+        XCTAssertTrue(start.waitForExistence(timeout: 12))
+        start.tap()
+        let field = app.descendants(matching: .any)["time-poll-title"].firstMatch
+        let submit = app.buttons["time-poll-create-confirm"]
+        let issue = app.staticTexts["time-poll-create-error"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("QA Court\n")
+        XCTAssertTrue(submit.waitForExistence(timeout: 6))
+        submit.tap()
+        XCTAssertTrue(issue.waitForExistence(timeout: 12))
+        XCTAssertTrue(issue.label.contains(largeGerman ? "erneut" : "Retry"))
+        XCTAssertEqual(submit.label, retryTitle)
+        XCTAssertTrue(submit.isEnabled && submit.isHittable)
+        saveScreenshot(app: app, name: "create-\(action)-lost")
+        if action != "remove" {
+            // Return to the same submission after a real change, not just a redraw.
+            field.tap()
+            field.typeText("x")
+            field.typeText(XCUIKeyboardKey.delete.rawValue + "\n")
+            XCTAssertTrue(submit.waitForExistence(timeout: 6))
+            XCTAssertEqual(submit.label, retryTitle)
+        } else {
+            // Reopen the sheet, keep an unrelated draft and restore the
+            // original request without rebuilding it from today's defaults.
+            app.buttons["time-poll-create-cancel"].tap()
+            XCTAssertTrue(start.waitForExistence(timeout: 10))
+            start.tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 8))
+            field.tap()
+            field.typeText("Other draft\n")
+            let pending = app.buttons["time-poll-create-pending"]
+            let restore = app.buttons["time-poll-create-restore-0"]
+            let back = app.buttons["time-poll-create-back-to-draft"]
+            for attempt in 0..<2 {
+                XCTAssertTrue(pending.waitForExistence(timeout: 8))
+                pending.tap()
+                XCTAssertTrue(restore.waitForExistence(timeout: 8))
+                XCTAssertTrue(restore.label.contains("QA Court"))
+                restore.tap()
+                XCTAssertTrue(back.waitForExistence(timeout: 8))
+                XCTAssertTrue(submit.waitForExistence(timeout: 6))
+                XCTAssertEqual(submit.label, retryTitle)
+                if attempt == 0 {
+                    back.tap()
+                    XCTAssertTrue(field.waitForExistence(timeout: 8))
+                    XCTAssertEqual(field.value as? String, "Other draft")
+                }
+            }
+            saveScreenshot(app: app, name: "create-restored-request")
+        }
+        submit.tap()
+        if action != "rename" {
+            let replace = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                "time-poll-create-confirm", largeGerman ? "Plan erstellen" : "Create a plan")).firstMatch
+            XCTAssertTrue(replace.waitForExistence(timeout: 12))
+            let missing = largeGerman ? "Keine Bestätigung" : "No receipt was found"
+            let deleted = largeGerman ? "nicht mehr verfügbar" : "no longer available"
+            XCTAssertTrue(issue.label.contains(action == "late" ? missing : deleted))
+            XCTAssertFalse(app.buttons["time-poll-cell-0"].exists)
+            XCTAssertTrue(replace.isEnabled && replace.isHittable)
+            saveScreenshot(app: app, name: "create-\(action)-review")
+            replace.tap()
+            let confirm = app.buttons["time-poll-create-expired-confirm"]
+            let cancel = app.buttons["time-poll-create-expired-cancel"]
+            XCTAssertTrue(cancel.waitForExistence(timeout: 6))
+            cancel.tap()
+            XCTAssertTrue(cancel.waitForNonExistence(timeout: 6))
+            XCTAssertTrue(replace.waitForExistence(timeout: 6))
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: replace)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+            replace.tap()
+            XCTAssertTrue(confirm.waitForExistence(timeout: 6))
+            saveScreenshot(app: app, name: "create-\(action)-confirm")
+            confirm.tap()
+        }
+        XCTAssertTrue(app.buttons["time-poll-cell-0"].waitForExistence(timeout: 15))
+        let detail = app.descendants(matching: .any)["time-poll-detail-title"].firstMatch
+        XCTAssertTrue(detail.waitForExistence(timeout: 4))
+        XCTAssertEqual(detail.label, action == "rename" ? "QA Court East" : "QA Court")
+        XCTAssertFalse(submit.exists || issue.exists || app.buttons["plan-copy-link"].exists)
+        saveScreenshot(app: app, name: "create-\(action)-detail")
+        if largeGerman {
+            // Text can consume the first viewport. Scroll past the summary
+            // and actually toggle a slot without publishing an availability.
+            let first = app.buttons["time-poll-cell-0"]
+            if !first.isHittable {
+                let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: 0.59))
+                let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: 0.28))
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
+            }
+            XCTAssertTrue(first.isHittable)
+            XCTAssertFalse(first.isSelected)
+            first.tap()
+            XCTAssertTrue(first.isSelected)
+            saveScreenshot(app: app, name: "create-large-selected")
+            first.tap()
+            XCTAssertFalse(first.isSelected)
+        }
+    }
+
     @MainActor
     func testLocalAPISameNamedPlanContactsKeepOnlyChosenRecipient() throws {
         let app = XCUIApplication()

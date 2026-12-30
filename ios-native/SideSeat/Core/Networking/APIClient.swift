@@ -1,6 +1,9 @@
 import Foundation
 
 actor APIClient {
+    enum PollCreation: Sendable { case create, replayOnly }
+    enum PollReceiptError: Error { case missing, deleted }
+
     static let actionCoordinationCapability = "action-coordination-v2"
 
     private let environment: AppEnvironment
@@ -24,7 +27,8 @@ actor APIClient {
         body: (any Encodable & Sendable)? = nil,
         queryItems: [URLQueryItem] = [],
         accessToken: String? = nil,
-        idempotencyKey: String? = nil
+        idempotencyKey: String? = nil,
+        pollCreation: PollCreation? = nil
     ) async throws -> Response {
         let baseURL = environment.apiBaseURL.appending(
             path: path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -59,6 +63,9 @@ actor APIClient {
         if let idempotencyKey {
             request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
         }
+        if pollCreation == .replayOnly {
+            request.setValue("true", forHTTPHeaderField: "Idempotency-Replay-Only")
+        }
         if let body {
             request.httpBody = try encoder.encode(AnyEncodable(body))
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -77,6 +84,14 @@ actor APIClient {
         }
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIClientError.invalidResponse
+        }
+        // Classify only the creation endpoint's structured response, before the
+        // general fallback for legacy error bodies. A token refresh may also 404.
+        if pollCreation != nil, path == "/api/v1/time-polls", method == .post, httpResponse.statusCode == 404,
+           let envelope = try? decoder.decode(APIErrorEnvelope.self, from: data),
+           envelope.error.code == "NOT_FOUND", !envelope.error.retryable {
+            if envelope.error.field == "Idempotency-Key" { throw PollReceiptError.missing }
+            if envelope.error.field == nil { throw PollReceiptError.deleted }
         }
         try Self.throwIfFailed(status: httpResponse.statusCode, data: data, httpResponse: httpResponse, decoder: decoder)
         do {
