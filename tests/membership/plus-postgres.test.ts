@@ -1,7 +1,7 @@
 import { ephemeralAppleCredentials } from "./apple-key-fixture";
 import assert from "node:assert/strict";
 import { randomUUID, randomInt } from "node:crypto";
-import Module from "node:module";
+import Module, { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { PrismaClient } from "@prisma/client";
@@ -11,7 +11,9 @@ import { generateMembershipCode, hashMembershipCode } from "../../lib/membership
 const resolver = Module as typeof Module & { _resolveFilename: (request: string, ...args: unknown[]) => string };
 const originalResolve = resolver._resolveFilename;
 resolver._resolveFilename = function(request, ...args) {
-  return request === "server-only" ? fileURLToPath(new URL("../v2/server-only-test-stub.cjs", import.meta.url)) : originalResolve.call(this, request, ...args);
+  if (request === "server-only") return fileURLToPath(new URL("../v2/server-only-test-stub.cjs", import.meta.url));
+  if (request === "next/server") return fileURLToPath(new URL("../v2/next-server-after-test-stub.cjs", import.meta.url));
+  return originalResolve.call(this, request, ...args);
 };
 
 const url = process.env.DATABASE_URL;
@@ -76,6 +78,102 @@ test("Verified Plus: duplicate delivery, renewal, out-of-order refund, refund re
   await db.user.delete({ where: { id: userId } });
   assert.equal(await db.storeKitPlusTransaction.count({ where: { originalTransactionId: charge.originalTransactionId } }), 0);
   await assert.rejects(applyVerifiedCharge(renewal, peerId), { status: 409 });
+});
+
+test("Free plans survive Plus refunds and weekly confirmation requires fresh consent for the next calendar", { skip: !local }, async t => {
+  const { db, userId, peerId, charge, applyVerifiedCharge, getMembership } = await fixture(t);
+  // Count scheduling, never run delivery callbacks. Explicit invitations and
+  // publication below are positive controls for this otherwise silent draft.
+  const next = createRequire(import.meta.url)("../v2/next-server-after-test-stub.cjs") as { after: () => void };
+  const scheduled = t.mock.method(next, "after");
+  const { createTimePoll, saveTimePollResponse, sendPollInvitations, respondPollInvitation, publishPollPlan, listTimePolls } =
+    await import("../../lib/api/v1/time-poll-service");
+  const { getWeeklyPlan, changeWeeklyPlan, listWeeklyPlans } = await import("../../lib/api/v1/weekly-plan-service");
+  const origin = "http://localhost";
+  const firstDate = new Date(now + 2 * day).toISOString().slice(0, 10);
+  const secondDate = new Date(now + 9 * day).toISOString().slice(0, 10);
+  const history = () => db.timePoll.findMany({
+    where: { creatorId: userId }, orderBy: { chosenStart: "asc" },
+    include: { invitations: { orderBy: { id: "asc" } }, responses: { orderBy: { id: "asc" } },
+      calendarEntries: { orderBy: { userId: "asc" }, include: { companions: true } } },
+  });
+  async function publish(token: string, date: string) {
+    const slotIds = [0, 1, 2, 3];
+    await saveTimePollResponse(token, userId, { displayName: "Owner", slotIds }, origin);
+    const reply = await saveTimePollResponse(token, peerId, { displayName: "Peer", slotIds }, origin);
+    const peer = reply.participants.find(p => p.isMe);
+    assert(peer);
+    const invited = await sendPollInvitations(token, userId, {
+      start: date + "T09:00:00Z", end: date + "T10:00:00Z", version: 0, attendeeIds: [peer.id], linkJoinOpen: false,
+    }, origin);
+    assert.equal(invited.invitations.find(p => !p.isMe)?.status, "INVITED");
+    const version = invited.invitationVersion;
+    await respondPollInvitation(token, peerId, { status: "ACCEPTED", version }, origin);
+    assert.equal(await db.calendarEntry.count({ where: { timePollId: invited.supportReference } }), 0);
+    const published = await publishPollPlan(token, userId, version, origin);
+    assert.equal(published.phase, "CONFIRMED");
+    const entries = await db.calendarEntry.findMany({ where: { timePollId: invited.supportReference }, include: { companions: true } });
+    assert.deepEqual(entries.map(row => row.userId).sort(), [userId, peerId].sort());
+    for (const row of entries) {
+      assert.equal(row.startAt.toISOString(), date + "T09:00:00.000Z");
+      assert.deepEqual(row.companions.map(person => person.userId), [row.userId === userId ? peerId : userId]);
+    }
+  }
+
+  assert.equal((await getMembership(userId)).tier, "FREE");
+  const { token } = await createTimePoll(userId, {
+    title: "Study", location: "Library", timeZone: "UTC", dates: [firstDate], startMinute: 540, endMinute: 600,
+  }, origin);
+  await publish(token, firstDate);
+  assert.equal(scheduled.mock.callCount(), 2);
+  const preview = await getWeeklyPlan(userId, token);
+  assert.equal(preview.occurrenceDate, secondDate);
+  const firstWeek = await history();
+  const enable = () => changeWeeklyPlan(userId, token, {
+    action: "ENABLE", occurrenceDate: secondDate, expectedRevision: preview.revision,
+  });
+  await assert.rejects(enable(), { status: 403 });
+  await applyVerifiedCharge(charge, userId);
+  const { plan } = await enable();
+  assert.equal(plan.draftReady, true);
+  assert.deepEqual((await listWeeklyPlans(userId)).plans, [plan]);
+  assert.deepEqual((await listWeeklyPlans(peerId)).plans, []);
+  await assert.rejects(getWeeklyPlan(peerId, token), { status: 404 });
+  assert.deepEqual(await history(), firstWeek);
+  const confirm = () => changeWeeklyPlan(userId, token, {
+    action: "CONFIRM", occurrenceDate: secondDate, expectedRevision: plan.revision,
+  });
+  await applyVerifiedCharge({ ...charge, signedDate: now + 1, revocationDate: now });
+  assert.equal((await getWeeklyPlan(userId, token)).draftReady, false);
+  await assert.rejects(confirm(), { status: 403 });
+  assert.deepEqual(await history(), firstWeek);
+  assert.equal(await db.weeklyPlanOccurrence.count({ where: { sourceId: plan.sourceId } }), 0);
+
+  await applyVerifiedCharge({ ...charge, signedDate: now + 2, canReinstate: true });
+  const [a, b] = await Promise.all([confirm(), confirm()]);
+  const secondToken = a.createdPollToken;
+  assert(secondToken && secondToken !== token);
+  assert.equal(b.createdPollToken, secondToken);
+  assert.equal(await db.weeklyPlanOccurrence.count({ where: { sourceId: plan.sourceId } }), 1);
+  const beforeSharing = await history();
+  assert.equal(beforeSharing.length, 2);
+  const second = beforeSharing.find(row => row.token === secondToken);
+  assert(second);
+  assert.deepEqual([second.title, second.location, second.dates], ["Study", "Library", [secondDate]]);
+  assert.deepEqual([second.phase, second.invitationVersion, second.chosenStart, second.confirmedAt], ["COLLECTING", 0, null, null]);
+  assert.deepEqual([second.responses, second.invitations, second.calendarEntries], [[], [], []]);
+  assert.deepEqual((await listTimePolls(peerId, origin)).polls.map(row => row.token), [token]);
+  assert.equal(scheduled.mock.callCount(), 2);
+
+  await publish(secondToken, secondDate);
+  assert.equal(scheduled.mock.callCount(), 4);
+  const bothWeeks = await history();
+  assert.deepEqual(bothWeeks[0], firstWeek[0]);
+  assert.deepEqual(bothWeeks.map(row => row.phase), ["CONFIRMED", "CONFIRMED"]);
+  await applyVerifiedCharge({ ...charge, signedDate: now + 3, revocationDate: now });
+  assert.equal((await getMembership(userId)).tier, "FREE");
+  assert.deepEqual(await history(), bothWeeks);
+  assert.equal(scheduled.mock.callCount(), 4);
 });
 
 test("Existing gift and a new redemption survive a refund without extending the paid interval", { skip: !local }, async t => {
