@@ -14,6 +14,7 @@ import {
   rateLimitSubject,
 } from "@/lib/api/v1/rate-limit";
 import {
+  loadNativeCurrentProfile,
   NativeProfileUpdateError,
   nativeProfileUpdateSchema,
   updateNativeCurrentProfile,
@@ -24,6 +25,10 @@ export const dynamic = "force-dynamic";
 
 const PROFILE_WRITE_LIMIT = 20;
 const PROFILE_WRITE_WINDOW_MS = 60_000;
+const privacyFields = new Set([
+  "hideFromCourseMembers", "hideFromDiscovery", "contactInfoOptIn",
+  "discoverByCourse", "discoverByMajor", "discoverBySemester", "allowInvitationNotes",
+]);
 
 function localeFromRequest(request: Request): "en" | "zh-CN" {
   const language = request.headers.get("accept-language")?.toLowerCase() ?? "";
@@ -65,6 +70,7 @@ export async function PATCH(request: Request) {
     }
 
     const locale = localeFromRequest(request);
+    const privacyOnly = Object.keys(parsed.data).every(field => privacyFields.has(field));
     const result = await prisma.$transaction(async (tx) => {
       await tx.apiIdempotencyRecord.deleteMany({ where: { expiresAt: { lt: new Date() } } });
       const claim = await claimIdempotency(tx, {
@@ -83,7 +89,7 @@ export async function PATCH(request: Request) {
       });
       await completeIdempotency(tx, claim, {
         status: 200,
-        body: body as Prisma.InputJsonValue,
+        body: privacyOnly ? { id: auth.user.id } : body as Prisma.InputJsonValue,
       });
       return { kind: "updated", body } as const;
     });
@@ -105,7 +111,11 @@ export async function PATCH(request: Request) {
       });
     }
     if (result.kind === "replay") {
-      return v1Success(result.body, {
+      // Old receipts include a profile. Its switches may no longer be accurate.
+      // Other mutations (e.g. moving schools) retain their original summaries.
+      const current = privacyOnly ? await loadNativeCurrentProfile({ user: auth.user, locale }) : result.body;
+      if (!current) throw new NativeProfileUpdateError("PROFILE_NOT_FOUND");
+      return v1Success(current, {
         request,
         status: result.status,
         headers: { "Idempotency-Replayed": "true" },

@@ -410,7 +410,94 @@ function LanguageEditor({
     </Modal>
   );
 }
-function Privacy({ profile, saved }: { profile: Profile; saved: () => void }) {
+const privacyRows = [
+  ["hideFromDiscovery", "在发现中隐藏我", "开启后，同学无法在发现和推荐中找到你。"],
+  ["hideFromCourseMembers", "在课程成员中隐藏我", "仅从课程成员名单中隐藏你的资料。课程消息仍然可见，课表和匹配规则不变。"],
+  ["contactInfoOptIn", "允许展示我填写的联系方式", "只有符合现有权限规则的人可以看到。"],
+] as const;
+type PrivacyChange = { key: keyof Profile["privacy"]; value: boolean };
+
+// Keep the in-flight change in the signed-in workspace when the user changes
+// settings sections. A lost response calls for a read, never another write.
+function usePrivacySettings(profile: ReturnType<typeof useWebResource<Profile>>) {
+  const user = useWebUser();
+  const latest = useRef(profile.data);
+  const pending = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [uncertain, setUncertain] = useState<PrivacyChange>();
+  const [error, setError] = useState("");
+  useLayoutEffect(() => { latest.current = profile.data; }, [profile.data]);
+  useLayoutEffect(() => () => pending.current?.abort(), [user.webSessionId]);
+
+  async function change({ key, value }: PrivacyChange, readOnly = false) {
+    if (pending.current || (uncertain && !readOnly)) return;
+    const original = profile.data;
+    if (original?.id !== user.id || !user.webSessionId) return closeStaleWorkspace();
+    const request = new AbortController();
+    const { signal } = request;
+    pending.current = request;
+    setBusy(true);
+    setError("");
+
+    function show(settings: Partial<Profile["privacy"]>) {
+      profile.setData(current => current?.id === user.id
+        ? { ...current, privacy: { ...current.privacy, ...settings } } : current);
+      setUncertain(undefined);
+      profile.reload();
+      refreshWebData();
+    }
+
+    try {
+      if (!readOnly) {
+        try {
+          const result = await webRequest<Profile>("/api/v1/me/profile", "PATCH", { [key]: value }, signal);
+          if (signal.aborted) return;
+          if (result?.id && result.id !== user.id) return closeStaleWorkspace();
+          // A profile read while this request was in flight may already
+          // include a newer change from another device, even on this field.
+          if (latest.current === original && result?.id === user.id && result.privacy?.[key] === value) {
+            show({ [key]: value });
+            return;
+          }
+        } catch (cause) {
+          if (signal.aborted) return;
+          if (cause instanceof WebApiError) {
+            if (cause.status === 401) throw cause;
+            if ([403, 422, 429].includes(cause.status)) {
+              setError(messageOf(cause));
+              return;
+            }
+          }
+        }
+      }
+      const before = latest.current?.privacy;
+      const current = await webRequest<Profile>("/api/v1/me", "GET", undefined, signal);
+      if (signal.aborted) return;
+      if (current?.id && current.id !== user.id) return closeStaleWorkspace();
+      // Neither snapshot carries a revision. If another read completed in
+      // the meantime and disagrees, do not replace it with a late response.
+      const visible = latest.current?.privacy;
+      if (!current?.id || privacyRows.some(([field]) =>
+        typeof current.privacy?.[field] !== "boolean" ||
+        (visible !== before && visible?.[field] !== current.privacy[field])
+      )) throw new Error();
+      show(current.privacy);
+      if (current.privacy[key] !== value) setError("已核对最新隐私设置，与刚才的选择不同。请确认后再修改。");
+    } catch (cause) {
+      if (signal.aborted) return;
+      if (cause instanceof WebApiError && cause.status === 401) closeStaleWorkspace();
+      setUncertain({ key, value });
+      setError("暂时无法确认隐私设置。请联网后重新核对。");
+    } finally {
+      pending.current = null;
+      if (!signal.aborted) setBusy(false);
+    }
+  }
+  const retry = uncertain && !busy ? () => void change(uncertain, true) : undefined;
+  return { busy, error, uncertain, change, retry };
+}
+
+function Privacy({ profile, settings }: { profile: Profile; settings: ReturnType<typeof usePrivacySettings> }) {
   const blocks = useWebResource<{
     blocks: {
       blockedId: string;
@@ -421,59 +508,31 @@ function Privacy({ profile, saved }: { profile: Profile; saved: () => void }) {
   }>("/api/v1/me/blocks", 0);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  async function toggle(key: string, value: boolean) {
-    setBusy(true);
-    setError("");
-    try {
-      await webRequest("/api/v1/me/profile", "PATCH", { [key]: value });
-      saved();
-      refreshWebData();
-    } catch (cause) {
-      setError(messageOf(cause));
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <>
       <h2 className="sw-section-title">你的边界，由你决定。</h2>
       <p className="sw-muted">
         这些设置与手机端共用，修改后会影响你在 SideSeat 中的可见性。
       </p>
-      {[
-        [
-          "hideFromDiscovery",
-          "在发现中隐藏我",
-          "开启后，同学无法在发现和推荐中找到你。",
-        ],
-        [
-          "hideFromCourseMembers",
-          "在课程成员中隐藏我",
-          "保留你的课程和课表，隐藏课程成员列表中的资料。",
-        ],
-        [
-          "contactInfoOptIn",
-          "允许展示我填写的联系方式",
-          "只有符合现有权限规则的人可以看到。",
-        ],
-      ].map(([key, title, detail]) => (
+      {privacyRows.map(([key, title, detail]) => (
         <label className="sw-privacy-row" key={key}>
           <span>
             <strong>{title}</strong>
             <small>{detail}</small>
           </span>
-          <input
+          {settings.uncertain?.key === key ? <strong>待核对</strong> : <input
             type="checkbox"
             className="sw-toggle"
-            checked={profile.privacy[key as keyof Profile["privacy"]]}
-            disabled={busy}
-            onChange={(event) => void toggle(key, event.target.checked)}
-          />
+            checked={profile.privacy[key]}
+            disabled={busy || settings.busy || !!settings.uncertain}
+            onChange={(event) => void settings.change({ key, value: event.target.checked })}
+          />}
         </label>
       ))}
-      <ErrorNotice message={error} />
+      <ErrorNotice message={settings.error} retry={busy ? undefined : settings.retry} retryLabel="重新核对隐私设置" />
       <div className="sw-line" />
       <h3 className="sw-section-title">已屏蔽的同学</h3>
+      <ErrorNotice message={error} />
       <ErrorNotice message={blocks.error} />
       {blocks.data?.blocks.length ? (
         blocks.data.blocks.map((person) => (
@@ -491,9 +550,10 @@ function Privacy({ profile, saved }: { profile: Profile; saved: () => void }) {
             </strong>
             <button
               className="sw-button sw-small"
-              disabled={busy}
+              disabled={busy || settings.busy}
               onClick={async () => {
                 setBusy(true);
+                setError("");
                 try {
                   await webRequest(
                     `/api/v1/me/blocks/${person.blockedId}`,
@@ -1044,6 +1104,7 @@ function ProfileForm({
 export function MePage({ language }: { language: Language }) {
   const { t } = useAuthLanguage(language);
   const profile = useWebResource<Profile>("/api/v1/me");
+  const privacy = usePrivacySettings(profile);
   // Keep uncertain uploads across settings tabs only within this workspace.
   const [avatarRetries] = useState(() => new FormRetries());
   const [avatarCheck, setAvatarCheck] = useState<AvatarCheck>();
@@ -1145,7 +1206,7 @@ export function MePage({ language }: { language: Language }) {
                 </LocaleProvider>
               </>
             ) : tab === "privacy" ? (
-              <Privacy profile={profile.data} saved={profile.reload} />
+              <Privacy profile={profile.data} settings={privacy} />
             ) : tab === "account" ? (
               <Account language={language} />
             ) : null}

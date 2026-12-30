@@ -727,7 +727,7 @@ test("UC11.2 retry clears the privacy error and a classmate sees only the saved 
 
     const toggle = page.getByRole("checkbox", { name: /在发现中隐藏我/ });
     const roster = page.getByRole("checkbox", { name: /在课程成员中隐藏我/ });
-    const failure = page.getByText("模拟隐私设置保存失败", { exact: true });
+    const failure = page.getByText("已核对最新隐私设置，与刚才的选择不同。请确认后再修改。", { exact: true });
     async function save(hidden: boolean) {
       const [patch] = await Promise.all([
         page.waitForResponse(r => r.request().method() === "PATCH" && r.url().endsWith("/api/v1/me/profile")),
@@ -754,7 +754,12 @@ test("UC11.2 retry clears the privacy error and a classmate sees only the saved 
     await page.route("**/api/v1/me/profile", route => route.fulfill({
       status: 503, json: { error: { message: "模拟隐私设置保存失败" } },
     }), { times: 1 });
-    await toggle.click();
+    const [recheck] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "GET" && new URL(r.url()).pathname === "/api/v1/me"),
+      toggle.click(),
+    ]);
+    expect(recheck.status()).toBe(200);
+    expect((await recheck.json()).data.privacy.hideFromDiscovery).toBe(false);
     await expect(failure).toBeVisible();
     await expect(toggle).not.toBeChecked();
     await checkPeer(true);

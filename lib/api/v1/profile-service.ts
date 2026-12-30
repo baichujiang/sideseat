@@ -270,11 +270,15 @@ export async function updateNativeCurrentProfile(options: {
   if (values.major !== undefined) data.major = values.major.trim() ? values.major.trim() : null;
   if (values.semester !== undefined) data.semester = values.semester;
   if (values.graduationYear !== undefined) data.graduationYear = values.graduationYear;
-  const nextStudentStatus = values.studentStatus ?? options.user.studentStatus;
-  if (nextStudentStatus === "ALUMNI") {
-    data.semester = null;
-  } else if (nextStudentStatus) {
-    data.graduationYear = null;
+  // Privacy and appearance edits must not clear an academic field changed
+  // on another device since authentication.
+  if (values.studentStatus !== undefined || values.semester !== undefined || values.graduationYear !== undefined) {
+    const nextStudentStatus = values.studentStatus ?? options.user.studentStatus;
+    if (nextStudentStatus === "ALUMNI") {
+      data.semester = null;
+    } else if (nextStudentStatus) {
+      data.graduationYear = null;
+    }
   }
   if (values.bio !== undefined) data.bio = values.bio.trim() ? values.bio.trim() : null;
   if (values.wechatHandle !== undefined) data.wechatHandle = values.wechatHandle.trim() || null;

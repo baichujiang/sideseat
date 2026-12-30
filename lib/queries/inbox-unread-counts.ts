@@ -36,6 +36,25 @@ export async function inboxDirectUnreadCounts(
   return new Map(rows.map((r) => [r.connectionId, Number(r.cnt)]));
 }
 
+// Shared by course preview and unread queries. As in hiddenCommunityChatSenderIds,
+// roster visibility does not hide a message the student chose to send.
+export function visibleCourseSenderSql(viewerId: string) {
+  return Prisma.sql`(
+    NOT EXISTS (
+      SELECT 1 FROM "Block" b
+      WHERE b."blockerId" = ${viewerId} AND b."blockedId" = m."senderId"
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM "Block" b
+      WHERE b."blockerId" = m."senderId" AND b."blockedId" = ${viewerId}
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM "ModerationBlock" mb
+      WHERE mb."userId" = m."senderId" AND mb."isActive"
+    )
+  )`;
+}
+
 /** Same read-cursor semantics as direct chat, for course room timelines. */
 export async function inboxCourseUnreadCounts(
   userId: string,
@@ -53,7 +72,8 @@ export async function inboxCourseUnreadCounts(
       WHERE m."courseId" IN (${Prisma.join(courseIds)})
         AND m."senderId" <> ${userId}
         AND m."deletedAt" IS NULL
-        AND m."createdAt" > COALESCE(uc."courseChatReadAt", to_timestamp(0))
+        AND (uc."courseChatReadAt" IS NULL OR m."createdAt" > uc."courseChatReadAt")
+        AND ${visibleCourseSenderSql(userId)}
       GROUP BY m."courseId"
     `,
   );

@@ -3,16 +3,16 @@ import type {
   CourseRoomMessage,
   GroupChat,
   GroupChatMessage,
-  Prisma,
   User,
 } from "@prisma/client";
-import { ConnectionStatus, PlanRequestStatus } from "@prisma/client";
+import { ConnectionStatus, PlanRequestStatus, Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db/prisma";
 import {
   inboxCourseUnreadCounts,
   inboxDirectUnreadCounts,
   inboxGroupUnreadCounts,
+  visibleCourseSenderSql,
 } from "@/lib/queries/inbox-unread-counts";
 import { inboxMergedPinned } from "@/lib/inbox/inbox-merged-pinned";
 import { compareConnectionsForInbox } from "@/lib/queries/inbox-order";
@@ -73,7 +73,37 @@ type UserCourseWithCourse = Awaited<
   >
 >[number];
 
-export type CourseRoomMessageWithSender = CourseRoomMessage & { sender: User };
+export type CourseRoomMessageWithSender = Pick<CourseRoomMessage,
+  "id" | "courseId" | "senderId" | "createdAt" | "deletedAt" | "body"
+> & { sender: Pick<User, "id" | "username" | "nickname" | "avatarUrl"> };
+
+async function latestCourseMessages(userId: string, courseIds: string[]) {
+  if (!courseIds.length) return new Map<string, CourseRoomMessageWithSender>();
+  // Limit each course separately using the courseId/createdAt index. A busy
+  // course and messages from hidden senders cannot crowd out another preview.
+  const rows = await prisma.$queryRaw<CourseRoomMessageWithSender[]>(Prisma.sql`
+    SELECT latest.*, jsonb_build_object(
+      'id', author."id", 'username', author."username",
+      'nickname', author."nickname", 'avatarUrl', author."avatarUrl"
+    ) AS sender
+    FROM "UserCourse" uc
+    CROSS JOIN LATERAL (
+      SELECT m."id", m."courseId", m."senderId", m."createdAt", m."deletedAt",
+             CASE WHEN m."deletedAt" IS NULL THEN m."body" ELSE '' END AS body
+      FROM "CourseRoomMessage" m
+      WHERE m."courseId" = uc."courseId"
+        AND (m."senderId" = ${userId} OR ${visibleCourseSenderSql(userId)})
+      ORDER BY m."createdAt" DESC, m."id" DESC
+      LIMIT 1
+    ) latest
+    JOIN "User" author ON author."id" = latest."senderId"
+    WHERE uc."userId" = ${userId} AND uc."courseId" IN (${Prisma.join(courseIds)})
+      AND uc."inboxHiddenAt" IS NULL
+      AND (uc."activeUntil" IS NULL OR uc."activeUntil" >= (statement_timestamp() AT TIME ZONE 'UTC'))
+  `);
+  return new Map(rows.map(row => [row.courseId, row]));
+}
+
 export type GroupChatMessageWithSender = GroupChatMessage & { sender: User };
 
 type GroupChatInbox = GroupChat & {
@@ -252,28 +282,12 @@ export async function getInboxMergeBundle(userId: string): Promise<InboxMergeBun
 
   const courseIds = userCourses.map((uc) => uc.courseId);
   const groupChatIds = groupParticipants.map((participant) => participant.groupChat.id);
-  const courseMessages =
-    courseIds.length > 0
-      ? await prisma.courseRoomMessage.findMany({
-          where: { courseId: { in: courseIds } },
-          orderBy: { createdAt: "desc" },
-          include: { sender: true },
-          take: 400,
-        })
-      : [];
-
-  const lastCourseMessageByCourseId = new Map<string, CourseRoomMessageWithSender>();
-  for (const m of courseMessages) {
-    if (!lastCourseMessageByCourseId.has(m.courseId)) {
-      lastCourseMessageByCourseId.set(m.courseId, m);
-    }
-  }
-
   const connectionIds = connections.map((c) => c.id);
-  const [directUnread, courseUnread, groupUnread] = await Promise.all([
+  const [directUnread, courseUnread, groupUnread, lastCourseMessageByCourseId] = await Promise.all([
     inboxDirectUnreadCounts(userId, connectionIds),
     inboxCourseUnreadCounts(userId, courseIds),
     inboxGroupUnreadCounts(userId, groupChatIds),
+    latestCourseMessages(userId, courseIds),
   ]);
 
   const merged: InboxMerged[] = [
