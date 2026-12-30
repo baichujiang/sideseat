@@ -1,0 +1,228 @@
+{
+  "date": "2026-12-30",
+  "scope": [
+    "UC07.6",
+    "UC07.8"
+  ],
+  "source": {
+    "baseline": "c154652c41e1f9cc454cb97a23350e3ff7e6d115",
+    "service": "e0093fcb1add2bd3c3f25c6273a21312c293e028",
+    "native": "f3cf4091184aca2fe943121dee371db71e5803dd"
+  },
+  "before": {
+    "scanAndDispatch": 10,
+    "expiredBrowser": 1,
+    "windowEdge": 2,
+    "toggle": 2,
+    "sameDayChange": 2,
+    "concurrentSingle": 1,
+    "lateCallback": 1,
+    "browser": 5
+  },
+  "db": {
+    "files": [
+      "tests/calendar/*.test.ts",
+      "tests/auth/{native-push-retention-postgres,push-and-blocks-postgres,web-push-session-postgres}.test.ts",
+      "tests/time-polls/{notifications,weekly-reminder-postgres}.test.ts",
+      "tests/v2/bl-adr001-plan-safety-contract.test.ts"
+    ],
+    "tests": 245,
+    "pass": 245,
+    "fail": 0,
+    "skipped": 0,
+    "tz": "UTC"
+  },
+  "reminderDispatchDST": {
+    "files": [
+      "tests/calendar/reminder-delivery-postgres.test.ts"
+    ],
+    "tests": 23,
+    "pass": 23,
+    "fail": 0,
+    "skipped": 0,
+    "tz": "America/Los_Angeles"
+  },
+  "web": {
+    "suite": [
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "Workspace worker serves JavaScript, leaves fetch alone and only opens local workspace destinations"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "chromium › Explicit opt-in, failed cleanup, account switch, stale tab and permission recovery"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "webkit › Explicit opt-in, failed cleanup, account switch, stale tab and permission recovery"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "chromium UC07.8 › same-tab permission changes refresh on focus without prompting or opting in"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "chromium UC07.8 › permission removed during service worker registration prevents subscribing"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "chromium UC07.8 › an older opt-in response cannot restore On after permission was revoked"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "chromium UC07.8 › a previous login's delayed success is not consent for a fresh login"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "chromium UC07.8 › a delayed renewal cannot report On after the browser dropped its subscription"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "chromium UC07.8 › a failed browser unsubscribe is paused immediately and after reload"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "webkit UC07.8 › same-tab permission changes refresh on focus without prompting or opting in"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "webkit UC07.8 › permission removed during service worker registration prevents subscribing"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "webkit UC07.8 › an older opt-in response cannot restore On after permission was revoked"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "webkit UC07.8 › a previous login's delayed success is not consent for a fresh login"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "webkit UC07.8 › a delayed renewal cannot report On after the browser dropped its subscription"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "webkit UC07.8 › a failed browser unsubscribe is paused immediately and after reload"
+      }
+    ],
+    "permissionChangeAndFastTap": [
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "chromium UC07.8 › same-tab permission changes refresh on focus without prompting or opting in"
+      },
+      {
+        "file": "e2e/web-push-session.spec.ts",
+        "name": "webkit UC07.8 › same-tab permission changes refresh on focus without prompting or opting in"
+      }
+    ]
+  },
+  "iOS": {
+    "simulator": {
+      "mainUnit": {
+        "totalTestCount": 208,
+        "passedTests": 208,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T08:09:49+00:00",
+        "finishTime": "2026-12-30T08:10:00+00:00",
+        "target": "SideSeatTests"
+      },
+      "compatibilityUnit": {
+        "totalTestCount": 92,
+        "passedTests": 92,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 17.0",
+        "startTime": "2026-12-30T08:04:59+00:00",
+        "finishTime": "2026-12-30T08:06:05+00:00",
+        "target": "SideSeatTests"
+      },
+      "permissionsCycle": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T08:08:40+00:00",
+        "finishTime": "2026-12-30T08:09:41+00:00",
+        "uiTests": [
+          {
+            "test": "UnifiedPlanLiveUITests/testLocalNotificationPermissionsRoundTrip",
+            "result": "passed"
+          }
+        ]
+      },
+      "firstGrant": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 17.0",
+        "startTime": "2026-12-30T08:08:40+00:00",
+        "finishTime": "2026-12-30T08:11:17+00:00",
+        "uiTests": [
+          {
+            "test": "UnifiedPlanLiveUITests/testLocalNotificationPermissionsFirstGrant",
+            "result": "passed"
+          }
+        ]
+      }
+    },
+    "device": "iPhone 14 Plus",
+    "physicalRuns": 0,
+    "installed": false,
+    "launchVerified": false,
+    "previewBuild": null,
+    "remoteAPNs": false,
+    "actualPushProvider": false
+  },
+  "checks": {
+    "migrations": 167,
+    "productionModeStaticPages": 132,
+    "candidateInputs": 1486,
+    "manifestChanges": 5,
+    "eslintAndScopedTypes": 7,
+    "strings": [
+      "en",
+      "de",
+      "zh-Hans"
+    ]
+  },
+  "evidence": [
+    {
+      "file": "docs/qa/evidence/2026-12-30-reminder-permissions/17-notification-first-grant.png",
+      "sha256": "338a5f986fef17ae3062c815534a98d269abeb80886fc400ec47e5289d4d20cc"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-reminder-permissions/26-notification-allowed.png",
+      "sha256": "67ddef92be78fc24f16179d2ee7ea8197fdb241da9863a3dc89ba9ddb6f2bab0"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-reminder-permissions/26-notification-denied.png",
+      "sha256": "47aa4197b01e06a2f3646ea4ccba0e345cf6fb73b296c79595c3b2c0cc444b74"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-reminder-permissions/26-notification-revoked.png",
+      "sha256": "75218eeda9e84b9855ed5b5536d48a5964e9ba4dba402e981e9f4d0b37a0ba40"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-reminder-permissions/26-system-notifications-0.png",
+      "sha256": "5d5c1dd67340e4aef075b09d80732d2ef323823d89effa9586ac1949625bd1f6"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-reminder-permissions/26-system-notifications-1.png",
+      "sha256": "2b9fa4d30eaabe0455b1fe540532995bdc8383f981bd9a2bb10a3f7e0c471dc0"
+    }
+  ],
+  "backendDeployment": null,
+  "limitations": [
+    "Simulator coverage only. No live APNs or web push. No storefront, paid service or release action.",
+    "A claim is not proof of delivery. A provider outage or process crash may still lose a reminder. A message already handed to a provider cannot be retracted.",
+    "No database retention changes. 6 hours under the required seven days."
+  ]
+}
