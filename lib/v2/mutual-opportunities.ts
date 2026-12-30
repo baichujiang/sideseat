@@ -1185,6 +1185,50 @@ async function resolveExploreOpportunity(userId: string, intentId: string, prepa
   return { opportunity: result.opportunity!, activated: false };
 }
 
+/** Read the latest pair history under the canonical connection lock. A pending
+ * greeting is not permission to start a conversation after that history changes. */
+async function introductionStillAllowed(
+  tx: Prisma.TransactionClient,
+  row: Pick<OpportunityRow, "contextSnapshot" | "userAId" | "userBId" | "repeatOfPlanId">,
+  now: Date,
+) {
+  const discovery = activityFitProjection(row.contextSnapshot, true)?.policyVersion === "DISCOVERY_FIT_V1";
+  if (!discovery && !row.repeatOfPlanId) return true;
+  if (row.repeatOfPlanId && !isV2FeatureEnabled("v2MeetAgain")) return false;
+  const permission = await repeatEligibility(tx, row.userAId, row.userBId, now);
+  return (!discovery || permission.discoveryAllowed) &&
+    (!row.repeatOfPlanId || permission.source?.planId === row.repeatOfPlanId);
+}
+
+/** Recheck delayed notifications immediately before dispatch without holding
+ * the pair lock across push delivery. */
+export async function isPendingOpportunityDeliverable(opportunityId: string, userId: string, senderId?: string) {
+  if (!isV2FeatureEnabled("v2WeeklyIntent") || !isV2FeatureEnabled("v2MutualOpportunity")) return false;
+  const seed = await prisma.mutualOpportunity.findFirst({
+    where: { id: opportunityId, OR: [{ userAId: userId }, { userBId: userId }] },
+    select: { userAId: true, userBId: true },
+  });
+  if (!seed || (senderId !== undefined && senderId !== (seed.userAId === userId ? seed.userBId : seed.userAId))) return false;
+  return prisma.$transaction(tx => withCanonicalConnectionScope(tx, seed.userAId, seed.userBId, async scope => {
+    if (scope.existing && scope.existing.status !== "ACTIVE") return false;
+    const now = new Date();
+    const active: Prisma.WeeklyIntentWhereInput = {
+      status: "ACTIVE", OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+    };
+    const participant = { moderationBlocks: { none: { isActive: true } } };
+    const row = await tx.mutualOpportunity.findFirst({
+      where: {
+        id: opportunityId, ...seed, status: "PENDING", expiresAt: { gt: now },
+        AND: [unblockedOpportunityAccess(userId), { OR: [{ startsAt: null }, { startsAt: { gt: now } }] }],
+        userA: participant, userB: participant, intentA: active, intentB: active,
+        ...(senderId !== undefined ? { messageRequest: { is: { senderId, status: "PENDING" } } } : {}),
+      },
+      select: { userAId: true, userBId: true, repeatOfPlanId: true, contextSnapshot: true },
+    });
+    return !!row && await introductionStillAllowed(tx, row, now);
+  }));
+}
+
 export async function decideMutualOpportunity(options: {
   userId: string;
   opportunityId: string;
@@ -1217,17 +1261,8 @@ export async function decideMutualOpportunity(options: {
       if ((row.status !== "PENDING" && !privateDraft) || row.expiresAt <= now || (row.startsAt !== null && row.startsAt <= now)) {
         throw new MutualOpportunityError("NO_LONGER_AVAILABLE");
       }
-      if (options.decision === "YES" && activityFitProjection(row.contextSnapshot, true)?.policyVersion === "DISCOVERY_FIT_V1") {
-        const permission = await repeatEligibility(tx, row.userAId, row.userBId, now);
-        if (!permission.discoveryAllowed) throw new MutualOpportunityError("NO_LONGER_AVAILABLE");
-      }
-      if (row.repeatOfPlanId && options.decision === "YES") {
-        const repeat = isV2FeatureEnabled("v2MeetAgain")
-          ? await repeatEligibility(tx, row.userAId, row.userBId, now)
-          : null;
-        if (repeat?.source?.planId !== row.repeatOfPlanId) {
-          throw new MutualOpportunityError("NO_LONGER_AVAILABLE");
-        }
+      if (options.decision === "YES" && !await introductionStillAllowed(tx, row, now)) {
+        throw new MutualOpportunityError("NO_LONGER_AVAILABLE");
       }
       if (row.messageRequest) throw new MutualOpportunityError("DECISION_FINAL");
       const existing = row.decisions.find((decision) => decision.userId === options.userId);
@@ -1452,13 +1487,13 @@ export async function interactWithOpportunity(options: {
   opportunityId: string;
   action: "BOOKMARK" | "UNBOOKMARK" | "SEND" | "REPLY" | "IGNORE";
   body?: string;
-}) {
-  const seed = await prisma.mutualOpportunity.findFirst({
+}, write?: Prisma.TransactionClient) {
+  const seed = await (write ?? prisma).mutualOpportunity.findFirst({
     where: { id: options.opportunityId, OR: [{ userAId: options.userId }, { userBId: options.userId }] },
     select: { userAId: true, userBId: true, intentAId: true, intentBId: true },
   });
   if (!seed) throw new MutualOpportunityError("NOT_FOUND");
-  return prisma.$transaction(tx => withCanonicalConnectionScope(tx, seed.userAId, seed.userBId, async scope => {
+  const execute = (tx: Prisma.TransactionClient) => withCanonicalConnectionScope(tx, seed.userAId, seed.userBId, async scope => {
     await lockIntentRows(tx, [seed.intentAId, seed.intentBId]);
     const row = await lockedOpportunity(tx, options.opportunityId);
     if (!row) throw new MutualOpportunityError("NOT_FOUND");
@@ -1499,6 +1534,9 @@ export async function interactWithOpportunity(options: {
         } });
         if (!stillPublic) throw new MutualOpportunityError("NO_LONGER_AVAILABLE");
       }
+      if ((options.action === "SEND" || options.action === "REPLY") && !await introductionStillAllowed(tx, row, now)) {
+        throw new MutualOpportunityError("NO_LONGER_AVAILABLE");
+      }
       if (options.action === "BOOKMARK") {
         await tx.mutualOpportunityBookmark.upsert({
           where: { opportunityId_userId: { opportunityId: row.id, userId: options.userId } },
@@ -1507,14 +1545,6 @@ export async function interactWithOpportunity(options: {
       } else if (options.action === "SEND") {
         if (row.messageRequest) throw new MutualOpportunityError("DECISION_FINAL");
         if (!options.body?.trim() || options.body.trim().length > 500) throw new MutualOpportunityError("DECISION_FINAL");
-        if (activityFitProjection(row.contextSnapshot, true)?.policyVersion === "DISCOVERY_FIT_V1") {
-          const permission = await repeatEligibility(tx, row.userAId, row.userBId, now);
-          if (!permission.discoveryAllowed) throw new MutualOpportunityError("NO_LONGER_AVAILABLE");
-        }
-        if (row.repeatOfPlanId) {
-          const repeat = isV2FeatureEnabled("v2MeetAgain") ? await repeatEligibility(tx, row.userAId, row.userBId, now) : null;
-          if (repeat?.source?.planId !== row.repeatOfPlanId) throw new MutualOpportunityError("NO_LONGER_AVAILABLE");
-        }
         await tx.mutualOpportunityMessageRequest.create({ data: {
           opportunityId: row.id, senderId: options.userId, body: options.body.trim(),
         } });
@@ -1563,7 +1593,8 @@ export async function interactWithOpportunity(options: {
       }
     }
     return viewerProjection((await lockedOpportunity(tx, row.id))!, options.userId);
-  })).catch(cause => {
+  });
+  return (write ? execute(write) : prisma.$transaction(execute)).catch(cause => {
     if (cause instanceof CanonicalConnectionIntegrityError) throw new MutualOpportunityError("CONVERSATION_UNAVAILABLE");
     throw cause;
   });

@@ -4,6 +4,7 @@ import { notifyUserPush } from "@/lib/push/notify-user";
 import { isV2FeatureEnabled } from "@/lib/v2/feature-flags";
 import {
   generateMutualOpportunitiesForUser,
+  isPendingOpportunityDeliverable,
   type CreatedMutualOpportunityMatch,
 } from "@/lib/v2/mutual-opportunities";
 
@@ -11,6 +12,7 @@ async function notifyNewOpportunity(
   match: CreatedMutualOpportunityMatch,
   userId: string,
 ): Promise<void> {
+  if (!await isPendingOpportunityDeliverable(match.opportunityId, userId)) return;
   await notifyUserPush(userId, {
     title: "A new Together opportunity",
     body: "Open SideSeat to see if it feels right.",

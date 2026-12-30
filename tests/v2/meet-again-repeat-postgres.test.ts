@@ -174,6 +174,98 @@ test("two private permissions + new intents → fresh consent → new Plan → b
   });
 });
 
+const isolatedUrl = databaseUrl ? new URL(databaseUrl) : null;
+const repeatOnly = { skip: !(isolatedUrl?.pathname.endsWith("_test") &&
+  [...isolatedUrl.searchParams.keys()].every(key => ["schema", "connection_limit"].includes(key))) &&
+  "requires disposable localhost PostgreSQL" };
+
+async function pendingRepeat(db: PrismaClient, a: string, b: string, planId: string, activityText: string) {
+  const plans = await import("../../lib/api/v1/plans-service");
+  const matching = await import("../../lib/v2/mutual-opportunities");
+  for (const userId of [a, b]) {
+    await plans.recordPlanOutcome({ userId, planId, value: "OCCURRED" });
+    await plans.recordPlanMeetAgain({ userId, planId, value: "YES" });
+  }
+  await newIntents(db, a, b, activityText);
+  const [created] = await matching.generateMutualOpportunitiesForUser(a);
+  assert.ok(created);
+  const { opportunityId } = created;
+  const row = await db.mutualOpportunity.findUniqueOrThrow({ where: { id: opportunityId } });
+  assert.equal(row.repeatOfPlanId, planId);
+  assert.equal(row.status, "PENDING");
+  return { matching, plans, opportunityId };
+}
+
+for (const change of ["feature disabled", "newer unanswered Plan"] as const) {
+  test("Repeat request: REPLY rechecks eligibility after " + change, repeatOnly, async t => {
+    const env = { ...process.env };
+    t.after(() => { process.env = env; });
+    await fixture(async ({ db, a, b, connectionId, planId, activityText }) => {
+      const { matching, opportunityId } = await pendingRepeat(db, a, b, planId, activityText);
+      Object.assign(process.env, { V2_WEEKLY_INTENT_ENABLED: "1", V2_MUTUAL_OPPORTUNITY_ENABLED: "1" });
+      await matching.interactWithOpportunity({ userId: a, opportunityId, action: "SEND", body: "Coffee?" });
+      const reply = () => matching.interactWithOpportunity({ userId: b, opportunityId, action: "REPLY", body: "Yes" });
+      const request = () => db.mutualOpportunityMessageRequest.findUniqueOrThrow({ where: { opportunityId } });
+      const before = await request();
+      assert.equal(before.status, "PENDING");
+      if (change === "feature disabled") {
+        process.env.V2_MEET_AGAIN_ENABLED = "0";
+      } else {
+        // A separate direct Plan ended while the first greeting awaited a reply.
+        await db.planRequest.create({ data: {
+          connectionId, proposerUserId: a, receiverUserId: b, planType: "CUSTOM", title: "Later encounter",
+          status: "ACCEPTED", startTime: new Date(Date.now() - 3_600_000), endTime: new Date(Date.now() - 60_000),
+        } });
+      }
+      await assert.rejects(reply(), { code: "NO_LONGER_AVAILABLE" });
+      assert.deepEqual(await request(), before);
+      const row = await db.mutualOpportunity.findUniqueOrThrow({ where: { id: opportunityId } });
+      assert.equal(row.status, "PENDING");
+      assert.equal(row.connectionId, null);
+      assert.equal(await db.message.count({ where: { connectionId } }), 0);
+      assert.equal(await matching.isPendingOpportunityDeliverable(opportunityId, b), false);
+      assert.equal(await matching.isPendingOpportunityDeliverable(opportunityId, b, a), false);
+      if (change === "feature disabled") {
+        process.env.V2_MEET_AGAIN_ENABLED = "1";
+        assert.equal(await matching.isPendingOpportunityDeliverable(opportunityId, b, a), true);
+        assert.equal(await matching.isPendingOpportunityDeliverable(opportunityId, b, b), false);
+        assert.equal((await reply()).coordination?.connectionId, connectionId);
+        assert.equal((await request()).status, "REPLIED");
+        assert.equal(await db.message.count({ where: { connectionId } }), 3);
+        assert.equal(await matching.isPendingOpportunityDeliverable(opportunityId, b), false);
+        assert.equal(await matching.isPendingOpportunityDeliverable(opportunityId, b, a), false);
+        process.env.V2_MEET_AGAIN_ENABLED = "0";
+        assert.equal((await matching.getOpportunityConversation(a, opportunityId)).coordination?.connectionId, connectionId);
+      } else {
+        await matching.interactWithOpportunity({ userId: b, opportunityId, action: "IGNORE" });
+        assert.equal((await request()).status, "IGNORED");
+        assert.equal(await db.message.count({ where: { connectionId } }), 0);
+      }
+    });
+  });
+}
+
+test("Repeat notification: a queued match requires the current participant and current permission", repeatOnly, async t => {
+  const env = { ...process.env };
+  t.after(() => { process.env = env; });
+  await fixture(async ({ db, a, b, outsider, planId, activityText }) => {
+    const { plans, matching, opportunityId } = await pendingRepeat(db, a, b, planId, activityText);
+    Object.assign(process.env, { V2_WEEKLY_INTENT_ENABLED: "1", V2_MUTUAL_OPPORTUNITY_ENABLED: "1" });
+    const mayDeliver = (userId: string) => matching.isPendingOpportunityDeliverable(opportunityId, userId);
+    assert.equal(await mayDeliver(a), true);
+    assert.equal(await mayDeliver(b), true);
+    assert.equal(await mayDeliver(outsider), false);
+    assert.equal(await matching.isPendingOpportunityDeliverable(opportunityId, b, a), false, "no greeting yet");
+    process.env.V2_MEET_AGAIN_ENABLED = "0";
+    assert.equal(await mayDeliver(b), false);
+    process.env.V2_MEET_AGAIN_ENABLED = "1";
+    assert.equal(await mayDeliver(b), true);
+    await plans.recordPlanMeetAgain({ userId: a, planId, value: "WITHDRAWN" });
+    assert.equal(await mayDeliver(b), false);
+    assert.equal(await mayDeliver(a), false);
+  });
+});
+
 test("withdrawal, Outcome editing, feature kill switch and Block retain private safe behavior", localOnly, async () => {
   const plans = await import("../../lib/api/v1/plans-service");
   const matching = await import("../../lib/v2/mutual-opportunities");
@@ -234,7 +326,8 @@ test("local HTTP route authenticates, keeps permission private and replays idemp
     const tokenA = await accessFor(a);
     const tokenB = await accessFor(b);
     const tokenOther = await accessFor(outsider);
-    assert.equal((await post(tokenA, "outcome", "OCCURRED")).status, 200);
+    const outcomeKey = randomUUID();
+    assert.equal((await post(tokenA, "outcome", "OCCURRED", outcomeKey)).status, 200);
     const key = randomUUID();
     const first = await post(tokenA, "meet-again", "YES", key);
     assert.equal(first.status, 200);
@@ -251,7 +344,18 @@ test("local HTTP route authenticates, keeps permission private and replays idemp
     assert.equal(peerPlan.viewerMeetAgain, null);
     assert.equal(peerPlan.meetAgainAvailable, false);
     assert.equal("meetAgainPermissions" in peerPlan, false);
-    assert.equal((await post(tokenA, "meet-again", "WITHDRAWN")).status, 200);
+    const withdrawn = await post(tokenA, "meet-again", "WITHDRAWN");
+    assert.equal(withdrawn.status, 200);
+    const changed = await post(tokenA, "outcome", "DID_NOT_OCCUR");
+    assert.equal(changed.status, 200);
+    const delayedYes = await post(tokenA, "meet-again", "YES", key);
+    const delayedOutcome = await post(tokenA, "outcome", "OCCURRED", outcomeKey);
+    for (const response of [delayedYes, delayedOutcome]) {
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("Idempotency-Replayed"), "true");
+    }
+    assert.deepEqual((await delayedYes.json()).data, (await withdrawn.json()).data);
+    assert.deepEqual((await delayedOutcome.json()).data, (await changed.json()).data);
     assert.equal((await db.meetAgainPermission.findUniqueOrThrow({
       where: { planId_userId: { planId, userId: a } },
     })).value, "WITHDRAWN");
