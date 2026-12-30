@@ -4,6 +4,23 @@ import Observation
 @MainActor
 @Observable
 final class HomeScheduleStore {
+    #if DEBUG
+    static var usesEventFixtures: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard arguments.contains("--ui-testing-authenticated") else { return false }
+        #if targetEnvironment(simulator)
+        guard arguments.contains("--ui-testing-calendar-event-live"),
+              let environment = try? AppEnvironment.load(from: .main),
+              let local = AppEnvironment.debugAPIBaseURLOverride(
+                deployment: environment.deployment, arguments: arguments, environment: ProcessInfo.processInfo.environment
+              ), local == environment.apiBaseURL else { return true }
+        return false
+        #else
+        return true
+        #endif
+    }
+    #endif
+
     private(set) var schedule: NativeHomeSchedule?
     private(set) var agendaItemsByDay: [Date: [HomeAgendaItem]] = [:]
     /// Berlin-local interval currently covered by `schedule` (inclusive start, exclusive end).
@@ -94,7 +111,7 @@ final class HomeScheduleStore {
 
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("--ui-testing-authenticated")
+        if Self.usesEventFixtures
             || arguments.contains("--ui-testing-slow-cached-launch")
             || arguments.contains("--ui-testing-offline-cached-launch")
         {

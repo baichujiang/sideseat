@@ -70,9 +70,15 @@ actor APIClient {
         if let courseRevision {
             request.setValue(courseRevision, forHTTPHeaderField: "X-Course-Revision")
         }
-        let checkingCalendarReceipt = calendarReplayOnly && method == .post
-            && (path == "api/v1/calendar/import" || path == "api/v1/calendar/events/batch")
-        if pollCreation == .replayOnly || checkingCalendarReceipt {
+        if calendarReplayOnly {
+            let writesCollection = method == .post && [
+                "api/v1/calendar/import", "api/v1/calendar/events/batch", "api/v1/calendar/events"
+            ].contains(path)
+            let writesEvent = (method == .patch || method == .delete)
+                && path.hasPrefix("api/v1/calendar/events/") && path.split(separator: "/").count == 5
+            guard writesCollection || writesEvent else { throw APIClientError.invalidResponse }
+        }
+        if pollCreation == .replayOnly || calendarReplayOnly {
             request.setValue("true", forHTTPHeaderField: "Idempotency-Replay-Only")
         }
         if let body {
@@ -94,7 +100,7 @@ actor APIClient {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIClientError.invalidResponse
         }
-        if checkingCalendarReceipt, httpResponse.statusCode == 404,
+        if calendarReplayOnly, httpResponse.statusCode == 404,
            let envelope = try? decoder.decode(APIErrorEnvelope.self, from: data),
            envelope.error.code == "NOT_FOUND", !envelope.error.retryable,
            envelope.error.field == "Idempotency-Key" {

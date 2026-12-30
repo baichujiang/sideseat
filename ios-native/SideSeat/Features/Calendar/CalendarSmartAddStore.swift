@@ -25,11 +25,11 @@ final class CalendarSmartAddStore {
         discard()
     }
 
-    // One protected record per unresolved batch. Neither the calendar text nor the
+    // Shared by single-event mutations and batches. One protected record per pending request. Neither the calendar text nor the
     // account ID is persisted. Keep checking regardless of device-clock changes.
     @MainActor
     final class Recovery {
-        fileprivate struct Attempt: Codable {
+        struct Attempt: Codable {
             let key: UUID
             let created: Date
             init(key: UUID = UUID()) {
@@ -38,7 +38,7 @@ final class CalendarSmartAddStore {
             }
         }
 
-        fileprivate struct Digest: Hashable {
+        struct Digest: Hashable {
             let account: String
             let batch: String
         }
@@ -46,7 +46,7 @@ final class CalendarSmartAddStore {
         private let directory: URL?
         private let scope: String
         private var entries: [Digest: Attempt] = [:]
-        fileprivate var inFlight: Set<Digest> = []
+        var inFlight: Set<Digest> = []
 
         init(directory: URL? = nil, scope: String = "") {
             self.directory = directory
@@ -70,7 +70,7 @@ final class CalendarSmartAddStore {
             }
         }
 
-        fileprivate func digest(of request: NativeCalendarEventBatchRequest, userID: String) throws -> Digest {
+        func digest(of request: some Encodable, userID: String) throws -> Digest {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             var input = Data("\(scope)\0\(userID)\0".utf8)
@@ -82,7 +82,7 @@ final class CalendarSmartAddStore {
             directory?.appending(path: digest.account, directoryHint: .isDirectory)
         }
 
-        fileprivate func previous(_ digest: Digest) throws -> Attempt? {
+        func previous(_ digest: Digest) throws -> Attempt? {
             guard let directory = folder(digest) else { return entries[digest] }
             let data: Data
             do {
@@ -96,7 +96,7 @@ final class CalendarSmartAddStore {
             return try start(digest)
         }
 
-        fileprivate func start(_ digest: Digest, key: UUID = UUID()) throws -> Attempt {
+        func start(_ digest: Digest, key: UUID = UUID()) throws -> Attempt {
             let attempt = Attempt(key: key)
             if var directory = folder(digest) {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -112,7 +112,7 @@ final class CalendarSmartAddStore {
             return attempt
         }
 
-        fileprivate func retire(_ digest: Digest, key: UUID) throws {
+        func retire(_ digest: Digest, key: UUID) throws {
             guard try previous(digest)?.key == key else { return }
             if let directory = folder(digest) {
                 try FileManager.default.removeItem(at: directory.appending(path: digest.batch))

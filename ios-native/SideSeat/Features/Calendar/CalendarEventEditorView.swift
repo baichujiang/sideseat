@@ -245,6 +245,7 @@ struct CalendarEventFormFields: View {
     let preservesLegacyOffGridTimes: Bool
     let focusedField: FocusState<CalendarEventFormField?>.Binding
     var companions: [NativeHomeCompanionOption] = []
+    var previousCompanions: [NativeHomeEventParticipant] = []
     @Binding var companionIDs: Set<String>
 
     var body: some View {
@@ -317,9 +318,11 @@ struct CalendarEventFormFields: View {
                     .accessibilityIdentifier("event-location")
                     .calendarEventPrimaryRow()
                 calendarCategoryPicker
-                if !companions.isEmpty {
+                if !companions.isEmpty || !companionIDs.isEmpty {
                     NavigationLink {
-                        CalendarEventCompanionPicker(companions: companions, selectedIDs: $companionIDs)
+                        CalendarEventCompanionPicker(
+                            companions: companions, previous: previousCompanions, selectedIDs: $companionIDs
+                        )
                     } label: {
                         if dynamicTypeSize.isAccessibilitySize {
                             VStack(alignment: .leading, spacing: SideSeatTheme.spaceXS) {
@@ -355,8 +358,11 @@ struct CalendarEventFormFields: View {
     }
 
     private func companionSummary(_ ids: Set<String>) -> String {
-        ids.isEmpty ? AppLocalization.string("Add companions")
-            : String(format: AppLocalization.string("%lld selected"), Int64(ids.count))
+        guard !ids.isEmpty else { return AppLocalization.string("Add companions") }
+        let count = String(format: AppLocalization.string("%lld selected"), Int64(ids.count))
+        guard ids.count == 1, let contact = companions.first(where: { ids.contains($0.id) }),
+              let handle = contact.handle, contact.hasNamesake(in: companions) else { return count }
+        return count + " · " + handle
     }
 
     private var calendarCategoryPicker: some View {
@@ -581,23 +587,83 @@ struct CalendarEventFormFields: View {
     }
 }
 
+struct CalendarCompanionChoices {
+    static let maximum = 8
+
+    struct Row: Identifiable {
+        let id: String
+        let name: String
+        let handle: String?
+        let namesake: Bool
+        let available: Bool
+
+        var label: String {
+            if namesake, let handle { return "\(name) \(handle)" }
+            return name
+        }
+
+        var caption: String? {
+            guard available else { return AppLocalization.string("No longer in contacts. Tap to remove.") }
+            if namesake && handle == nil { return AppLocalization.string("Reconnect to verify this contact.") }
+            return handle
+        }
+
+        func canToggle(in selected: Set<String>) -> Bool {
+            selected.contains(id) || (available && (!namesake || handle != nil)
+                && selected.count < CalendarCompanionChoices.maximum)
+        }
+
+        func toggle(in selected: inout Set<String>) {
+            guard canToggle(in: selected) else { return }
+            if selected.remove(id) == nil { selected.insert(id) }
+        }
+    }
+
+    let rows: [Row]
+
+    init(options: [NativeHomeCompanionOption], previous: [NativeHomeEventParticipant], selected: Set<String>) {
+        var seen = Set<String>()
+        let unique = options.filter { seen.insert($0.id).inserted }
+        let names = Dictionary(grouping: unique) { $0.name.lowercased() }
+        let active = unique.map {
+            Row(id: $0.id, name: $0.name, handle: $0.handle,
+                namesake: (names[$0.name.lowercased()]?.count ?? 0) > 1, available: true)
+        }
+        let unavailable = selected.subtracting(seen).sorted().map { id in
+            Row(id: id, name: previous.first { $0.userId == id }?.name ?? AppLocalization.string("Unavailable contact"),
+                handle: nil, namesake: false, available: false)
+        }
+        rows = unavailable + active
+    }
+}
+
 private struct CalendarEventCompanionPicker: View {
     @Environment(\.dismiss) private var dismiss
     let companions: [NativeHomeCompanionOption]
+    let previous: [NativeHomeEventParticipant]
     @Binding var selectedIDs: Set<String>
 
     var body: some View {
-        List(companions) { companion in
-            let isSelected = selectedIDs.contains(companion.id)
+        let choices = CalendarCompanionChoices(options: companions, previous: previous, selected: selectedIDs)
+        List(choices.rows) { row in
+            let isSelected = selectedIDs.contains(row.id)
             Button {
-                if isSelected { selectedIDs.remove(companion.id) }
-                else { selectedIDs.insert(companion.id) }
+                row.toggle(in: &selectedIDs)
             } label: {
                 HStack {
-                    Text(companion.name).foregroundStyle(SideSeatTheme.textPrimary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(row.name).foregroundStyle(SideSeatTheme.textPrimary)
+                        if let caption = row.caption {
+                            Text(caption)
+                                .font(.subheadline)
+                                .foregroundStyle(row.available ? SideSeatTheme.textSecondaryStrong : SideSeatTheme.danger)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     Spacer()
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(isSelected ? SideSeatTheme.utilityAction : SideSeatTheme.textSecondary)
+                    Image(systemName: row.available ? (isSelected ? "checkmark.circle.fill" : "circle") : "minus.circle")
+                        .foregroundStyle(row.available
+                            ? (isSelected ? SideSeatTheme.utilityAction : SideSeatTheme.textSecondary) : SideSeatTheme.danger)
                         .font(.title3)
                         .accessibilityHidden(true)
                 }
@@ -605,18 +671,28 @@ private struct CalendarEventCompanionPicker: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(companion.name)
+            .disabled(!row.canToggle(in: selectedIDs))
+            .accessibilityLabel(row.label)
+            .accessibilityValue(row.namesake && row.handle != nil ? "" : row.caption ?? "")
             .accessibilityAddTraits(isSelected ? .isSelected : [])
-            .accessibilityIdentifier("event-companion-\(companion.id)")
+            .accessibilityIdentifier(row.available ? "event-companion-\(row.id)" : "event-unavailable-companion-\(row.id)")
         }
+        .accessibilityIdentifier("event-companion-picker")
         .safeAreaInset(edge: .top) {
-            Text("Only you can see these companions. No invitation or notification will be sent.")
-                .font(.footnote)
-                .foregroundStyle(SideSeatTheme.textSecondaryStrong)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
-                .background(SideSeatTheme.bgGrouped)
-                .accessibilityIdentifier("event-companion-privacy")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Only you can see these companions. No invitation or notification will be sent.")
+                    .accessibilityIdentifier("event-companion-privacy")
+                if selectedIDs.count >= CalendarCompanionChoices.maximum {
+                    Text("Choose up to 8 companions. Remove one to select someone else.")
+                        .fontWeight(.semibold)
+                        .accessibilityIdentifier("event-companion-limit")
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+            .background(SideSeatTheme.bgGrouped)
         }
         .navigationTitle("Companions")
         .navigationBarTitleDisplayMode(.inline)
@@ -626,7 +702,6 @@ private struct CalendarEventCompanionPicker: View {
                     .accessibilityIdentifier("event-companions-done")
             }.ssStandaloneAction()
         }
-        .accessibilityIdentifier("event-companion-picker")
     }
 }
 
@@ -651,6 +726,8 @@ struct CalendarEventEditorView: View {
     @State private var repeatUntil: Date
     @State private var repeatHasEnd: Bool
     @State private var companionIDs: Set<String>
+    @State private var refreshedCompanions: [NativeHomeCompanionOption]?
+    @State private var submission = CalendarEventSubmission()
     @State private var isSaving = false
     @State private var issue: String?
     @State private var hasAttemptedSave = false
@@ -761,7 +838,10 @@ struct CalendarEventEditorView: View {
                     categories: context.categories,
                     preservesLegacyOffGridTimes: context.event != nil,
                     focusedField: $focusedTextField,
-                    companions: context.companions,
+                    companions: refreshedCompanions ?? context.companions,
+                    previousCompanions: (context.event?.eventParticipants ?? []) + context.companions.map {
+                        NativeHomeEventParticipant(userId: $0.id, name: $0.name)
+                    },
                     companionIDs: $companionIDs
                 )
                 .listRowBackground(SideSeatTheme.surface)
@@ -794,8 +874,9 @@ struct CalendarEventEditorView: View {
                 }
             )
             .scrollDismissesKeyboard(.immediately)
-            .disabled(isSaving)
+            .disabled(isSaving || submission.pending != nil || confirmation != nil)
             .accessibilityIdentifier("event-editor-form")
+            .onChange(of: companionIDs) { _, _ in issue = nil }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if focusedTextField != nil {
                     CalendarKeyboardDoneBar(accessibilityIdentifier: "event-keyboard-done") {
@@ -804,16 +885,39 @@ struct CalendarEventEditorView: View {
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let displayedIssue {
-                    Text(displayedIssue)
-                        .font(.footnote)
-                        .foregroundStyle(SideSeatTheme.danger)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, SideSeatTheme.spaceLG)
-                        .padding(.vertical, SideSeatTheme.spaceSM)
-                        .background(SideSeatTheme.bgGrouped)
-                        .accessibilityIdentifier("event-editor-issue")
+                VStack(spacing: 0) {
+                    if let pendingPeople {
+                        Text(pendingPeople)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(SideSeatTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, SideSeatTheme.spaceLG)
+                            .padding(.top, SideSeatTheme.spaceSM)
+                            .accessibilityIdentifier("event-pending-people")
+                    }
+                    if let displayedIssue {
+                        Text(displayedIssue)
+                            .font(.footnote)
+                            .foregroundStyle(submission.pending == nil ? SideSeatTheme.danger : SideSeatTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, SideSeatTheme.spaceLG)
+                            .padding(.vertical, SideSeatTheme.spaceSM)
+                            .background(SideSeatTheme.bgGrouped)
+                            .accessibilityIdentifier("event-editor-issue")
+                    }
+                    if let key = submission.missingReceipt, !isSaving {
+                        Button(role: submission.pending?.method == .delete ? .destructive : nil) {
+                            Task { await submit(confirming: key) }
+                        } label: {
+                            Text(AppLocalization.string(submission.pending?.method == .delete
+                                ? "I checked my calendar. Delete event"
+                                : "I checked my calendar. Save changes"))
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("event-confirm-retry")
+                    }
                 }
             }
             .toolbarBackground(SideSeatTheme.bgGrouped, for: .navigationBar)
@@ -827,12 +931,21 @@ struct CalendarEventEditorView: View {
                         .disabled(isSaving)
                 }.ssStandaloneAction()
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", systemImage: "checkmark") {
-                        commitTextInputAndPrepareSave()
-                    }.ssToolbarAction()
-                    .accessibilityIdentifier("event-save")
-                    .disabled(isSaving || clock.needsChoice(startAt, endAt, in: Calendar.sideSeatBerlin.timeZone))
-                    .ssConfirmationActionStyle()
+                    if submission.pending != nil {
+                        Button("Check status") {
+                            Task { await submit() }
+                        }
+                        .accessibilityIdentifier("event-check-receipt")
+                        .disabled(isSaving)
+                        .ssConfirmationActionStyle()
+                    } else {
+                        Button("Save", systemImage: "checkmark") {
+                            commitTextInputAndPrepareSave()
+                        }.ssToolbarAction()
+                        .accessibilityIdentifier("event-save")
+                        .disabled(isSaving || confirmation != nil || clock.needsChoice(startAt, endAt, in: Calendar.sideSeatBerlin.timeZone))
+                        .ssConfirmationActionStyle()
+                    }
                 }.ssStandaloneAction()
             }
             .ssActionPrompt(
@@ -869,6 +982,8 @@ struct CalendarEventEditorView: View {
                 }
             }
         }
+        .onAppear { submission.bind(using: session) }
+        .onChange(of: session.authorizationGeneration) { _, _ in dismiss() }
         .presentationDetents([.large])
         .presentationBackground(SideSeatTheme.bgGrouped)
         .presentationDragIndicator(.visible)
@@ -876,6 +991,9 @@ struct CalendarEventEditorView: View {
     }
 
     private var currentInputIssue: String? {
+        if companionIDs.count > CalendarCompanionChoices.maximum {
+            return AppLocalization.string("Choose up to 8 companions. Remove one to select someone else.")
+        }
         if clock.needsChoice(startAt, endAt, in: Calendar.sideSeatBerlin.timeZone) {
             return AppLocalization.string("Check the time and UTC offset before saving.")
         }
@@ -889,8 +1007,28 @@ struct CalendarEventEditorView: View {
         )
     }
 
+    // Keep the intended changes legible even when the form is disabled.
+    private var pendingPeople: String? {
+        guard let command = submission.pending, command.method != .delete else { return nil }
+        let original = context.event?.eventParticipants ?? []
+        guard !companionIDs.isEmpty || !original.isEmpty else { return nil }
+        let choices = CalendarCompanionChoices(
+            options: refreshedCompanions ?? context.companions,
+            previous: original, selected: companionIDs
+        )
+        let selected = choices.rows.filter { companionIDs.contains($0.id) }.map(\.label)
+        let names = selected + original.filter { $0.userId == nil }.map(\.name)
+        let summary = names.isEmpty ? AppLocalization.string("None") : names.joined(separator: ", ")
+        return AppLocalization.string("Companions") + " · " + summary
+    }
+
     private var displayedIssue: String? {
-        (hasAttemptedSave ? currentInputIssue : nil) ?? issue
+        if submission.pending != nil, !isSaving {
+            return submission.missingReceipt == nil
+                ? AppLocalization.string("This change may already be saved. Check its status without submitting again.")
+                : AppLocalization.string("No receipt was found. Check your calendar before repeating this change.")
+        }
+        return (hasAttemptedSave ? currentInputIssue : nil) ?? issue
     }
 
     private var eventConfirmationTitle: String {
@@ -1010,7 +1148,7 @@ struct CalendarEventEditorView: View {
 
     @MainActor
     private func prepareSave() {
-        guard !isSaving else { return }
+        guard !isSaving, submission.pending == nil, confirmation == nil, submission.isCurrent(session) else { return }
         issue = nil
         let normalizedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         hasAttemptedSave = true
@@ -1052,69 +1190,54 @@ struct CalendarEventEditorView: View {
 
     @MainActor
     private func save(_ body: NativeCalendarEventRequest, scope: String, revision: String? = nil) async {
-        guard !isSaving else { return }
+        await submit(CalendarEventCommand(event: context.event, body: body, scope: scope, detachRevision: revision))
+    }
+
+    @MainActor
+    private func delete(scope: String) async {
+        guard let event = context.event else { return }
+        await submit(CalendarEventCommand(event: event, body: nil, scope: scope))
+    }
+
+    @MainActor
+    private func submit(_ command: CalendarEventCommand? = nil, confirming: UUID? = nil) async {
+        guard !isSaving, submission.isCurrent(session) else { return }
+        let current = command ?? submission.pending
         isSaving = true
         issue = nil
         defer { isSaving = false }
-
         do {
-            if let event = context.event {
-                var query = event.calendarEditQuery(scope: scope)
-                if scope != "this" {
-                    query.append(URLQueryItem(name: "exceptions", value: revision == nil ? "review" : "detach"))
-                    if let revision { query.append(URLQueryItem(name: "revision", value: revision)) }
-                }
-                let _: APIEnvelope<CalendarUpdateResult> = try await session.sendAuthorized(
-                    "api/v1/calendar/events/\(event.id)",
-                    method: .patch,
-                    body: body,
-                    queryItems: query,
-                    idempotencyKey: UUID().uuidString
-                )
-            } else {
-                let _: APIEnvelope<CalendarCreateResult> = try await session.sendAuthorized(
-                    "api/v1/calendar/events",
-                    method: .post,
-                    body: body,
-                    idempotencyKey: UUID().uuidString
-                )
+            let saved = try await submission.submit(command, using: session, confirming: confirming)
+            guard submission.isCurrent(session) else { return }
+            if saved {
+                await onSaved()
+                if submission.isCurrent(session) { dismiss() }
+            } else if submission.pending == nil {
+                issue = AppLocalization.string("Check your calendar before trying again.")
             }
-            await onSaved()
-            dismiss()
         } catch APIClientError.server(let status, let payload)
             where status == 409 && payload.code == "STATE_CONFLICT" {
-            if revision == nil, let field = payload.field,
+            guard submission.isCurrent(session) else { return }
+            if let current, let body = current.body, current.detachRevision == nil, let field = payload.field,
                field.range(of: "^exceptions\\.[a-f0-9]{64}$", options: .regularExpression) != nil {
                 detachReview = CalendarDetachReview(
                     id: String(field.dropFirst("exceptions.".count)),
-                    message: payload.message, request: body, scope: scope
+                    message: payload.message, request: body, scope: current.scope
                 )
             } else {
                 issue = payload.message
                 if payload.field == "editRevision" { await onSaved() }
             }
+        } catch APIClientError.server(let status, let payload)
+            where status == 422 && payload.field == "withUserIds" {
+            guard submission.isCurrent(session) else { return }
+            // Keep the user's selections so only they decide which annotation to remove.
+            if let latest = await submission.refreshedContacts(using: session) {
+                refreshedCompanions = latest
+            }
+            issue = AppLocalization.string("A selected contact is no longer available. Review your companions before saving.")
         } catch {
-            issue = error.localizedDescription
-        }
-    }
-
-    @MainActor
-    private func delete(scope: String) async {
-        guard !isSaving, let event = context.event else { return }
-        isSaving = true
-        issue = nil
-        defer { isSaving = false }
-        do {
-            let _: APIEnvelope<CalendarDeleteResult> = try await session.sendAuthorized(
-                "api/v1/calendar/events/\(event.id)",
-                method: .delete,
-                queryItems: [URLQueryItem(name: "scope", value: scope)],
-                idempotencyKey: UUID().uuidString
-            )
-            await onSaved()
-            dismiss()
-        } catch {
-            issue = error.localizedDescription
+            if submission.isCurrent(session) { issue = error.localizedDescription }
         }
     }
 }

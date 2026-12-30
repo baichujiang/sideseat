@@ -412,7 +412,8 @@ final class SessionStore {
         body: (any Encodable & Sendable)? = nil,
         queryItems: [URLQueryItem] = [],
         idempotencyKey: String? = nil,
-        courseRevision: String? = nil
+        courseRevision: String? = nil,
+        calendarReplayOnly: Bool = false
     ) async throws -> Response {
         try await authorizedRequest { token in
             try await apiClient.send(
@@ -422,6 +423,7 @@ final class SessionStore {
                 queryItems: queryItems,
                 accessToken: token,
                 idempotencyKey: idempotencyKey,
+                calendarReplayOnly: calendarReplayOnly,
                 courseRevision: courseRevision
             )
         }

@@ -440,6 +440,204 @@ struct CalendarTransferStoreTests {
         #expect(store.issue?.isEmpty == false)
     }
 
+    @Test("Companions use IDs across namesakes, missing contacts, duplicate rows and the eight-person limit")
+    @MainActor
+    func selectCompanionsByID() throws {
+        let first = NativeHomeCompanionOption(id: "a", name: "Kai", avatarUrl: nil, username: "kai_first")
+        let second = NativeHomeCompanionOption(id: "b", name: "Kai", avatarUrl: nil, username: "kai_second")
+        var selected: Set<String> = ["lost", "1", "2", "3", "4", "5", "6", "7"]
+        let choices = CalendarCompanionChoices(
+            options: [first, second, first],
+            previous: [NativeHomeEventParticipant(userId: "lost", name: "Former contact")],
+            selected: selected
+        )
+        let lost = try #require(choices.rows.first { $0.id == "lost" })
+        let kai = try #require(choices.rows.first { $0.id == "b" })
+        #expect(choices.rows.filter(\.available).map(\.label) == ["Kai @kai_first", "Kai @kai_second"])
+        #expect(lost.name == "Former contact")
+        #expect(!kai.canToggle(in: selected))
+        lost.toggle(in: &selected)
+        lost.toggle(in: &selected)
+        kai.toggle(in: &selected)
+        #expect(selected == ["b", "1", "2", "3", "4", "5", "6", "7"])
+        let legacy = NativeHomeCompanionOption(id: "old", name: "Kai", avatarUrl: nil)
+        let cached = CalendarCompanionChoices(options: [legacy, first], previous: [], selected: [])
+        #expect(cached.rows.first?.canToggle(in: []) == false)
+    }
+
+    private func eventCommand(method: String, ids: [String] = ["peer-2"]) -> CalendarEventCommand {
+        let event = NativeHomeStudyEntry(
+            id: "event-1", title: "Meet", location: nil, withLabel: nil, note: nil,
+            repeatRule: "WEEKLY", repeatUntilISO: nil,
+            eventParticipants: [NativeHomeEventParticipant(userId: "peer-1", name: "Kai")],
+            startISO: "2027-01-05T10:00:00Z", endISO: "2027-01-05T11:00:00Z",
+            categoryId: nil, categoryColor: nil, categoryName: nil, discoverActivityId: nil, editRevision: "revision-1"
+        )
+        let body = NativeCalendarEventRequest(
+            title: "Meet", location: "", note: "", startAt: event.startISO, endAt: event.endISO,
+            withUserIds: ids, repeatRule: "WEEKLY", repeatUntil: "", categoryId: nil
+        )
+        return CalendarEventCommand(
+            event: method == "POST" ? nil : event, body: method == "DELETE" ? nil : body,
+            scope: method == "PATCH" ? "future" : "this", detachRevision: method == "PATCH" ? "review-1" : nil
+        )
+    }
+
+    @Test("Lost receipts only check the original companions, scope and revisions", arguments: ["POST", "PATCH", "DELETE"])
+    @MainActor
+    func checkEventReceipt(method: String) async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let submission = CalendarEventSubmission()
+        submission.bind(using: session)
+        await transport.dropNextWriteResponse()
+        let saved = try await submission.submit(eventCommand(method: method), using: session)
+        #expect(!saved)
+        #expect(submission.pending != nil)
+        let changed = try await submission.submit(eventCommand(method: "POST", ids: []), using: session)
+        #expect(!changed)
+        let recovered = try await submission.submit(using: session)
+        #expect(recovered)
+        #expect(submission.pending == nil)
+        let calls = await transport.eventRequests
+        try #require(calls.count == 2)
+        #expect(calls.map(\.httpMethod) == [method, method])
+        #expect(calls[0].url == calls[1].url)
+        if method != "POST" {
+            #expect(calls[1].url?.query?.contains("editRevision=revision-1") == true)
+        }
+        if method == "PATCH" {
+            #expect(calls[1].url?.query?.contains("revision=review-1") == true)
+            #expect(calls[1].url?.query?.contains("scope=future") == true)
+        }
+        if method != "DELETE" {
+            for call in calls {
+                let body = try #require(call.httpBody)
+                let decoded = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+                #expect(decoded?["withUserIds"] as? [String] == ["peer-2"])
+            }
+        }
+        #expect(calls[0].value(forHTTPHeaderField: "Idempotency-Replay-Only") == nil)
+        #expect(calls[1].value(forHTTPHeaderField: "Idempotency-Replay-Only") == "true")
+        #expect(Set(calls.compactMap { $0.value(forHTTPHeaderField: "Idempotency-Key") }).count == 1)
+    }
+
+    @Test("Quick copy and delete verify a lost response before reporting a failure", arguments: ["POST", "DELETE"])
+    @MainActor
+    func quickEventLostReply(method: String) async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let submission = CalendarEventSubmission()
+        submission.bind(using: session)
+        await transport.failNextEventReply(committed: true)
+        let saved = try await submission.submitQuick(eventCommand(method: method), using: session)
+        #expect(saved)
+        let calls = await transport.eventRequests
+        try #require(calls.count == 2)
+        #expect(calls[0].url == calls[1].url)
+        if method == "DELETE" {
+            #expect(calls[1].url?.query?.contains("editRevision=revision-1") == true)
+        }
+        #expect(calls.map { $0.value(forHTTPHeaderField: "Idempotency-Replay-Only") } == [nil, "true"])
+        #expect(Set(calls.compactMap { $0.value(forHTTPHeaderField: "Idempotency-Key") }).count == 1)
+    }
+
+    @Test("An absent quick change receipt never authorizes an automatic second mutation")
+    @MainActor
+    func quickEventUncommitted() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let submission = CalendarEventSubmission()
+        submission.bind(using: session)
+        await transport.failNextEventReply(committed: false)
+        let saved = try await submission.submitQuick(eventCommand(method: "POST"), using: session)
+        #expect(!saved)
+        let confirmation = try #require(submission.missingReceipt)
+        #expect(await transport.eventRequests.count == 2)
+        let confirmed = try await submission.submitQuick(using: session, confirming: confirmation)
+        #expect(confirmed)
+        let calls = await transport.eventRequests
+        #expect(calls.map { $0.value(forHTTPHeaderField: "Idempotency-Replay-Only") } == [nil, "true", nil])
+        #expect(Set(calls.compactMap { $0.value(forHTTPHeaderField: "Idempotency-Key") }).count == 1)
+    }
+
+    @Test("Reopening a draft checks its old receipt. Only explicit confirmation reuses a missing key")
+    @MainActor
+    func eventMissingReceipt() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let first = CalendarEventSubmission()
+        first.bind(using: session)
+        let command = eventCommand(method: "POST")
+        await transport.dropNextWriteResponse()
+        let saved = try await first.submit(command, using: session)
+        #expect(!saved)
+        await transport.expireEventReceipt()
+        let reopened = CalendarEventSubmission()
+        reopened.bind(using: session)
+        let check = try await reopened.submit(command, using: session)
+        #expect(!check)
+        let confirmation = try #require(reopened.missingReceipt)
+        let invalid = try await reopened.submit(using: session, confirming: UUID())
+        #expect(!invalid)
+        let retried = try await reopened.submit(using: session, confirming: confirmation)
+        #expect(retried)
+        let repeated = try await reopened.submit(using: session, confirming: confirmation)
+        #expect(!repeated)
+        let calls = await transport.eventRequests
+        #expect(calls.map { $0.value(forHTTPHeaderField: "Idempotency-Replay-Only") } == [nil, "true", nil])
+        #expect(Set(calls.compactMap { $0.value(forHTTPHeaderField: "Idempotency-Key") }).count == 1)
+    }
+
+    #if DEBUG
+    @Test("A late response and old draft cannot cross a login boundary")
+    @MainActor
+    func eventOwnerChanged() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let submission = CalendarEventSubmission()
+        submission.bind(using: session)
+        await transport.beforeEventReply { session.installUITestingSession() }
+        let command = eventCommand(method: "PATCH")
+        let saved = try await submission.submit(command, using: session)
+        #expect(!saved)
+        #expect(submission.pending == nil)
+        let retried = try await submission.submit(command, using: session)
+        #expect(!retried)
+        #expect(await transport.eventRequests.count == 1)
+    }
+    #endif
+
+    @Test("A rejected companion can be removed before the next save")
+    @MainActor
+    func refreshRejectedCompanion() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let submission = CalendarEventSubmission()
+        submission.bind(using: session)
+        await transport.rejectNextCompanion()
+        do {
+            _ = try await submission.submit(eventCommand(method: "PATCH", ids: ["peer-1"]), using: session)
+            Issue.record("Expected an unavailable companion")
+        } catch APIClientError.server(let status, let payload) {
+            #expect(status == 422)
+            #expect(payload.field == "withUserIds")
+        }
+        #expect(submission.pending == nil)
+        let contacts = await submission.refreshedContacts(using: session)
+        #expect(contacts?.first?.handle == "@kai_second")
+        let saved = try await submission.submit(eventCommand(method: "PATCH", ids: []), using: session)
+        #expect(saved)
+        let calls = await transport.eventRequests
+        #expect(Set(calls.compactMap { $0.value(forHTTPHeaderField: "Idempotency-Key") }).count == 2)
+    }
+
     @MainActor
     private func makeSession(transport: CalendarTransferTestTransport) -> SessionStore {
         SessionStore(
@@ -642,6 +840,16 @@ private actor CalendarTransferMemoryCredentialStore: CredentialStore {
 }
 
 private actor CalendarTransferTestTransport: APITransport {
+    private(set) var eventRequests: [URLRequest] = []
+    private var eventKeys: Set<String> = []
+    private var eventHook: (@MainActor @Sendable () -> Void)?
+    private var committedOnFailure: Bool?
+    func failNextEventReply(committed: Bool) { committedOnFailure = committed }
+    private var refuseEvent = false
+    func rejectNextCompanion() { refuseEvent = true }
+    func beforeEventReply(_ hook: @escaping @MainActor @Sendable () -> Void) { eventHook = hook }
+    func expireEventReceipt() { eventKeys.removeAll() }
+
     private(set) var importedICS: String?
     private(set) var importIdempotencyKey: String?
     private(set) var importLookups: [Bool] = []
@@ -698,6 +906,34 @@ private actor CalendarTransferTestTransport: APITransport {
                 status: 200,
                 body: #"{"data":{"user":{"id":"user-1","username":"test_001","nickname":"Test User","gender":"UNSPECIFIED","onboardingComplete":true,"isGuest":false,"verifiedStudent":true,"studentVerificationStatus":"VERIFIED","locale":"en"},"tokens":{"accessToken":"access-token","accessExpiresIn":900,"refreshToken":"refresh-token","refreshExpiresAt":"2026-08-16T00:00:00.000Z"}}}"#
             )
+        case "/api/v1/home/schedule":
+            return response(for: request, status: 200,
+                body: #"{"data":{"companionOptions":[{"id":"peer-2","name":"Kai","username":"kai_second"}]}}"#)
+        case "/api/v1/calendar/events", "/api/v1/calendar/events/event-1":
+            eventRequests.append(request)
+            let key = try #require(request.value(forHTTPHeaderField: "Idempotency-Key"))
+            let lookup = request.value(forHTTPHeaderField: "Idempotency-Replay-Only") == "true"
+            if lookup && !eventKeys.contains(key) {
+                return response(for: request, status: 404,
+                    body: #"{"error":{"code":"NOT_FOUND","message":"Missing","field":"Idempotency-Key","retryable":false}}"#)
+            }
+            if refuseEvent {
+                refuseEvent = false
+                return response(for: request, status: 422,
+                    body: #"{"error":{"code":"VALIDATION_ERROR","message":"Unavailable","field":"withUserIds","retryable":false}}"#)
+            }
+            if let committedOnFailure {
+                self.committedOnFailure = nil
+                if committedOnFailure { eventKeys.insert(key) }
+                return response(for: request, status: 503,
+                    body: #"{"error":{"code":"UNAVAILABLE","message":"Unavailable","retryable":true}}"#)
+            }
+            eventKeys.insert(key)
+            let hook = eventHook
+            eventHook = nil
+            await hook?()
+            try checkResponse()
+            return response(for: request, status: 200, body: #"{"data":{"count":1,"id":"event-1","deleted":1}}"#)
         case "/api/v1/calendar/import":
             let body = try #require(request.httpBody)
             importedICS = try JSONDecoder().decode(NativeCalendarIcsImportRequest.self, from: body).ics

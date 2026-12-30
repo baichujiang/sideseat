@@ -3651,6 +3651,115 @@ final class VisualQAScreenshotUITests: XCTestCase {
     }
 
     @MainActor
+    func testLocalCalendarCompanionRecovery() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let marker = env["SIDESEAT_QA_EVENT_TOKEN"] else {
+            throw XCTSkip("Requires the isolated calendar contact fixture.")
+        }
+        let token = String(marker.dropFirst("local-qa:".count))
+        guard let mode = env["SIDESEAT_QA_EVENT_MODE"], ["add", "remove"].contains(mode),
+              let contact = env["SIDESEAT_QA_CONTACT_ID"], !contact.isEmpty,
+              let eventID = env["SIDESEAT_QA_EVENT_ID"], eventID.isEmpty == (mode == "add"),
+              marker.hasPrefix("local-qa:"), !token.isEmpty, !token.contains(where: \.isWhitespace) else {
+            return XCTFail("Provide the complete local calendar contact fixture.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-testing-authenticated", "--ui-testing-skip-tutorial", "--ui-testing-ephemeral-credentials",
+            "--ui-testing-local-api", "--ui-testing-time-poll-live", "--ui-testing-calendar-event-live",
+            "--ui-testing-language=en", "--ui-testing-appearance=\(mode == "add" ? "light" : "dark")",
+            "-AppleLanguages", "(en)",
+        ]
+        app.launchEnvironment = [
+            "SIDESEAT_API_BASE_URL_OVERRIDE": "http://127.0.0.1:3942",
+            "SIDESEAT_QA_ACCESS_TOKEN": token,
+        ]
+        defer { app.terminate() }
+        func capture(_ state: String) {
+            let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            item.name = "contact-\(mode)-\(state)"
+            item.lifetime = .keepAlways
+            add(item)
+        }
+        func check(_ element: XCUIElement, _ name: String) -> Bool {
+            if element.waitForExistence(timeout: 12) { return true }
+            capture("missing-\(name)")
+            add(XCTAttachment(string: app.debugDescription))
+            XCTFail("Missing \(name) in the private companion flow")
+            return false
+        }
+        let all = app.descendants(matching: .any)
+        let form = app.collectionViews["event-editor-form"].firstMatch
+        let chooser = all["event-companions"].firstMatch
+        let second = app.buttons["event-companion-\(contact)"].firstMatch
+        let checkReceipt = app.buttons["event-check-receipt"].firstMatch
+        let resubmit = app.buttons["event-confirm-retry"].firstMatch
+        let save = app.buttons["event-save"].firstMatch
+        let remove = mode == "remove"
+        app.launch()
+        let addEvent = app.buttons["new-event"].firstMatch
+        guard check(addEvent, "home") else { return }
+        if remove {
+            app.buttons["calendar-view-day"].firstMatch.tap()
+            let row = app.buttons["calendar-timeline-event-\(eventID)"].firstMatch
+            guard check(row, "saved-event") else { return }
+            row.tap()
+            let edit = app.buttons["calendar-detail-edit"].firstMatch
+            guard check(edit, "edit") else { return }
+            let person = app.staticTexts["Kai @kai_second"].firstMatch
+            let details = all["calendar-readonly-detail"].firstMatch
+            guard check(details, "detail") else { return }
+            for _ in 0..<4 where !person.exists || !person.isHittable { details.swipeUp() }
+            guard check(person, "saved-person") else { return }
+            XCTAssertFalse(app.buttons["calendar-manage-plan"].exists)
+            capture("detail")
+            edit.tap()
+        } else {
+            addEvent.tap()
+            let title = app.textFields["event-title"].firstMatch
+            guard check(title, "title") else { return }
+            title.tap()
+            title.typeText("Study session")
+            let done = app.buttons["event-keyboard-done"].firstMatch
+            if done.exists { done.tap() }
+        }
+        guard check(form, "form") else { return }
+        for _ in 0..<3 where !chooser.exists || !chooser.isHittable { form.swipeUp() }
+        guard check(chooser, "companions") else { return }
+        chooser.tap()
+        let privacy = app.staticTexts["event-companion-privacy"].firstMatch
+        guard check(second, "second"), check(privacy, "privacy") else { return }
+        XCTAssertEqual(privacy.label, "Only you can see these companions. No invitation or notification will be sent.")
+        XCTAssertEqual(all.matching(identifier: "event-companion-picker").count, 1)
+        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "@kai_first")).firstMatch
+        guard check(first, "first") else { return }
+        XCTAssertTrue(second.label.contains("@kai_second"))
+        XCTAssertEqual(second.isSelected, remove)
+        XCTAssertFalse(first.isSelected)
+        second.tap()
+        XCTAssertEqual(second.isSelected, !remove)
+        XCTAssertFalse(first.isSelected)
+        capture("selection")
+        app.buttons["event-companions-done"].firstMatch.tap()
+        guard check(save, "save") else { return }
+        save.tap()
+        guard check(checkReceipt, "check-receipt"), check(all["event-editor-issue"].firstMatch, "issue") else { return }
+        let pending = app.staticTexts["event-pending-people"].firstMatch
+        guard check(pending, "pending-contact") else { return }
+        XCTAssertEqual(pending.label, remove ? "Companions · None" : "Companions · Kai @kai_second")
+        XCTAssertFalse(resubmit.exists)
+        XCTAssertFalse(save.exists)
+        capture("uncertain")
+        checkReceipt.tap()
+        if remove {
+            guard check(resubmit, "confirm") else { return }
+            capture("confirm")
+            resubmit.tap()
+        }
+        XCTAssertTrue(form.waitForNonExistence(timeout: 15))
+    }
+
+    @MainActor
     func testLocalSmartBatchRecovery() throws {
         let env = ProcessInfo.processInfo.environment
         guard let marker = env["SIDESEAT_QA_SMART_TOKEN"] else {

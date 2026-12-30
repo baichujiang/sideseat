@@ -129,6 +129,16 @@ struct NativeHomeSchedule: Codable, Sendable {
         return result
     }
 
+    func participantNames(for entry: NativeHomeStudyEntry) -> [String] {
+        entry.eventParticipants.map { participant in
+            guard let id = participant.userId,
+                  let current = companionOptions.first(where: { $0.id == id }),
+                  let handle = current.handle,
+                  current.hasNamesake(in: companionOptions) else { return participant.name }
+            return "\(current.name) \(handle)"
+        }
+    }
+
     private func eventAgendaItem(_ entry: NativeHomeStudyEntry) -> HomeAgendaItem? {
         guard
             let start = Date.sideSeatISO8601(entry.startISO),
@@ -154,7 +164,7 @@ struct NativeHomeSchedule: Codable, Sendable {
             repeatUntil: entry.repeatUntilISO.flatMap(Date.sideSeatISO8601),
             source: source,
             withLabel: entry.withLabel,
-            participantNames: entry.eventParticipants.map(\.name),
+            participantNames: source == .event ? participantNames(for: entry) : entry.eventParticipants.map(\.name),
             discoverActivityID: entry.discoverActivityId,
             planCommitmentID: planIdentity?.commitmentID,
             planConnectionID: planIdentity?.connectionID,
@@ -385,6 +395,16 @@ struct NativeHomeCompanionOption: Codable, Hashable, Identifiable, Sendable {
     let id: String
     let name: String
     let avatarUrl: String?
+    var username: String?
+
+    var handle: String? {
+        guard let value = username?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        return value.hasPrefix("@") ? value : "@\(value)"
+    }
+
+    func hasNamesake(in options: [Self]) -> Bool {
+        options.contains { $0.id != id && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+    }
 }
 
 struct HomeAgendaItem: Identifiable, Hashable, Sendable {

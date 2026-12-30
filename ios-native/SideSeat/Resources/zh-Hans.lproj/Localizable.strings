@@ -3455,3 +3455,14 @@
 "Check saved events" = "核对保存结果";
 "Checking saved events" = "正在核对保存结果";
 "I checked my calendar. Add events" = "已核对日历，确认添加";
+"No longer in contacts. Tap to remove." = "已不在联系人中，点按即可移除。";
+"Reconnect to verify this contact." = "联网后可核对该联系人。";
+"Unavailable contact" = "联系人不可用";
+"Choose up to 8 companions. Remove one to select someone else." = "最多可选 8 位同行人。先移除一位再选择其他人。";
+"I checked my calendar. Delete event" = "已核对日历，确认删除";
+"I checked my calendar. Save changes" = "已核对日历，确认保存";
+"Check status" = "核对结果";
+"This change may already be saved. Check its status without submitting again." = "更改可能已保存。可先核对结果，不会重复提交。";
+"No receipt was found. Check your calendar before repeating this change." = "未找到保存记录。请核对日历后再决定是否重新提交。";
+"Check your calendar before trying again." = "请先核对日历再重试。";
+"A selected contact is no longer available. Review your companions before saving." = "有已选联系人不再可用。请核对同行人后再保存。";

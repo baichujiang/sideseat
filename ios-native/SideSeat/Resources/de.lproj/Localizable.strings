@@ -3454,3 +3454,14 @@
 "Check saved events" = "Termine prüfen";
 "Checking saved events" = "Gespeicherte Termine werden geprüft";
 "I checked my calendar. Add events" = "Kalender geprüft. Termine hinzufügen";
+"No longer in contacts. Tap to remove." = "Nicht mehr in deinen Kontakten. Zum Entfernen tippen.";
+"Reconnect to verify this contact." = "Verbinde dich zum Prüfen dieses Kontakts erneut mit dem Internet.";
+"Unavailable contact" = "Kontakt nicht verfügbar";
+"Choose up to 8 companions. Remove one to select someone else." = "Wähle bis zu 8 Begleitpersonen. Entferne eine, um eine andere auszuwählen.";
+"I checked my calendar. Delete event" = "Kalender geprüft. Termin löschen";
+"I checked my calendar. Save changes" = "Kalender geprüft. Änderungen speichern";
+"Check status" = "Status prüfen";
+"This change may already be saved. Check its status without submitting again." = "Die Änderung wurde möglicherweise gespeichert. Prüfe den Status, ohne sie erneut zu senden.";
+"No receipt was found. Check your calendar before repeating this change." = "Keine Bestätigung gefunden. Prüfe deinen Kalender, bevor du diese Änderung erneut sendest.";
+"Check your calendar before trying again." = "Prüfe deinen Kalender vor dem nächsten Versuch.";
+"A selected contact is no longer available. Review your companions before saving." = "Ein ausgewählter Kontakt ist nicht mehr verfügbar. Prüfe vor dem Speichern deine Begleitpersonen.";

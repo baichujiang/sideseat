@@ -25,7 +25,8 @@ struct HomeRootView: View {
     @State private var activeMoveDestination: CalendarMoveDestination?
     @State private var isMovingEvent = false
     @State private var pendingDeleteEvent: NativeHomeStudyEntry?
-    @State private var isDeletingEvent = false
+    @State private var quickRecovery: (submission: CalendarEventSubmission, focus: Date)?
+    @State private var isSavingQuickChange = false
     @State private var operationIssue: String?
     /// Apple-like Today: re-anchor the time grid near now without continuous chase.
     @State private var timelineScrollToken = 0
@@ -159,6 +160,11 @@ struct HomeRootView: View {
             guard newMode == .month else { return }
             Task { await store.ensureCovers(monthDataFocus, using: session) }
         }
+        .onChange(of: session.authorizationGeneration) { _, _ in
+            calendarClipboard = nil
+            pendingDeleteEvent = nil
+            clearOperationIssue()
+        }
         .onChange(of: session.canMakeAuthenticatedRequests) { _, canRefresh in
             guard canRefresh else { return }
             Task { await store.load(using: session, around: calendarActionDate) }
@@ -257,23 +263,14 @@ struct HomeRootView: View {
         }
         .ssActionPrompt(
             isPresented: operationIssueBinding,
-            title: AppLocalization.string("Calendar update failed"),
+            title: AppLocalization.string(quickRecovery == nil ? "Calendar update failed" : "Check status"),
             message: operationIssue,
             systemImage: "exclamationmark.triangle.fill",
             tint: SideSeatTheme.danger,
-            onDismiss: { operationIssue = nil },
-            accessibilityIdentifier: "calendar-operation-error-prompt"
-        ) {
-            [
-                SSActionPromptAction(
-                    id: "calendar-operation-error-ok",
-                    title: AppLocalization.string("OK"),
-                    role: .cancel
-                ) {
-                    operationIssue = nil
-                },
-            ]
-        }
+            onDismiss: clearOperationIssue,
+            accessibilityIdentifier: "calendar-operation-error-prompt",
+            actions: { operationActions }
+        )
         .task {
             await store.ensureCovers(selectedDate, using: session)
         }
@@ -468,7 +465,7 @@ struct HomeRootView: View {
         pendingMove == nil
             && !isMovingEvent
             && pendingDeleteEvent == nil
-            && !isDeletingEvent
+            && !isSavingQuickChange
             && calendarNotice == nil
     }
 
@@ -518,8 +515,37 @@ struct HomeRootView: View {
     private var operationIssueBinding: Binding<Bool> {
         Binding(
             get: { operationIssue != nil },
-            set: { if !$0 { operationIssue = nil } }
+            set: { if !$0 { clearOperationIssue() } }
         )
+    }
+
+    private func clearOperationIssue() {
+        quickRecovery = nil
+        operationIssue = nil
+    }
+
+    private var operationActions: [SSActionPromptAction] {
+        let cancel = SSActionPromptAction(
+            id: "calendar-operation-error-ok",
+            title: AppLocalization.string(quickRecovery == nil ? "OK" : "Cancel"),
+            role: .cancel, perform: {}
+        )
+        guard let recovery = quickRecovery, let pending = recovery.submission.pending else { return [cancel] }
+        let confirmation = recovery.submission.missingReceipt
+        let deleting = pending.method == .delete
+        let confirmTitle: String.LocalizationValue = deleting ? "I checked my calendar. Delete event" : "I checked my calendar. Save changes"
+        let check = SSActionPromptAction(
+            id: confirmation == nil ? "calendar-operation-check" : "calendar-operation-confirm",
+            title: AppLocalization.string(confirmation == nil ? "Check status" : confirmTitle),
+            role: deleting && confirmation != nil ? .destructive : .standard
+        ) {
+            Task {
+                await submitQuickChange(
+                    using: recovery.submission, focus: recovery.focus, confirming: confirmation
+                )
+            }
+        }
+        return [check, cancel]
     }
 
     private var pendingDeletePromptPresented: Binding<Bool> {
@@ -531,6 +557,7 @@ struct HomeRootView: View {
 
     private var calendarDeletePromptActions: [SSActionPromptAction] {
         guard let event = pendingDeleteEvent else { return [] }
+        let generation = session.authorizationGeneration
         let isRecurring = event.repeatRule != NativeCalendarRepeatRule.none.rawValue
 
         var actions = [
@@ -542,7 +569,7 @@ struct HomeRootView: View {
                 systemImage: "trash",
                 role: .destructive
             ) {
-                performDelete(event, scope: "this")
+                performDelete(event, scope: "this", generation: generation)
             },
         ]
 
@@ -554,7 +581,7 @@ struct HomeRootView: View {
                     systemImage: "calendar.badge.minus",
                     role: .destructive
                 ) {
-                    performDelete(event, scope: "future")
+                    performDelete(event, scope: "future", generation: generation)
                 }
             )
             actions.append(
@@ -564,7 +591,7 @@ struct HomeRootView: View {
                     systemImage: "trash.slash",
                     role: .destructive
                 ) {
-                    performDelete(event, scope: "all")
+                    performDelete(event, scope: "all", generation: generation)
                 }
             )
         }
@@ -672,7 +699,9 @@ struct HomeRootView: View {
             repeatUntil: event.repeatUntilISO.flatMap(Date.sideSeatISO8601),
             source: planIdentity == nil && event.timePollToken == nil ? .event : .plan,
             withLabel: event.withLabel,
-            participantNames: event.eventParticipants.map(\.name),
+            participantNames: planIdentity == nil && event.timePollToken == nil
+                ? store.schedule?.participantNames(for: event) ?? event.eventParticipants.map(\.name)
+                : event.eventParticipants.map(\.name),
             discoverActivityID: event.discoverActivityId,
             planCommitmentID: planIdentity?.commitmentID,
             planConnectionID: planIdentity?.connectionID,
@@ -993,8 +1022,11 @@ struct HomeRootView: View {
         Task { await moveEvent(destination, scope: scope) }
     }
 
-    private func performDelete(_ event: NativeHomeStudyEntry, scope: String) {
-        Task { await deleteEvent(event, scope: scope) }
+    private func performDelete(_ event: NativeHomeStudyEntry, scope: String, generation: UInt64) {
+        Task {
+            guard generation == session.authorizationGeneration else { return }
+            await deleteEvent(event, scope: scope)
+        }
     }
 
     private func cancelMove() {
@@ -1050,7 +1082,11 @@ struct HomeRootView: View {
 
     private func duplicateEvent(_ event: NativeHomeStudyEntry) {
         guard let transfer = CalendarEventTransfer(event: event) else { return }
-        Task { await createEvent(from: transfer, at: transfer.duplicateStart) }
+        let generation = session.authorizationGeneration
+        Task {
+            guard generation == session.authorizationGeneration else { return }
+            await createEvent(from: transfer, at: transfer.duplicateStart)
+        }
     }
 
     @MainActor
@@ -1068,61 +1104,69 @@ struct HomeRootView: View {
         }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if HomeScheduleStore.usesEventFixtures {
             store.applyUITestingCreate(from: transfer, at: start)
             selectedDate = start
             return
         }
         #endif
 
-        do {
-            let _: APIEnvelope<CalendarCreateResult> = try await session.sendAuthorized(
-                "api/v1/calendar/events",
-                method: .post,
-                body: transfer.copyRequest(startingAt: start),
-                idempotencyKey: UUID().uuidString
-            )
-            await store.load(using: session, around: selectedDate)
-        } catch {
-            operationIssue = error.localizedDescription
-        }
+        let command = CalendarEventCommand(event: nil, body: transfer.copyRequest(startingAt: start), scope: "this")
+        let submission = CalendarEventSubmission()
+        submission.bind(using: session)
+        await submitQuickChange(command, using: submission, focus: selectedDate)
     }
 
     @MainActor
     private func deleteEvent(_ event: NativeHomeStudyEntry, scope: String) async {
-        guard !isDeletingEvent else { return }
-        isDeletingEvent = true
         pendingDeleteEvent = nil
         calendarNotice = nil
-        operationIssue = nil
-        defer { isDeletingEvent = false }
-
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if HomeScheduleStore.usesEventFixtures {
             store.applyUITestingDelete(eventID: event.id)
-            showCalendarNotice(
-                AppLocalization.string("Event deleted"),
-                systemImage: "trash.fill"
-            )
+            showCalendarNotice(AppLocalization.string("Event deleted"), systemImage: "trash.fill")
             return
         }
         #endif
 
+        let command = CalendarEventCommand(event: event, body: nil, scope: scope)
+        let submission = CalendarEventSubmission()
+        submission.bind(using: session)
+        await submitQuickChange(command, using: submission, focus: Date.sideSeatISO8601(event.startISO) ?? selectedDate)
+    }
+
+    @MainActor
+    private func submitQuickChange(
+        _ command: CalendarEventCommand? = nil, using submission: CalendarEventSubmission,
+        focus: Date, confirming: UUID? = nil
+    ) async {
+        guard !isSavingQuickChange, submission.isCurrent(session) else { return }
+        isSavingQuickChange = true
+        defer { isSavingQuickChange = false }
+        clearOperationIssue()
+        let deleting = (command ?? submission.pending)?.method == .delete
         do {
-            let _: APIEnvelope<CalendarDeleteResult> = try await session.sendAuthorized(
-                "api/v1/calendar/events/\(event.id)",
-                method: .delete,
-                queryItems: [URLQueryItem(name: "scope", value: scope)],
-                idempotencyKey: UUID().uuidString
-            )
-            let focus = Date.sideSeatISO8601(event.startISO) ?? selectedDate
-            await store.load(using: session, around: focus)
-            showCalendarNotice(
-                AppLocalization.string("Event deleted"),
-                systemImage: "trash.fill"
-            )
+            let saved = try await submission.submitQuick(command, using: session, confirming: confirming)
+            guard submission.isCurrent(session), !Task.isCancelled else { return }
+            if saved {
+                await store.load(using: session, around: focus)
+                if deleting, submission.isCurrent(session) {
+                    showCalendarNotice(AppLocalization.string("Event deleted"), systemImage: "trash.fill")
+                }
+            } else if submission.pending != nil {
+                quickRecovery = (submission, focus)
+                operationIssue = submission.missingReceipt == nil
+                    ? AppLocalization.string("This change may already be saved. Check its status without submitting again.")
+                    : AppLocalization.string("No receipt was found. Check your calendar before repeating this change.")
+            } else {
+                operationIssue = AppLocalization.string("Check your calendar before trying again.")
+            }
         } catch {
+            guard submission.isCurrent(session) else { return }
             operationIssue = error.localizedDescription
+            if case APIClientError.server(409, let payload) = error, payload.field == "editRevision" {
+                await store.load(using: session, around: focus)
+            }
         }
     }
 
@@ -1140,7 +1184,7 @@ struct HomeRootView: View {
         }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if HomeScheduleStore.usesEventFixtures {
             if ProcessInfo.processInfo.arguments.contains("--ui-testing-calendar-move-delay") {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
             }

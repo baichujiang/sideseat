@@ -3968,11 +3968,22 @@ final class AuthenticationUITests: XCTestCase {
 
     func testEventContextDeletesOneOffEvent() {
         let app = XCUIApplication()
-        app.launchArguments = ["--ui-testing-authenticated"]
+        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-skip-tutorial"]
         app.launch()
 
-        let event = app.buttons["home-week-event-ui-social-plan"]
-        XCTAssertTrue(event.waitForExistence(timeout: 3))
+        // The plan projection belongs to the plan owner flow. Exercise the
+        // fixture's actual private, nonrecurring entry, even on a Sunday.
+        let day = app.buttons["calendar-view-day"].firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        day.tap()
+        var berlin = Calendar(identifier: .gregorian)
+        berlin.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        let tomorrow = berlin.date(byAdding: .day, value: 1, to: Date())!
+        let chip = app.buttons[dateChipIdentifier(tomorrow)].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        chip.tap()
+        let event = app.buttons["calendar-timeline-event-ui-tomorrow-event"].firstMatch
+        XCTAssertTrue(event.waitForExistence(timeout: 5))
         event.press(forDuration: 1.0)
         let delete = app.buttons.matching(identifier: "calendar-event-context-delete").firstMatch
         XCTAssertTrue(delete.waitForExistence(timeout: 3))

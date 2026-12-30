@@ -3455,3 +3455,14 @@
 "Check saved events" = "Check saved events";
 "Checking saved events" = "Checking saved events";
 "I checked my calendar. Add events" = "I checked my calendar. Add events";
+"No longer in contacts. Tap to remove." = "No longer in contacts. Tap to remove.";
+"Reconnect to verify this contact." = "Reconnect to verify this contact.";
+"Unavailable contact" = "Unavailable contact";
+"Choose up to 8 companions. Remove one to select someone else." = "Choose up to 8 companions. Remove one to select someone else.";
+"I checked my calendar. Delete event" = "I checked my calendar. Delete event";
+"I checked my calendar. Save changes" = "I checked my calendar. Save changes";
+"Check status" = "Check status";
+"This change may already be saved. Check its status without submitting again." = "This change may already be saved. Check its status without submitting again.";
+"No receipt was found. Check your calendar before repeating this change." = "No receipt was found. Check your calendar before repeating this change.";
+"Check your calendar before trying again." = "Check your calendar before trying again.";
+"A selected contact is no longer available. Review your companions before saving." = "A selected contact is no longer available. Review your companions before saving.";
