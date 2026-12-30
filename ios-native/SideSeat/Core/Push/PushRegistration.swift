@@ -326,6 +326,8 @@ struct CalendarReminderCandidate: Hashable, Sendable {
     let fireDate: Date
     let isAllDay: Bool
 
+    var priority: (Date, String) { (fireDate, identifier) }
+
     /// A one-time trigger represents an instant. Local components alone lose
     /// the distinction between the first and second 02:30 in October.
     var triggerComponents: DateComponents {
@@ -346,6 +348,21 @@ enum CalendarReminderPlanner {
         return notificationPrefix + digest.prefix(16).map { String(format: "%02x", $0) }.joined() + "."
     }
 
+    static func eventCandidate(
+        for entry: NativeHomeStudyEntry, start: Date, end: Date, prefix: String, now: Date, calendar: Calendar
+    ) -> CalendarReminderCandidate? {
+        candidate(
+            prefix: prefix + (entry.id.hasPrefix("icsfeed:") ? "subscription." : "event."),
+            identity: entry.id,
+            title: entry.title,
+            location: entry.location,
+            start: start,
+            now: now,
+            allDay: CalendarAllDayStyle.contains(start: start, end: end, on: start, calendar: calendar),
+            calendar: calendar
+        )
+    }
+
     static func candidates(
         for schedule: NativeHomeSchedule,
         userID: String,
@@ -363,21 +380,7 @@ enum CalendarReminderPlanner {
                   let end = parseISO8601(entry.endISO),
                   start <= horizon
             else { return nil }
-            let isAllDay = CalendarAllDayStyle.contains(
-                start: start,
-                end: end,
-                on: start,
-                calendar: calendar
-            )
-            return candidate(
-                prefix: prefix + (entry.id.hasPrefix("icsfeed:") ? "subscription." : "event."), identity: entry.id,
-                title: entry.title,
-                location: entry.location,
-                start: start,
-                now: now,
-                allDay: isAllDay,
-                calendar: calendar
-            )
+            return eventCandidate(for: entry, start: start, end: end, prefix: prefix, now: now, calendar: calendar)
         }
 
         var day = calendar.startOfDay(for: now)
@@ -405,10 +408,7 @@ enum CalendarReminderPlanner {
 
         var seen = Set<String>()
         return candidates
-            .sorted {
-                if $0.fireDate == $1.fireDate { return $0.identifier < $1.identifier }
-                return $0.fireDate < $1.fireDate
-            }
+            .sorted { $0.priority < $1.priority }
             .filter { seen.insert($0.identifier).inserted }
             .prefix(limit)
             .map { $0 }
@@ -564,19 +564,19 @@ final class CalendarReminderScheduler {
         }
         if !foreign.isEmpty { center.removePendingNotificationRequests(withIdentifiers: foreign) }
         guard let schedule else { return }
-        let settings = await center.notificationSettings()
-        guard epoch == generation, Self.canDeliverNotifications(settings.authorizationStatus) else { return }
         let pending = Dictionary(uniqueKeysWithValues: existing.compactMap { request -> (String, Date)? in
             guard request.identifier.hasPrefix(prefix) else { return nil }
             let trigger = request.trigger as? UNCalendarNotificationTrigger
             return (request.identifier, trigger?.nextTriggerDate() ?? .distantPast)
         })
         let changes = CalendarReminderPlanner.changes(for: schedule, userID: userID, pending: pending)
-        if !changes.remove.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: changes.remove)
-        }
+        let additions = await Self.authorizedAdditions(
+            for: changes,
+            remove: { center.removePendingNotificationRequests(withIdentifiers: $0) },
+            authorization: { await center.notificationSettings().authorizationStatus }
+        )
 
-        for candidate in changes.add {
+        for candidate in additions {
             guard epoch == generation else { return }
             let content = UNMutableNotificationContent()
             content.title = candidate.title
@@ -613,6 +613,18 @@ final class CalendarReminderScheduler {
                 self.center.removePendingNotificationRequests(withIdentifiers: identifiers)
             }
         }
+    }
+
+    /// Removal is independent of permission to deliver new alerts. Reconcile
+    /// cancellations before the settings read can suspend or return denied.
+    static func authorizedAdditions(
+        for changes: (remove: [String], add: [CalendarReminderCandidate]),
+        remove: ([String]) -> Void,
+        authorization: () async -> UNAuthorizationStatus
+    ) async -> [CalendarReminderCandidate] {
+        if !changes.remove.isEmpty { remove(changes.remove) }
+        guard !changes.add.isEmpty else { return [] }
+        return canDeliverNotifications(await authorization()) ? changes.add : []
     }
 
     private static func canDeliverNotifications(_ status: UNAuthorizationStatus) -> Bool {

@@ -148,7 +148,9 @@ final class CourseListStore {
     private func removeCourseFromPayload(_ courseID: String) {
         // The user can restore a row while the next search is in flight.
         if isLoading { removedDuringSearch.insert(courseID) }
-        if let payload { self.payload = excluding([courseID], from: payload) }
+        if let payload, payload.scope == .archived {
+            self.payload = excluding([courseID], from: payload)
+        }
     }
 
     private func excluding(_ ids: Set<String>, from payload: NativeCourseList) -> NativeCourseList {
@@ -307,6 +309,7 @@ final class CourseDetailStore {
     private(set) var issue: String?
 
     private var latestRequestID: UUID?
+    private var awaitingConfirmedDetail = false
 
     func load(courseID: String, using session: SessionStore) async {
         // A post-mutation refresh must supersede an earlier pull-to-refresh.
@@ -331,8 +334,12 @@ final class CourseDetailStore {
             )
             guard latestRequestID == requestID else { return }
             detail = response.data
+            awaitingConfirmedDetail = false
         } catch {
             guard latestRequestID == requestID else { return }
+            // Once a write succeeds the old actions are stale. Show the read-only
+            // retry state instead of inviting the user to repeat the mutation.
+            if awaitingConfirmedDetail { detail = nil }
             issue = error.localizedDescription
         }
     }
@@ -397,6 +404,7 @@ final class CourseDetailStore {
                 body: body,
                 idempotencyKey: UUID().uuidString
             )
+            awaitingConfirmedDetail = true
             await load(courseID: courseID, using: session)
             return true
         } catch {

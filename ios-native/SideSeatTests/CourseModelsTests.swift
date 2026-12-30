@@ -85,16 +85,57 @@ struct CourseModelsTests {
         await store.load(courseID: "course-1", using: session)
         try #require(store.detail?.course.viewer.enrolled == true)
 
-        await transport.holdNextRead()
+        await transport.holdNextResponse()
         let refresh = Task { await store.load(courseID: "course-1", using: session) }
-        try await transport.waitForHeldRead()
+        try await transport.waitForHeldResponse()
         #expect(await store.setEnrolled(false, courseID: "course-1", using: session))
-        await transport.releaseRead()
+        await transport.releaseResponse()
         await refresh.value
 
         #expect(store.detail?.course.viewer.enrolled == false)
         #expect(!store.isLoading)
         #expect(store.issue == nil)
+    }
+
+    @Test("An acknowledged withdrawal with a timed-out detail reload retries the read, not the withdrawal")
+    @MainActor
+    func confirmedWithdrawalReloadFailure() async throws {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseDetailStore()
+        await store.load(courseID: "course-1", using: session)
+        try #require(store.detail?.course.viewer.enrolled == true)
+
+        await transport.failNextDetail()
+        #expect(await store.setEnrolled(false, courseID: "course-1", using: session))
+        #expect(store.detail == nil)
+        #expect(store.issue != nil)
+        #expect(!store.isMutating)
+        await store.load(courseID: "course-1", using: session)
+        #expect(store.detail?.course.viewer.enrolled == false)
+        #expect(store.issue == nil)
+        #expect(await transport.enrollmentWrites == 1)
+    }
+
+    @Test("A delayed restore acknowledgement cannot remove a row in the enrolled results")
+    @MainActor
+    func restoreAfterScopeChange() async throws {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseListStore()
+        await store.load(using: session, scope: .archived, school: nil, query: "")
+        await transport.holdNextResponse()
+        let restore = Task { await store.restoreArchivedCourse("course-1", using: session) }
+        try await transport.waitForHeldResponse()
+        await store.load(using: session, scope: .enrolled, school: nil, query: "")
+        let before = store.payload?.courses.map(\.id)
+        await transport.releaseResponse()
+        #expect(await restore.value)
+        #expect(before == ["course-1"])
+        #expect(store.payload?.scope == .enrolled)
+        #expect(store.payload?.courses.map(\.id) == before)
     }
 
     @Test("A late archive search omits restored courses and keeps other results")
@@ -107,11 +148,11 @@ struct CourseModelsTests {
         await store.load(using: session, scope: .archived, school: nil, query: "")
         try #require(store.payload?.courses.first?.id == "course-1")
 
-        await transport.holdNextRead()
+        await transport.holdNextResponse()
         let search = Task { await store.load(using: session, scope: .archived, school: nil, query: "Lab") }
-        try await transport.waitForHeldRead()
+        try await transport.waitForHeldResponse()
         #expect(await store.restoreArchivedCourse("course-1", using: session))
-        await transport.releaseRead()
+        await transport.releaseResponse()
         await search.value
 
         #expect(store.payload?.query == "Lab")
@@ -909,31 +950,36 @@ private actor TogetherMatchingSessionTestTransport: APITransport {
 private actor CourseListTestTransport: APITransport {
     private var failingScopes: Set<String> = []
     private var enrolled = true
-    private var holdRead = false
-    private var heldRead: CheckedContinuation<Void, Never>?
+    private var failDetail = false
+    private(set) var enrollmentWrites = 0
 
-    func holdNextRead() { holdRead = true }
+    func failNextDetail() { failDetail = true }
+
+    private var holdResponse = false
+    private var heldResponse: CheckedContinuation<Void, Never>?
+
+    func holdNextResponse() { holdResponse = true }
 
     private func pauseIfNeeded() async {
-        guard holdRead else { return }
-        holdRead = false
-        await withCheckedContinuation { heldRead = $0 }
+        guard holdResponse else { return }
+        holdResponse = false
+        await withCheckedContinuation { heldResponse = $0 }
     }
 
-    func waitForHeldRead() async throws {
+    func waitForHeldResponse() async throws {
         let deadline = ContinuousClock.now + .seconds(3)
-        while heldRead == nil {
+        while heldResponse == nil {
             if ContinuousClock.now >= deadline {
-                holdRead = false
+                holdResponse = false
                 throw URLError(.timedOut)
             }
             try await Task.sleep(for: .milliseconds(5))
         }
     }
 
-    func releaseRead() {
-        heldRead?.resume()
-        heldRead = nil
+    func releaseResponse() {
+        heldResponse?.resume()
+        heldResponse = nil
     }
 
 
@@ -950,9 +996,15 @@ private actor CourseListTestTransport: APITransport {
                 body: #"{"data":{"user":{"id":"user-1","username":"test_001","nickname":"Test User","gender":"UNSPECIFIED","onboardingComplete":true,"isGuest":false,"verifiedStudent":true,"studentVerificationStatus":"VERIFIED","locale":"en"},"tokens":{"accessToken":"access-token","accessExpiresIn":900,"refreshToken":"refresh-token","refreshExpiresAt":"2026-08-16T00:00:00.000Z"}}}"#
             )
         case "/api/v1/courses/course-1/enrollment":
+            enrollmentWrites += 1
             enrolled = request.httpMethod == "POST"
+            await pauseIfNeeded()
             return response(for: request, status: 200, body: #"{"data":{"courseId":"course-1"}}"#)
         case "/api/v1/courses/course-1":
+            if failDetail {
+                failDetail = false
+                throw URLError(.timedOut)
+            }
             let body = #"{"data":{"course":{"id":"course-1","name":"Lab","school":"TUM","semesterLabel":"SS 2026","memberCount":3,"viewer":{"enrolled":\#(enrolled),"saved":false},"sessions":[]},"officialScheduleVariants":[],"members":[],"chat":{"available":false,"unreadCount":0}}}"#
             await pauseIfNeeded()
             return response(for: request, status: 200, body: body)
@@ -975,7 +1027,7 @@ private actor CourseListTestTransport: APITransport {
             return response(
                 for: request,
                 status: 200,
-                body: #"{"data":{"school":"TUM","semesterLabel":"SS 2026","scope":"\#(scope)","query":"","schools":[],"courses":[{"id":"course-1","code":"IN2346","name":"Deep Learning","instructorSummary":null,"school":"TUM","semesterLabel":"SS 2026","memberCount":3,"viewer":{"enrolled":false,"saved":false},"sessions":[]}],"nextCursor":null,"semesterReview":null}}"#
+                body: #"{"data":{"school":"TUM","semesterLabel":"SS 2026","scope":"\#(scope)","query":"","schools":[],"courses":[{"id":"course-1","code":"IN2346","name":"Deep Learning","instructorSummary":null,"school":"TUM","semesterLabel":"SS 2026","memberCount":3,"viewer":{"enrolled":\#(scope == "enrolled" && enrolled),"saved":false},"sessions":[]}],"nextCursor":null,"semesterReview":null}}"#
             )
         default:
             return response(

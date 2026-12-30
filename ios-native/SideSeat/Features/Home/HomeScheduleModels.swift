@@ -43,7 +43,7 @@ struct NativeHomeSchedule: Codable, Sendable {
         let today = calendar.startOfDay(for: now)
         let horizon = calendar.date(byAdding: .day, value: CalendarReminderPlanner.horizonDays, to: now) ?? now
         var visible: [NativeHomeStudyEntry] = []
-        var upcoming: [NativeHomeStudyEntry] = []
+        var upcoming: [(entry: NativeHomeStudyEntry, priority: (Date, String))] = []
         for entry in previous.studyEntries {
             guard let id = entry.categoryId, reusable.contains(id), entry.id.hasPrefix("icsfeed:\(id):"),
                   let start = Date.sideSeatISO8601(entry.startISO), let end = Date.sideSeatISO8601(entry.endISO),
@@ -51,11 +51,17 @@ struct NativeHomeSchedule: Codable, Sendable {
             if start < range.end && end > range.start {
                 if failedIDs.contains(id) { visible.append(entry) }
             } else if start >= today && end > now && start <= horizon {
-                upcoming.append(entry)
+                // Match the notification budget. An ongoing event can fill an unused
+                // cache slot but must never evict a future alert. The owner prefix
+                // is common to all these events, so it cannot affect this ordering.
+                let reminder = CalendarReminderPlanner.eventCandidate(
+                    for: entry, start: start, end: end, prefix: "", now: now, calendar: calendar
+                )
+                upcoming.append((entry, reminder?.priority ?? (.distantFuture, entry.startISO)))
             }
         }
-        let nearest = upcoming.sorted { $0.startISO < $1.startISO }.prefix(CalendarReminderPlanner.maximumPendingCount)
-        return (visible, Array(nearest))
+        let nearest = upcoming.sorted { $0.priority < $1.priority }.prefix(CalendarReminderPlanner.maximumPendingCount)
+        return (visible, nearest.map(\.entry))
     }
 
     func items(on date: Date, calendar: Calendar = .sideSeatBerlin) -> [HomeAgendaItem] {

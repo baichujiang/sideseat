@@ -35,6 +35,7 @@ final class HomeScheduleStore {
     }
 
     func load(using session: SessionStore, around focus: Date = Date()) async {
+        guard !Task.isCancelled else { return }
         guard !isLoading else {
             pendingLoadFocus = (focus, true)
             return
@@ -44,13 +45,21 @@ final class HomeScheduleStore {
             pendingLoadFocus = nil
             isLoading = false
         }
-        var target = focus
-        while true {
+        let epoch = session.authorizationGeneration
+        let userID = session.currentUser?.id
+        await fetch(using: session, around: focus)
+        var attempted = Task.isCancelled ? nil : focus
+        while let next = pendingLoadFocus {
             pendingLoadFocus = nil
-            await fetch(using: session, around: target)
-            guard let next = pendingLoadFocus else { return }
-            if !next.forceRefresh && (covers(next.date) || next.date == target) { return }
-            target = next.date
+            if !next.forceRefresh && (covers(next.date) || next.date == attempted) { return }
+            // The follow-up belongs to a newer viewport. Its request must not
+            // inherit cancellation from the previous view's refresh task.
+            attempted = next.date
+            await Task {
+                // A dismissed shell may still have a queued month when the next user logs in.
+                guard epoch == session.authorizationGeneration, userID == session.currentUser?.id else { return }
+                await self.fetch(using: session, around: next.date)
+            }.value
         }
     }
 
@@ -210,6 +219,7 @@ final class HomeScheduleStore {
 
     /// Loads (or reloads) when `date` is outside the comfortable interior of `loadedWindow`.
     func ensureCovers(_ date: Date, using session: SessionStore) async {
+        guard !Task.isCancelled else { return }
         // A pending page can replace the currently visible window. Check the
         // latest viewport against the new response, even if it is covered now.
         if isLoading {

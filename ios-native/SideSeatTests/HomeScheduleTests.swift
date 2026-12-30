@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UserNotifications
 @testable import SideSeat
 
 @Suite("Home schedule")
@@ -227,6 +228,102 @@ struct HomeScheduleTests {
         await cache.clear()
     }
 
+    @Test("An interrupted page load hands off to the latest live viewport", arguments: [0, 90])
+    @MainActor
+    func cancelledPageHandsOffToLiveViewport(daysLater: Int) async throws {
+        let transport = HomePagingTransport()
+        let session = SessionStore(
+            apiClient: APIClient(environment: .homeStartupTest, transport: transport),
+            credentialStore: EphemeralCredentialStore(), device: .homeStartupTest
+        )
+        session.installUITestingSession()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("home-cancel-\(UUID().uuidString).json")
+        let cache = HomeScheduleCache(fileURL: file)
+        let store = HomeScheduleStore(cache: cache, reminders: nil)
+        let first = try #require(ISO8601DateFormatter().date(from: "2026-02-01T10:00:00Z"))
+        let second = first.addingTimeInterval(90 * 86400)
+        let latest = second.addingTimeInterval(Double(daysLater) * 86400)
+        await store.load(using: session, around: first)
+        let load = Task { await store.ensureCovers(second, using: session) }
+        try await transport.waitForSecondRequest()
+        load.cancel()
+        for _ in 0..<4 { await store.ensureCovers(latest, using: session) }
+        await transport.release()
+        await load.value
+        #expect(store.loadedWindow?.contains(latest) == true)
+        #expect(store.subscriptionIssue == nil)
+        #expect(!store.isLoading)
+        #expect(await transport.count == 3)
+        await cache.clear()
+    }
+
+    @Test("An outgoing calendar cannot replay its queued month under the next account")
+    @MainActor
+    func queuedPageCannotCrossLogin() async throws {
+        let transport = HomePagingTransport()
+        let session = SessionStore(
+            apiClient: APIClient(environment: .homeStartupTest, transport: transport),
+            credentialStore: EphemeralCredentialStore(), device: .homeStartupTest
+        )
+        await session.login(identifier: "cached_home_user", password: "example")
+        let priorID = try #require(session.currentUser?.id)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("home-owner-\(UUID().uuidString).json")
+        let cache = HomeScheduleCache(fileURL: file)
+        let oldView = HomeScheduleStore(cache: cache, reminders: nil)
+        let today = try #require(ISO8601DateFormatter().date(from: "2026-02-01T10:00:00Z"))
+        await oldView.load(using: session, around: today)
+        let interrupted = Task {
+            await oldView.ensureCovers(today.addingTimeInterval(90 * 86400), using: session)
+        }
+        try await transport.waitForSecondRequest()
+        await oldView.ensureCovers(today.addingTimeInterval(180 * 86400), using: session)
+        interrupted.cancel()
+
+        session.installUITestingSession()
+        let newView = HomeScheduleStore(cache: cache, reminders: nil)
+        await newView.load(using: session, around: today)
+        await transport.release()
+        await interrupted.value
+        let currentID = try #require(session.currentUser?.id)
+        #expect(currentID != priorID)
+        #expect(await transport.count == 3)
+        let saved = await cache.load(for: currentID)
+        #expect(saved?.windowStart == newView.loadedWindow?.start)
+        #expect(saved?.windowEnd == newView.loadedWindow?.end)
+        await cache.clear()
+    }
+
+    @Test("Turning off alerts still removes withdrawn subscriptions without adding or disturbing other reminders")
+    @MainActor
+    func deniedPermissionStillCleansSubscriptions() async throws {
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-07-12T10:00:00Z"))
+        let start = now.addingTimeInterval(3600)
+        let end = start.addingTimeInterval(1800)
+        let removed = entry(id: "icsfeed:feed:1:0", start: start, end: end, categoryID: "feed")
+        let personal = entry(id: "personal", start: start, end: end)
+        let new = entry(id: "new", start: end, end: end.addingTimeInterval(1800))
+        let original = CalendarReminderPlanner.candidates(
+            for: reminderSchedule(entries: [removed, personal]), userID: "current", now: now
+        )
+        let personalID = try #require(original.first { $0.title == personal.id }?.identifier)
+        var pending = Dictionary(uniqueKeysWithValues: original.map { ($0.identifier, $0.fireDate) })
+        pending["other-notification"] = start
+        let changes = CalendarReminderPlanner.changes(
+            for: reminderSchedule(entries: [personal, new]), userID: "current", pending: pending, now: now
+        )
+        #expect(changes.add.count == 2)
+        let additions = await CalendarReminderScheduler.authorizedAdditions(
+            for: changes,
+            remove: { ids in for id in ids { pending.removeValue(forKey: id) } },
+            authorization: {
+                #expect(Set(pending.keys) == [personalID, "other-notification"])
+                return .denied
+            }
+        )
+        #expect(additions.isEmpty)
+        #expect(Set(pending.keys) == [personalID, "other-notification"])
+    }
+
     @Test("Sign-out clears a pending notification even if its add completes late")
     @MainActor
     func reminderLogoutDuringAdd() async {
@@ -423,6 +520,42 @@ struct HomeScheduleTests {
             let changes = CalendarReminderPlanner.changes(for: next, userID: "current", pending: pending, now: now)
             #expect(changes.remove == [subscription.identifier])
             #expect(!changes.remove.contains(personalID))
+        }
+    }
+
+    @Test("Paging a dense feed keeps pending reminders by fire time, including before all-day reminders")
+    func subscriptionPagingUsesReminderOrder() throws {
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-07-12T10:00:00Z"))
+        let range = DateInterval(start: now.addingTimeInterval(90 * 86400), duration: 86400)
+        let page = NativeHomeSchedule(
+            window: .init(start: range.start.ISO8601Format(), end: range.end.ISO8601Format(), timeZone: "Europe/Berlin"),
+            classBlocks: [], studyEntries: [], companionOptions: [],
+            initialCalendarCategories: [
+                .init(id: "feed", name: "Course", color: "#123456", presetKey: nil, icsSubscriptionUrl: "https://example.test/ics")
+            ]
+        )
+        func subscription(_ id: String, _ start: Date, duration: TimeInterval = 1800) -> NativeHomeStudyEntry {
+            entry(id: "icsfeed:feed:\(id):0", start: start, end: start.addingTimeInterval(duration), categoryID: "feed")
+        }
+        let count = CalendarReminderPlanner.maximumPendingCount
+        let upcoming = (1..<count).map { subscription(String($0), now.addingTimeInterval(Double($0) * 3600)) }
+        let ongoing = subscription("started", now.addingTimeInterval(-900))
+        let later = subscription("last", now.addingTimeInterval(48 * 3600))
+        let midnight = try #require(ISO8601DateFormatter().date(from: "2026-07-15T00:00:00+02:00"))
+        let early = subscription("lecture", midnight.addingTimeInterval(8 * 3600))
+        let holiday = subscription("holiday", midnight, duration: 86400)
+        for extra in [[ongoing, later], [holiday, early]] {
+            let previous = page.mergingSubscriptionEntries(upcoming + extra)
+            let planned = CalendarReminderPlanner.candidates(for: previous, userID: "current", now: now)
+            let pending = Dictionary(uniqueKeysWithValues: planned.map { ($0.identifier, $0.fireDate) })
+            let retained = page.savedSubscriptionEntries(from: previous, failedIDs: [], in: range, now: now)
+            let changes = CalendarReminderPlanner.changes(
+                for: page.mergingSubscriptionEntries(retained.upcoming), userID: "current", pending: pending, now: now
+            )
+            #expect(planned.count == count)
+            #expect(retained.upcoming.count == count)
+            #expect(changes.remove.isEmpty)
+            #expect(changes.add == planned)
         }
     }
 
@@ -888,6 +1021,13 @@ private actor HomePagingTransport: APITransport {
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        if let url = request.url, url.path == "/api/v1/auth/login",
+           let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                          headerFields: ["Content-Type": "application/json"]) {
+            let user = try JSONEncoder().encode(CurrentUser.homeStartupTest)
+            let tokens = #","tokens":{"accessToken":"fake","accessExpiresIn":900,"refreshToken":"fake","refreshExpiresAt":"2027-01-01T00:00:00Z"}}}"#
+            return (Data(#"{"data":{"user":"#.utf8) + user + Data(tokens.utf8), response)
+        }
         guard let url = request.url, url.path == "/api/v1/home/schedule",
               let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
               let start = query.first(where: { $0.name == "windowStart" })?.value,
@@ -897,6 +1037,7 @@ private actor HomePagingTransport: APITransport {
         else { throw URLError(.badURL) }
         count += 1
         if count == 2 { await withCheckedContinuation { gate = $0 } }
+        try Task.checkCancellation()
         let body = #"{"data":{"window":{"start":"\#(start)","end":"\#(end)","timeZone":"Europe/Berlin"},"classBlocks":[],"studyEntries":[],"companionOptions":[],"initialCalendarCategories":[]}}"#
         return (Data(body.utf8), response)
     }
