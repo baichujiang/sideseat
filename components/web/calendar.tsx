@@ -335,144 +335,228 @@ function EventForm({
 function SmartCalendar({
   close,
   saved,
+  attempts,
 }: {
   close: () => void;
   saved: () => void;
+  attempts: ImportAttempts;
 }) {
-  const [result, setResult] = useState<(ParsedScheduleDraft & { prefix: string })[] | null>(null),
-    [busy, setBusy] = useState(false),
+  type Draft = ParsedScheduleDraft & { prefix: string };
+  type Attempt = {
+    key: string;
+    signature: string;
+    events: Omit<ParsedScheduleDraft, "categoryPreset">[];
+    missing: boolean;
+  };
+  const [result, setResult] = useState<Draft[] | null>(null),
+    [busy, setBusy] = useState<"parse" | "save" | null>(null),
+    [review, setReview] = useState<Attempt | null>(null),
     [error, setError] = useState("");
+  const user = useWebUser();
+  const consent = useRef<HTMLInputElement>(null);
   const sourceRevision = useRef(0);
+  const current = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => current.current?.abort(), []);
+  const locked = busy === "save" || !!review;
+
   async function parse(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (current.current || locked) return;
     const parsing = ++sourceRevision.current;
+    const request = new AbortController();
+    current.current = request;
     setResult(null);
-    setBusy(true);
+    setBusy("parse");
     setError("");
     const form = new FormData(event.currentTarget);
-    const consent = event.currentTarget.elements.namedItem("allowDashScope");
-    if (consent instanceof HTMLInputElement) consent.checked = false;
+    if (consent.current) consent.current.checked = false;
     try {
       const data = await webRequest<ParseNaturalScheduleResult>(
-        "/api/v1/calendar/parse-natural",
-        "POST",
+        "/api/v1/calendar/parse-natural", "POST",
         { text: form.get("text"), locale: "zh-CN", allowDashScope: form.has("allowDashScope") },
+        request.signal,
       );
-      if (parsing === sourceRevision.current) {
-        setResult(data.events.map((row, i) => ({ ...row, prefix: `draft-${parsing}-${i}-` })));
+      if (request.signal.aborted || parsing !== sourceRevision.current) return;
+      if (!Array.isArray(data.events) || data.events.length > 10 || data.events.some(row =>
+        !Number.isFinite(Date.parse(row.startAt)) || !Number.isFinite(Date.parse(row.endAt)))) {
+        setError("未能整理出有效日程，请核对输入后重试。");
+        return;
       }
+      setResult(data.events.map((row, i) => ({ ...row, prefix: `draft-${parsing}-${i}-` })));
     } catch (cause) {
-      if (parsing === sourceRevision.current) setError(messageOf(cause));
+      if (request.signal.aborted) return;
+      if (cause instanceof WebApiError && cause.status === 401) closeStaleWorkspace();
+      else if (parsing === sourceRevision.current) {
+        setError(cause instanceof WebApiError ? cause.message : "暂时无法整理日程，请重试。");
+      }
     } finally {
-      setBusy(false);
+      if (!request.signal.aborted) {
+        current.current = null;
+        setBusy(null);
+      }
     }
   }
+
+  function corrected(form: FormData, draft: Draft, index: number) {
+    const field = (name: string) => String(form.get(draft.prefix + name) ?? "").trim();
+    try {
+      const title = field("title");
+      if (!title) throw new Error("请填写日程名称。");
+      const times = resolveZonedRange(form, zone, { startISO: draft.startAt, endISO: draft.endAt }, draft.prefix);
+      const until = field("until");
+      const repeatUntil = !until || draft.repeat === "NONE" ? ""
+        : draft.repeatUntil && dayID(draft.repeatUntil) === until ? draft.repeatUntil
+        : fromZonedTime(until + "T23:59:59", zone).toISOString();
+      if (repeatUntil && Date.parse(repeatUntil) < Date.parse(times.startAt)) {
+        throw new Error("重复截止日期不能早于首次日程。");
+      }
+      return { title, location: field("location"), note: field("note"), ...times,
+        repeat: draft.repeat, repeatUntil, categoryId: draft.categoryId };
+    } catch (cause) {
+      throw new Error(`第 ${index + 1} 项：${messageOf(cause)}`);
+    }
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (current.current || !result?.length) return;
+    if (!review && focusClockGap(event.currentTarget)) { setError(""); return; }
+    const form = new FormData(event.currentTarget);
+    const request = new AbortController();
+    current.current = request;
+    setBusy("save");
+    setError("");
+    let attempt = review;
+    let replayOnly = !!attempt && !attempt.missing;
+    try {
+      // The exact reviewed batch is retained in memory only. Re-parsing
+      // relative dates or reading disabled form inputs can change a retry.
+      if (!attempt) {
+        const events = result.map((draft, index) => corrected(form, draft, index));
+        const input = new TextEncoder().encode(JSON.stringify([user.id, user.webSessionId, events]));
+        const digest = await crypto.subtle.digest("SHA-256", input);
+        if (request.signal.aborted) return;
+        const signature = "sideseat:smart:v1:" + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+        const prior = importAttempt(attempts, signature);
+        replayOnly = !!prior;
+        attempt = { events, signature, key: prior ?? crypto.randomUUID(), missing: false };
+      }
+      if (document.querySelector<HTMLElement>("[data-sideseat-session]")?.dataset.sideseatSession !== user.webSessionId) {
+        closeStaleWorkspace();
+        return;
+      }
+      const { signature, events, key } = attempt;
+      rememberImport(attempts, signature, key);
+      const receipt = await webRequest<{ count: number; events: number }>(
+        "/api/v1/calendar/events/batch", "POST", { events }, request.signal, key, { replayOnly },
+      );
+      if (request.signal.aborted) return;
+      if (receipt.events !== events.length || receipt.count !== events.length) throw new Error("Incomplete batch");
+      rememberImport(attempts, signature);
+      saved();
+      refreshWebData();
+      close();
+    } catch (cause) {
+      if (request.signal.aborted) return;
+      if (!attempt) { setError(messageOf(cause)); return; }
+      if (cause instanceof WebApiError) {
+        if (cause.status === 401) { closeStaleWorkspace(); return; }
+        if (!replayOnly && !review && (cause.status === 422 || cause.status === 429)) {
+          rememberImport(attempts, attempt.signature);
+          setError(cause.status === 429 ? "保存过于频繁，请稍后重试。" : "请检查日程内容和时间后再保存。");
+          return;
+        }
+        if (replayOnly && cause.status === 404 && cause.code === "NOT_FOUND" &&
+            cause.field === "Idempotency-Key" && cause.retryable === false) {
+          setReview({ ...attempt, missing: true });
+          setError("未找到上次保存的回执。请先核对日历，避免重复保存。");
+          return;
+        }
+      }
+      setReview({ ...attempt, missing: false });
+      setError("未能确认保存结果，请先核对。核对时不会新增日程。");
+    } finally {
+      if (!request.signal.aborted) {
+        current.current = null;
+        setBusy(null);
+      }
+    }
+  }
+
   return (
-    <Modal title="说一句，记进日历。" onClose={close}>
-      <form onSubmit={(event) => void parse(event)}>
+    <Modal title="说一句，记进日历。" onClose={() => { if (busy !== "save") close(); }}>
+      <form onSubmit={parse}>
         <Field label="告诉我你的安排">
-          <textarea
-            name="text"
+          <textarea name="text" disabled={locked} required maxLength={2000}
+            placeholder="例如：明天下午三点在图书馆复习两小时"
             onChange={() => {
               sourceRevision.current++;
+              if (consent.current) consent.current.checked = false;
               setResult(null);
               setError("");
-            }}
-            required
-            placeholder="例如：明天下午三点在图书馆复习两小时"
-            maxLength={2000}
-          />
+            }} />
         </Field>
         <label className="sw-muted">
-          <input type="checkbox" name="allowDashScope" disabled={busy} /> 允许本次将上方文字发送给阿里云百炼（DashScope）用于 AI 日程识别。不勾选时仅由 SideSeat 进行基础解析。
+          <input ref={consent} type="checkbox" name="allowDashScope" disabled={!!busy || locked} /> 允许本次将上方文字发送给阿里云百炼（DashScope）用于 AI 日程识别。不勾选时仅由 SideSeat 进行基础解析。
         </label>
-        <button className="sw-button sw-soft" disabled={busy}>
+        <button className="sw-button sw-soft" disabled={!!busy || locked}>
           <Sparkles size={15} />
-          {busy ? "整理中…" : "整理为日程"}
+          {busy === "parse" ? "整理中…" : "整理为日程"}
         </button>
       </form>
-      <ErrorNotice message={error} />
-      {result ? (
-        <form onChange={() => setError("")} onSubmit={async submit => {
-          submit.preventDefault();
-          if (!result.length || busy) return;
-          if (focusClockGap(submit.currentTarget)) { setError(""); return; }
-          const form = new FormData(submit.currentTarget);
-          setBusy(true);
-          setError("");
-          try {
-            const events = result.map(({ prefix, ...draft }) => ({
-              title: draft.title,
-              location: draft.location,
-              note: draft.note,
-              ...resolveZonedRange(form, zone, { startISO: draft.startAt, endISO: draft.endAt }, prefix),
-              repeat: draft.repeat,
-              repeatUntil: draft.repeatUntil,
-              categoryId: draft.categoryId,
-            }));
-            await webRequest("/api/v1/calendar/events/batch", "POST", { events });
-            saved();
-            refreshWebData();
-            close();
-          } catch (cause) {
-            setError(messageOf(cause));
-          } finally {
-            setBusy(false);
-          }
-        }}>
+      {!result && <ErrorNotice message={error} />}
+      {result && (
+        <form onChange={() => setError("")} onSubmit={save}>
           <div className="sw-line" />
-          <p className="sw-muted">
-            确认下面的内容后再保存。时间按 Europe/Berlin 显示。
-          </p>
-          {result.map((event, index) => (
-            <div key={event.prefix} className="sw-parsed-event">
-              <Field label="日程名称">
-                <input
-                  value={event.title}
-                  onChange={(change) =>
-                    setResult((rows) =>
-                      rows!.map((row, i) =>
-                        i === index
-                          ? { ...row, title: change.target.value }
-                          : row,
-                      ),
-                    )
-                  }
-                />
-              </Field>
-              <ZonedTimeRange zone={zone} prefix={event.prefix} defaults={{
-                start: zonedInput(event.startAt), end: zonedInput(event.endAt),
-              }} />
-              <p className="sw-muted">
-                {event.location || "无地点"} · {repeatNames[event.repeat]}
-              </p>
-              <button
-                type="button" className="sw-text-button"
-                onClick={() =>
-                  setResult((rows) => rows!.filter((_, i) => i !== index))
-                }
-              >
-                移除此项
-              </button>
-            </div>
-          ))}
-          {!result.length ? (
-            <p className="sw-muted">
-              没有可保存的日程，请补充具体安排后重新整理。
-            </p>
-          ) : null}
+          <p className="sw-muted">确认下面的内容后再保存。时间按 Europe/Berlin 显示。</p>
+          <fieldset disabled={locked} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+            {result.map((item, index) => (
+              <div key={item.prefix} className="sw-parsed-event">
+                <div className="sw-row">
+                  <span className="sw-grow">第 {index + 1} 项</span>
+                  <button type="button" className="sw-text-button" onClick={() =>
+                    setResult(rows => rows?.filter(row => row.prefix !== item.prefix) ?? null)}>
+                    移除此项
+                  </button>
+                </div>
+                <Field label="日程名称">
+                  <input name={item.prefix + "title"} defaultValue={item.title} maxLength={120} />
+                </Field>
+                <ZonedTimeRange zone={zone} prefix={item.prefix} defaults={{
+                  start: zonedInput(item.startAt), end: zonedInput(item.endAt),
+                }} />
+                <Field label="地点">
+                  <input name={item.prefix + "location"} defaultValue={item.location} maxLength={120} />
+                </Field>
+                <Field label="备注">
+                  <textarea name={item.prefix + "note"} defaultValue={item.note} rows={2} maxLength={500} />
+                </Field>
+                <Field label="重复">
+                  <select value={item.repeat} onChange={event => {
+                    const repeat = event.target.value as Draft["repeat"];
+                    setResult(rows => rows?.map(row => row.prefix === item.prefix ? { ...row, repeat } : row) ?? null);
+                  }}>
+                    {Object.entries(repeatNames).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                </Field>
+                {item.repeat !== "NONE" && <Field label="重复截止日期（选填）">
+                  <input type="date" name={item.prefix + "until"} defaultValue={item.repeatUntil ? dayID(item.repeatUntil) : ""} />
+                </Field>}
+              </div>
+            ))}
+          </fieldset>
+          {!result.length && <p className="sw-muted">没有可保存的日程，请补充具体安排后重新整理。</p>}
+          <ErrorNotice message={error} />
           <div className="sw-form-actions">
-            <button
-              className="sw-button sw-primary"
-              type="submit"
-              disabled={busy || !result.length}
-            >
-              确认保存 {result.length} 个日程
+            <button type="submit" className="sw-button sw-primary" disabled={!!busy || !result.length}>
+              {busy === "save" ? "处理中…" : review
+                ? review.missing ? "已核对，重新保存" : "核对保存结果"
+                : `确认保存 ${result.length} 个日程`}
               <Check size={15} />
             </button>
           </div>
         </form>
-      ) : null}
+      )}
     </Modal>
   );
 }
@@ -1224,7 +1308,7 @@ export function CalendarPage() {
         />
       ) : null}
       {smart ? (
-        <SmartCalendar close={() => setSmart(false)} saved={schedule.reload} />
+        <SmartCalendar attempts={importAttempts} close={() => setSmart(false)} saved={schedule.reload} />
       ) : null}
       {settings && schedule.data ? (
         <CalendarSettings

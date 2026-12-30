@@ -1012,6 +1012,37 @@ test.describe.serial("API v1 Calendar smart batch creation", () => {
     expect(conflict.status()).toBe(409);
     expect((await conflict.json()).error.code).toBe("IDEMPOTENCY_CONFLICT");
   });
+
+  test("a receipt check from a different login never creates or exposes another student's events", async ({ request }) => {
+    const token = await accessToken(request);
+    const other = await peerAccessToken(request);
+    const key = crypto.randomUUID();
+    const data = { events: [
+      eventBody({ title: TEST_TITLE + " restart recovery", categoryId: null }),
+    ] };
+    const send = (access: string, check: boolean) => request.post("/api/v1/calendar/events/batch", {
+      headers: {
+        Authorization: "Bearer " + access, "Idempotency-Key": key,
+        ...(check ? { "Idempotency-Replay-Only": "true" } : {}),
+      },
+      data,
+    });
+    expect((await send(token, false)).status()).toBe(201);
+    const foreign = await send(other, true);
+    expect(foreign.status()).toBe(404);
+    expect((await foreign.json()).error).toMatchObject({
+      code: "NOT_FOUND", field: "Idempotency-Key", retryable: false,
+    });
+    const replay = await send(token, true);
+    expect(replay.status()).toBe(201);
+    expect(replay.headers()["idempotency-replayed"]).toBe("true");
+    expect((await replay.json()).data).toEqual({ count: 1, events: 1 });
+    const rows = await prisma.calendarEntry.findMany({
+      where: { userId: { in: [userId, peerId] }, title: data.events[0].title },
+      select: { userId: true },
+    });
+    expect(rows).toEqual([{ userId }]);
+  });
 });
 
 test.describe.serial("API v1 Calendar ICS transfer", () => {

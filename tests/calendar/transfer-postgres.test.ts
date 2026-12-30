@@ -25,6 +25,7 @@ async function setup(t: TestContext) {
   const previous = slot.prisma, env = { ...process.env };
   const db = new PrismaClient();
   const userId = randomUUID(), familyId = randomUUID();
+  const users: string[] = [userId];
   const counters = new Set<string>();
   const fault = { receipt: false, calendarWriteDelayMs: 0 };
   t.after(async () => {
@@ -32,7 +33,7 @@ async function setup(t: TestContext) {
     process.env = env;
     try {
       await db.apiRateLimitCounter.deleteMany({ where: { id: { in: [...counters] } } });
-      await db.user.deleteMany({ where: { id: userId } });
+      await db.user.deleteMany({ where: { id: { in: users } } });
     } finally { await db.$disconnect(); }
   });
   process.env = { ...env, NODE_ENV: "test", ACCESS_TOKEN_SECRET: randomUUID(), NEXT_PUBLIC_APP_URL: "http://localhost" };
@@ -73,6 +74,7 @@ async function setup(t: TestContext) {
   } });
   const { signAccessToken } = await import("../../lib/auth/access-token");
   const { POST } = await import("../../app/api/v1/calendar/import/route");
+  const { POST: saveBatch } = await import("../../app/api/v1/calendar/events/batch/route");
   const { GET } = await import("../../app/api/v1/calendar/export/route");
   headers.set("authorization", "Bearer " + (await signAccessToken(userId, { kind: "IOS", familyId })).token);
   const api = "http://localhost/api/v1/calendar/";
@@ -94,8 +96,138 @@ async function setup(t: TestContext) {
   const receipts = () => db.apiIdempotencyRecord.findMany({
     where: { owner: { userId }, scope: "native-calendar-import" },
   });
-  return { db, userId, send, count, receipts, download, fault };
+  const batch = (events: unknown[], key: string, check?: string) => {
+    const h = new Headers(headers);
+    h.set("Content-Type", "application/json");
+    h.set("Idempotency-Key", key);
+    if (check !== undefined) h.set("Idempotency-Replay-Only", check);
+    return saveBatch(new Request(api + "events/batch", {
+      method: "POST", headers: h, body: JSON.stringify({ events }),
+    }));
+  };
+  const batchReceipts = () => db.apiIdempotencyRecord.findMany({
+    where: { owner: { userId }, scope: "native-calendar-event-batch-create" },
+  });
+  return { db, userId, users, send, count, receipts, download, fault, batch, batchReceipts };
 }
+
+const draft = { title: "Study lab", startAt: "2027-02-11T09:00:00Z", endAt: "2027-02-11T10:00:00Z" };
+
+test("UC07.5 a missing or malformed receipt check cannot silently submit the drafts", options, async t => {
+  const { batch, batchReceipts, count } = await setup(t);
+  const key = randomUUID();
+  const missing = await batch([draft], key, "true");
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).error.field, "Idempotency-Key");
+  assert.equal((await batch([draft], key, "false")).status, 422);
+  assert.equal((await batch([draft], key, "")).status, 422);
+  assert.equal((await batchReceipts()).length, 0);
+  assert.equal(await count(), 0);
+  assert.equal((await batch([draft], key)).status, 201);
+  assert.equal(await count(), 1);
+});
+
+test("UC07.5 simultaneous writes, edits and expiry cannot turn verification into a second batch", options, async t => {
+  const { db, batch, batchReceipts, count } = await setup(t);
+  const key = randomUUID();
+  const events = [draft, { ...draft, title: "Private errand", repeat: "WEEKLY", note: "Leave early" }];
+  const results = await Promise.all([batch(events, key), batch(events, key)]);
+  assert.deepEqual(results.map(r => r.status), [201, 201]);
+  assert.equal(results.filter(r => r.headers.has("Idempotency-Replayed")).length, 1);
+  const read = await batch(events, key, "true");
+  assert.equal(read.status, 201);
+  assert.equal(read.headers.get("Idempotency-Replayed"), "true");
+  assert.deepEqual((await read.json()).data, { count: 2, events: 2 });
+  assert.equal((await batch([draft], key, "true")).status, 409);
+  const records = await batchReceipts();
+  assert.equal(records.length, 1);
+  assert.deepEqual(records[0].responseBody, { count: 2, events: 2 });
+  await db.apiIdempotencyRecord.update({ where: { id: records[0].id }, data: { expiresAt: new Date(1) } });
+  assert.equal((await batch(events, key, "true")).status, 404);
+  assert.equal(await count(), 2);
+  assert.equal((await batchReceipts())[0].expiresAt.getTime(), 1);
+});
+
+test("UC07.5 verifying a lost response still works after the write allowance is used up", options, async t => {
+  const { batch, count } = await setup(t);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const key = randomUUID();
+  assert.equal((await batch([draft], key)).status, 201);
+  for (let i = 1; i < 10; i++) {
+    assert.equal((await batch([draft], key)).status, 201);
+  }
+  assert.equal((await batch([draft], randomUUID())).status, 429);
+  const read = await batch([draft], key, "true");
+  assert.equal(read.status, 201);
+  assert.equal(read.headers.get("Idempotency-Replayed"), "true");
+  assert.equal(await count(), 1);
+});
+
+test("UC07.5 failed validation or a lost database receipt rolls back every event in the batch", options, async t => {
+  const { batch, batchReceipts, count, fault } = await setup(t);
+  const key = randomUUID();
+  const invalid = await batch([draft, { ...draft, categoryId: "cunusedcategory" }], key);
+  assert.equal(invalid.status, 422);
+  assert.equal((await invalid.json()).error.field, "events.categoryId");
+  fault.receipt = true;
+  assert.equal((await batch([draft, { ...draft, title: "Lab 2" }], key)).status, 500);
+  assert.equal(await count(), 0);
+  assert.equal((await batchReceipts()).length, 0);
+  fault.receipt = false;
+  assert.equal((await batch([draft, { ...draft, title: "Lab 2" }], key)).status, 201);
+  assert.equal(await count(), 2);
+});
+
+test("UC07.4 mixed batches keep companions private and reject an unavailable contact atomically", options, async t => {
+  const { db, userId, users, batch, batchReceipts, count } = await setup(t);
+  const peer = await db.user.create({ data: {
+    username: "qa_" + randomUUID().slice(0, 10), nickname: "Peer", hashedPassword: "unused",
+  } });
+  users.push(peer.id);
+  const plain = { ...draft, title: "Alone" };
+  const together = { ...draft, title: "Lunch", withUserIds: [peer.id, peer.id] };
+  const key = randomUUID();
+  const denied = await batch([plain, together], key);
+  assert.equal(denied.status, 422);
+  assert.equal((await denied.json()).error.field, "events.withUserIds");
+  assert.equal(await count(), 0);
+  assert.equal((await batchReceipts()).length, 0);
+  const connection = await db.connection.create({ data: { userAId: peer.id, userBId: userId } });
+  assert.equal((await batch([plain, together], key)).status, 201);
+  assert.equal(await count(), 2);
+  const rows = await db.calendarEntry.findMany({
+    where: { userId: { in: [userId, peer.id] } }, orderBy: { title: "asc" },
+    select: { title: true, userId: true, companions: { select: { userId: true, displayName: true } } },
+  });
+  assert.deepEqual(rows, [
+    { title: "Alone", userId, companions: [] },
+    { title: "Lunch", userId, companions: [{ userId: peer.id, displayName: "Peer" }] },
+  ]);
+  assert.equal(await db.invitation.count({ where: { receiverId: peer.id } }), 0);
+  assert.equal(await db.timePollInvitation.count({ where: { userId: peer.id } }), 0);
+  assert.equal(await db.planRequest.count({ where: { connectionId: connection.id } }), 0);
+});
+
+test("UC07.5 ten corrected drafts survive 550 ms per database calendar write", options, async t => {
+  const { db, userId, batch, batchReceipts, count, fault } = await setup(t);
+  fault.calendarWriteDelayMs = 550;
+  const category = await db.userCalendarCategory.create({ data: { userId, name: "Labs", color: "#123456" } });
+  const events = Array.from({ length: 10 }, (_, i) => ({
+    ...draft, title: "Lab " + i, location: "Building " + i, repeat: i % 2 ? "NONE" : "WEEKLY", categoryId: category.id,
+  }));
+  const key = randomUUID();
+  const result = await batch(events, key);
+  assert.equal(result.status, 201);
+  assert.equal(await count(), 10);
+  const rows = await db.calendarEntry.findMany({ where: { userId }, orderBy: { title: "asc" } });
+  assert.deepEqual(rows.map(r => [r.title, r.location, r.repeatRule]),
+    events.map(e => [e.title, e.location, e.repeat]));
+  const recurring = rows.filter(r => r.isRecurrenceMaster);
+  assert.ok(rows.every(r => r.categoryId === category.id));
+  assert.equal(recurring.length, 5);
+  assert.equal(new Set(recurring.map(r => r.recurrenceGroupId)).size, 5);
+  assert.equal((await batchReceipts()).length, 1);
+});
 
 function file(n = 1) {
   return ["BEGIN:VCALENDAR", "VERSION:2.0", ...Array.from({ length: n }, (_, i) =>

@@ -7,6 +7,24 @@ import type { CalendarEventInput } from "@/lib/validators/calendar";
 
 type Tx = Prisma.TransactionClient;
 
+/** Shared persistence shape after validating the owner's category. */
+export function calendarEntryFields(userId: string, values: CalendarEventInput) {
+  const recurring = values.repeat !== "NONE";
+  return {
+    userId,
+    title: values.title.trim(),
+    location: values.location?.trim() || null,
+    note: values.note?.trim() || null,
+    categoryId: values.categoryId ?? null,
+    repeatRule: values.repeat,
+    repeatUntil: recurring && values.repeatUntil ? new Date(values.repeatUntil) : null,
+    recurrenceGroupId: recurring ? crypto.randomUUID() : null,
+    isRecurrenceMaster: recurring,
+    startAt: new Date(values.startAt),
+    endAt: new Date(values.endAt),
+  } satisfies Prisma.CalendarEntryCreateManyInput;
+}
+
 /**
  * Creates one logical calendar event. Repeats are stored as one series master
  * and expanded only for the requested read window.
@@ -16,7 +34,6 @@ export async function createCalendarEventForUser(
   values: CalendarEventInput,
   tx: Tx = prisma,
 ): Promise<number> {
-  const repeatUntil = values.repeatUntil ? new Date(values.repeatUntil) : null;
   const requestedCompanionIds = [...new Set(values.withUserIds ?? [])];
 
   const activeConnections = requestedCompanionIds.length
@@ -58,20 +75,9 @@ export async function createCalendarEventForUser(
     }
   }
 
-  const recurring = values.repeat !== "NONE";
   await tx.calendarEntry.create({
     data: {
-      userId: user.id,
-      title: values.title.trim(),
-      location: values.location?.trim() || null,
-      note: values.note?.trim() || null,
-      categoryId,
-      repeatRule: values.repeat,
-      repeatUntil: recurring ? repeatUntil : null,
-      recurrenceGroupId: recurring ? crypto.randomUUID() : null,
-      isRecurrenceMaster: recurring,
-      startAt: new Date(values.startAt),
-      endAt: new Date(values.endAt),
+      ...calendarEntryFields(user.id, values),
       companions: companions.length
         ? {
             create: companions,

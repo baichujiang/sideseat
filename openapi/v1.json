@@ -2089,6 +2089,16 @@
         ],
         "parameters": [
           {
+            "name": "Idempotency-Replay-Only",
+            "in": "header",
+            "required": false,
+            "description": "Check the original batch receipt without creating any events. A missing or expired receipt returns 404.",
+            "schema": {
+              "type": "string",
+              "enum": ["true"]
+            }
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": true,
@@ -2121,6 +2131,9 @@
             }
           },
           "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
             "$ref": "#/components/responses/Error"
           },
           "409": {
