@@ -95,6 +95,20 @@ struct TimePollSheet: View {
     }
 }
 
+extension TimePollSelection {
+    static func summary(days: Int, duration: TimeInterval, language: AppLanguage) -> String {
+        let key: String.LocalizationValue = switch (days == 1, duration == 3600) {
+        case (true, true): "%d day · %@ hour selected"
+        case (true, false): "%d day · %@ hours selected"
+        case (false, true): "%d days · %@ hour selected"
+        case (false, false): "%d days · %@ hours selected"
+        }
+        let template = String(localized: key, bundle: AppLocalization.localizationBundle(for: language), locale: language.locale)
+        let hours = (duration / 3600).formatted(.number.precision(.fractionLength(0...2)).locale(language.locale))
+        return String(format: template, days, hours)
+    }
+}
+
 struct TimePollCreateView: View {
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
@@ -1069,9 +1083,9 @@ struct TimePollDetailView: View {
 
     private func selectionSummary(_ poll: NativeTimePoll) -> String {
         let slots = poll.slots.filter { store.selected.contains($0.id) }
-        let hours = slots.reduce(0.0) { $0 + $1.end.timeIntervalSince($1.start) / 3600 }
-        let formatter = NumberFormatter(); formatter.locale = AppLocalization.selectedLanguage.locale; formatter.maximumFractionDigits = 2
-        return String(format: AppLocalization.string("%d days · %@ hours selected"), Set(slots.map(\.date)).count, formatter.string(from: NSNumber(value: hours)) ?? String(hours))
+        return TimePollSelection.summary(days: Set(slots.map(\.date)).count,
+                                         duration: slots.reduce(0.0) { $0 + $1.end.timeIntervalSince($1.start) },
+                                         language: AppLocalization.selectedLanguage)
     }
 
     private func dateRange(_ dates: [String]) -> String {

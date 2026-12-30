@@ -4,6 +4,16 @@ import Testing
 
 @Suite("Native time polls")
 struct TimePollTests {
+    @Test("The availability footer counts days and elapsed hours independently")
+    func selectionDurationLabels() {
+        #expect(TimePollSelection.summary(days: 0, duration: 0, language: .english) == "0 days · 0 hours selected")
+        #expect(TimePollSelection.summary(days: 1, duration: 1800, language: .german) == "1 Tag · 0,5 Stunden ausgewählt")
+        #expect(TimePollSelection.summary(days: 1, duration: 2700, language: .english) == "1 day · 0.75 hours selected")
+        #expect(TimePollSelection.summary(days: 1, duration: 3600, language: .english) == "1 day · 1 hour selected")
+        #expect(TimePollSelection.summary(days: 2, duration: 3600, language: .german) == "2 Tage · 1 Stunde ausgewählt")
+        #expect(TimePollSelection.summary(days: 2, duration: 3600, language: .simplifiedChinese) == "已选 2 天 · 1 小时")
+    }
+
     @Test("The invitation roster distinguishes no response, no available time and available slots")
     func invitationAvailability() {
         func person(_ response: Bool?, slots: [Int] = []) -> NativeTimePoll.Participant {

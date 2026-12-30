@@ -2623,6 +2623,9 @@
 
 "Done selecting" = "Done selecting";
 
+"%d day · %@ hour selected" = "%d day · %@ hour selected";
+"%d day · %@ hours selected" = "%d day · %@ hours selected";
+"%d days · %@ hour selected" = "%d days · %@ hour selected";
 "%d days · %@ hours selected" = "%d days · %@ hours selected";
 
 "30 minutes per cell. Tap a day for all its times, or tap/hold cells to edit. Swipe to scroll." = "30 minutes per cell. Tap a day for all its times, or tap/hold cells to edit. Swipe to scroll.";

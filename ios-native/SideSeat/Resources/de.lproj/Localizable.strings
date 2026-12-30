@@ -2622,6 +2622,9 @@
 
 "Done selecting" = "Auswahl abschließen";
 
+"%d day · %@ hour selected" = "%d Tag · %@ Stunde ausgewählt";
+"%d day · %@ hours selected" = "%d Tag · %@ Stunden ausgewählt";
+"%d days · %@ hour selected" = "%d Tage · %@ Stunde ausgewählt";
 "%d days · %@ hours selected" = "%d Tage · %@ Stunden ausgewählt";
 
 "30 minutes per cell. Tap a day for all its times, or tap/hold cells to edit. Swipe to scroll." = "30 Minuten pro Feld. Tippe auf einen Tag für alle Zeiten oder tippe/halte Felder zum Bearbeiten. Wische zum Scrollen.";

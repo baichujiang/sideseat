@@ -3039,18 +3039,23 @@ final class VisualQAScreenshotUITests: XCTestCase {
             // Text can consume the first viewport. Scroll past the summary
             // and actually toggle a slot without publishing an availability.
             let first = app.buttons["time-poll-cell-0"]
-            if !first.isHittable {
+            let summary = app.staticTexts["time-poll-selection-summary"]
+            XCTAssertTrue(summary.waitForExistence(timeout: 4))
+            if !first.isHittable || first.frame.maxY > summary.frame.minY - 55 {
                 let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: 0.59))
                 let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: 0.28))
                 start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
             }
             XCTAssertTrue(first.isHittable)
+            XCTAssertLessThan(first.frame.maxY, summary.frame.minY)
             XCTAssertFalse(first.isSelected)
             first.tap()
             XCTAssertTrue(first.isSelected)
+            XCTAssertEqual(summary.label, "1 Tag · 0,5 Stunden ausgewählt")
             saveScreenshot(app: app, name: "create-large-selected")
             first.tap()
             XCTAssertFalse(first.isSelected)
+            XCTAssertEqual(summary.label, "0 Tage · 0 Stunden ausgewählt")
         }
     }
 

@@ -2623,6 +2623,9 @@
 
 "Done selecting" = "完成填写";
 
+"%d day · %@ hour selected" = "已选 %d 天 · %@ 小时";
+"%d day · %@ hours selected" = "已选 %d 天 · %@ 小时";
+"%d days · %@ hour selected" = "已选 %d 天 · %@ 小时";
 "%d days · %@ hours selected" = "已选 %d 天 · %@ 小时";
 
 "30 minutes per cell. Tap a day for all its times, or tap/hold cells to edit. Swipe to scroll." = "每格 30 分钟 · 点日期选全天，点按或长按拖选。滑动可滚动。";
