@@ -111,7 +111,10 @@ struct MembershipView: View {
                 Text("Purchase is pending approval. We’ll finish it when StoreKit confirms.")
                     .accessibilityIdentifier("plus-pending")
                 Button("Check purchase status") {
-                    Task { await refresh() }
+                    Task {
+                        await subscription.checkPendingPurchase(offer, using: session, store: store,
+                                                                loadProduct: fromWeeklyPreview)
+                    }
                 }.accessibilityIdentifier("plus-check-status")
                 Button("Request declined or withdrawn?") { confirmDecline = true }
                     .confirmationDialog("Did Apple decline or cancel this request?", isPresented: $confirmDecline, titleVisibility: .visible) {

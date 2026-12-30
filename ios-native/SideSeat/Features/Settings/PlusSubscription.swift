@@ -215,6 +215,21 @@ final class PlusSubscription {
         return product
     }
 
+    func purchaseOffer(_ offer: PlusOffer, using session: SessionStore, store: MembershipStore) async -> PlusOffer? {
+        let epoch = session.authorizationGeneration
+        guard store.membership?.isPlus != true else { return nil }
+        let refreshed = await store.load(using: session)
+        guard !Task.isCancelled, epoch == session.authorizationGeneration, store.membership?.isPlus != true else { return nil }
+        guard refreshed, let fresh = store.membership?.storeKit, fresh.acceptsNewPurchase,
+              fresh.appAccountToken == offer.appAccountToken,
+              fresh.purchaseEnvironment == offer.purchaseEnvironment else {
+            if store.issue == nil { message = AppLocalization.string("Subscriptions are currently unavailable.") }
+            return nil
+        }
+        guard !fresh.approvalPending() else { pendingAccount = fresh.appAccountToken; return nil }
+        return fresh
+    }
+
     func purchase(offer: PlusOffer, using session: SessionStore, store: MembershipStore) async {
         guard let product = requestableProduct(for: offer) else { return }
         working = true
@@ -250,12 +265,7 @@ final class PlusSubscription {
                         return
                     }
                 } else if prior.revocationDate == nil, let end = prior.expirationDate, end > Date() {
-                    let confirmed = try await PlusTransactionDelivery.deliver(history, using: session)
-                    guard epoch == session.authorizationGeneration else { return }
-                    store.applyVerifiedMembership(confirmed)
-                    if confirmed.storeKit?.hasActiveSubscription != true {
-                        message = AppLocalization.string("No active Plus subscription was found.")
-                    }
+                    await finishPurchase(history, using: session, store: store)
                     return
                 }
             }
@@ -266,34 +276,16 @@ final class PlusSubscription {
                 return
             }
             // Recheck the kill switch after a long-lived sheet or a return from Settings.
-            let latest: APIEnvelope<NativeMembership> = try await session.sendAuthorized("api/v1/me/membership")
-            guard epoch == session.authorizationGeneration else { return }
-            store.applyVerifiedMembership(latest.data)
-            guard !latest.data.isPlus else { return }
-            guard let fresh = latest.data.storeKit, fresh.acceptsNewPurchase,
-                  fresh.appAccountToken == offer.appAccountToken,
-                  fresh.purchaseEnvironment == offer.purchaseEnvironment else {
-                message = AppLocalization.string("Subscriptions are currently unavailable.")
-                return
-            }
-            guard !fresh.approvalPending() else { return }
+            guard epoch == session.authorizationGeneration,
+                  let fresh = await purchaseOffer(offer, using: session, store: store),
+                  !Task.isCancelled, epoch == session.authorizationGeneration, store.membership?.isPlus != true else { return }
             let result = try await product.purchase(options: [.appAccountToken(fresh.appAccountToken)])
             // A switch during the Apple sheet must not attach this request to a new login.
             fresh.recordPendingApproval(result)
             guard epoch == session.authorizationGeneration else { return }
             switch result {
             case .success(let verification):
-                do {
-                    let confirmed = try await PlusTransactionDelivery.deliver(verification, using: session)
-                    guard session.authorizationGeneration == epoch else { return }
-                    store.applyVerifiedMembership(confirmed)
-                    if confirmed.storeKit?.hasActiveSubscription != true {
-                        message = AppLocalization.string("No active Plus subscription was found.")
-                    }
-                } catch {
-                    guard epoch == session.authorizationGeneration else { return }
-                    message = deliveryMessage(error)
-                }
+                await finishPurchase(verification, using: session, store: store)
             case .pending:
                 if store.membership?.storeKit?.hasActiveSubscription == true { fresh.setApprovalPending(false) }
                 else { pendingAccount = fresh.appAccountToken }
@@ -307,6 +299,52 @@ final class PlusSubscription {
             guard epoch == session.authorizationGeneration else { return }
             message = AppLocalization.string("Purchase couldn’t be completed.")
         }
+    }
+
+    // Both a previous payment and a new StoreKit success have reached the
+    // delivery stage. A server outage here must not suggest paying again.
+    private func finishPurchase(_ verification: VerificationResult<Transaction>, using session: SessionStore,
+                                store: MembershipStore, reportInactive: Bool = true) async {
+        let epoch = session.authorizationGeneration
+        do {
+            let confirmed = try await PlusTransactionDelivery.deliver(verification, using: session)
+            guard session.authorizationGeneration == epoch else { return }
+            store.applyVerifiedMembership(confirmed)
+            if confirmed.storeKit?.hasActiveSubscription == true {
+                pendingAccount = nil
+                message = nil
+            } else if reportInactive {
+                message = AppLocalization.string("No active Plus subscription was found.")
+            }
+        } catch {
+            guard session.authorizationGeneration == epoch else { return }
+            message = deliveryMessage(error)
+        }
+    }
+
+    func checkPendingPurchase(_ offer: PlusOffer, using session: SessionStore, store: MembershipStore,
+                              loadProduct: Bool) async {
+        guard !working, !store.isLoading, !store.isRedeeming, awaitingApproval(for: offer),
+              store.membership?.storeKit?.appAccountToken == offer.appAccountToken else { return }
+        let epoch = session.authorizationGeneration
+        working = true
+        message = nil
+        defer { working = false }
+        // Approval can arrive while the app stays online but the first
+        // delivery fails. Retry only verified local payments for this account.
+        for await update in Transaction.unfinished {
+            guard !Task.isCancelled, epoch == session.authorizationGeneration else { return }
+            guard case .verified(let transaction) = update, transaction.productID == offer.productId,
+                  transaction.appAccountToken == offer.appAccountToken else { continue }
+            await finishPurchase(update, using: session, store: store, reportInactive: false)
+            if store.membership?.storeKit?.hasActiveSubscription == true { return }
+        }
+        // Another device may already have delivered the approved purchase.
+        guard !Task.isCancelled, epoch == session.authorizationGeneration,
+              await store.load(using: session), epoch == session.authorizationGeneration else { return }
+        let latest = store.membership?.storeKit
+        if latest?.hasActiveSubscription == true { message = nil }
+        await refresh(latest, loadProduct: loadProduct)
     }
 
     func restore(using session: SessionStore, store: MembershipStore) async {

@@ -62,8 +62,11 @@ final class MembershipStore {
     private(set) var issue: String?
     private(set) var confirmation: String?
 
-    func load(using session: SessionStore) async {
-        guard !isLoading, !isRedeeming else { return }
+    /// Only a response applied by this read may authorize a purchase. An
+    /// earlier free membership can stay visible while the network is down.
+    @discardableResult
+    func load(using session: SessionStore) async -> Bool {
+        guard !isLoading, !isRedeeming, !Task.isCancelled else { return false }
         let epoch = session.authorizationGeneration
         let baseline = revision
         isLoading = true
@@ -77,18 +80,18 @@ final class MembershipStore {
             membership = NativeMembership(tier: plus || expired ? "PLUS" : "FREE",
                 plusExpiresAt: plus || expired ? ISO8601DateFormatter().string(from: Date().addingTimeInterval(expired ? -60 : 86400)) : nil, alreadyRedeemed: nil)
             issue = nil
-            return
+            return true
         }
         #endif
         do {
             let response: APIEnvelope<NativeMembership> = try await session.sendAuthorized("api/v1/me/membership")
-            guard epoch == session.authorizationGeneration, revision == baseline else { return }
-            response.data.storeKit?.reconcileApproval()
-            membership = response.data
-            issue = nil
+            guard !Task.isCancelled, epoch == session.authorizationGeneration, revision == baseline else { return false }
+            applyVerifiedMembership(response.data)
+            return true
         } catch {
-            guard epoch == session.authorizationGeneration, revision == baseline else { return }
+            guard !Task.isCancelled, epoch == session.authorizationGeneration, revision == baseline else { return false }
             issue = AppLocalization.string(String.LocalizationValue(error.localizedDescription))
+            return false
         }
     }
 

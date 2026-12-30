@@ -273,6 +273,51 @@ struct PlusSubscriptionTests {
         #expect(store.membership?.isPlus == true)
     }
 
+    @Test("An inactive delivery leaves the membership screen open during weekly planning")
+    func weeklyDeliveryDisposition() {
+        let token = UUID()
+        func update(expiry: String?) -> PlusDeliveryUpdate {
+            let membership = NativeMembership(tier: expiry == nil ? "FREE" : "PLUS",
+                                              plusExpiresAt: expiry, alreadyRedeemed: nil)
+            return PlusDeliveryUpdate(epoch: 1, appAccountToken: token, membership: membership)
+        }
+        #expect(!update(expiry: nil).unlocksWeeklyPlans)
+        #expect(!update(expiry: "2001-01-01T10:00:00Z").unlocksWeeklyPlans)
+        #expect(update(expiry: "2099-12-01T10:00:00Z").unlocksWeeklyPlans)
+    }
+
+    @MainActor
+    @Test("An offline or superseded purchase check cannot reuse the last free offer")
+    func purchasePreflightRace() async throws {
+        let token = UUID()
+        let offer = PlusOffer(productId: PlusOffer.monthlyID, appAccountToken: token, purchasingEnabled: true,
+                              subscriptionExpiresAt: nil, environment: nil, purchaseEnvironment: "Sandbox")
+        for outcome in ["ready", "offline", "delivered"] {
+            let membership = MembershipStore()
+            membership.applyVerifiedMembership(NativeMembership(tier: "FREE", plusExpiresAt: nil,
+                                                               alreadyRedeemed: nil, storeKit: offer))
+            let transport = PlusPreflightTransport(token: token) {
+                if outcome == "offline" { throw URLError(.notConnectedToInternet) }
+                if outcome == "delivered" {
+                    // This newer delivery lands between the GET and its delayed free response.
+                    let expiry = "2099-12-01T10:00:00Z"
+                    let active = PlusOffer(productId: PlusOffer.monthlyID, appAccountToken: token,
+                                           purchasingEnabled: false, subscriptionExpiresAt: expiry, environment: "Sandbox")
+                    membership.applyVerifiedMembership(NativeMembership(tier: "PLUS", plusExpiresAt: expiry,
+                                                                       alreadyRedeemed: nil, storeKit: active))
+                }
+            }
+            let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: transport),
+                                       credentialStore: EphemeralCredentialStore(), device: .current)
+            session.installUITestingSession()
+            let subscription = PlusSubscription()
+            let candidate = await subscription.purchaseOffer(offer, using: session, store: membership)
+            #expect(candidate?.appAccountToken == (outcome == "ready" ? token : nil))
+            #expect(membership.membership?.isPlus == (outcome == "delivered"))
+            if outcome == "offline" { #expect(membership.issue != nil || subscription.message != nil) }
+        }
+    }
+
     @Test("Only an expired transaction for a different account may ask the server about a new purchase")
     func expiredPurchase() {
         let now = Date()
@@ -489,6 +534,27 @@ struct PlusSubscriptionTests {
         let retained = await unfinished()
         let retry = try #require(retained)
 
+        // A manual check must target only the account displayed in the sheet.
+        let membership = MembershipStore()
+        other.setApprovalPending(true)
+        await reopened.refresh(other, loadProduct: false)
+        membership.applyVerifiedMembership(NativeMembership(tier: "FREE", plusExpiresAt: nil,
+                                                           alreadyRedeemed: nil, storeKit: other))
+        await reopened.checkPendingPurchase(other, using: session, store: membership, loadProduct: false)
+        #expect(await transport.attempts == 1)
+        #expect(await transport.membershipReads == 1)
+        #expect(other.approvalPending())
+
+        await reopened.refresh(owner, loadProduct: false)
+        membership.applyVerifiedMembership(NativeMembership(tier: "FREE", plusExpiresAt: nil,
+                                                           alreadyRedeemed: nil, storeKit: owner))
+        await transport.prepare(signedTransaction: retry.jwsRepresentation, respondingFor: nil)
+        await reopened.checkPendingPurchase(owner, using: session, store: membership, loadProduct: false)
+        #expect(await transport.attempts == 2)
+        #expect(reopened.awaitingApproval(for: owner) && !reopened.working)
+        #expect(reopened.message == AppLocalization.string("Purchase verification is incomplete. Check your connection and restore purchases."))
+        #expect(await unfinished() != nil)
+
         // A later sign-in may recover it. The previous foreground task must
         // not deliver on behalf of this newly established session.
         session.installUITestingSession()
@@ -496,17 +562,17 @@ struct PlusSubscriptionTests {
         #expect(reopened.awaitingApproval(for: owner))
         await transport.prepare(signedTransaction: retry.jwsRepresentation, respondingFor: owner.appAccountToken)
         await PlusTransactionDelivery.retryUnfinished(using: session, epoch: epoch)
-        #expect(await transport.attempts == 1)
+        #expect(await transport.attempts == 2)
         let current = session.authorizationGeneration
         await PlusTransactionDelivery.retryUnfinished(using: session, epoch: current)
-        #expect(await transport.attempts == 2)
+        #expect(await transport.attempts == 3)
         #expect(!owner.approvalPending())
         await reopened.refresh(owner, loadProduct: false)
         #expect(!reopened.awaitingApproval(for: owner))
         let finished = await unfinished() == nil
         #expect(finished)
         await PlusTransactionDelivery.retryUnfinished(using: session, epoch: current)
-        #expect(await transport.attempts == 2)
+        #expect(await transport.attempts == 3)
     }
 
     @Test("A monthly purchase stays unfinished until delivery succeeds for its StoreKit account token")
@@ -559,6 +625,11 @@ struct PlusSubscriptionTests {
             Issue.record("An offline purchase must remain available for recovery")
             return
         }
+        // A second tap finds the existing purchase and retries its delivery.
+        await transport.prepare(signedTransaction: retry.jwsRepresentation, respondingFor: nil)
+        await store.purchase(offer: offer, using: session, store: MembershipStore())
+        #expect(store.message == AppLocalization.string("Purchase verification is incomplete. Check your connection and restore purchases."))
+        #expect(await unfinishedPurchase() != nil)
         await transport.prepare(signedTransaction: retry.jwsRepresentation, respondingFor: UUID())
         do {
             try await PlusTransactionDelivery.deliver(retry, using: session)
@@ -573,7 +644,7 @@ struct PlusSubscriptionTests {
         let membership = try await PlusTransactionDelivery.deliver(recovery, using: session)
         #expect(membership.storeKit?.appAccountToken == token)
         #expect(membership.storeKit?.hasActiveSubscription == true)
-        #expect(await transport.attempts == 3)
+        #expect(await transport.attempts == 4)
         let finished = await unfinishedPurchase() == nil
         #expect(finished)
         try test.forceRenewalOfSubscription(productIdentifier: PlusOffer.monthlyID)
@@ -590,6 +661,7 @@ private actor PlusDeliveryTransport: APITransport {
     private var expectedTransaction: String?
     private var responseToken: UUID?
     private(set) var attempts = 0
+    private(set) var membershipReads = 0
 
     func prepare(signedTransaction: String, respondingFor token: UUID?) {
         expectedTransaction = signedTransaction
@@ -598,6 +670,10 @@ private actor PlusDeliveryTransport: APITransport {
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         let url = try #require(request.url)
+        if url.path == "/api/v1/me/membership", request.httpMethod == "GET" {
+            membershipReads += 1
+            throw URLError(.notConnectedToInternet)
+        }
         let payload = try JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data())
         guard url.path == "/api/v1/me/membership/transactions", request.httpMethod == "POST",
               request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer ") == true,
@@ -615,6 +691,20 @@ private actor PlusDeliveryTransport: APITransport {
     }
 }
 #endif
+
+private struct PlusPreflightTransport: APITransport {
+    let token: UUID
+    let beforeReply: @MainActor @Sendable () throws -> Void
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = try #require(request.url)
+        #expect(url.path == "/api/v1/me/membership" && request.httpMethod == "GET")
+        try await beforeReply()
+        let body = #"{"data":{"tier":"FREE","plusExpiresAt":null,"storeKit":{"productId":"app.sideseat.plus.monthly","appAccountToken":"\#(token.uuidString)","purchasingEnabled":true,"subscriptionExpiresAt":null,"environment":null,"purchaseEnvironment":"Sandbox"}}}"#
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        return (Data(body.utf8), response)
+    }
+}
 
 private actor PlusReconnectTransport: APITransport {
     static let user = #"{"id":"cached","username":"test_cached","gender":"UNSPECIFIED","onboardingComplete":true,"isGuest":false,"verifiedStudent":true,"studentVerificationStatus":"VERIFIED","locale":"en"}"#

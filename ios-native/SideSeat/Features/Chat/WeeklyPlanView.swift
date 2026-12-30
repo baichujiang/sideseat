@@ -1,6 +1,10 @@
 import Foundation
 import SwiftUI
 
+extension PlusDeliveryUpdate {
+    var unlocksWeeklyPlans: Bool { membership?.isPlus == true }
+}
+
 struct WeeklyPlanDraft: Decodable, Identifiable, Sendable {
     enum Status: String, Decodable, Sendable { case preview = "PREVIEW", active = "ACTIVE", paused = "PAUSED", stopped = "STOPPED" }
     let sourceId: String?
@@ -286,6 +290,9 @@ struct WeeklyPlanSheet: View {
                 issue = AppLocalization.string("Purchase verification is incomplete. Check your connection and restore purchases.")
                 return
             }
+            // An acknowledged but expired transaction can still leave this
+            // account free. Keep the result and restore controls visible.
+            if showingPlus && !event.unlocksWeeklyPlans { return }
             // Stale free actions must disappear even if the plan refresh fails offline.
             waitingForPlan = true
             if showingPlus { showingPlus = false }
