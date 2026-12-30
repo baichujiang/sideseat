@@ -58,6 +58,8 @@ enum PushRegistration {
     private static var inFlight: [String: UInt64] = [:]
     private static var resync = Set<String>()
     private static var clearing = false
+    private static var permissionRevision: UInt64 = 0
+    private static var tokenCallback: UInt64 = 0
 
     // Independent of the signed-in user and of the login device ID. This
     // counter survives sign-out, token rotation, account switches and launches.
@@ -132,6 +134,7 @@ enum PushRegistration {
     }
 
     static func signOut() {
+        permissionRevision &+= 1
         endRegistration()
         PushDeviceTokenStore.clear()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
@@ -190,8 +193,16 @@ enum PushRegistration {
         }
     }
 
-    static func requestAndRegister(using session: SessionStore, prompt: Bool = true, recovering: Bool = false) async {
-        guard session.phase == .signedIn else { return }
+    static func requestAndRegister(
+        using session: SessionStore, prompt: Bool = true, recovering: Bool = false,
+        authorization: @MainActor () async -> UNAuthorizationStatus = {
+            await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        },
+        requestPermission: @MainActor () async -> Void = {
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
+        }
+    ) async {
+        guard session.canPresentAppShell else { return }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
             return
@@ -199,30 +210,32 @@ enum PushRegistration {
         #endif
 
         let epoch = session.authorizationGeneration
-        let center = UNUserNotificationCenter.current()
-        let settings = await center.notificationSettings()
-        let granted: Bool
-        switch settings.authorizationStatus {
-        case .authorized, .provisional, .ephemeral:
-            granted = true
-        case .notDetermined where prompt:
-            granted = (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) ?? false
-        default:
-            granted = false
+        let revision = permissionRevision
+        // A cached account can manage local alerts while offline. Binding a
+        // remote device below still requires an authenticated connection.
+        var permission = await authorization()
+        guard session.canPresentAppShell, epoch == session.authorizationGeneration,
+              revision == permissionRevision else { return }
+        if permission == .notDetermined, prompt {
+            await requestPermission()
+            permission = await authorization()
         }
-        guard session.canMakeAuthenticatedRequests, epoch == session.authorizationGeneration else { return }
-        guard granted else {
-            if settings.authorizationStatus == .denied {
-                endRegistration()
-                session.pushIsSynced = false
-                await session.retryPushCleanup()
-            }
+        guard session.canPresentAppShell, epoch == session.authorizationGeneration,
+              revision == permissionRevision else { return }
+        guard accepts(permission, using: session) else {
+            if permission == .denied { await session.retryPushCleanup() }
             return
         }
 
         guard let userID = session.currentUser?.id else { return }
         await CalendarReminderScheduler.shared.rescheduleLatest(for: userID)
-        guard epoch == session.authorizationGeneration else { return }
+        guard session.canMakeAuthenticatedRequests, epoch == session.authorizationGeneration,
+              revision == permissionRevision else { return }
+
+        #if DEBUG && targetEnvironment(simulator)
+        // Test a real system permission round trip without contacting APNs.
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing-notification-permissions") { return }
+        #endif
 
         if let token = PushDeviceTokenStore.currentToken,
            !session.pushIsSynced || needsRenewal(since: registration?.renewedAt) {
@@ -230,14 +243,47 @@ enum PushRegistration {
             await syncToken(token, using: session)
         }
 
-        guard session.canMakeAuthenticatedRequests, epoch == session.authorizationGeneration else { return }
+        guard session.canMakeAuthenticatedRequests, epoch == session.authorizationGeneration,
+              revision == permissionRevision else { return }
         UIApplication.shared.registerForRemoteNotifications()
     }
 
-    static func syncDeviceToken(_ deviceToken: Data, using session: SessionStore) async {
-        guard session.phase == .signedIn else { return }
+    private static func accepts(_ permission: UNAuthorizationStatus, using session: SessionStore) -> Bool {
+        switch permission {
+        case .authorized, .provisional, .ephemeral:
+            return true
+        case .denied:
+            permissionRevision &+= 1
+            // Invalidate queued retries and late receipts before the first network wait.
+            endRegistration()
+            PushDeviceTokenStore.clear()
+            session.pushIsSynced = false
+            return false
+        default:
+            return false
+        }
+    }
+
+    static func syncDeviceToken(
+        _ deviceToken: Data, using session: SessionStore,
+        authorization: @MainActor () async -> UNAuthorizationStatus = {
+            await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        }
+    ) async {
+        guard session.canMakeAuthenticatedRequests, !deviceToken.isEmpty else { return }
+        let epoch = session.authorizationGeneration
+        let revision = permissionRevision
+        tokenCallback &+= 1
+        let callback = tokenCallback
+        // APNs may issue a token even after notification permission was revoked.
+        let permission = await authorization()
+        guard callback == tokenCallback, revision == permissionRevision,
+              session.canMakeAuthenticatedRequests, epoch == session.authorizationGeneration else { return }
+        guard accepts(permission, using: session) else {
+            if permission == .denied { await session.retryPushCleanup() }
+            return
+        }
         let token = deviceToken.map { String(format: "%02.2hhx", $0) }.joined()
-        guard !token.isEmpty else { return }
         PushDeviceTokenStore.remember(token)
         await syncToken(token, using: session)
     }
@@ -328,6 +374,13 @@ struct CalendarReminderCandidate: Hashable, Sendable {
 
     var priority: (Date, String) { (fireDate, identifier) }
 
+    var notificationBody: String {
+        let text = isAllDay
+            ? AppLocalization.string("All day today")
+            : AppLocalization.string("Starts in 15 minutes")
+        return location.map { "\(text) · \($0)" } ?? text
+    }
+
     /// A one-time trigger represents an instant. Local components alone lose
     /// the distinction between the first and second 02:30 in October.
     var triggerComponents: DateComponents {
@@ -388,7 +441,7 @@ enum CalendarReminderPlanner {
         while day <= lastDay {
             let weekday = HomeWeekday(calendar.component(.weekday, from: day)).rawValue
             for block in schedule.classBlocks where block.weekday == weekday {
-                guard let start = block.interval(on: day, calendar: calendar)?.start else { continue }
+                guard let start = block.interval(on: day, calendar: calendar)?.start, start <= horizon else { continue }
                 let title = block.courseCode.map { "\($0) · \(block.courseName)" } ?? block.courseName
                 if let reminder = candidate(
                     prefix: prefix + "course.", identity: block.courseId,
@@ -418,7 +471,8 @@ enum CalendarReminderPlanner {
     /// absent from another month are not cancellations. Keep those requests,
     /// sharing the same nearest-first budget with the refreshed page.
     static func changes(for schedule: NativeHomeSchedule, userID: String, pending: [String: Date],
-                        now: Date = Date(), limit: Int = maximumPendingCount)
+                        now: Date = Date(), limit: Int = maximumPendingCount,
+                        matchesContent: (CalendarReminderCandidate) -> Bool? = { _ in nil })
         -> (remove: [String], add: [CalendarReminderCandidate]) {
         let desired = candidates(for: schedule, userID: userID, now: now, limit: limit)
         let existing = pending.filter { $0.key.hasPrefix(notificationPrefix) }
@@ -439,7 +493,20 @@ enum CalendarReminderPlanner {
         let keep = Set(times.sorted {
             $0.value == $1.value ? $0.key < $1.key : $0.value < $1.value
         }.prefix(max(0, limit)).map(\.key))
-        return (existing.keys.filter { !keep.contains($0) }, desired.filter { keep.contains($0.identifier) })
+        var remove = existing.keys.filter { !keep.contains($0) }
+        let add = desired.filter { candidate in
+            guard keep.contains(candidate.identifier) else { return false }
+            guard let fireDate = existing[candidate.identifier] else { return true }
+            // An unchanged start does not imply the same trigger (all-day vs.
+            // timed), title or room. Retire stale alerts even if adding is denied.
+            let matches = matchesContent(candidate)
+            if fireDate != candidate.fireDate || matches == false {
+                remove.append(candidate.identifier)
+                return true
+            }
+            return matches == nil
+        }
+        return (remove, add)
     }
 
     private static func candidate(
@@ -464,14 +531,17 @@ enum CalendarReminderPlanner {
         } else {
             fireDate = start.addingTimeInterval(-leadTime)
         }
-        guard fireDate > now else { return nil }
+        // The system trigger carries whole seconds. A fractional remainder
+        // cannot make an elapsed second schedulable or occupy a budget slot.
+        let triggerDate = Date(timeIntervalSince1970: fireDate.timeIntervalSince1970.rounded(.down))
+        guard triggerDate > now else { return nil }
         let occurrence = String(Int(start.timeIntervalSince1970))
         return CalendarReminderCandidate(
             identifier: "\(prefix)\(stableHash(identity)).\(occurrence)",
             title: title,
             location: location?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
             eventStart: start,
-            fireDate: fireDate,
+            fireDate: triggerDate,
             isAllDay: allDay
         )
     }
@@ -564,12 +634,16 @@ final class CalendarReminderScheduler {
         }
         if !foreign.isEmpty { center.removePendingNotificationRequests(withIdentifiers: foreign) }
         guard let schedule else { return }
-        let pending = Dictionary(uniqueKeysWithValues: existing.compactMap { request -> (String, Date)? in
-            guard request.identifier.hasPrefix(prefix) else { return nil }
-            let trigger = request.trigger as? UNCalendarNotificationTrigger
-            return (request.identifier, trigger?.nextTriggerDate() ?? .distantPast)
-        })
-        let changes = CalendarReminderPlanner.changes(for: schedule, userID: userID, pending: pending)
+        let requests = Dictionary(uniqueKeysWithValues: existing.filter {
+            $0.identifier.hasPrefix(prefix)
+        }.map { ($0.identifier, $0) })
+        let pending = requests.mapValues { request in
+            (request.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() ?? .distantPast
+        }
+        let changes = CalendarReminderPlanner.changes(for: schedule, userID: userID, pending: pending) { candidate in
+            guard let content = requests[candidate.identifier]?.content else { return false }
+            return content.title == candidate.title && content.body == candidate.notificationBody
+        }
         let additions = await Self.authorizedAdditions(
             for: changes,
             remove: { center.removePendingNotificationRequests(withIdentifiers: $0) },
@@ -578,12 +652,10 @@ final class CalendarReminderScheduler {
 
         for candidate in additions {
             guard epoch == generation else { return }
+            guard candidate.fireDate > Date() else { continue }
             let content = UNMutableNotificationContent()
             content.title = candidate.title
-            let reminderText = candidate.isAllDay
-                ? AppLocalization.string( "All day today")
-                : AppLocalization.string( "Starts in 15 minutes")
-            content.body = candidate.location.map { "\(reminderText) · \($0)" } ?? reminderText
+            content.body = candidate.notificationBody
             content.sound = .default
             content.threadIdentifier = "calendar"
             content.userInfo = ["url": "/home"]

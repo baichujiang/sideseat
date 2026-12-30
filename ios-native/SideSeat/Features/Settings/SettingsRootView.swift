@@ -15,7 +15,9 @@ struct SettingsRootView: View {
     @State private var cityPreference = DiscoverCityPreferenceStore.shared
     @State private var showDeleteAccount = false
     @State private var showAppShare = false
-    @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
+    @State private var notificationStatus: UNAuthorizationStatus?
+    @State private var updatingNotifications = false
+    @State private var notificationRead: UInt64 = 0
     @State private var unboundGeneration: UInt64?
     @State private var recoveryReminderEnd: Date?
     @State private var deferredRecoveryGeneration: UInt64?
@@ -78,18 +80,42 @@ struct SettingsRootView: View {
                 .accessibilityValue(appLanguage.currentSelectionName)
 
                 Button {
+                    guard !updatingNotifications, let notificationStatus else { return }
+                    updatingNotifications = true
                     Task {
+                        defer { updatingNotifications = false }
                         if notificationStatus == .notDetermined {
                             await PushRegistration.requestAndRegister(using: session)
                             await refreshNotificationStatus()
-                        } else if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
-                            openURL(settingsURL)
+                        } else if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                            if !(await UIApplication.shared.open(url)),
+                               let fallback = URL(string: UIApplication.openSettingsURLString) {
+                                openURL(fallback)
+                            }
                         }
                     }
                 } label: {
                     HStack(spacing: 12) {
-                        preferenceLabel("Notifications", icon: "bell",
-                            value: notificationStatusLabel, id: "settings-notifications")
+                        if notificationSyncPending && !dynamicTypeSize.isAccessibilitySize {
+                            Label {
+                                VStack(alignment: .leading, spacing: SideSeatTheme.spaceXS) {
+                                    Text("Notifications")
+                                        .accessibilityIdentifier("settings-notifications-title")
+                                    Text(notificationStatusLabel)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityIdentifier("settings-notifications-value")
+                                }
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                            } icon: {
+                                Image(systemName: "bell")
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            preferenceLabel("Notifications", icon: "bell",
+                                value: notificationStatusLabel, id: "settings-notifications")
+                        }
                         Image(systemName: notificationStatus == .notDetermined ? "chevron.right" : "arrow.up.forward.app")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.tertiary)
@@ -98,6 +124,20 @@ struct SettingsRootView: View {
                 }
                 .accessibilityIdentifier("settings-notifications")
                 .accessibilityValue(notificationStatusLabel)
+                .disabled(notificationStatus == nil || updatingNotifications)
+                if notificationStatus == .denied {
+                    Group {
+                        if #available(iOS 18, *) {
+                            Text("To get reminders, open Settings → Apps → SideSeat → Notifications and turn on Allow Notifications.")
+                        } else {
+                            Text("To get reminders, open Settings → Notifications → SideSeat and turn on Allow Notifications.")
+                        }
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("settings-notification-help")
+                }
 
                 Button {
                     if let userID = session.currentUser?.id {
@@ -243,11 +283,10 @@ struct SettingsRootView: View {
         }
         .task {
             await cityPreference.refreshConfig(using: session)
-            await refreshNotificationStatus()
         }
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            Task { await refreshNotificationStatus() }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await refreshNotificationStatus()
         }
         .accessibilityIdentifier("settings-root")
     }
@@ -288,10 +327,16 @@ struct SettingsRootView: View {
         return url
     }
 
+    private var notificationSyncPending: Bool {
+        guard let notificationStatus, !session.pushIsSynced else { return false }
+        return [.authorized, .provisional, .ephemeral].contains(notificationStatus)
+    }
+
     private var notificationStatusLabel: String {
+        guard let notificationStatus else { return AppLocalization.string("Checking permission…") }
         switch notificationStatus {
         case .authorized, .provisional, .ephemeral:
-            return session.pushIsSynced ? AppLocalization.string("On") : AppLocalization.string("Allowed · sync pending")
+            return notificationSyncPending ? AppLocalization.string("Allowed · sync pending") : AppLocalization.string("On")
         case .denied:
             return AppLocalization.string( "Off")
         case .notDetermined:
@@ -302,9 +347,13 @@ struct SettingsRootView: View {
     }
 
     private func refreshNotificationStatus() async {
-        notificationStatus = await UNUserNotificationCenter.current()
+        notificationRead &+= 1
+        let current = notificationRead
+        let status = await UNUserNotificationCenter.current()
             .notificationSettings()
             .authorizationStatus
+        guard !Task.isCancelled, current == notificationRead else { return }
+        notificationStatus = status
     }
 }
 

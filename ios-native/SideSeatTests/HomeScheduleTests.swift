@@ -347,6 +347,105 @@ struct HomeScheduleTests {
         #expect(Set(pending.keys) == [personalID, "other-notification"])
     }
 
+    @Test("Changing all-day to timed with the same start retires the old trigger even when alerts are off")
+    @MainActor
+    func reminderChangedClockWhileDenied() async throws {
+        let start = try #require(ISO8601DateFormatter().date(from: "2026-10-25T00:00:00+02:00"))
+        let now = start.addingTimeInterval(-3600)
+        let original = entry(id: "visit", start: start, end: start.addingTimeInterval(25 * 3600))
+        let shortened = entry(id: "visit", start: start, end: start.addingTimeInterval(3600))
+        let previous = try #require(CalendarReminderPlanner.candidates(
+            for: reminderSchedule(entries: [original]), userID: "owner", now: now
+        ).first)
+        var pending = [previous.identifier: previous.fireDate, "other": start]
+        let changes = CalendarReminderPlanner.changes(
+            for: reminderSchedule(entries: [shortened]), userID: "owner", pending: pending, now: now
+        )
+        let next = try #require(changes.add.first)
+        #expect(previous.isAllDay && !next.isAllDay)
+        #expect(previous.identifier == next.identifier)
+        #expect(next.fireDate == start.addingTimeInterval(-900))
+        let additions = await CalendarReminderScheduler.authorizedAdditions(
+            for: changes, remove: { ids in for id in ids { pending.removeValue(forKey: id) } },
+            authorization: { .denied }
+        )
+        #expect(additions.isEmpty)
+        #expect(pending == ["other": start])
+    }
+
+    @Test("Classes and events share the same exact cutoff within the last Berlin day", arguments: [-1, 0, 1])
+    func reminderHorizon(minutes: Int) throws {
+        let calendar = Calendar.sideSeatBerlin
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-04-04T08:00:00Z"))
+        let cutoff = try #require(calendar.date(byAdding: .day, value: 45, to: now))
+        let start = cutoff.addingTimeInterval(Double(minutes * 60))
+        let course = NativeHomeClassBlock(
+            courseId: "lab", courseName: "Lab", courseCode: nil, weekday: "TUE",
+            startMinute: 600 + minutes, endMinute: 660, location: nil, categoryColor: nil,
+            lectureStartDate: "2026-05-19", lectureEndDate: "2026-05-19"
+        )
+        let schedule = NativeHomeSchedule(
+            window: .init(start: now.ISO8601Format(), end: "2026-05-19T22:00:00Z", timeZone: "Europe/Berlin"),
+            classBlocks: [course], studyEntries: [entry(id: "visit", start: start, end: start.addingTimeInterval(1800))],
+            companionOptions: [], initialCalendarCategories: []
+        )
+        let candidates = CalendarReminderPlanner.candidates(for: schedule, userID: "owner", now: now)
+        #expect(candidates.count == (minutes > 0 ? 0 : 2))
+        #expect(candidates.allSatisfy { $0.eventStart == start })
+    }
+
+    @Test("An elapsed trigger rounded to the system second cannot occupy the last reminder slot")
+    func reminderFractionalSecondBudget() throws {
+        let base = try #require(ISO8601DateFormatter().date(from: "2026-04-04T08:00:00Z"))
+        let now = base.addingTimeInterval(0.25)
+        let near = base.addingTimeInterval(900.75)
+        let event = NativeHomeStudyEntry(
+            id: "elapsed", title: "Elapsed", location: nil, withLabel: nil, note: nil, repeatRule: "NONE",
+            repeatUntilISO: nil, eventParticipants: [],
+            startISO: "2026-04-04T08:15:00.750Z",
+            endISO: near.addingTimeInterval(3600).ISO8601Format(),
+            categoryId: nil, categoryColor: nil, categoryName: nil, discoverActivityId: nil
+        )
+        let later = entry(id: "next", start: base.addingTimeInterval(1800), end: base.addingTimeInterval(3600))
+        let candidates = CalendarReminderPlanner.candidates(
+            for: reminderSchedule(entries: [event, later]), userID: "owner", now: now, limit: 1
+        )
+        #expect(candidates.map(\.title) == ["next"])
+    }
+
+    @Test("Only stale titles and rooms are cleared and replaced, including changed course rooms")
+    @MainActor
+    func reminderContentReconciliation() throws {
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-04-04T08:00:00Z"))
+        let start = now.addingTimeInterval(3600)
+        let schedule = NativeHomeSchedule(
+            window: .init(start: now.ISO8601Format(), end: now.addingTimeInterval(86400).ISO8601Format(),
+                          timeZone: "Europe/Berlin"),
+            classBlocks: [
+                NativeHomeClassBlock(courseId: "lab", courseName: "Lab", courseCode: nil, weekday: "SAT",
+                                     startMinute: 840, endMinute: 900, location: "Room 2", categoryColor: nil,
+                                     lectureEndDate: "2026-04-04")
+            ],
+            studyEntries: ["changed", "keep"].map { entry(id: $0, start: start, end: start.addingTimeInterval(1800)) },
+            companionOptions: [], initialCalendarCategories: []
+        )
+        let candidates = CalendarReminderPlanner.candidates(for: schedule, userID: "owner", now: now)
+        try #require(candidates.count == 3)
+        let pending = Dictionary(uniqueKeysWithValues: candidates.map { ($0.identifier, $0.fireDate) })
+        let changes = CalendarReminderPlanner.changes(for: schedule, userID: "owner", pending: pending, now: now) {
+            candidate in
+            let previousTitle = candidate.title == "changed" ? "Old title" : candidate.title
+            let previousBody = candidate.notificationBody.replacingOccurrences(of: "Room 2", with: "Room 1")
+            return previousTitle == candidate.title && previousBody == candidate.notificationBody
+        }
+        #expect(Set(changes.add.map(\.title)) == ["changed", "Lab"])
+        #expect(Set(changes.remove) == Set(changes.add.map(\.identifier)))
+        let untouched = CalendarReminderPlanner.changes(
+            for: schedule, userID: "owner", pending: pending, now: now, matchesContent: { _ in true }
+        )
+        #expect(untouched.add.isEmpty && untouched.remove.isEmpty)
+    }
+
     @Test("Sign-out clears a pending notification even if its add completes late")
     @MainActor
     func reminderLogoutDuringAdd() async {
@@ -364,6 +463,119 @@ struct HomeScheduleTests {
         await updates.perform { pending.removeAll() }
         await add.value
         #expect(pending.isEmpty)
+    }
+
+    @Test("A distant edit refills freed class slots and cancels earlier occurrences without polluting the current page",
+          arguments: ["success", "offline", "changedFeed", "login", "refresh"])
+    @MainActor
+    func reminderSupplement(mode: String) async throws {
+        let calendar = Calendar.sideSeatBerlin
+        let now = Date()
+        let tomorrow = try #require(calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)))
+        let far = now.addingTimeInterval(100 * 86400)
+        let weekday = HomeWeekday(calendar.component(.weekday, from: tomorrow)).rawValue
+        let blocks = (0..<CalendarReminderPlanner.maximumPendingCount).map { index in
+            NativeHomeClassBlock(courseId: "course-\(index)", courseName: "Lecture", courseCode: nil,
+                                 weekday: weekday, startMinute: 600 + index * 10, endMinute: 610 + index * 10,
+                                 location: nil, categoryColor: nil)
+        }
+        let removed = entry(id: "old-occurrence", start: tomorrow.addingTimeInterval(3600),
+                            end: tomorrow.addingTimeInterval(5400))
+        let waiting = entry(id: "waiting", start: tomorrow.addingTimeInterval(3 * 86400),
+                            end: tomorrow.addingTimeInterval(3 * 86400 + 900))
+        let feed = entry(id: "icsfeed:feed:lesson:0", start: tomorrow.addingTimeInterval(2 * 86400),
+                         end: tomorrow.addingTimeInterval(2 * 86400 + 900), categoryID: "feed")
+        let farEntry = entry(id: "far-page", start: far, end: far.addingTimeInterval(900))
+        let farFeed = entry(id: "icsfeed:feed:far:0", start: far, end: far.addingTimeInterval(1800), categoryID: "feed")
+        let transport = HomeReminderTransport(mode: mode, blocks: blocks, entries: [removed, waiting],
+                                              far: farEntry, subscription: feed, farSubscription: farFeed)
+        let session = SessionStore(
+            apiClient: APIClient(environment: .homeStartupTest, transport: transport),
+            credentialStore: EphemeralCredentialStore(), device: .homeStartupTest
+        )
+        session.installUITestingSession()
+        let owner = try #require(session.currentUser?.id)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("home-alerts-\(UUID().uuidString).json")
+        let cache = HomeScheduleCache(fileURL: file)
+        let reminders = HomeReminderRecorder()
+        let store = HomeScheduleStore(cache: cache, reminders: reminders)
+        await store.load(using: session, around: now)
+        #expect(await transport.mainReads == 1)
+        #expect(reminders.titles.count == CalendarReminderPlanner.maximumPendingCount)
+        #expect(reminders.titles.contains(removed.id))
+        #expect(!reminders.titles.contains(waiting.id))
+
+        await store.load(using: session, around: far)
+        let supplement = try #require(store.reminderRefresh)
+        if mode == "login" || mode == "refresh" {
+            try await transport.waitForSupplement()
+            if mode == "login" {
+                session.installUITestingSession()
+            } else {
+                await store.load(using: session, around: now)
+            }
+            await transport.resumeSupplement()
+        }
+        await supplement.value
+        let saved = await cache.load(for: owner)
+        if mode == "refresh" {
+            #expect(reminders.titles.isEmpty)
+            #expect(store.loadedWindow?.contains(now) == true)
+            #expect(saved?.schedule.studyEntries.isEmpty == true)
+        } else {
+            #expect(store.loadedWindow?.contains(far) == true)
+            #expect(store.schedule?.studyEntries.map(\.id) == [farEntry.id])
+            #expect(saved?.schedule.studyEntries.map(\.id) == [farEntry.id])
+            #expect(await transport.subscriptionReads == 2)
+            let expected = mode == "changedFeed" ? [waiting.id]
+                : [mode == "success" ? waiting.id : removed.id, feed.id]
+            #expect(reminders.titles.sorted() == expected.sorted())
+        }
+        if mode == "changedFeed" {
+            #expect(saved?.upcomingSubscriptions?.isEmpty != false)
+            #expect(saved?.reminderClassBlocks?.isEmpty == true)
+            #expect(saved?.schedule.classBlocks.count == 1)
+            let offline = HomeStartupOfflineTransport()
+            let restoredSession = SessionStore(
+                apiClient: APIClient(environment: .homeStartupTest, transport: offline),
+                credentialStore: HomeStartupCredentialStore(token: "cached-refresh", user: session.currentUser),
+                device: .homeStartupTest
+            )
+            await restoredSession.restoreSession()
+            let coldReminders = HomeReminderRecorder()
+            let reopened = HomeScheduleStore(cache: cache, reminders: coldReminders)
+            await reopened.load(using: restoredSession, around: far)
+            #expect(await offline.homeRequestCount == 0)
+            #expect(reopened.schedule?.studyEntries.map(\.id) == [farEntry.id])
+            #expect(coldReminders.titles.isEmpty)
+        }
+        #expect(await transport.mainReads == (mode == "refresh" ? 4 : 3))
+        let ends = await transport.requestedEnds
+        try #require(ends.count >= 3)
+        let cutoff = try #require(calendar.date(byAdding: .day, value: 45, to: now))
+        let dayEnd = try #require(calendar.dateInterval(of: .day, for: cutoff)?.end)
+        #expect(ends[0] == dayEnd.ISO8601Format())
+        #expect(ends[2] == dayEnd.ISO8601Format())
+        await cache.clear()
+    }
+
+    @Test("A delayed reminder cache update cannot replace another login, a newer page or a cleared cache")
+    func staleReminderCacheUpdate() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("home-race-\(UUID().uuidString).json")
+        let cache = HomeScheduleCache(fileURL: file)
+        let now = Date()
+        let feed = entry(id: "icsfeed:test:entry", start: now, end: now.addingTimeInterval(3600), categoryID: "test")
+        await cache.save(schedule: reminderSchedule(entries: [feed]), window: DateInterval(start: now, duration: 86400),
+                         userID: "new", savedAt: now, upcomingSubscriptions: [feed])
+        await cache.updateReminders(for: "old", savedAt: now, retaining: [], classBlocks: [])
+        await cache.updateReminders(for: "new", savedAt: now.addingTimeInterval(-1), retaining: [], classBlocks: [])
+        let saved = await cache.load(for: "new")
+        #expect(saved?.schedule.studyEntries == [feed])
+        #expect(saved?.upcomingSubscriptions == [feed])
+        #expect(saved?.reminderClassBlocks == nil)
+        await cache.clear()
+        await cache.updateReminders(for: "new", savedAt: now, retaining: [], classBlocks: [])
+        #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
     @Test("Dense calendar fixture fills every half-hour slot across the loaded window")
@@ -985,6 +1197,96 @@ struct HomeScheduleTests {
             categoryName: nil,
             discoverActivityId: discoverActivityID
         )
+    }
+}
+
+@MainActor
+private final class HomeReminderRecorder: HomeReminderScheduling {
+    private var pending: [String: CalendarReminderCandidate] = [:]
+    var titles: [String] { pending.values.map(\.title) }
+
+    func synchronize(with schedule: NativeHomeSchedule, for userID: String) async {
+        let changes = CalendarReminderPlanner.changes(
+            for: schedule, userID: userID, pending: pending.mapValues(\.fireDate)
+        )
+        for id in changes.remove { pending[id] = nil }
+        for item in changes.add { pending[item.identifier] = item }
+    }
+}
+
+private actor HomeReminderTransport: APITransport {
+    let mode: String
+    let blocks: [NativeHomeClassBlock]
+    let entries: [NativeHomeStudyEntry]
+    let far: NativeHomeStudyEntry
+    let subscription: NativeHomeStudyEntry
+    let farSubscription: NativeHomeStudyEntry
+    private(set) var requestedEnds: [String] = []
+    var mainReads: Int { requestedEnds.count }
+    private(set) var subscriptionReads = 0
+    private var gate: CheckedContinuation<Void, Never>?
+
+    init(mode: String, blocks: [NativeHomeClassBlock], entries: [NativeHomeStudyEntry],
+         far: NativeHomeStudyEntry, subscription: NativeHomeStudyEntry, farSubscription: NativeHomeStudyEntry) {
+        self.mode = mode
+        self.blocks = blocks
+        self.entries = entries
+        self.far = far
+        self.subscription = subscription
+        self.farSubscription = farSubscription
+    }
+
+    func waitForSupplement() async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while gate == nil {
+            if ContinuousClock.now >= deadline { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func resumeSupplement() {
+        gate?.resume()
+        gate = nil
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let url = request.url,
+              let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let start = query.first(where: { $0.name == "windowStart" })?.value,
+              let end = query.first(where: { $0.name == "windowEnd" })?.value,
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                             headerFields: ["Content-Type": "application/json"])
+        else { throw URLError(.badURL) }
+        let data: Data
+        switch url.path {
+        case "/api/v1/home/schedule":
+            requestedEnds.append(end)
+            let turn = mainReads
+            if turn == 3 {
+                if mode == "offline" { throw URLError(.timedOut) }
+                if mode == "login" || mode == "refresh" { await withCheckedContinuation { gate = $0 } }
+            }
+            let source = turn == 3 && mode == "changedFeed" ? "different" : "original"
+            let schedule = NativeHomeSchedule(
+                window: .init(start: start, end: end, timeZone: "Europe/Berlin"),
+                classBlocks: turn == 1 ? blocks : (turn == 2 && mode == "changedFeed" ? [blocks[0]] : []),
+                studyEntries: turn == 1 ? entries : turn == 2 ? [far] : turn == 3 ? [entries[1]] : [],
+                companionOptions: [],
+                initialCalendarCategories: [
+                    .init(id: "feed", name: "Course", color: "#123456", presetKey: nil,
+                          icsSubscriptionUrl: "https://example.test/\(source)")
+                ]
+            )
+            data = try JSONEncoder().encode(schedule)
+        case "/api/v1/home/schedule/ics-subscriptions":
+            subscriptionReads += 1
+            let subscriptions = subscriptionReads == 1 ? [subscription] : (mode == "changedFeed" ? [farSubscription] : [])
+            let items = try JSONEncoder().encode(subscriptions)
+            data = Data(#"{"studyEntries":"#.utf8) + items + Data("}".utf8)
+        default:
+            throw URLError(.badURL)
+        }
+        return (Data(#"{"data":"#.utf8) + data + Data("}".utf8), response)
     }
 }
 

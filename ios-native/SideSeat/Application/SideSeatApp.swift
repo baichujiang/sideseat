@@ -192,6 +192,9 @@ struct SideSeatApp: App {
                     // notification center finished removing its requests.
                     if let userID = container.session.currentUser?.id {
                         await CalendarReminderScheduler.shared.rescheduleLatest(for: userID)
+                        if container.session.currentUser?.id == userID, !container.session.canMakeAuthenticatedRequests {
+                            await PushRegistration.requestAndRegister(using: container.session, prompt: false)
+                        }
                     }
                 }
                 .task(id: container.session.phase) {
@@ -211,9 +214,9 @@ struct SideSeatApp: App {
                     if container.session.shouldAutomaticallyRetryConnection {
                         Task { await container.session.retryConnection() }
                     }
+                    Task { await container.session.retryPushCleanup() }
                     Task {
-                        await container.session.retryPushCleanup()
-                        if container.session.canMakeAuthenticatedRequests {
+                        if container.session.canPresentAppShell {
                             await PushRegistration.requestAndRegister(using: container.session, prompt: false)
                         }
                     }

@@ -2,6 +2,13 @@ import Foundation
 import Observation
 
 @MainActor
+protocol HomeReminderScheduling: AnyObject {
+    func synchronize(with schedule: NativeHomeSchedule, for userID: String) async
+}
+
+extension CalendarReminderScheduler: HomeReminderScheduling {}
+
+@MainActor
 @Observable
 final class HomeScheduleStore {
     #if DEBUG
@@ -32,12 +39,16 @@ final class HomeScheduleStore {
     private(set) var lastSyncedAt: Date?
 
     private let leadingDays = 14
-    private let trailingDays = 45
+    // The API's end is exclusive and aligned to Berlin midnight. Include the
+    // last partial day, then let the planner apply the exact 45-day cutoff.
+    private let trailingDays = CalendarReminderPlanner.horizonDays + 1
     private let foregroundRefreshAge: TimeInterval = 60
     /// Reload before the user reaches the hard edge of the loaded window.
     private let edgePaddingDays = 3
     private let cache: HomeScheduleCache
-    private let reminders: CalendarReminderScheduler?
+    private let reminders: (any HomeReminderScheduling)?
+    @ObservationIgnored private(set) var reminderRefresh: Task<Void, Never>?
+    private var reminderGeneration: UInt64 = 0
     private var restoredCacheForUserID: String?
     private var upcomingSubscriptions: [NativeHomeStudyEntry] = []
 
@@ -46,7 +57,7 @@ final class HomeScheduleStore {
     }
     private var pendingLoadFocus: (date: Date, forceRefresh: Bool)?
 
-    init(cache: HomeScheduleCache = .shared, reminders: CalendarReminderScheduler? = .shared) {
+    init(cache: HomeScheduleCache = .shared, reminders: (any HomeReminderScheduling)? = CalendarReminderScheduler.shared) {
         self.cache = cache
         self.reminders = reminders
     }
@@ -81,6 +92,9 @@ final class HomeScheduleStore {
     }
 
     private func fetch(using session: SessionStore, around focus: Date) async {
+        reminderGeneration &+= 1
+        reminderRefresh?.cancel()
+        reminderRefresh = nil
         issue = nil
         subscriptionIssue = nil
 
@@ -103,7 +117,9 @@ final class HomeScheduleStore {
                 lastSyncedAt = cached.savedAt
                 upcomingSubscriptions = cached.upcomingSubscriptions ?? []
                 if let scheduleWithReminders {
-                    await reminders?.synchronize(with: scheduleWithReminders, for: userID)
+                    await reminders?.synchronize(
+                        with: scheduleWithReminders.usingReminderClasses(cached.reminderClassBlocks), for: userID
+                    )
                 }
             }
             guard sameLogin() else { return }
@@ -214,6 +230,9 @@ final class HomeScheduleStore {
                     savedAt: lastSyncedAt ?? Date(),
                     upcomingSubscriptions: upcomingSubscriptions
                 )
+                guard sameLogin(), !Task.isCancelled else { return }
+                reconcileUpcomingIfNeeded(page: scheduleWithReminders, window: refreshedWindow,
+                                           using: session, userID: userID)
             }
         } catch {
             guard sameLogin() else { return }
@@ -222,6 +241,55 @@ final class HomeScheduleStore {
             } else {
                 subscriptionIssue = AppLocalization.string( "Showing saved schedule. Pull to refresh.")
             }
+        }
+    }
+
+    /// A far page cannot tell us whether a series was deleted in its entirety,
+    /// or which near events should inherit slots freed by a course withdrawal.
+    /// Never replace the visible page or its cache with this reminder-only read.
+    private func reconcileUpcomingIfNeeded(
+        page: NativeHomeSchedule, window: DateInterval, using session: SessionStore, userID: String
+    ) {
+        let calendar = Calendar.sideSeatBerlin
+        let today = calendar.startOfDay(for: Date())
+        guard let reminders, let end = calendar.date(byAdding: .day, value: trailingDays, to: today),
+              window.start > today || window.end < end else { return }
+        let generation = reminderGeneration
+        let epoch = session.authorizationGeneration
+        reminderRefresh = Task { [weak self] in
+            guard !Task.isCancelled, session.authorizationGeneration == epoch, session.currentUser?.id == userID else { return }
+            let response: APIEnvelope<NativeHomeSchedule>? = try? await session.sendAuthorized(
+                "api/v1/home/schedule",
+                queryItems: [
+                    URLQueryItem(name: "windowStart", value: today.ISO8601Format()),
+                    URLQueryItem(name: "windowEnd", value: end.ISO8601Format()),
+                ]
+            )
+            guard let self, !Task.isCancelled, self.reminderGeneration == generation,
+                  session.authorizationGeneration == epoch, session.currentUser?.id == userID,
+                  let current = self.schedule, let savedAt = self.lastSyncedAt,
+                  let upcoming = response?.data.reminderSnapshot(
+                    for: DateInterval(start: today, end: end), preservingFeedsFrom: page
+                  ) else { return }
+
+            // The snapshot includes every still-valid feed entry from the page,
+            // including those outside the upcoming window. Drop revoked sources
+            // from both layers so even an offline restart cannot register them.
+            let allowed = Set(upcoming.studyEntries.lazy.filter { $0.id.hasPrefix("icsfeed:") }.map(\.id))
+            let filtered = current.retainingSubscriptions(allowed)
+            let oldCount = self.upcomingSubscriptions.count
+            self.upcomingSubscriptions.removeAll { !allowed.contains($0.id) }
+            let changedPage = filtered.studyEntries.count != current.studyEntries.count
+            if changedPage { self.replaceSchedule(filtered) }
+            let classes: [NativeHomeClassBlock]? = current.classBlocks == upcoming.classBlocks ? nil : upcoming.classBlocks
+            if changedPage || self.upcomingSubscriptions.count != oldCount || classes != nil {
+                await self.cache.updateReminders(
+                    for: userID, savedAt: savedAt, retaining: allowed, classBlocks: classes
+                )
+                guard !Task.isCancelled, self.reminderGeneration == generation,
+                      session.authorizationGeneration == epoch, session.currentUser?.id == userID else { return }
+            }
+            await reminders.synchronize(with: upcoming, for: userID)
         }
     }
 
@@ -368,6 +436,8 @@ struct CachedHomeSchedule: Codable, Sendable {
     let schedule: NativeHomeSchedule
     // Optional so caches created before cross-page subscription recovery still load.
     let upcomingSubscriptions: [NativeHomeStudyEntry]?
+    // nil means no override. An empty list means the last class was withdrawn.
+    let reminderClassBlocks: [NativeHomeClassBlock]?
 }
 
 actor HomeScheduleCache {
@@ -400,7 +470,8 @@ actor HomeScheduleCache {
         window: DateInterval,
         userID: String,
         savedAt: Date,
-        upcomingSubscriptions: [NativeHomeStudyEntry] = []
+        upcomingSubscriptions: [NativeHomeStudyEntry] = [],
+        reminderClassBlocks: [NativeHomeClassBlock]? = nil
     ) {
         let cached = CachedHomeSchedule(
             userID: userID,
@@ -408,7 +479,8 @@ actor HomeScheduleCache {
             windowStart: window.start,
             windowEnd: window.end,
             schedule: schedule,
-            upcomingSubscriptions: upcomingSubscriptions.isEmpty ? nil : upcomingSubscriptions
+            upcomingSubscriptions: upcomingSubscriptions.isEmpty ? nil : upcomingSubscriptions,
+            reminderClassBlocks: reminderClassBlocks
         )
         do {
             try fileManager.createDirectory(
@@ -419,6 +491,21 @@ actor HomeScheduleCache {
         } catch {
             // Cache persistence must never block a successful server refresh.
         }
+    }
+
+    /// Read, compare and update on this actor without suspending. A delayed
+    /// response cannot recreate a cleared cache or overwrite a newer page.
+    func updateReminders(
+        for userID: String, savedAt: Date, retaining allowed: Set<String>, classBlocks: [NativeHomeClassBlock]?
+    ) {
+        guard !Task.isCancelled, let cached = load(for: userID), cached.savedAt == savedAt else { return }
+        save(
+            schedule: cached.schedule.retainingSubscriptions(allowed),
+            window: DateInterval(start: cached.windowStart, end: cached.windowEnd),
+            userID: userID, savedAt: savedAt,
+            upcomingSubscriptions: (cached.upcomingSubscriptions ?? []).filter { allowed.contains($0.id) },
+            reminderClassBlocks: classBlocks
+        )
     }
 
     func clear() {

@@ -3413,6 +3413,9 @@
 "Selected recipients" = "已选收件人";
 "Remove recipient" = "移除收件人";
 "Allowed · sync pending" = "已允许，等待同步";
+"Checking permission…" = "正在检查权限…";
+"To get reminders, open Settings → Notifications → SideSeat and turn on Allow Notifications." = "要接收提醒，请前往“设置” → “通知” → “SideSeat”，打开“允许通知”。";
+"To get reminders, open Settings → Apps → SideSeat → Notifications and turn on Allow Notifications." = "要接收提醒，请前往“设置” → “App” → “SideSeat” → “通知”，打开“允许通知”。";
 "Photo preview" = "照片预览";
 "Keep as separate events" = "保留为独立日程";
 "Keep access to your account" = "保留账号找回方式";

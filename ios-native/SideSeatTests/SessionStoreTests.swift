@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import Testing
+import UserNotifications
 @testable import SideSeat
 
 @Suite("Authenticated networking", .serialized)
@@ -328,7 +329,7 @@ struct SessionStoreTests {
                                  credentialStore: MemoryCredentialStore(), device: .test)
         let token = Data([0x03, 0x05])
         await store.login(identifier: "test_001", password: "Password123")
-        let first = Task { await PushRegistration.syncDeviceToken(token, using: store) }
+        let first = Task { await PushRegistration.syncDeviceToken(token, using: store) { .authorized } }
         await transport.waitForPush()
         await store.logout()
         #expect(!store.pushIsSynced)
@@ -338,7 +339,7 @@ struct SessionStoreTests {
         #expect(PushDeviceTokenStore.currentToken == nil)
         #expect(!PushRegistration.acceptsRemoteNotification(tag: nil))
         await store.login(identifier: "test_002", password: "Password123")
-        await PushRegistration.syncDeviceToken(token, using: store)
+        await PushRegistration.syncDeviceToken(token, using: store) { .authorized }
         #expect(await transport.pushEvents == ["POST"])
         await transport.dropPushReply()
         await first.value
@@ -362,19 +363,96 @@ struct SessionStoreTests {
         #expect(PushRegistration.acceptsRemoteNotification(tag: currentTag))
         #expect(!PushRegistration.acceptsRemoteNotification(tag: nil))
         #expect(!PushRegistration.acceptsRemoteNotification(tag: tag(for: generations[0])))
-        await PushRegistration.syncDeviceToken(token, using: store)
+        await PushRegistration.syncDeviceToken(token, using: store) { .authorized }
         #expect(await transport.pushEvents == ["POST", "DELETE", "POST"])
         var record = try #require(UserDefaults.standard.data(forKey: keys[1]))
         var decoded = try #require(JSONSerialization.jsonObject(with: record) as? [String: Any])
         decoded.removeValue(forKey: "renewedAt")
         record = try JSONSerialization.data(withJSONObject: decoded)
         UserDefaults.standard.set(record, forKey: keys[1])
-        await PushRegistration.syncDeviceToken(token, using: store)
+        await PushRegistration.syncDeviceToken(token, using: store) { .authorized }
         #expect(await transport.pushGenerations == [1, 1, 2, 2])
         #expect(PushRegistration.acceptsRemoteNotification(tag: currentTag))
         await store.logout()
         #expect(!PushRegistration.acceptsRemoteNotification(tag: currentTag))
         #expect(!store.pushIsSynced)
+    }
+
+    @Test("A delayed APNs callback cannot opt the device back in without permission")
+    @MainActor
+    func pushCallbackWithoutPermission() async throws {
+        let keys = ["sideseat.apns-device-token", "sideseat.push.registration", "sideseat.push.removals", "sideseat.push.installation"]
+        let previous = keys.map { UserDefaults.standard.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) { UserDefaults.standard.set(value, forKey: key) }
+        }
+        for key in keys { UserDefaults.standard.removeObject(forKey: key) }
+        let transport = AuthTestTransport()
+        await transport.respondImmediatelyToPush()
+        let store = SessionStore(apiClient: APIClient(environment: .test, transport: transport),
+                                 credentialStore: MemoryCredentialStore(), device: .test)
+        await store.login(identifier: "test_001", password: "Password123")
+        let token = Data([0x08, 0x14])
+        await PushRegistration.syncDeviceToken(token, using: store) { .notDetermined }
+        await PushRegistration.syncDeviceToken(token, using: store) { .denied }
+        #expect(await transport.pushEvents.isEmpty)
+        #expect(PushDeviceTokenStore.currentToken == nil)
+        #expect(!store.pushIsSynced)
+        await PushRegistration.syncDeviceToken(token, using: store) { .authorized }
+        #expect(store.pushIsSynced)
+        #expect(await transport.pushEvents == ["POST"])
+        await PushRegistration.syncDeviceToken(token, using: store) { .denied }
+        #expect(!store.pushIsSynced)
+        #expect(PushDeviceTokenStore.currentToken == nil)
+        #expect(await transport.pushEvents == ["POST", "DELETE"])
+        await PushRegistration.syncDeviceToken(token, using: store) { .provisional }
+        #expect(store.pushIsSynced)
+        #expect(await transport.pushGenerations == [1, 1, 2])
+        // A slower, older callback or a read started under another login
+        // cannot overwrite the latest device token.
+        await PushRegistration.syncDeviceToken(Data([0x02]), using: store) {
+            await PushRegistration.syncDeviceToken(Data([0x03]), using: store) { .ephemeral }
+            return .authorized
+        }
+        #expect(PushDeviceTokenStore.currentToken == "03")
+        #expect(await transport.pushGenerations == [1, 1, 2, 3, 2])
+        await PushRegistration.syncDeviceToken(token, using: store) {
+            await store.logout()
+            await store.login(identifier: "test_002", password: "Password123")
+            return .authorized
+        }
+        #expect(await transport.pushEvents == ["POST", "DELETE", "POST", "POST", "DELETE", "DELETE"])
+        #expect(!store.pushIsSynced)
+        #expect(PushDeviceTokenStore.currentToken == nil)
+        await store.logout()
+    }
+
+    @Test("Denial retires the in-flight registration even when its response was lost")
+    @MainActor
+    func pushRevokeDuringRegistration() async {
+        let keys = ["sideseat.apns-device-token", "sideseat.push.registration", "sideseat.push.removals", "sideseat.push.installation"]
+        let previous = keys.map { UserDefaults.standard.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) { UserDefaults.standard.set(value, forKey: key) }
+        }
+        for key in keys { UserDefaults.standard.removeObject(forKey: key) }
+        let transport = AuthTestTransport()
+        let store = SessionStore(apiClient: APIClient(environment: .test, transport: transport),
+                                 credentialStore: MemoryCredentialStore(), device: .test)
+        await store.login(identifier: "test_001", password: "Password123")
+        let token = Data([0x02, 0x08])
+        let first = Task { await PushRegistration.syncDeviceToken(token, using: store) { .authorized } }
+        await transport.waitForPush()
+        await PushRegistration.syncDeviceToken(token, using: store) { .denied }
+        await transport.dropPushReply()
+        await first.value
+        #expect(!store.pushIsSynced)
+        #expect(PushDeviceTokenStore.currentToken == nil)
+        #expect(await transport.pushEvents == ["POST", "DELETE"])
+        await PushRegistration.syncDeviceToken(token, using: store) { .authorized }
+        #expect(await transport.pushGenerations == [1, 1, 2])
+        #expect(store.pushIsSynced)
+        await store.logout()
     }
 
     @Test("Logout followed by another login adopts only the new account")
@@ -458,6 +536,40 @@ struct SessionStoreTests {
         #expect(store.accessTokenForStreaming == nil)
         #expect(await credentialStore.refreshToken() == "refresh-old")
         #expect(try await credentialStore.cachedUser()?.id == "user-1")
+    }
+
+    @Test("An offline cached account can answer the system prompt and revoke a previous binding")
+    @MainActor
+    func offlinePermissionRoundTrip() async {
+        let keys = ["sideseat.apns-device-token", "sideseat.push.registration", "sideseat.push.removals", "sideseat.push.installation"]
+        let previous = keys.map { UserDefaults.standard.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) { UserDefaults.standard.set(value, forKey: key) }
+        }
+        for key in keys { UserDefaults.standard.removeObject(forKey: key) }
+        let transport = AuthTestTransport(refreshBehavior: .offline)
+        let store = SessionStore(
+            apiClient: APIClient(environment: .test, transport: transport),
+            credentialStore: MemoryCredentialStore(token: "refresh-old", user: .sessionTest), device: .test
+        )
+        await store.restoreSession()
+        #expect(store.isOffline && !store.canMakeAuthenticatedRequests)
+        PushDeviceTokenStore.remember("local-placeholder")
+        var status = UNAuthorizationStatus.notDetermined
+        var prompts = 0
+        await PushRegistration.requestAndRegister(using: store, prompt: false, authorization: { status },
+                                                  requestPermission: { prompts += 1 })
+        #expect(prompts == 0)
+        await PushRegistration.requestAndRegister(using: store, authorization: { status }, requestPermission: {
+            prompts += 1
+            status = .authorized
+        })
+        #expect(prompts == 1)
+        #expect(!store.pushIsSynced)
+        #expect(PushDeviceTokenStore.currentToken == "local-placeholder")
+        await PushRegistration.requestAndRegister(using: store, prompt: false, authorization: { .denied })
+        #expect(PushDeviceTokenStore.currentToken == nil)
+        #expect(await transport.pushEvents.isEmpty)
     }
 
     @Test("An explicitly invalid refresh token clears the cached account")
@@ -733,6 +845,9 @@ private actor AuthTestTransport: APITransport {
     private(set) var pushGenerations: [Int] = []
     private var waitingForPush: CheckedContinuation<Void, Never>?
     private var pushReply: CheckedContinuation<Void, Never>?
+    private var pauseFirstPush = true
+
+    func respondImmediatelyToPush() { pauseFirstPush = false }
 
     func waitForPush() async {
         if pushReply == nil { await withCheckedContinuation { waitingForPush = $0 } }
@@ -866,7 +981,7 @@ private actor AuthTestTransport: APITransport {
             if request.httpMethod == "DELETE" {
                 return response(for: request, status: 200, body: #"{"data":{"removed":true}}"#)
             }
-            if pushEvents.count == 1 {
+            if pauseFirstPush && pushEvents.count == 1 {
                 await withCheckedContinuation { continuation in
                     pushReply = continuation
                     waitingForPush?.resume()

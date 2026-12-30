@@ -9,10 +9,14 @@ import XCTest
     private var token = ""
     private var title = ""
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
+        try await MainActor.run { try prepare() }
+    }
+
+    private func prepare() throws {
         continueAfterFailure = false
         let env = ProcessInfo.processInfo.environment
-        if name.contains("testWeekly"), let url = env["SIDESEAT_TIME_POLL_QA_API"],
+        if (name.contains("testWeekly") || name.contains("testLocalNotificationPermissions")), let url = env["SIDESEAT_TIME_POLL_QA_API"],
            URL(string: url)?.host == "127.0.0.1", URL(string: url)?.scheme == "http" {
             api = url
             return
@@ -29,6 +33,99 @@ import XCTest
         XCTAssertFalse(accounts.isEmpty)
 
     }
+
+    #if targetEnvironment(simulator)
+    /// Dedicated simulator and disposable local fixture only.
+    func testLocalNotificationPermissionsFirstGrant() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIDESEAT_LOCAL_PERMISSION_CASE"] == "fresh-grant")
+        try checkSystemPermissions(freshGrant: true)
+    }
+
+    func testLocalNotificationPermissionsRoundTrip() throws {
+        try checkSystemPermissions(freshGrant: false)
+    }
+
+    private func checkSystemPermissions(freshGrant: Bool) throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SIDESEAT_LOCAL_PERMISSION_QA"] == "1"
+                          && URL(string: api)?.host == "127.0.0.1" && URL(string: api)?.scheme == "http")
+        accounts = [["identifier": "test_001", "password": "Password123"]]
+        loginUI(0)
+        defer { app.terminate() }
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let labels = freshGrant ? ["Allow", "Erlauben", "允许"] : ["Don’t Allow", "Don't Allow", "Nicht erlauben", "不允许"]
+        let answer = system.alerts.buttons.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
+        let prompt = answer.waitForExistence(timeout: 5)
+        if freshGrant { XCTAssertTrue(prompt) }
+        if prompt { answer.tap() }
+        tab("Me")
+        let settings = app.buttons["me-settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        for _ in 0..<4 where !settings.isHittable { app.swipeUp() }
+        settings.tap()
+        let row = app.buttons["settings-notifications"]
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        func check(_ label: String, _ screenshot: String) {
+            let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", label), object: row)
+            XCTAssertEqual(XCTWaiter.wait(for: [matches], timeout: 10), .completed, "Expected \(label)")
+            XCTAssertTrue(row.isHittable)
+            XCTAssertEqual(app.staticTexts["settings-notification-help"].exists, label == "Off")
+            attach(screenshot)
+        }
+        let preferences = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        var visitedSideSeat = false
+        func changePermission(from initial: String, to target: String) throws {
+            row.tap()
+            XCTAssertTrue(preferences.wait(for: .runningForeground, timeout: 8))
+            let allow = preferences.switches.matching(NSPredicate(format: "label IN %@",
+                ["Allow Notifications", "Mitteilungen erlauben", "允许通知"])).firstMatch
+            if !allow.waitForExistence(timeout: 2) {
+                // Some OS versions open Settings at the root on first use.
+                func open(_ names: [String]) -> Bool {
+                    let link = preferences.staticTexts.matching(NSPredicate(format: "label IN %@", names)).firstMatch
+                    for _ in 0..<4 {
+                        if link.exists && link.isHittable { link.tap(); return true }
+                        preferences.swipeUp()
+                    }
+                    return false
+                }
+                let notificationNames = ["Notifications", "Mitteilungen", "通知"]
+                if preferences.navigationBars["SideSeat"].exists {
+                    visitedSideSeat = open(notificationNames)
+                } else if #available(iOS 18, *), open(["Apps", "App", "应用"]), open(["SideSeat"]) {
+                    visitedSideSeat = open(notificationNames)
+                } else if open(notificationNames) {
+                    visitedSideSeat = open(["SideSeat"])
+                } else {
+                    visitedSideSeat = open(["SideSeat"]) && open(notificationNames)
+                }
+            }
+            XCTAssertTrue(allow.waitForExistence(timeout: 6), "Find SideSeat notification switch")
+            XCTAssertTrue(visitedSideSeat || preferences.navigationBars["SideSeat"].exists || preferences.staticTexts["SideSeat"].exists)
+            XCTAssertEqual(allow.value as? String, initial)
+            // Settings may expose the entire row as the accessible switch.
+            // Its label is inert on iOS 26. Tap the trailing control itself.
+            let controlX: CGFloat = allow.frame.width > 100 ? 0.9 : 0.5
+            allow.coordinate(withNormalizedOffset: CGVector(dx: controlX, dy: 0.5)).tap()
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", target), object: allow)
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 6), .completed)
+            let capture = XCTAttachment(screenshot: preferences.screenshot())
+            capture.name = "system-notifications-" + target
+            capture.lifetime = .keepAlways
+            add(capture)
+            app.activate()
+        }
+        if freshGrant {
+            check("Allowed · sync pending", "notification-first-grant")
+            return
+        }
+        check("Off", "notification-denied")
+        preferences.terminate()
+        try changePermission(from: "0", to: "1")
+        check("Allowed · sync pending", "notification-allowed")
+        try changePermission(from: "1", to: "0")
+        check("Off", "notification-revoked")
+    }
+    #endif
 
     /// Only disposable, locally registered accounts. No purchase is initiated.
     func testWeeklyFreePreviewAndRecoveryActions() throws {
@@ -453,6 +550,11 @@ import XCTest
         app.terminate()
         app.launchArguments = ["--ui-testing-signed-out", "--ui-testing-ephemeral-credentials", "--ui-testing-skip-tutorial", "--ui-testing-language=\(language)", "--ui-testing-appearance=\(appearance)"]
         if accessibility { app.launchArguments.append("--ui-testing-dynamic-type-accessibility") }
+        #if targetEnvironment(simulator)
+        if name.contains("testLocalNotificationPermissions") {
+            app.launchArguments.append("--ui-testing-notification-permissions")
+        }
+        #endif
         if api.hasPrefix("http://127.0.0.1") { app.launchArguments.append("--ui-testing-local-api"); app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = api }
         app.launch()
         let username = app.textFields["login-identifier"]

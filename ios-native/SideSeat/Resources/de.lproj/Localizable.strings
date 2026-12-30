@@ -3412,6 +3412,9 @@
 "Selected recipients" = "Ausgewählte Kontakte";
 "Remove recipient" = "Kontakt entfernen";
 "Allowed · sync pending" = "Erlaubt · Synchronisierung ausstehend";
+"Checking permission…" = "Berechtigung wird geprüft…";
+"To get reminders, open Settings → Notifications → SideSeat and turn on Allow Notifications." = "Öffne „Einstellungen“ → „Mitteilungen“ → „SideSeat“ und aktiviere „Mitteilungen erlauben“, um Erinnerungen zu erhalten.";
+"To get reminders, open Settings → Apps → SideSeat → Notifications and turn on Allow Notifications." = "Öffne „Einstellungen“ → „Apps“ → „SideSeat“ → „Mitteilungen“ und aktiviere „Mitteilungen erlauben“, um Erinnerungen zu erhalten.";
 "Photo preview" = "Fotovorschau";
 "Keep as separate events" = "Als einzelne Termine behalten";
 "Keep access to your account" = "Zugriff auf dein Konto behalten";

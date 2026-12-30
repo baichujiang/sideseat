@@ -3413,6 +3413,9 @@
 "Selected recipients" = "Selected recipients";
 "Remove recipient" = "Remove recipient";
 "Allowed · sync pending" = "Allowed · sync pending";
+"Checking permission…" = "Checking permission…";
+"To get reminders, open Settings → Notifications → SideSeat and turn on Allow Notifications." = "To get reminders, open Settings → Notifications → SideSeat and turn on Allow Notifications.";
+"To get reminders, open Settings → Apps → SideSeat → Notifications and turn on Allow Notifications." = "To get reminders, open Settings → Apps → SideSeat → Notifications and turn on Allow Notifications.";
 "Photo preview" = "Photo preview";
 "Keep as separate events" = "Keep as separate events";
 "Keep access to your account" = "Keep access to your account";

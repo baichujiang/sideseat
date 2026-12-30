@@ -24,19 +24,54 @@ struct NativeHomeSchedule: Codable, Sendable {
         )
     }
 
-    /// Reuse an unavailable feed only while its category and URL still match.
-    /// Keep a bounded reminder horizon outside the page, never in the visible agenda.
-    func savedSubscriptionEntries(
-        from previous: NativeHomeSchedule?, failedIDs: Set<String>, in range: DateInterval, now: Date = Date()
-    ) -> (visible: [NativeHomeStudyEntry], upcoming: [NativeHomeStudyEntry]) {
-        guard let previous else { return ([], []) }
-        let reusable = Set(initialCalendarCategories.compactMap { category -> String? in
+    private func matchingSubscriptions(from previous: NativeHomeSchedule) -> Set<String> {
+        Set(initialCalendarCategories.compactMap { category -> String? in
             guard let url = category.subscriptionURL,
                   previous.initialCalendarCategories.contains(where: {
                       $0.id == category.id && $0.subscriptionURL == url
                   }) else { return nil }
             return category.id
         })
+    }
+
+    /// The reminder-only request contains no ICS data. Keep already loaded
+    /// feeds only while the newest category list confirms their identity.
+    func reminderSnapshot(for range: DateInterval, preservingFeedsFrom page: NativeHomeSchedule) -> NativeHomeSchedule? {
+        guard let start = Date.sideSeatISO8601(window.start), let end = Date.sideSeatISO8601(window.end),
+              start <= range.start, end >= range.end else { return nil }
+        let reusable = matchingSubscriptions(from: page)
+        guard !reusable.isEmpty else { return self }
+        return mergingSubscriptionEntries(page.studyEntries.filter { entry in
+            guard let id = entry.categoryId else { return false }
+            return reusable.contains(id) && entry.id.hasPrefix("icsfeed:\(id):")
+        })
+    }
+
+    /// Keep the displayed window and its ordinary entries. A supplemental read
+    /// can revoke a feed, but its own events must not replace the visible month.
+    func retainingSubscriptions(_ allowed: Set<String>) -> NativeHomeSchedule {
+        NativeHomeSchedule(
+            window: window, classBlocks: classBlocks,
+            studyEntries: studyEntries.filter { !$0.id.hasPrefix("icsfeed:") || allowed.contains($0.id) },
+            companionOptions: companionOptions, initialCalendarCategories: initialCalendarCategories
+        )
+    }
+
+    func usingReminderClasses(_ blocks: [NativeHomeClassBlock]?) -> NativeHomeSchedule {
+        guard let blocks else { return self }
+        return NativeHomeSchedule(
+            window: window, classBlocks: blocks, studyEntries: studyEntries,
+            companionOptions: companionOptions, initialCalendarCategories: initialCalendarCategories
+        )
+    }
+
+    /// Reuse an unavailable feed only while its category and URL still match.
+    /// Keep a bounded reminder horizon outside the page, never in the visible agenda.
+    func savedSubscriptionEntries(
+        from previous: NativeHomeSchedule?, failedIDs: Set<String>, in range: DateInterval, now: Date = Date()
+    ) -> (visible: [NativeHomeStudyEntry], upcoming: [NativeHomeStudyEntry]) {
+        guard let previous else { return ([], []) }
+        let reusable = matchingSubscriptions(from: previous)
         guard !reusable.isEmpty else { return ([], []) }
 
         let calendar = Calendar.sideSeatBerlin
@@ -255,7 +290,7 @@ struct NativeHomeSubscriptionSchedule: Codable, Sendable {
     let failedCategoryIds: [String]?
 }
 
-struct NativeHomeClassBlock: Codable, Sendable {
+struct NativeHomeClassBlock: Codable, Equatable, Sendable {
     let courseId: String
     let courseName: String
     let courseCode: String?
