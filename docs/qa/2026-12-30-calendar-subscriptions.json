@@ -1,0 +1,614 @@
+{
+  "date": "2026-12-30",
+  "scope": [
+    "UC07.2"
+  ],
+  "source": {
+    "baseline": "f559b9f79eb56eda31433baa687e4d63ac6cf792",
+    "service": "4efa4b50306966f3eb8c10fcde0675b33b881566",
+    "native": "ae81a93278d897a06a6d387a7227d39f918c15ab"
+  },
+  "before": {
+    "createAndRevoke": 8,
+    "sourcesAndReceipts": 7,
+    "incomingWeb": 2,
+    "webDetails": 2
+  },
+  "db": {
+    "files": [
+      "tests/calendar/*.test.ts",
+      "tests/openapi/*.test.ts"
+    ],
+    "tests": 242,
+    "pass": 242,
+    "fail": 0,
+    "skipped": 0,
+    "tz": "UTC"
+  },
+  "alternateTimezone": {
+    "files": [
+      "tests/calendar/{subscription-links-postgres,ical-subscription,transfer-postgres}.test.ts"
+    ],
+    "tests": 44,
+    "pass": 44,
+    "fail": 0,
+    "skipped": 0,
+    "tz": "America/Los_Angeles"
+  },
+  "web": {
+    "chromium": [
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar categories › lists only the current general-purpose defaults and requires authentication"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar categories › creates exactly once and normalizes a WebCal subscription"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar categories › updates custom calendars, protects starter subscriptions, and permits deletion"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar categories › deletes a custom calendar exactly once and detaches its events"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar events › requires authentication, validation and an idempotency key"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar events › creates once, replays retries and rejects key reuse"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar events › UC07.4 checking an earlier login's event receipt cannot create a copy or disclose the write"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar events › rejects categories that do not belong to the user"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar events › updates once and exposes the change through Home"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar events › shares a filtered snapshot and imports one independent copy"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar events › deletes safely and replays a lost response"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar events › stores one never-ending master and expands its DST-safe occurrences by window"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar events › extends an old materialized never-ending series beyond its stored rows"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar events › stores a moved instance as an exception and a deleted instance as a tombstone"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar events › splits this-and-future without pre-generating the new series"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar events › keeps the legacy Web create, scoped update and delete contracts working"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar smart batch creation › requires authentication and produces editable drafts without provider availability"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar smart batch creation › creates a validated batch exactly once"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar smart batch creation › a receipt check from a different login never creates or exposes another student's events"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar ICS transfer › requires authentication, valid ICS and an idempotency key"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar ICS transfer › imports once, replays retries and exports the imported event"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar subscription connections › creates a private hashed feed and never returns its URL from the list"
+      },
+      {
+        "file": "e2e/api-v1-calendar.spec.ts",
+        "name": "API v1 Calendar subscription connections › serves a refreshable ICS feed and revocation invalidates it"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 an external entry appears in the calendar as read-only and follows filters"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 partial failure retains only the failed source and successful empty feeds really clear"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 a slow subscription never blocks personal events or overwrites a newer month"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 a changed or removed subscription cannot reuse an old result, even in an open dialog"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 failed refresh retains the last matching feed until a successful empty retry"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 an unconfirmed addition survives reopening and a normalized webcal URL without duplicating"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 a missing receipt waits for explicit confirmation using the original key"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 receipt lookup respects a later source replacement"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 receipt lookup respects a later deletion"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 concurrent add clicks do not create or overwrite another draft"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 removing and restoring the same source cannot revive entries from before removal"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 an open detail cannot switch to a reused feed index after an earlier entry disappears"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 an open detail cannot switch to a reused feed index when only notes differ"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 a truncated source displays its latest 400 entries and never falls back to its older rows"
+      }
+    ],
+    "webkit": [
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 an external entry appears in the calendar as read-only and follows filters"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 partial failure retains only the failed source and successful empty feeds really clear"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 a slow subscription never blocks personal events or overwrites a newer month"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 a changed or removed subscription cannot reuse an old result, even in an open dialog"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 failed refresh retains the last matching feed until a successful empty retry"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 an unconfirmed addition survives reopening and a normalized webcal URL without duplicating"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 a missing receipt waits for explicit confirmation using the original key"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 receipt lookup respects a later source replacement"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 receipt lookup respects a later deletion"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 concurrent add clicks do not create or overwrite another draft"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 removing and restoring the same source cannot revive entries from before removal"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 an open detail cannot switch to a reused feed index after an earlier entry disappears"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 an open detail cannot switch to a reused feed index when only notes differ"
+      },
+      {
+        "file": "e2e/web-calendar-subscriptions.spec.ts",
+        "name": "UC07.2 a truncated source displays its latest 400 entries and never falls back to its older rows"
+      }
+    ]
+  },
+  "iOS": {
+    "simulator": {
+      "logic": {
+        "totalTestCount": 221,
+        "passedTests": 221,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T08:39:22+00:00",
+        "finishTime": "2026-12-30T08:39:30+00:00",
+        "target": "SideSeatTests"
+      },
+      "largestTypeAndControls": {
+        "totalTestCount": 4,
+        "passedTests": 4,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T08:35:13+00:00",
+        "finishTime": "2026-12-30T08:36:23+00:00",
+        "uiTests": [
+          {
+            "test": "AccessibilityAuditUITests/testCalendarConnectionsAtLargestDynamicType",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testCalendarConnectionsExposeAppleSubscriptionAndFileTransfer",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testCalendarExportYearPickerDefaultsToCurrentYearAtAccessibilityTextSize",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testCalendarListCreatesCustomCalendar",
+            "result": "passed"
+          }
+        ]
+      },
+      "lostCreateAndRevoke": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T08:37:08+00:00",
+        "finishTime": "2026-12-30T08:37:41+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalCalendarConnectionRecovery",
+            "result": "passed"
+          }
+        ]
+      },
+      "missingCreation": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T08:37:44+00:00",
+        "finishTime": "2026-12-30T08:38:21+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalCalendarConnectionRecovery",
+            "result": "passed"
+          }
+        ]
+      },
+      "categoryRefresh": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T08:38:25+00:00",
+        "finishTime": "2026-12-30T08:38:51+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalCalendarCategoryRecovery",
+            "result": "passed"
+          }
+        ]
+      },
+      "chineseToolbarAndAllDay": {
+        "totalTestCount": 2,
+        "passedTests": 2,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T08:40:34+00:00",
+        "finishTime": "2026-12-30T08:41:10+00:00",
+        "uiTests": [
+          {
+            "test": "AuthenticationUITests/testCalendarPrimaryActionsAreClearAndReachable",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testCalendarRendersImportedAllDayEventInWeekBand",
+            "result": "passed"
+          }
+        ]
+      }
+    },
+    "loopback": {
+      "lostCreateAndRevoke": {
+        "mode": "connection-lost",
+        "events": [
+          {
+            "route": "list",
+            "server": 200,
+            "client": 200
+          },
+          {
+            "route": "POST",
+            "same": true,
+            "check": false,
+            "server": 201,
+            "client": 503,
+            "replayed": false
+          },
+          {
+            "route": "POST",
+            "same": true,
+            "check": true,
+            "server": 201,
+            "client": 201,
+            "replayed": true
+          },
+          {
+            "route": "DELETE",
+            "same": true,
+            "check": false,
+            "server": 200,
+            "client": 503,
+            "replayed": false
+          },
+          {
+            "route": "DELETE",
+            "same": true,
+            "check": true,
+            "server": 200,
+            "client": 200,
+            "replayed": true
+          }
+        ],
+        "receipts": [
+          {
+            "responseStatus": 201
+          },
+          {
+            "responseStatus": 200
+          }
+        ],
+        "counts": {
+          "rows": 1,
+          "active": 0,
+          "opened": 0
+        }
+      },
+      "missingCreation": {
+        "mode": "connection-missing",
+        "events": [
+          {
+            "route": "list",
+            "server": 200,
+            "client": 200
+          },
+          {
+            "route": "POST",
+            "same": true,
+            "check": false,
+            "withheld": true,
+            "client": 503
+          },
+          {
+            "route": "POST",
+            "same": true,
+            "check": true,
+            "server": 404,
+            "client": 404,
+            "replayed": false
+          },
+          {
+            "route": "POST",
+            "same": true,
+            "check": false,
+            "server": 201,
+            "client": 201,
+            "replayed": false
+          },
+          {
+            "route": "DELETE",
+            "same": true,
+            "check": false,
+            "server": 200,
+            "client": 503,
+            "replayed": false
+          },
+          {
+            "route": "DELETE",
+            "same": true,
+            "check": true,
+            "server": 200,
+            "client": 200,
+            "replayed": true
+          }
+        ],
+        "receipts": [
+          {
+            "responseStatus": 200
+          },
+          {
+            "responseStatus": 201
+          }
+        ],
+        "counts": {
+          "rows": 1,
+          "active": 0,
+          "opened": 0
+        }
+      },
+      "categoryRefresh": {
+        "mode": "category-lost",
+        "events": [
+          {
+            "route": "schedule",
+            "server": 200,
+            "client": 200
+          },
+          {
+            "route": "list",
+            "server": 200,
+            "client": 200
+          },
+          {
+            "route": "POST",
+            "same": true,
+            "check": false,
+            "server": 201,
+            "client": 503,
+            "replayed": false
+          },
+          {
+            "route": "POST",
+            "same": true,
+            "check": true,
+            "server": 201,
+            "client": 201,
+            "replayed": true
+          },
+          {
+            "route": "list",
+            "server": 200,
+            "client": 200
+          },
+          {
+            "route": "schedule",
+            "server": 200,
+            "client": 200,
+            "waitMs": 5200
+          }
+        ],
+        "receipts": [
+          {
+            "responseStatus": 201
+          }
+        ],
+        "counts": {
+          "custom": 1
+        }
+      }
+    },
+    "priorToolbarAttempt": {
+      "totalTestCount": 2,
+      "passedTests": 1,
+      "failedTests": 1,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T08:39:39+00:00",
+      "finishTime": "2026-12-30T08:40:05+00:00",
+      "uiTests": [
+        {
+          "test": "AuthenticationUITests/testCalendarPrimaryActionsAreClearAndReachable",
+          "result": "failed"
+        },
+        {
+          "test": "AuthenticationUITests/testCalendarRendersImportedAllDayEventInWeekBand",
+          "result": "passed"
+        }
+      ]
+    },
+    "note": "UI tests ran on successive development builds. A shared-edge assertion initially failed by about 0.0000051 pt. It now compares both edges at Float precision with no extra layout margin.",
+    "device": "iPhone 14 Plus",
+    "physicalRuns": 0,
+    "installed": false,
+    "launchVerified": false,
+    "previewBuild": null,
+    "appleCalendarOpened": false,
+    "systemClipboardWritten": false
+  },
+  "checks": {
+    "migrations": 167,
+    "productionModeStaticPages": 132,
+    "candidateInputs": 1487,
+    "manifestChanges": 12,
+    "eslintAndScopedTypes": 15,
+    "openAPI": 209,
+    "strings": [
+      "en",
+      "de",
+      "zh-Hans"
+    ]
+  },
+  "evidence": [
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-subscriptions/a11y-body.png",
+      "sha256": "de90c02ac0657a766cbfe97c36f8bc7d2a27f9a609540564aa68dd3aac54f522"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-subscriptions/a11y-headline.png",
+      "sha256": "15f3ebe55f9a8ca4c5f3940d4d20fa1c372b27ee25d47ebf10b3967f51535833"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-subscriptions/category-confirmed.png",
+      "sha256": "265742ba7ef557907024e2821e3ab2a78d0dd808ae2ee97391d5a80cd60a60e4"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-subscriptions/category-lost.png",
+      "sha256": "3ba525983da417482716d44a24b36017eb31c4e7d596ebf65961e2f89a54158e"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-subscriptions/category-refresh.png",
+      "sha256": "33b6f4a3984b14f0fe96a6969f96fd97cce39374f7630a7044dadd679ced0d47"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-subscriptions/confirm.png",
+      "sha256": "e0efd3af4f2340c440361b1a37cc13bf73f062cd480054e32879355b16af3666"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-subscriptions/created.png",
+      "sha256": "cf72e4ab6802c8d7c66c46394dcca261e13698aa5eae4dfdb2e2a664b8dde965"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-subscriptions/revoked.png",
+      "sha256": "6045b2d99b94a6b57edef8ccbac42180bcfb94982f00019d5a288e4c2e9240d9"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-subscriptions/unconfirmed.png",
+      "sha256": "cabe9f46e3c99104dc3f291beadb7980692e084597a4636bfbff9a1555ccdc8e"
+    }
+  ],
+  "backendDeployment": null,
+  "limitations": [
+    "Simulator coverage only. No live external calendar or physical phone. UI clipboard and handoff used fixtures.",
+    "Only the current login can recover the same creation. Third-party downloads are not erased by revocation.",
+    "The per-source 400-event limit remains, with an explicit warning. Link creation receipts still contain the original URL.",
+    "No delivery or storefront changes. Backup history remains 6 hours under the required seven days."
+  ]
+}
