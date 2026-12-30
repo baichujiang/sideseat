@@ -10,6 +10,21 @@ import { useWebUser } from "./web-shell";
 
 type Status = Awaited<ReturnType<typeof checkWebPush>> | "checking" | "dismissed" | "unavailable" | "pausedUnavailable" | "boundUnavailable" | "stale" | "failed";
 
+function displayStatus(current: Status, key: string | null): Status {
+  if (current === "on" || current === "paused" || current === "off") {
+    if (Notification.permission === "denied") return "blocked";
+    if (current === "on" && Notification.permission !== "granted") current = "paused";
+    if (!key) return current === "on" ? "boundUnavailable" : current === "paused" ? "pausedUnavailable" : "unavailable";
+  }
+  return current;
+}
+
+function failureStatus(error: unknown): Status {
+  if (error instanceof WebPushSessionChanged) return "stale";
+  if (typeof Notification !== "undefined" && Notification.permission === "denied") return "blocked";
+  return "failed";
+}
+
 export function WebPushSettings({ language }: { language: Language }) {
   const { t } = useAuthLanguage(language);
   const user = useWebUser();
@@ -19,11 +34,12 @@ export function WebPushSettings({ language }: { language: Language }) {
   const changing = useRef(false);
   const signedOut = useRef(false);
   const generation = useRef(0);
+  const invalidate = useCallback(() => ++generation.current, []);
   const channel = useRef<BroadcastChannel | null>(null);
   const check = useCallback(async () => {
     if (!user.onboardingComplete || changing.current) return;
     if (signedOut.current || !user.webSessionId) return setStatus("stale");
-    const run = ++generation.current;
+    const run = invalidate();
     try {
       const current = await checkWebPush(user);
       if (run !== generation.current) return;
@@ -38,43 +54,59 @@ export function WebPushSettings({ language }: { language: Language }) {
           // A configuration timeout must never hide an existing opt-out.
         }
         if (run !== generation.current) return;
-        setKey(publicKey ?? null);
-        if (!publicKey) {
-          return setStatus(current === "on" ? "boundUnavailable" : current === "paused" ? "pausedUnavailable" : "unavailable");
-        }
+        setKey(publicKey);
+        setStatus(displayStatus(current, publicKey));
+        return;
       }
       setStatus(current);
     } catch (error) {
-      if (run === generation.current) setStatus(error instanceof WebPushSessionChanged ? "stale" : "failed");
+      if (run === generation.current) setStatus(failureStatus(error));
     }
-  }, [user]);
+  }, [user, invalidate]);
 
   useEffect(() => {
     void check();
     const visible = () => { if (!document.hidden) void check(); };
-    if (typeof BroadcastChannel !== "undefined") {
+    let stopped = false;
+    let permission: PermissionStatus | undefined;
+    // Site settings can change without hiding the tab. Some browsers expose
+    // a permission event, others only restore focus to the existing window.
+    void (async () => {
+      try {
+        const observed = await navigator.permissions?.query({ name: "notifications" });
+        if (stopped || !observed) return;
+        permission = observed;
+        observed.addEventListener("change", visible);
+      } catch { /* Focus and manual checks remain available. */ }
+    })();
+    try {
       channel.current = new BroadcastChannel("sideseat-web-push");
       channel.current.onmessage = event => {
         if (event.data === "signed-out") {
           signedOut.current = true;
-          generation.current++;
+          invalidate();
           setStatus("stale");
         } else void check();
       };
-    }
+    } catch { /* Cross-tab broadcasts are optional in restricted browsers. */ }
     document.addEventListener("visibilitychange", visible);
+    window.addEventListener("focus", visible);
     window.addEventListener("pageshow", visible);
     window.addEventListener("online", visible);
     window.addEventListener("sideseat:push-check", check);
     return () => {
+      stopped = true;
+      invalidate();
+      permission?.removeEventListener("change", visible);
       channel.current?.close();
       channel.current = null;
       document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("focus", visible);
       window.removeEventListener("pageshow", visible);
       window.removeEventListener("online", visible);
       window.removeEventListener("sideseat:push-check", check);
     };
-  }, [check]);
+  }, [check, invalidate]);
 
   const canDisable = status === "on" || status === "boundUnavailable";
   async function change() {
@@ -84,19 +116,21 @@ export function WebPushSettings({ language }: { language: Language }) {
       setStatus("checking");
       return check();
     }
-    ++generation.current;
+    invalidate();
     changing.current = true;
     setBusy(true);
     try {
-      if (canDisable) {
-        await disableWebPush(user);
-        setStatus(key ? "off" : "unavailable");
-      } else if (key) {
-        setStatus(await enableWebPush(user, key));
+      if (canDisable) await disableWebPush(user);
+      else if (key) {
+        const result = await enableWebPush(user, key);
+        if (result !== "on") { setStatus(result); return; }
       }
-      channel.current?.postMessage("changed");
+      try { channel.current?.postMessage("changed"); } catch { /* Foreground checks remain active. */ }
+      // A server-side opt-out can succeed while the browser keeps its endpoint.
+      // An opt-in may belong to a login that ended while awaiting the response.
+      if (!signedOut.current) setStatus(displayStatus(await checkWebPush(user), key));
     } catch (error) {
-      setStatus(error instanceof WebPushSessionChanged ? "stale" : "failed");
+      setStatus(failureStatus(error));
     } finally {
       changing.current = false;
       if (signedOut.current) setStatus("stale");

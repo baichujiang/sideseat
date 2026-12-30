@@ -2,7 +2,7 @@ import { createHash, randomUUID, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
-import { expect, test, type BrowserContext } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { PrismaClient } from "@prisma/client";
 import { hashPassword } from "../lib/auth/password";
 import { assertLocalTestDatabase } from "./helpers/local-test-database";
@@ -375,6 +375,211 @@ for (const browserName of ["chromium", "webkit"] as const) {
         await db.user.deleteMany({ where: { id: { in: [a, b] } } });
         await db.$disconnect();
       }
+    });
+  });
+}
+
+const recover = test.extend<{
+  engine: "chromium" | "webkit";
+  push: {
+    page: Page;
+    card: Locator;
+    action: (name: string) => Locator;
+    changes: string[];
+    bound: () => Promise<boolean>;
+    login: () => Promise<void>;
+  };
+}>({
+  engine: ["chromium", { option: true }],
+  push: async ({ baseURL, playwright, engine }, runCase) => {
+    assertLocalTestDatabase();
+    const url = new URL(process.env.DATABASE_URL!);
+    expect(["postgres:", "postgresql:"]).toContain(url.protocol);
+    expect(url.pathname).toMatch(/_test$/);
+    expect([...url.searchParams.keys()].every(k => ["schema", "connection_limit"].includes(k))).toBe(true);
+    expect(process.env.NODE_ENV).not.toBe("production");
+    expect(process.env.VERCEL).toBeFalsy();
+    const origin = localOrigin(baseURL);
+    const browser = await playwright[engine].launch();
+    const db = new PrismaClient();
+    const email = randomUUID() + "@example.invalid";
+    const password = "local-" + randomUUID();
+    try {
+      const context = await browser.newContext({
+        baseURL, ignoreHTTPSErrors: true, serviceWorkers: "block", locale: "en-US",
+        viewport: { width: 390, height: 844 },
+      });
+      const endpoint = "https://fcm.googleapis.com/fcm/send/qa-" + randomUUID();
+      await mockBrowser(context, origin, endpoint, { p256dh: randomUUID(), auth: randomUUID() });
+      await context.addInitScript(() => {
+        const observed = new EventTarget();
+        window.addEventListener("qa-notification-permission", () => observed.dispatchEvent(new Event("change")));
+        Object.defineProperty(navigator, "permissions", { value: {
+          async query({ name }: PermissionDescriptor) {
+            if (name !== "notifications") throw new Error("Unsupported permission");
+            return observed;
+          },
+        } });
+      });
+      const page = await context.newPage();
+      const { id } = await db.user.create({ data: {
+        username: "qa_" + randomUUID().slice(0, 10), email,
+        hashedPassword: await hashPassword(password), emailVerifiedAt: new Date(), onboardingComplete: true,
+      } });
+      const login = async () => {
+        const response = await page.request.post("/api/auth/login", {
+          data: { identifier: email, password }, maxRedirects: 0,
+        });
+        expect(response.status()).toBe(200);
+        expect((await response.json()).data.userId).toBe(id);
+      };
+      const card = page.locator("#web-push");
+      const action = (name: string) => card.getByRole("button", { name, exact: true });
+      const changes: string[] = [];
+      page.on("request", r => {
+        if (r.url() === origin + "/api/push/subscribe" && r.method() !== "PATCH") changes.push(r.method());
+      });
+      await login();
+      await page.goto("/web/me?section=recovery&lang=en");
+      await expect(action("Enable again")).toBeVisible();
+      const bound = async () => !!await db.pushSubscription.count({ where: { userId: id, endpoint } });
+      await runCase({ page, card, action, changes, bound, login });
+    } finally {
+      try {
+        await browser.close();
+        await db.user.deleteMany({ where: { email } });
+      } finally { await db.$disconnect(); }
+    }
+  },
+});
+
+// Deliver a real local response only after the user has left the old state.
+async function holdBinding(page: Page, method: "POST" | "PATCH") {
+  let resume!: () => void, committed!: () => void;
+  const wait = new Promise<void>(resolve => { resume = resolve; });
+  const ready = new Promise<void>(resolve => { committed = resolve; });
+  const origin = new URL(page.url()).origin;
+  await page.route(origin + "/api/push/subscribe", async route => {
+    expect(route.request().method()).toBe(method);
+    const response = await route.fetch({ maxRedirects: 0 });
+    expect(response.ok()).toBe(true);
+    committed();
+    await wait;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  return { ready, resume };
+}
+
+for (const engine of ["chromium", "webkit"] as const) {
+  recover.describe(engine + " UC07.8", () => {
+    recover.use({ engine });
+
+    recover("same-tab permission changes refresh on focus without prompting or opting in", async ({ push }) => {
+      const { page, card, action, changes, bound } = push;
+      const focus = (permission: NotificationPermission) => page.evaluate(value => {
+        localStorage.setItem("permission", value);
+        window.dispatchEvent(new Event("focus"));
+      }, permission);
+      await focus("denied");
+      await expect(card).toContainText("Notifications are blocked.");
+      await focus("granted");
+      await expect(action("Enable again")).toBeVisible();
+      // A permissions event can arrive without a page lifecycle transition.
+      await page.evaluate(() => {
+        localStorage.setItem("permission", "denied");
+        window.dispatchEvent(new Event("qa-notification-permission"));
+      });
+      await expect(card).toContainText("Notifications are blocked.");
+      await focus("granted");
+      await expect(action("Enable again")).toBeVisible();
+      // The click may beat either notification of the change.
+      await page.evaluate(() => localStorage.setItem("permission", "denied"));
+      await action("Enable again").click();
+      await expect(card).toContainText("Notifications are blocked.");
+      expect(await page.evaluate(() => localStorage.getItem("prompts"))).toBeNull();
+      expect(changes).toEqual([]);
+      expect(await bound()).toBe(false);
+    });
+
+    recover("permission removed during service worker registration prevents subscribing", async ({ push }) => {
+      const { page, card, action, changes, bound } = push;
+      await page.evaluate(() => {
+        localStorage.setItem("no-sub", "1");
+        const worker = navigator.serviceWorker;
+        const register = worker.register.bind(worker);
+        worker.register = async (...args) => {
+          const result = await register(...args);
+          localStorage.setItem("permission", "denied");
+          return result;
+        };
+      });
+      await action("Enable again").click();
+      await expect(card).toContainText("Notifications are blocked.");
+      expect(await page.evaluate(() => localStorage.getItem("subscribe"))).toBeNull();
+      expect(await bound()).toBe(false);
+      expect(changes).toEqual([]);
+    });
+
+    recover("an older opt-in response cannot restore On after permission was revoked", async ({ push }) => {
+      const { page, card, action, changes } = push;
+      const held = await holdBinding(page, "POST");
+      try {
+        await action("Enable again").click();
+        await held.ready;
+        await page.evaluate(() => {
+          localStorage.setItem("permission", "denied");
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+      } finally { held.resume(); }
+      await expect(card).toHaveAttribute("aria-busy", "false");
+      await expect(card).toContainText("Notifications are blocked.");
+      expect(changes.filter(m => m === "POST")).toHaveLength(1);
+    });
+
+    recover("a previous login's delayed success is not consent for a fresh login", async ({ push }) => {
+      const { page, card, action, changes, login, bound } = push;
+      const held = await holdBinding(page, "POST");
+      try {
+        await action("Enable again").click();
+        await held.ready;
+        expect(await bound()).toBe(true);
+        await login();
+        expect(await bound()).toBe(false);
+      } finally { held.resume(); }
+      await expect(card).toContainText("Your sign-in has changed.");
+      await action("Reload").click();
+      await expect(action("Enable again")).toBeVisible();
+      expect(changes).toEqual(["POST"]);
+      expect(await bound()).toBe(false);
+    });
+
+    recover("a delayed renewal cannot report On after the browser dropped its subscription", async ({ push }) => {
+      const { page, card, action, changes } = push;
+      await action("Enable again").click();
+      await expect(action("Turn off")).toBeVisible();
+      const held = await holdBinding(page, "PATCH");
+      try {
+        await page.evaluate(() => window.dispatchEvent(new Event("online")));
+        await held.ready;
+        await page.evaluate(() => localStorage.setItem("no-sub", "1"));
+      } finally { held.resume(); }
+      await expect(card).toContainText("Off.");
+      await expect(action("Enable")).toBeVisible();
+      expect(changes).toEqual(["POST"]);
+      expect(await page.evaluate(() => localStorage.getItem("subscribe"))).toBeNull();
+    });
+
+    recover("a failed browser unsubscribe is paused immediately and after reload", async ({ push }) => {
+      const { page, card, action, changes, bound } = push;
+      await action("Enable again").click();
+      await expect(action("Turn off")).toBeVisible();
+      await action("Turn off").click();
+      await expect(card).toContainText("Paused.");
+      expect(await bound()).toBe(false);
+      await page.reload();
+      await expect(action("Enable again")).toBeVisible();
+      expect(changes).toEqual(["POST", "DELETE"]);
+      expect(await page.evaluate(() => localStorage.getItem("unsubscribe"))).toBe("1");
     });
   });
 }

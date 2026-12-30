@@ -153,8 +153,21 @@ export async function notifyPendingUserPush(
 /** Sends a notification only to browser subscriptions. */
 export async function notifyUserWebPush(
   userId: string,
-  payload: { title: string; body: string; url?: string },
+  payload: UserPushPayload | (() => Promise<UserPushPayload | null>),
 ): Promise<void> {
+  if (typeof payload === "function") {
+    // Skip mutable reminder content for users without an eligible browser.
+    // Resolve the current subscriptions only after the calendar read, in case
+    // this browser signed out or opted out in the meantime.
+    if (!isWebPushConfigured()) return;
+    const [eligible] = await prisma.pushSubscription.findMany({
+      where: webLease(userId), select: { id: true }, take: 1,
+    });
+    if (!eligible) return;
+    const current = await payload();
+    if (current) await notifyWebDevices(userId, current);
+    return;
+  }
   await notifyWebDevices(userId, payload);
 }
 

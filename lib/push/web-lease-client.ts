@@ -44,14 +44,33 @@ export async function renewWebPush(registration: ServiceWorkerRegistration, acco
   return updateBinding("PATCH", sub, account);
 }
 
+function permissionProblem() {
+  const permission = Notification.permission;
+  return permission === "granted" ? null : permission === "denied" ? "blocked" as const : "dismissed" as const;
+}
+
+async function currentSubscription() {
+  const registration = await navigator.serviceWorker.getRegistration();
+  return registration?.pushManager?.getSubscription();
+}
+
 export async function checkWebPush(account: BrowserSession) {
   if (!supportsWebPush()) return "unsupported";
-  if (Notification.permission === "denied") return "blocked";
-  const registration = await navigator.serviceWorker.getRegistration();
-  const sub = await registration?.pushManager?.getSubscription();
+  if (permissionProblem() === "blocked") return "blocked";
+  const sub = await currentSubscription();
+  if (permissionProblem() === "blocked") return "blocked";
   if (!sub) return "off";
-  if (Notification.permission !== "granted") return "paused";
-  return await updateBinding("PATCH", sub, account) ? "on" : "paused";
+  if (permissionProblem()) return "paused";
+  const saved = await updateBinding("PATCH", sub, account);
+  // A response only confirms the endpoint and keys that started this check.
+  // The browser may have revoked permission or replaced the subscription.
+  if (permissionProblem() === "blocked") return "blocked";
+  const current = await currentSubscription();
+  if (permissionProblem() === "blocked") return "blocked";
+  if (!current) return "off";
+  if (!saved || permissionProblem() || current.endpoint !== sub.endpoint) return "paused";
+  const previousKeys = sub.toJSON().keys, keys = current.toJSON().keys;
+  return keys?.auth === previousKeys?.auth && keys?.p256dh === previousKeys?.p256dh ? "on" : "paused";
 }
 
 // Serialize changes to the browser's one shared endpoint across tabs where
@@ -62,13 +81,15 @@ function withEndpointLock<T>(task: () => Promise<T>) {
 
 export async function enableWebPush(account: BrowserSession, publicKey: string) {
   if (!account.webSessionId) throw new WebPushSessionChanged();
-  const permission = Notification.permission === "granted"
-    ? "granted" : await Notification.requestPermission();
+  const permission = Notification.permission === "default"
+    ? await Notification.requestPermission() : Notification.permission;
   if (permission !== "granted") return permission === "denied" ? "blocked" : "dismissed";
   return withEndpointLock(async () => {
     // Retain a legacy root registration with its existing endpoint. New
     // registrations only cover the workspace and have no fetch handler.
     const previous = await navigator.serviceWorker.getRegistration();
+    const beforeRegistration = permissionProblem();
+    if (beforeRegistration) return beforeRegistration;
     const registration = await navigator.serviceWorker.register("/sw.js", {
       scope: previous?.scope ?? (location.pathname.startsWith("/web/") ? "/web/" : "/"),
       updateViaCache: "none",
@@ -81,12 +102,17 @@ export async function enableWebPush(account: BrowserSession, publicKey: string) 
         new Promise((_, reject) => timeout.addEventListener("abort", () => reject(timeout.reason), { once: true })),
       ]);
     }
-    const sub = await registration.pushManager.getSubscription() ?? await registration.pushManager.subscribe({
+    const existing = await registration.pushManager.getSubscription();
+    const beforeSubscribe = permissionProblem();
+    if (beforeSubscribe) return beforeSubscribe;
+    const sub = existing ?? await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: new Uint8Array(urlBase64ToUint8Array(publicKey)),
     });
+    const beforeSave = permissionProblem();
+    if (beforeSave) return beforeSave;
     if (!await updateBinding("POST", sub, account)) throw new Error("Push subscription not saved");
-    return "on" as const;
+    return permissionProblem() ?? "on" as const;
   });
 }
 

@@ -254,6 +254,20 @@ export async function loadCalendarEntryOccurrences(
     group.push(privacySafeEntry(entry));
     legacyGroups.set(entry.recurrenceGroupId, group);
   }
+  // The range-limited query above cannot tell a deleted middle date from
+  // the end of materialized history. If a later row exists, every date in
+  // this window is still covered by the stored rows, including their gaps.
+  if (legacyGroups.size) {
+    const later = await db.calendarEntry.findMany({
+      where: {
+        userId, projectionStatus: "ACTIVE", isRecurrenceMaster: false, recurrenceMasterId: null,
+        recurrenceGroupId: { in: [...legacyGroups.keys()] }, startAt: { gte: windowEnd },
+      },
+      distinct: ["recurrenceGroupId"],
+      select: { recurrenceGroupId: true },
+    });
+    for (const row of later) if (row.recurrenceGroupId) legacyGroups.delete(row.recurrenceGroupId);
+  }
   for (const group of legacyGroups.values()) {
     const anchor = group[0];
     const last = group[group.length - 1];
