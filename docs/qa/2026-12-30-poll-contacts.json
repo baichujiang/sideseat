@@ -1,0 +1,386 @@
+{
+  "date": "2026-12-30",
+  "timeZone": "Europe/Berlin",
+  "scope": "UC12.8, UC12.5 and related plan, contact, calendar, notification and retry regressions",
+  "baseCommit": "c37db41506fffd18180e525c054a723c79e53182",
+  "sourceCommits": {
+    "serverWeb": "24a4421ddc9ca1cbcdfec848121897dee2d541d9",
+    "native": "b5e588a4ad8ddb8e4296ab85cb17888c0319923e"
+  },
+  "database": "Disposable loopback PostgreSQL, 167 migrations, synthetic users. No notification provider or cloud database.",
+  "backend": {
+    "files": [
+      "tests/time-polls/*.test.ts",
+      "tests/v2/opportunity-message-requests-postgres.test.ts",
+      "tests/v2/weekly-intent-atomic-postgres.test.ts",
+      "tests/v2/plan-feedback-atomic-postgres.test.ts",
+      "tests/v2/opportunity-interaction-atomic-postgres.test.ts",
+      "tests/v2/direct-plan-atomic-postgres.test.ts",
+      "tests/feedback/feedback-atomic-postgres.test.ts",
+      "tests/profile/idempotency-owner-postgres.test.ts",
+      "tests/v2/bl-adr001-plan-safety-contract.test.ts",
+      "tests/v2/bl-adr001-plan-safety-postgres.test.ts",
+      "tests/v2/mutual-opportunity-plan-closure-postgres.test.ts",
+      "tests/auth/push-and-blocks-postgres.test.ts",
+      "tests/auth/native-push-retention-postgres.test.ts",
+      "tests/auth/web-push-session-postgres.test.ts",
+      "tests/chat/contact-exchange-state.test.ts",
+      "tests/v2/poll-contact-replay-postgres.test.ts"
+    ],
+    "tests": 190,
+    "pass": 190,
+    "fail": 0,
+    "skipped": 0
+  },
+  "contactScenarios": [
+    "current version",
+    "legacy version",
+    "ended",
+    "unfriended",
+    "blocked",
+    "legacy blocked",
+    "minimal receipt",
+    "last peer awaiting reply",
+    "receipt failure",
+    "concurrent identical commands",
+    "two devices race for one place",
+    "full batch",
+    "friendship withdrawn after initial lookup",
+    "split contact batches conflict after publication",
+    "concurrent contact batches conflict while inviting",
+    "share revision after location edit",
+    "share revision after title edit",
+    "share revision across replies and publication",
+    "delayed current card",
+    "delayed cancelled card",
+    "delayed withdrawn card",
+    "delayed expired card",
+    "delayed changed card",
+    "delayed removed friendship",
+    "delayed answered card",
+    "refresh after incoming block",
+    "refresh after outgoing block",
+    "refresh after moderation"
+  ],
+  "before": {
+    "targeted": [
+      {
+        "stage": "transaction and replay",
+        "files": [
+          "tests/v2/poll-contact-replay-postgres.test.ts"
+        ],
+        "tests": 9,
+        "pass": 1,
+        "fail": 8,
+        "skipped": 0
+      },
+      {
+        "stage": "contact refresh",
+        "files": [
+          "tests/v2/poll-contact-replay-postgres.test.ts"
+        ],
+        "tests": 3,
+        "pass": 0,
+        "fail": 3,
+        "skipped": 0
+      },
+      {
+        "stage": "split and concurrent batches",
+        "files": [
+          "tests/v2/poll-contact-replay-postgres.test.ts"
+        ],
+        "tests": 2,
+        "pass": 0,
+        "fail": 2,
+        "skipped": 0
+      },
+      {
+        "stage": "deferred notifications",
+        "files": [
+          "tests/v2/poll-contact-replay-postgres.test.ts"
+        ],
+        "tests": 7,
+        "pass": 1,
+        "fail": 6,
+        "skipped": 0
+      },
+      {
+        "stage": "revision echo and conflict",
+        "files": [
+          "tests/v2/poll-contact-replay-postgres.test.ts"
+        ],
+        "tests": 3,
+        "pass": 0,
+        "fail": 3,
+        "skipped": 0
+      }
+    ],
+    "web": [
+      "Baseline selector had no matching @username for the second contact",
+      "A 404 detail refresh left the old share modal open"
+    ],
+    "native": [
+      "Send plan to 1 contacts, Send plan to 0 contacts",
+      "Stacked sheets kept a stale recipient list for 30s after a verified reschedule or deletion"
+    ],
+    "baselineTouchRowCSSHeight": 18.140625,
+    "webKitBeforeWrap": {
+      "viewport": 320,
+      "recipientWidth": 242,
+      "contentWidth": 283
+    }
+  },
+  "browsers": {
+    "Chromium": [
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 same names stay distinguishable and a filtered-out selection can be removed before sharing"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 lost receipt retries the same share without a duplicate card"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 changing recipients after a failed POST uses a fresh key"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 foreground refresh confirms a lost receipt without a second POST"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 a deleted plan closes sharing even when an older successful read arrives late"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 a temporary plan refresh failure keeps the filtered recipient editable"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 losing one friendship before delivery rejects the entire selection"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 a new invitation version requires an explicit new selection and key"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 a title edit without a new invitation version requires an explicit new selection and key"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 publishing without a new invitation version requires an explicit new selection and key"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 a remote location edit clears the old selection on foreground before sending"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 older servers without a share revision still receive the original payload"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 the 20th contact cannot start another batch and replacing a recipient still sends once"
+      }
+    ],
+    "WebKit": [
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 same names stay distinguishable and a filtered-out selection can be removed before sharing"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 lost receipt retries the same share without a duplicate card"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 changing recipients after a failed POST uses a fresh key"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 foreground refresh confirms a lost receipt without a second POST"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 a deleted plan closes sharing even when an older successful read arrives late"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 a temporary plan refresh failure keeps the filtered recipient editable"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 losing one friendship before delivery rejects the entire selection"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 a new invitation version requires an explicit new selection and key"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 a title edit without a new invitation version requires an explicit new selection and key"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 publishing without a new invitation version requires an explicit new selection and key"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 a remote location edit clears the old selection on foreground before sending"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 older servers without a share revision still receive the original payload"
+      },
+      {
+        "file": "e2e/web-poll-contact-recovery.spec.ts",
+        "name": "UC12.8 the 20th contact cannot start another batch and replacing a recipient still sends once"
+      }
+    ]
+  },
+  "browserViewport": "390x844, with 320px width probe",
+  "simulator": {
+    "unit": {
+      "totalTestCount": 81,
+      "passedTests": 81,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T04:22:05+00:00",
+      "finishTime": "2026-12-30T04:22:18+00:00",
+      "target": "SideSeatTests",
+      "suites": [
+        "TimePollTests",
+        "DiscoverPlanShareTests",
+        "ContactRemarkRequestContractTests",
+        "ContactExchangePresentationStateTests"
+      ]
+    },
+    "fixture": {
+      "totalTestCount": 1,
+      "passedTests": 1,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T04:23:33+00:00",
+      "finishTime": "2026-12-30T04:24:31+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testSameNamedPlanContactsKeepOnlyChosenRecipient",
+          "result": "passed"
+        }
+      ]
+    },
+    "loopback": {
+      "totalTestCount": 1,
+      "passedTests": 1,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T04:22:27+00:00",
+      "finishTime": "2026-12-30T04:23:25+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testLocalAPISameNamedPlanContactsKeepOnlyChosenRecipient",
+          "result": "passed"
+        }
+      ]
+    },
+    "reschedule": {
+      "totalTestCount": 1,
+      "passedTests": 1,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T04:20:09+00:00",
+      "finishTime": "2026-12-30T04:20:39+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testLocalAPIPlanChangesWhileChoosingRecipients",
+          "result": "passed"
+        }
+      ]
+    },
+    "delete": {
+      "totalTestCount": 1,
+      "passedTests": 1,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T04:21:26+00:00",
+      "finishTime": "2026-12-30T04:21:53+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testLocalAPIPlanChangesWhileChoosingRecipients",
+          "result": "passed"
+        }
+      ]
+    }
+  },
+  "loopbackState": {
+    "selection": {
+      "withdrawnRecipientMessages": 0,
+      "chosenRecipientMessages": 1,
+      "priorRecipientMessages": 1,
+      "priorMessageUnchanged": true,
+      "pendingInvitations": 2,
+      "acceptedBySharing": 0,
+      "minimalReceipts": 2
+    },
+    "reschedule": {
+      "event": "reschedule",
+      "status": 200,
+      "cardMessages": 0,
+      "deliveryReceipts": 0
+    },
+    "deletion": {
+      "event": "delete",
+      "status": 200,
+      "cardMessages": 0,
+      "deliveryReceipts": 0
+    }
+  },
+  "checks": {
+    "openapi": 209,
+    "lint": "passed",
+    "targetedTypes": "passed",
+    "isolatedBuild": "passed",
+    "strings": [
+      "en",
+      "de",
+      "zh-Hans"
+    ]
+  },
+  "screenshots": {
+    "local-api-after-reschedule.png": "7814bcc76de9e64f691bc5933d8299169215721e194fe0a55c22d51c4fffaf2b",
+    "local-api-same-name-recipients-sent.png": "23b60c232f9e67dcd0de7c156c5e722f950c35f031cbeaa7d72dd16b4f67e8ef",
+    "local-api-same-name-recipients-no-results.png": "beaad89174641e22ca7dcef042375dc1efa672ed3a99f5fa608e035b21d671c6",
+    "web-same-name-selection-recovered.png": "2a0abb5808651e75c3e154fa7fa3f8abd5df6a6dd7cc2961de8d043f9ccfb716",
+    "local-api-after-delete.png": "ce335bdf8f372b670ed08ed96a89485d640d06cad009ff34ed7ef06dbaad036f",
+    "local-api-same-name-recipients-reopened.png": "011b95c84c7e1622a0028dd904dfc2df2755a3ed7e31517e31acd631c36a42be",
+    "web-same-name-no-match.png": "967d83a4debe00ea55e645418a2283e4756602d45c9f31a1f708dd89575ecafa",
+    "local-api-same-name-recipients-final-selection.png": "d6f331cfe67a420bdf84d18d5def76b1157830e6ec632935504e7a6f7fe1e9c1"
+  },
+  "device": {
+    "name": "iPhone 14 Plus",
+    "probeUTC": "2026-12-30T04:22:58Z",
+    "coreDevice": "unavailable",
+    "xcode": "offline",
+    "usb": false,
+    "physicalRuns": 0
+  },
+  "production": {
+    "deployments": 0,
+    "previewInstalls": 0,
+    "publicReleases": 0,
+    "paidChanges": 0
+  },
+  "goal": "blocked"
+}
