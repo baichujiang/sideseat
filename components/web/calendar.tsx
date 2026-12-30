@@ -58,87 +58,179 @@ const repeatNames: Record<string, string> = {
 type DisplayEvent = HomeStudyEntry & {
   isClass?: boolean;
 };
+type EventWrite = {
+  method: "POST" | "PATCH" | "DELETE";
+  path: string;
+  body?: object;
+};
+type PendingEventWrite = EventWrite & { key: string; signature: string; missing: boolean };
+type EventReceipt = {
+  count?: number; id?: string; scope?: string; updated?: number; created?: number; deleted?: number;
+};
+
 function EventForm({
   event,
   day,
   payload,
   close,
   saved,
+  attempts,
 }: {
   event?: DisplayEvent;
   day: string;
   payload: HomeSchedulePayload;
   close: () => void;
   saved: () => void;
+  attempts: ImportAttempts;
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const [review, setReview] = useState<{ message: string; confirm: () => void } | null>(null);
+  const [pending, setPending] = useState<PendingEventWrite | null>(null);
+  const current = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => current.current?.abort(), []);
+  const user = useWebUser();
+  const originalUntil = event?.repeatUntilISO ? dayID(event.repeatUntilISO) : "";
   const [scope, setScope] = useState("this"),
     [repeat, setRepeat] = useState(event?.repeatRule ?? "NONE"),
+    [until, setUntil] = useState(originalUntil),
     [deleting, setDeleting] = useState(false);
-  const [companions, setCompanions] = useState<string[]>(
-    (event?.eventParticipants ?? []).flatMap((row) =>
-      row.userId ? [row.userId] : [],
-    ),
+  const originalContacts = event?.eventParticipants ?? [];
+  const [companions, setCompanions] = useState<string[]>(() =>
+    originalContacts.flatMap(row => row.userId ? [row.userId] : []),
   );
+  const [selectedNames, setSelectedNames] = useState<Record<string, string>>(() =>
+    Object.fromEntries(originalContacts.flatMap(row => row.userId ? [[row.userId, row.name]] : [])),
+  );
+  const unavailable = companions.filter(id => !payload.companionOptions.some(person => person.id === id));
   const planLink = event?.timePollToken
-    ? `/web/plans/${event.timePollToken}`
+    ? "/web/plans/" + event.timePollToken
     : event?.planConnectionId
-      ? `/web/messages?chat=${event.planConnectionId}`
+      ? "/web/messages?chat=" + event.planConnectionId
       : null;
-  async function submit(formEvent: FormEvent<HTMLFormElement>) {
-    formEvent.preventDefault();
-    if (busy || review) return;
-    if (focusClockGap(formEvent.currentTarget)) { setError(""); return; }
-    const form = new FormData(formEvent.currentTarget);
-    async function apply(revision?: string) {
-      setBusy(true);
-      setError("");
-      setReview(null);
-      const choice = !event || scope === "this" ? ""
-        : revision ? "&exceptions=detach&revision=" + revision : "&exceptions=review";
-      const baseline = event?.editRevision ? "&editRevision=" + encodeURIComponent(event.editRevision) : "";
-      try {
-        await webRequest(
-          `/api/v1/calendar/events${event ? `/${encodeURIComponent(event.id)}?scope=${scope}${choice}${baseline}` : ""}`,
-          event ? "PATCH" : "POST",
-          {
-            title: form.get("title"),
-            location: form.get("location"),
-            note: form.get("note"),
-            ...resolveZonedRange(form, zone, event),
-            repeat,
-            repeatUntil: event?.repeatUntilISO && dayID(event.repeatUntilISO) === form.get("until")
-              ? event.repeatUntilISO
-              : form.get("until") ? fromZonedTime(`${form.get("until")}T23:59:59`, zone).toISOString()
-              : "",
-            categoryId: form.get("category") || null,
-            withUserIds: companions,
-          },
-        );
-        refreshWebData();
-        saved();
-        close();
-      } catch (cause) {
-        const match = cause instanceof WebApiError && cause.status === 409 && cause.code === "STATE_CONFLICT"
-          ? cause.field?.match(/^exceptions\.([a-f0-9]{64})$/) : null;
-        if (match && !revision) {
-          setReview({ message: messageOf(cause), confirm: () => void apply(match[1]) });
-        } else {
-          setError(messageOf(cause));
-          // Keep the draft open, but refresh the calendar behind it so reopening
-          // starts from the version that actually won the concurrent edit.
-          if (cause instanceof WebApiError && cause.status === 409 && cause.field === "editRevision") saved();
+  const path = "/api/v1/calendar/events" + (event
+    ? "/" + encodeURIComponent(event.id) + "?scope=" + scope +
+      (event.editRevision ? "&editRevision=" + encodeURIComponent(event.editRevision) : "") : "");
+
+  async function send(write: EventWrite, retry?: PendingEventWrite) {
+    if (current.current) return;
+    const request = new AbortController();
+    current.current = request;
+    setBusy(true);
+    setError("");
+    setReview(null);
+    const action = write.method === "DELETE" ? "删除" : "保存";
+    let attempt = retry;
+    let replayOnly = !!retry && !retry.missing;
+    try {
+      if (!attempt) {
+        const input = new TextEncoder().encode(JSON.stringify([user.id, user.webSessionId, write]));
+        const digest = await crypto.subtle.digest("SHA-256", input);
+        if (request.signal.aborted) return;
+        const signature = "sideseat:event:v1:" + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+        const prior = importAttempt(attempts, signature);
+        replayOnly = !!prior;
+        attempt = { ...write, signature, key: prior ?? crypto.randomUUID(), missing: false };
+      }
+      if (document.querySelector<HTMLElement>("[data-sideseat-session]")?.dataset.sideseatSession !== user.webSessionId) {
+        closeStaleWorkspace();
+        return;
+      }
+      rememberImport(attempts, attempt.signature, attempt.key);
+      const receipt = await webRequest<EventReceipt>(
+        attempt.path, attempt.method, attempt.body, request.signal, attempt.key, { replayOnly },
+      );
+      if (request.signal.aborted) return;
+      const confirmed = attempt.method === "POST" ? receipt.count === 1
+        : attempt.method === "DELETE" ? Number.isSafeInteger(receipt.deleted) && (receipt.deleted ?? 0) > 0
+        : !!receipt.id && receipt.scope === scope && receipt.deleted === 0 &&
+          ((receipt.created === 1 && receipt.updated === 0) ||
+            (receipt.updated === 1 && (receipt.created === 0 || receipt.created === 1)));
+      if (!confirmed) throw new Error("Incomplete event receipt");
+      rememberImport(attempts, attempt.signature);
+      refreshWebData();
+      saved();
+      close();
+    } catch (cause) {
+      if (request.signal.aborted) return;
+      if (!attempt) { setError(messageOf(cause)); return; }
+      if (cause instanceof WebApiError) {
+        if (cause.status === 401) { closeStaleWorkspace(); return; }
+        if (replayOnly && cause.status === 404 && cause.code === "NOT_FOUND" &&
+            cause.field === "Idempotency-Key" && cause.retryable === false) {
+          setPending({ ...attempt, missing: true });
+          setError("未找到上次" + action + "的回执。请先核对日历，再决定是否重新" + action + "。");
+          saved();
+          return;
         }
-      } finally {
+        // Only a definitive rejection can release this exact draft for editing.
+        const conflict = cause.status === 409 && cause.code === "STATE_CONFLICT";
+        if (!replayOnly && (conflict || cause.status === 404 || cause.status === 422 || (!retry && cause.status === 429))) {
+          rememberImport(attempts, attempt.signature);
+          setPending(null);
+          setDeleting(false);
+          const match = conflict && write.path.endsWith("&exceptions=review")
+            ? cause.field?.match(/^exceptions\.([a-f0-9]{64})$/) : null;
+          if (match) {
+            const detach = { ...write, path: path + "&exceptions=detach&revision=" + match[1] };
+            setReview({ message: messageOf(cause), confirm: () => void send(detach) });
+          } else if (cause.status === 404 || cause.field === "editRevision") {
+            setError(cause.status === 404 ? "日程已不存在，请关闭后查看最新日历。" : messageOf(cause));
+            saved();
+          } else if (cause.field === "withUserIds") {
+            setError("有联系人已失效，请核对「一起的人」后再保存。");
+            saved();
+          } else {
+            setError(cause.status === 429 ? "操作过于频繁，请稍后重试。" : messageOf(cause));
+          }
+          return;
+        }
+      }
+      setPending({ ...attempt, missing: false });
+      setError("未能确认" + action + "结果，请先核对。核对时不会修改日历。");
+    } finally {
+      if (!request.signal.aborted) {
+        current.current = null;
         setBusy(false);
       }
     }
-    await apply();
+  }
+
+  function submit(formEvent: FormEvent<HTMLFormElement>) {
+    formEvent.preventDefault();
+    if (busy || review || pending || deleting) return;
+    if (focusClockGap(formEvent.currentTarget)) { setError(""); return; }
+    const form = new FormData(formEvent.currentTarget);
+    const oneOccurrence = event && event.repeatRule !== "NONE" && scope === "this";
+    if (oneOccurrence && (repeat !== event.repeatRule || until !== originalUntil)) {
+      setError("修改重复规则或截止日期，请选择「这次及之后」或「整个系列」。");
+      return;
+    }
+    try {
+      // A single occurrence has no repeat end of its own. It may be moved
+      // beyond the master's last date without extending the whole series.
+      const rule = oneOccurrence ? "NONE" : repeat;
+      const value = (field: string) => String(form.get(field) ?? "").trim();
+      const title = value("title");
+      if (!title) throw new Error("请填写日程名称。");
+      const body = {
+        title,
+        location: value("location"),
+        note: value("note"),
+        ...resolveZonedRange(form, zone, event),
+        repeat: rule,
+        repeatUntil: rule === "NONE" || !until ? ""
+          : event?.repeatUntilISO && originalUntil === until ? event.repeatUntilISO
+          : fromZonedTime(until + "T23:59:59", zone).toISOString(),
+        categoryId: form.get("category") || null,
+        withUserIds: [...companions].sort(),
+      };
+      void send({ path: path + (scope === "this" ? "" : "&exceptions=review"),
+        method: event ? "PATCH" : "POST", body });
+    } catch (cause) { setError(messageOf(cause)); }
   }
   return (
-    <Modal title={event ? event.title : "给生活，留一点时间。"} onClose={close}>
+    <Modal title={event ? event.title : "给生活，留一点时间。"} onClose={() => { if (!current.current) close(); }}>
       {planLink ? (
         <>
           <p className="sw-muted">
@@ -158,109 +250,120 @@ function EventForm({
           这是课程安排，请在「我 → 我的课程」中管理课表。
         </p>
       ) : (
-        <form onSubmit={(formEvent) => void submit(formEvent)}
+        <form onSubmit={submit}
           onChange={() => { setReview(null); setDeleting(false); setError(""); }}>
-          <Field label="日程名称">
-            <input
-              name="title"
-              defaultValue={event?.title ?? ""}
-              maxLength={120}
-              required
-              autoFocus
-              placeholder="例如：和朋友去图书馆"
-            />
-          </Field>
-          <ZonedTimeRange zone={zone} original={event} defaults={{
-            start: event ? zonedInput(event.startISO) : `${day}T10:00`,
-            end: event ? zonedInput(event.endISO) : `${day}T11:00`,
-          }} />
-          <Field label="地点">
-            <input
-              name="location"
-              defaultValue={event?.location ?? ""}
-              maxLength={120}
-              placeholder="在哪里见？"
-            />
-          </Field>
-          <div className="sw-form-row">
-            <Field label="日历分类">
-              <select name="category" defaultValue={event?.categoryId ?? ""}>
-                <option value="">默认日历</option>
-                {payload.initialCalendarCategories.map((category) => (
-                  <option value={category.id} key={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            <Field label="重复">
-              <select
-                value={repeat}
-                onChange={(formEvent) =>
-                  setRepeat(formEvent.target.value as typeof repeat)
-                }
-              >
-                {Object.entries(repeatNames).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          {repeat !== "NONE" ? (
-            <Field label="重复截止日期（留空则持续）">
+          <fieldset disabled={busy || !!pending} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
+            <Field label="日程名称">
               <input
-                type="date"
-                name="until"
-                defaultValue={
-                  event?.repeatUntilISO ? dayID(event.repeatUntilISO) : ""
-                }
+                name="title"
+                defaultValue={event?.title ?? ""}
+                maxLength={120}
+                required
+                autoFocus
+                placeholder="例如：和朋友去图书馆"
               />
             </Field>
-          ) : null}
-          {event && event.repeatRule !== "NONE" ? (
-            <Field label="此次修改范围">
-              <select
-                value={scope}
-                onChange={(formEvent) => setScope(formEvent.target.value)}
-              >
-                <option value="this">仅这一次</option>
-                <option value="future">这次及之后</option>
-                <option value="all">整个系列</option>
-              </select>
+            <ZonedTimeRange zone={zone} original={event} defaults={{
+              start: event ? zonedInput(event.startISO) : `${day}T10:00`,
+              end: event ? zonedInput(event.endISO) : `${day}T11:00`,
+            }} />
+            <Field label="地点">
+              <input
+                name="location"
+                defaultValue={event?.location ?? ""}
+                maxLength={120}
+                placeholder="在哪里见？"
+              />
             </Field>
-          ) : null}
-          <Field label="备注">
-            <textarea
-              name="note"
-              defaultValue={event?.note ?? ""}
-              maxLength={500}
-            />
-          </Field>
-          {payload.companionOptions.length ? (
-            <details>
-              <summary className="sw-muted">
-                一起的人（仅自己可见，不发送邀请或通知）
-              </summary>
-              {payload.companionOptions.map((person) => (
-                <label className="sw-check" key={person.id}>
-                  <input
-                    type="checkbox"
-                    checked={companions.includes(person.id)}
-                    onChange={(formEvent) =>
-                      setCompanions((ids) =>
-                        formEvent.target.checked
-                          ? [...ids, person.id]
-                          : ids.filter((id) => id !== person.id),
-                      )
-                    }
-                  />
-                  {person.name}
-                </label>
-              ))}
-            </details>
-          ) : null}
+            <div className="sw-form-row">
+              <Field label="日历分类">
+                <select name="category" defaultValue={event?.categoryId ?? ""}>
+                  <option value="">默认日历</option>
+                  {payload.initialCalendarCategories.map((category) => (
+                    <option value={category.id} key={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="重复">
+                <select
+                  value={repeat}
+                  onChange={(formEvent) =>
+                    setRepeat(formEvent.target.value as typeof repeat)
+                  }
+                >
+                  {Object.entries(repeatNames).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            {repeat !== "NONE" ? (
+              <Field label="重复截止日期（留空则持续）">
+                <input
+                  type="date"
+                  name="until"
+                  value={until}
+                  onChange={formEvent => setUntil(formEvent.currentTarget.value)}
+                />
+              </Field>
+            ) : null}
+            {event && event.repeatRule !== "NONE" ? (
+              <Field label="此次修改范围">
+                <select
+                  value={scope}
+                  onChange={(formEvent) => setScope(formEvent.target.value)}
+                >
+                  <option value="this">仅这一次</option>
+                  <option value="future">这次及之后</option>
+                  <option value="all">整个系列</option>
+                </select>
+              </Field>
+            ) : null}
+            <Field label="备注">
+              <textarea
+                name="note"
+                defaultValue={event?.note ?? ""}
+                maxLength={500}
+              />
+            </Field>
+            {payload.companionOptions.length || originalContacts.length || companions.length ? (
+              <details>
+                <summary className="sw-muted">
+                  一起的人（仅自己可见，不发送邀请或通知）
+                </summary>
+                {originalContacts.filter(row => !row.userId).map((row, i) => (
+                  <p key={i} className="sw-muted">{row.name}（原有备注，保留）</p>
+                ))}
+                {unavailable.map(id => (
+                  <label key={id} className="sw-check">
+                    <input type="checkbox" checked
+                      onChange={() => setCompanions(ids => ids.filter(value => value !== id))} />
+                    {selectedNames[id]}（已失效，取消勾选可移除）
+                  </label>
+                ))}
+                {payload.companionOptions.map((person) => (
+                  <label className="sw-check" key={person.id}>
+                    <input
+                      type="checkbox"
+                      checked={companions.includes(person.id)}
+                      disabled={companions.length >= 8 && !companions.includes(person.id)}
+                      onChange={(formEvent) => {
+                        const checked = formEvent.currentTarget.checked;
+                        if (checked) setSelectedNames(names => ({ ...names, [person.id]: person.name }));
+                        setCompanions(ids => checked ? [...ids, person.id] : ids.filter(id => id !== person.id));
+                      }}
+                    />
+                    <span style={{ overflowWrap: "anywhere" }}>{person.name}{person.username && " @" + person.username}</span>
+                  </label>
+                ))}
+                {companions.length >= 8 && <p className="sw-muted">最多选择 8 位联系人，请先移除一位再添加。</p>}
+              </details>
+            ) : null}
+          </fieldset>
           <ErrorNotice message={error} />
           {review ? (
             <div role="alert">
@@ -272,7 +375,7 @@ function EventForm({
                 </button>
               </div>
             </div>
-          ) : deleting ? (
+          ) : deleting && !pending ? (
             <div className="sw-error">
               <span>
                 确定删除
@@ -283,49 +386,39 @@ function EventForm({
                     : "这次日程"}
                 ？
               </span>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await webRequest(
-                      `/api/v1/calendar/events/${encodeURIComponent(event!.id)}?scope=${scope}`,
-                      "DELETE",
-                    );
-                    saved();
-                    refreshWebData();
-                    close();
-                  } catch (cause) {
-                    setError(messageOf(cause));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
+              <button type="button" disabled={busy} onClick={() => void send({ path, method: "DELETE" })}>
                 确认删除
               </button>
             </div>
           ) : null}
-          <div className="sw-form-actions">
-            {event ? (
+          <div className="sw-form-actions" style={{ flexWrap: "wrap" }}>
+            {event && !pending ? (
               <button
                 className="sw-button sw-danger"
                 type="button"
                 disabled={busy || !!review}
-                onClick={() => setDeleting(true)}
+                onClick={() => { setError(""); setDeleting(!deleting); }}
               >
                 <X size={14} />
-                删除
+                {deleting ? "返回编辑" : "删除"}
               </button>
             ) : null}
-            <button className="sw-button" type="button" onClick={close}>
+            <button className="sw-button" type="button" disabled={busy} onClick={close}>
               取消
             </button>
-            <button className="sw-button sw-primary" disabled={busy || !!review}>
-              {busy ? "保存中…" : "保存日程"}
-              <Check size={15} />
-            </button>
+            {pending ? (
+              <button className="sw-button sw-primary" type="button" disabled={busy}
+                onClick={() => void send(pending, pending)}>
+                {busy ? "处理中…" : pending.method === "DELETE"
+                  ? pending.missing ? "确认重新删除" : "核对删除结果"
+                  : pending.missing ? "确认重新保存" : "核对保存结果"}
+              </button>
+            ) : !deleting ? (
+              <button className="sw-button sw-primary" disabled={busy || !!review}>
+                {busy ? "保存中…" : "保存日程"}
+                <Check size={15} />
+              </button>
+            ) : null}
           </div>
         </form>
       )}
@@ -955,6 +1048,7 @@ export function CalendarPage() {
         </button>
         <button
           className="sw-button sw-primary"
+          disabled={!schedule.data}
           onClick={() => setEditing(true)}
         >
           <Plus size={16} />
@@ -1032,6 +1126,7 @@ export function CalendarPage() {
                         className={`sw-day-number ${key === dayID(new Date()) ? "is-today" : ""}`}
                         onClick={() => selectDate(day)}
                         onDoubleClick={() => {
+                          if (!schedule.data) return;
                           setSelectedDay(key);
                           setEditing(true);
                         }}
@@ -1249,12 +1344,15 @@ export function CalendarPage() {
               <button
                 className="sw-icon-button"
                 aria-label="在所选日期添加日程"
+                disabled={!schedule.data}
                 onClick={() => setEditing(true)}
               >
                 <Plus size={17} />
               </button>
             </div>
-            {dayEvents(selectedDay).length ? (
+            {!schedule.data ? (
+              <p className="sw-muted">{schedule.loading ? "正在加载日历…" : "暂无日历数据，请重试。"}</p>
+            ) : dayEvents(selectedDay).length ? (
               dayEvents(selectedDay).map((event) => (
                 <button
                   className="sw-day-agenda"
@@ -1300,6 +1398,7 @@ export function CalendarPage() {
       </div>
       {editing && schedule.data ? (
         <EventForm
+          attempts={importAttempts}
           event={editing === true ? undefined : editing}
           day={selectedDay}
           payload={schedule.data}

@@ -355,6 +355,30 @@ test.describe.serial("API v1 Calendar events", () => {
     expect((await conflict.json()).error.code).toBe("IDEMPOTENCY_CONFLICT");
   });
 
+  test("UC07.4 checking an earlier login's event receipt cannot create a copy or disclose the write", async ({ request }) => {
+    const key = "calendar-companion-check-" + TEST_RUN;
+    const url = "/api/v1/calendar/events";
+    const data = eventBody({ title: TEST_TITLE + " private", categoryId: null });
+    const headers = { Authorization: "Bearer " + await accessToken(request), "Idempotency-Key": key };
+    const created = await request.post(url, { headers, data });
+    expect(created.status()).toBe(201);
+    const receipt = { ...headers, "Idempotency-Replay-Only": "true" };
+    const other = await request.post(url, {
+      headers: { ...receipt, Authorization: "Bearer " + await peerAccessToken(request) }, data,
+    });
+    expect(other.status()).toBe(404);
+    expect((await other.json()).error).toMatchObject({
+      code: "NOT_FOUND", field: "Idempotency-Key", retryable: false,
+    });
+    const original = await request.post(url, { headers: receipt, data });
+    expect(original.status()).toBe(201);
+    expect(original.headers()["idempotency-replayed"]).toBe("true");
+    const records = await prisma.calendarEntry.findMany({
+      where: { userId: { in: [userId, peerId] }, title: data.title }, select: { userId: true },
+    });
+    expect(records).toEqual([{ userId }]);
+  });
+
   test("rejects categories that do not belong to the user", async ({ request }) => {
     const token = await accessToken(request);
     const response = await request.post("/api/v1/calendar/events", {

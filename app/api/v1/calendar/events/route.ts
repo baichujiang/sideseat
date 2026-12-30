@@ -1,20 +1,13 @@
-import { Prisma } from "@prisma/client";
-
 import { requireV1User } from "@/lib/api/v1/auth";
-import { parseV1Json, v1Error, v1Success } from "@/lib/api/v1/http";
-import {
-  claimIdempotency,
-  completeIdempotency,
-  hashIdempotencyRequest,
-  readIdempotencyKey,
-} from "@/lib/api/v1/idempotency";
+import { parseV1Json, v1Error } from "@/lib/api/v1/http";
+import { readIdempotencyKey } from "@/lib/api/v1/idempotency";
+import { runTransactionalV1Mutation } from "@/lib/api/v1/transactional-mutation";
 import {
   consumeV1RateLimit,
   rateLimitHeaders,
   rateLimitSubject,
 } from "@/lib/api/v1/rate-limit";
 import { createCalendarEventForUser } from "@/lib/calendar/create-calendar-event";
-import { prisma } from "@/lib/db/prisma";
 import { calendarEventSchema, type CalendarEventInput } from "@/lib/validators/calendar";
 
 export const dynamic = "force-dynamic";
@@ -39,9 +32,14 @@ export async function POST(request: Request) {
   if (!parsed.ok) return parsed.response;
   const values = parsed.data as CalendarEventInput;
 
+  const check = request.headers.get("Idempotency-Replay-Only");
+  if (check !== null && check !== "true") {
+    return v1Error(request, { code: "INVALID_REQUEST", field: "Idempotency-Replay-Only",
+      message: "Only true is valid for Idempotency-Replay-Only.", status: 422 });
+  }
   try {
     const rateLimit = await consumeV1RateLimit({
-      scope: "native-calendar-write",
+      scope: check ? "native-calendar-create-check" : "native-calendar-write",
       subject: rateLimitSubject(auth.user.id),
       limit: WRITE_LIMIT,
       windowMs: WRITE_WINDOW_MS,
@@ -56,49 +54,11 @@ export async function POST(request: Request) {
       });
     }
 
-    const result = await prisma.$transaction(async (tx) => {
-      await tx.apiIdempotencyRecord.deleteMany({ where: { expiresAt: { lt: new Date() } } });
-      const claim = await claimIdempotency(tx, {
-        scope: "native-calendar-event-create",
-        actorId: auth.user.id,
-        key: idempotencyKey,
-        requestHash: hashIdempotencyRequest(values),
-      });
-      if (claim.kind !== "owner") return claim;
-
-      const count = await createCalendarEventForUser(auth.user, values, tx);
-      const body = { count };
-      await completeIdempotency(tx, claim, {
-        status: 201,
-        body: body as Prisma.InputJsonValue,
-      });
-      return { kind: "created", body } as const;
+    return await runTransactionalV1Mutation({
+      request, actorId: auth.user.id, scope: "native-calendar-event-create",
+      requestBody: values, status: 201, replayOnly: check === "true",
+      execute: async tx => ({ count: await createCalendarEventForUser(auth.user, values, tx) }),
     });
-
-    if (result.kind === "conflict") {
-      return v1Error(request, {
-        code: "IDEMPOTENCY_CONFLICT",
-        message: "This Idempotency-Key was already used for another request.",
-        status: 409,
-      });
-    }
-    if (result.kind === "in_progress") {
-      return v1Error(request, {
-        code: "REQUEST_IN_PROGRESS",
-        message: "The matching request is still being processed.",
-        status: 409,
-        retryable: true,
-        headers: { "Retry-After": "1" },
-      });
-    }
-    if (result.kind === "replay") {
-      return v1Success(result.body, {
-        request,
-        status: result.status,
-        headers: { "Idempotency-Replayed": "true" },
-      });
-    }
-    return v1Success(result.body, { request, status: 201 });
   } catch (cause) {
     if (cause instanceof Error && cause.message === "INVALID_COMPANIONS") {
       return v1Error(request, {

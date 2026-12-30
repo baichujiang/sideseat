@@ -114,6 +114,7 @@ export async function loadHomeSchedulePayload(args: {
     return {
       id: other.id,
       name: other.nickname ?? other.username,
+      username: other.username,
       avatarUrl: other.avatarUrl,
     };
   });

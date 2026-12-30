@@ -1983,6 +1983,16 @@
         ],
         "parameters": [
           {
+            "name": "Idempotency-Replay-Only",
+            "in": "header",
+            "required": false,
+            "description": "Check the original event receipt without creating, changing or deleting any events. A missing or expired receipt returns 404.",
+            "schema": {
+              "type": "string",
+              "enum": ["true"]
+            }
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": true,
@@ -2015,6 +2025,9 @@
             }
           },
           "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
             "$ref": "#/components/responses/Error"
           },
           "409": {
@@ -3418,6 +3431,16 @@
             }
           },
           {
+            "name": "Idempotency-Replay-Only",
+            "in": "header",
+            "required": false,
+            "description": "Check the original event receipt without creating, changing or deleting any events. A missing or expired receipt returns 404.",
+            "schema": {
+              "type": "string",
+              "enum": ["true"]
+            }
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": true,
@@ -3524,6 +3547,26 @@
                 "all"
               ],
               "default": "this"
+            }
+          },
+          {
+            "name": "editRevision",
+            "in": "query",
+            "required": false,
+            "description": "Echo the revision shown when the editor opened. A stale version returns 409. Reopen the event before deleting.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          {
+            "name": "Idempotency-Replay-Only",
+            "in": "header",
+            "required": false,
+            "description": "Check the original event receipt without creating, changing or deleting any events. A missing or expired receipt returns 404.",
+            "schema": {
+              "type": "string",
+              "enum": ["true"]
             }
           },
           {
@@ -20751,6 +20794,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "username": {
+            "type": "string",
+            "description": "Account handle for distinguishing active contacts with the same display name."
           },
           "avatarUrl": {
             "type": [

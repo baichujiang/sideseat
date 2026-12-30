@@ -1,4 +1,3 @@
-import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { requireV1User } from "@/lib/api/v1/auth";
@@ -12,15 +11,10 @@ import {
   type CalendarUpdateScope,
   updateCalendarEventForUser,
 } from "@/lib/api/v1/calendar-event-service";
-import { parseV1Json, v1Error, v1Success } from "@/lib/api/v1/http";
-import {
-  claimIdempotency,
-  completeIdempotency,
-  hashIdempotencyRequest,
-  readIdempotencyKey,
-} from "@/lib/api/v1/idempotency";
+import { parseV1Json, v1Error } from "@/lib/api/v1/http";
+import { readIdempotencyKey } from "@/lib/api/v1/idempotency";
+import { runTransactionalV1Mutation } from "@/lib/api/v1/transactional-mutation";
 import { parseCalendarOccurrenceId } from "@/lib/calendar/calendar-occurrence-id";
-import { prisma } from "@/lib/db/prisma";
 import { calendarEventSchema, type CalendarEventInput } from "@/lib/validators/calendar";
 
 export const dynamic = "force-dynamic";
@@ -40,35 +34,7 @@ function missingIdempotencyKey(request: Request) {
   });
 }
 
-function claimResponse(
-  request: Request,
-  claim:
-    | { kind: "conflict" }
-    | { kind: "in_progress" }
-    | { kind: "replay"; status: number; body: Prisma.JsonValue },
-) {
-  if (claim.kind === "conflict") {
-    return v1Error(request, {
-      code: "IDEMPOTENCY_CONFLICT",
-      message: "This Idempotency-Key was already used for another request.",
-      status: 409,
-    });
-  }
-  if (claim.kind === "in_progress") {
-    return v1Error(request, {
-      code: "REQUEST_IN_PROGRESS",
-      message: "The matching request is still being processed.",
-      status: 409,
-      retryable: true,
-      headers: { "Retry-After": "1" },
-    });
-  }
-  return v1Success(claim.body, {
-    request,
-    status: claim.status,
-    headers: { "Idempotency-Replayed": "true" },
-  });
-}
+class MissingCalendarEvent extends Error {}
 
 export async function PATCH(
   request: Request,
@@ -87,6 +53,11 @@ export async function PATCH(
   }
   const idempotencyKey = readIdempotencyKey(request);
   if (!idempotencyKey) return missingIdempotencyKey(request);
+  const check = request.headers.get("Idempotency-Replay-Only");
+  if (check !== null && check !== "true") {
+    return v1Error(request, { code: "INVALID_REQUEST", field: "Idempotency-Replay-Only",
+      message: "Only true is valid for Idempotency-Replay-Only.", status: 422 });
+  }
   const parsed = await parseV1Json(request, calendarEventSchema);
   if (!parsed.ok) return parsed.response;
   const values = parsed.data as CalendarEventInput;
@@ -122,45 +93,23 @@ export async function PATCH(
   }
 
   try {
-    const result = await prisma.$transaction(async (tx) => {
-      const claim = await claimIdempotency(tx, {
-        scope: `native-calendar-event-update:${eventId}`,
-        actorId: auth.user.id,
-        key: idempotencyKey,
-        requestHash: hashIdempotencyRequest({
-          values, scope, ...(exceptions && { exceptions }), ...(editRevision && { editRevision }),
-        }),
-      });
-      if (claim.kind !== "owner") return claim;
-      const updated = await updateCalendarEventForUser(tx, {
-        eventId,
-        userId: auth.user.id,
-        values,
-        scope,
-        editRevision,
-        exceptions,
-      });
-      if (!updated) {
-        await tx.apiIdempotencyRecord.delete({ where: { id: claim.recordId } });
-        return { kind: "not_found" } as const;
-      }
-      const body = updated;
-      await completeIdempotency(tx, claim, {
-        status: 200,
-        body: body as Prisma.InputJsonValue,
-      });
-      return { kind: "updated", body } as const;
+    return await runTransactionalV1Mutation({
+      request, actorId: auth.user.id, scope: `native-calendar-event-update:${eventId}`,
+      requestBody: { values, scope, ...(exceptions && { exceptions }), ...(editRevision && { editRevision }) },
+      status: 200, replayOnly: check === "true",
+      execute: async tx => {
+        const result = await updateCalendarEventForUser(tx, {
+          eventId, userId: auth.user.id, values, exceptions, scope, editRevision,
+        });
+        // A missing event must roll back the claim. It is distinct from a missing receipt.
+        if (!result) throw new MissingCalendarEvent();
+        return result;
+      },
     });
-    if (result.kind === "not_found") {
-      return v1Error(request, {
-        code: "NOT_FOUND",
-        message: "The calendar event was not found.",
-        status: 404,
-      });
-    }
-    if (result.kind !== "updated") return claimResponse(request, result);
-    return v1Success(result.body, { request });
   } catch (cause) {
+    if (cause instanceof MissingCalendarEvent) {
+      return v1Error(request, { code: "NOT_FOUND", message: "The calendar event was not found.", status: 404 });
+    }
     if (cause instanceof CalendarSeriesConflict) {
       return v1Error(request, { status: 409, code: "STATE_CONFLICT",
         field: cause.review ? "exceptions." + cause.review.revision : cause.stale ? "editRevision" : "repeat",
@@ -209,6 +158,11 @@ export async function DELETE(
   }
   const idempotencyKey = readIdempotencyKey(request);
   if (!idempotencyKey) return missingIdempotencyKey(request);
+  const check = request.headers.get("Idempotency-Replay-Only");
+  if (check !== null && check !== "true") {
+    return v1Error(request, { code: "INVALID_REQUEST", field: "Idempotency-Replay-Only",
+      message: "Only true is valid for Idempotency-Replay-Only.", status: 422 });
+  }
   const rawScope = new URL(request.url).searchParams.get("scope") ?? "this";
   const parsedScope = mutationScopeSchema.safeParse(rawScope);
   if (!parsedScope.success) {
@@ -220,43 +174,32 @@ export async function DELETE(
     });
   }
   const scope: CalendarDeleteScope = parsedScope.data;
+  const editRevision = new URL(request.url).searchParams.get("editRevision") ?? undefined;
+  if (editRevision !== undefined && !/^[a-f0-9]{64}$/.test(editRevision)) {
+    return v1Error(request, { status: 422, code: "INVALID_REQUEST", field: "editRevision",
+      message: "Use the edit revision of the event you opened." });
+  }
 
   try {
-    const result = await prisma.$transaction(async (tx) => {
-      const claim = await claimIdempotency(tx, {
-        scope: `native-calendar-event-delete:${eventId}`,
-        actorId: auth.user.id,
-        key: idempotencyKey,
-        requestHash: hashIdempotencyRequest({ eventId, scope }),
-      });
-      if (claim.kind !== "owner") return claim;
-      const deleted = await deleteCalendarEventForUser(tx, {
-        eventId,
-        userId: auth.user.id,
-        scope,
-      });
-      if (!deleted) {
-        await tx.apiIdempotencyRecord.delete({ where: { id: claim.recordId } });
-        return { kind: "not_found" } as const;
-      }
-      await completeIdempotency(tx, claim, {
-        status: 200,
-        body: deleted as Prisma.InputJsonValue,
-      });
-      return { kind: "deleted", body: deleted } as const;
+    return await runTransactionalV1Mutation({
+      request, actorId: auth.user.id, scope: `native-calendar-event-delete:${eventId}`,
+      requestBody: { eventId, scope, ...(editRevision && { editRevision }) },
+      status: 200, replayOnly: check === "true",
+      execute: async tx => {
+        const result = await deleteCalendarEventForUser(tx, {
+          eventId, userId: auth.user.id, scope, editRevision,
+        });
+        // A missing event must roll back the claim. It is distinct from a missing receipt.
+        if (!result) throw new MissingCalendarEvent();
+        return result;
+      },
     });
-    if (result.kind === "not_found") {
-      return v1Error(request, {
-        code: "NOT_FOUND",
-        message: "The calendar event was not found.",
-        status: 404,
-      });
-    }
-    if (result.kind !== "deleted") return claimResponse(request, result);
-    return v1Success(result.body, { request });
   } catch (cause) {
+    if (cause instanceof MissingCalendarEvent) {
+      return v1Error(request, { code: "NOT_FOUND", message: "The calendar event was not found.", status: 404 });
+    }
     if (cause instanceof CalendarSeriesConflict) {
-      return v1Error(request, { status: 409, code: "STATE_CONFLICT", field: "repeat",
+      return v1Error(request, { status: 409, code: "STATE_CONFLICT", field: cause.stale ? "editRevision" : "repeat",
         message: cause.description(request.headers.get("Accept-Language")) });
     }
     console.error("DELETE /api/v1/calendar/events/[eventId]", cause);

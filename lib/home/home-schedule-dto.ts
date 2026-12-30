@@ -60,6 +60,7 @@ export type HomeCalendarCategory = {
 export type HomeCompanionOption = {
   id: string;
   name: string;
+  username?: string;
   avatarUrl: string | null;
 };
 

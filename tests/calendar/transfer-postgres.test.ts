@@ -108,10 +108,103 @@ async function setup(t: TestContext) {
   const batchReceipts = () => db.apiIdempotencyRecord.findMany({
     where: { owner: { userId }, scope: "native-calendar-event-batch-create" },
   });
-  return { db, userId, users, send, count, receipts, download, fault, batch, batchReceipts };
+  const event = async (method: "POST" | "PATCH" | "DELETE", key: string, {
+    id = "", body, check, query = "",
+  }: { id?: string; body?: unknown; check?: string; query?: string } = {}) => {
+    const h = new Headers(headers);
+    h.set("Content-Type", "application/json");
+    h.set("Idempotency-Key", key);
+    if (check !== undefined) h.set("Idempotency-Replay-Only", check);
+    const request = new Request(api + "events" + (id ? "/" + id : "") + query, {
+      method, headers: h, body: JSON.stringify(body),
+    });
+    if (method === "POST") return (await import("../../app/api/v1/calendar/events/route")).POST(request);
+    const route = await import("../../app/api/v1/calendar/events/[eventId]/route");
+    return route[method](request, { params: Promise.resolve({ eventId: id }) });
+  };
+  const home = async () => {
+    const route = await import("../../app/api/v1/home/schedule/route");
+    const request = new Request("http://localhost/api/v1/home/schedule?windowStart=2027-02-01&windowEnd=2027-03-01", { headers });
+    const response = await route.GET(request);
+    assert.equal(response.status, 200);
+    return (await response.json()).data;
+  };
+  return { db, userId, users, send, count, receipts, download, fault, batch, batchReceipts, event, home };
 }
 
 const draft = { title: "Study lab", startAt: "2027-02-11T09:00:00Z", endAt: "2027-02-11T10:00:00Z" };
+
+for (const method of ["POST", "PATCH", "DELETE"] as const) {
+  test("UC07.4 " + method + " distinguishes missing, malformed, completed and expired receipts without an extra write", options, async t => {
+    const { db, userId, count, event } = await setup(t);
+    const key = randomUUID();
+    const id = method === "POST" ? undefined : (await db.calendarEntry.create({ data: {
+      userId, ...draft, title: "Private study",
+    } })).id;
+    const params = { id, body: method === "DELETE" ? undefined : draft };
+    const lookup = (check: string) => event(method, key, { ...params, check });
+    const missing = await lookup("true");
+    assert.equal(missing.status, 404);
+    assert.deepEqual((await missing.json()).error.field, "Idempotency-Key");
+    for (const header of ["false", "", "1"]) assert.equal((await lookup(header)).status, 422);
+    assert.equal(await count(), id ? 1 : 0);
+    assert.equal(await db.apiIdempotencyRecord.count({ where: { owner: { userId } } }), 0);
+    const first = await event(method, key, params);
+    assert.equal(first.status, method === "POST" ? 201 : 200);
+    const result = (await first.json()).data;
+    const replay = await lookup("true");
+    assert.equal(replay.headers.get("Idempotency-Replayed"), "true");
+    assert.equal(replay.status, first.status);
+    assert.deepEqual((await replay.json()).data, result);
+    const mismatch = await event(method, key, method === "DELETE"
+      ? { id, query: "?scope=all", check: "true" }
+      : { id, body: { ...draft, note: "Different note" }, check: "true" });
+    assert.equal(mismatch.status, 409);
+    const record = await db.apiIdempotencyRecord.findFirstOrThrow({ where: { owner: { userId } } });
+    await db.apiIdempotencyRecord.update({ where: { id: record.id }, data: { expiresAt: new Date(1) } });
+    assert.equal((await lookup("true")).status, 404);
+    assert.equal(await count(), method === "DELETE" ? 0 : 1);
+    assert.equal(await db.apiIdempotencyRecord.count({ where: { owner: { userId } } }), 1);
+  });
+}
+
+test("UC07.4 equal names remain distinguishable and a stale device cannot delete after a companion-only edit", options, async t => {
+  const { db, userId, users, event, home, count } = await setup(t);
+  const peers = [];
+  for (const active of [true, true, false]) {
+    const peer = await db.user.create({ data: {
+      username: "qa_" + randomUUID().slice(0, 10), nickname: "Kai", hashedPassword: "unused",
+    } });
+    users.push(peer.id);
+    if (active) {
+      await db.connection.create({ data: { userAId: peer.id, userBId: userId } });
+      peers.push(peer);
+    }
+  }
+  const { companionOptions } = await home();
+  assert.equal(companionOptions.length, 2);
+  for (const peer of peers) assert.deepEqual(companionOptions.find((c: { id: string }) => c.id === peer.id),
+    { id: peer.id, username: peer.username, name: "Kai", avatarUrl: peer.avatarUrl });
+  const body = { ...draft, withUserIds: [peers[0].id] };
+  assert.equal((await event("POST", randomUUID(), { body })).status, 201);
+  const [old] = (await home()).studyEntries;
+  const id = old.id, query = "?editRevision=" + old.editRevision;
+  assert.equal((await event("PATCH", randomUUID(), { id, body: { ...draft, withUserIds: [peers[1].id] }, query })).status, 200);
+  const [current] = (await home()).studyEntries;
+  assert.notEqual(current.editRevision, old.editRevision);
+  assert.deepEqual(current.eventParticipants, [{ userId: peers[1].id, name: "Kai" }]);
+  const stale = await event("DELETE", randomUUID(), { id, query });
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).error.field, "editRevision");
+  assert.equal((await event("DELETE", randomUUID(), { id, query: "?editRevision=bad" })).status, 422);
+  assert.equal(await count(), 1);
+  const key = randomUUID();
+  const fresh = { id, query: "?editRevision=" + current.editRevision };
+  assert.equal((await event("DELETE", key, fresh)).status, 200);
+  assert.equal((await event("DELETE", key, { id, query, check: "true" })).status, 409);
+  assert.equal((await event("DELETE", key, { ...fresh, check: "true" })).headers.get("Idempotency-Replayed"), "true");
+  assert.equal(await count(), 0);
+});
 
 test("UC07.5 a missing or malformed receipt check cannot silently submit the drafts", options, async t => {
   const { batch, batchReceipts, count } = await setup(t);
