@@ -1,0 +1,687 @@
+{
+  "scope": [
+    "UC14.8",
+    "UC14.9"
+  ],
+  "source": {
+    "Avatar": "2f6ed4c687f5506c4fb76a75d6200b4feb395e1e",
+    "AvatarIOS": "164afdd50a03ac1b1b6a35285d0845dfd374dafc"
+  },
+  "checkedUTC": "2026-12-30T05:28:51+00:00",
+  "backend": {
+    "files": [
+      "tests/time-polls/*.test.ts",
+      "tests/v2/opportunity-message-requests-postgres.test.ts",
+      "tests/v2/weekly-intent-atomic-postgres.test.ts",
+      "tests/v2/plan-feedback-atomic-postgres.test.ts",
+      "tests/v2/opportunity-interaction-atomic-postgres.test.ts",
+      "tests/v2/direct-plan-atomic-postgres.test.ts",
+      "tests/feedback/feedback-atomic-postgres.test.ts",
+      "tests/profile/idempotency-owner-postgres.test.ts",
+      "tests/v2/bl-adr001-plan-safety-contract.test.ts",
+      "tests/v2/bl-adr001-plan-safety-postgres.test.ts",
+      "tests/v2/mutual-opportunity-plan-closure-postgres.test.ts",
+      "tests/auth/push-and-blocks-postgres.test.ts",
+      "tests/auth/native-push-retention-postgres.test.ts",
+      "tests/auth/web-push-session-postgres.test.ts",
+      "tests/chat/contact-exchange-state.test.ts",
+      "tests/v2/poll-contact-replay-postgres.test.ts",
+      "tests/v2/poll-create-replay-postgres.test.ts",
+      "tests/v2/idempotency-timezone-postgres.test.ts",
+      "tests/media/*.test.ts",
+      "tests/profile/appearance.test.ts",
+      "tests/profile/appearance-postgres.test.ts",
+      "tests/profile/native-mvp-readiness.test.ts",
+      "tests/profile/school-change.test.ts",
+      "tests/profile/system-avatars.test.ts",
+      "tests/profile/username-change-policy.test.ts",
+      "tests/profile/avatar-replay-postgres.test.ts",
+      "tests/profile/avatar-preset-postgres.test.ts"
+    ],
+    "tests": 271,
+    "pass": 271,
+    "fail": 0,
+    "skipped": 0,
+    "cases": [
+      "UC14.8 avatar preset remains saved when immediate cleanup cannot read the committed job",
+      "UC14.8 avatar preset rolls back if the old photo cannot be queued",
+      "UC14.8 avatar preset cleans the custom photo committed just before its write lock",
+      "UC14.8 avatar preset does not claim another account's custom photo for cleanup",
+      "UC14.8 avatar preset keeps a photo still referenced by another profile field",
+      "UC14.8 avatar preset simultaneous choices queue the replaced custom photo once",
+      "UC14.8 avatar preset tolerates an already missing old photo and a repeated save",
+      "UC14.8 avatar preset replaces a legacy inline image without a storage job",
+      "UC14.8 avatar lookup cannot start an upload for a missing or expired receipt",
+      "UC14.8 a missing receipt before commit can be retried with the original key without a second file",
+      "UC14.8 avatar upload cannot overwrite a preset chosen while the upload is pending",
+      "UC14.8 avatar receipts store only uploaded media and never a profile snapshot",
+      "UC14.8 avatar duplicate requests share one upload and another image conflicts with that key",
+      "UC14.8 avatar receipt failure rolls back the profile, removes only the failed file and permits a retry",
+      "UC14.8 avatar replay with current receipt after another device edited profile",
+      "UC14.8 avatar replay with current receipt after another device replaced avatar",
+      "UC14.8 avatar replay with legacy receipt after another device edited profile",
+      "UC14.8 avatar replay with legacy receipt after another device replaced avatar"
+    ],
+    "preFixChecks": {
+      "receipt": {
+        "files": [
+          "tests/profile/avatar-replay-postgres.test.ts"
+        ],
+        "tests": 4,
+        "pass": 0,
+        "fail": 4,
+        "skipped": 0
+      },
+      "replacement": {
+        "files": [
+          "tests/profile/avatar-replay-postgres.test.ts"
+        ],
+        "tests": 1,
+        "pass": 0,
+        "fail": 1,
+        "skipped": 0
+      },
+      "readOnly": {
+        "files": [
+          "tests/profile/avatar-replay-postgres.test.ts"
+        ],
+        "tests": 1,
+        "pass": 0,
+        "fail": 1,
+        "skipped": 0
+      },
+      "preset": {
+        "files": [
+          "tests/profile/avatar-preset-postgres.test.ts"
+        ],
+        "tests": 4,
+        "pass": 0,
+        "fail": 4,
+        "skipped": 0
+      },
+      "rollback": {
+        "files": [
+          "tests/media/avatar-upload-rollback.test.ts"
+        ],
+        "tests": 10,
+        "pass": 8,
+        "fail": 2,
+        "skipped": 0
+      }
+    }
+  },
+  "singleConnectionProbe": {
+    "tests": 1,
+    "failed": 1,
+    "condition": "connection_limit=1",
+    "case": "avatar receipts store only",
+    "error": "P2028",
+    "timeoutMs": 5000,
+    "elapsedMs": 5007,
+    "status": "pending architecture decision"
+  },
+  "web": {
+    "localBuild": true,
+    "types": true,
+    "lint": true,
+    "openApi": 209,
+    "preFixChromiumFailures": 3,
+    "browsers": {
+      "Chromium": [
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 selecting the same avatar after a lost receipt replays once and keeps profile edits"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a successful avatar response updates the image even when profile reload fails"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 same-size avatars keep distinct retries across A/B/A and settings tabs"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 another device replaces the avatar and replay refreshes without overwriting it"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a lost photo cannot replace a different photo confirmed in the same editor"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a receipt expiring in transit cannot create another avatar"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a missing original upload requires an explicit new file selection"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a late commit after a missing receipt still owns the explicitly reselected upload"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a conflicting photo stays protected until the current profile can be read"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 ambiguous 404s retain the avatar key and only query the receipt"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a rejected file can be selected again with its correct type"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a 24-hour-old attempt checks the current avatar without uploading again"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 switching login cannot upload the old selection into a different profile"
+        }
+      ],
+      "WebKit": [
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 selecting the same avatar after a lost receipt replays once and keeps profile edits"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a successful avatar response updates the image even when profile reload fails"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 same-size avatars keep distinct retries across A/B/A and settings tabs"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 another device replaces the avatar and replay refreshes without overwriting it"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a lost photo cannot replace a different photo confirmed in the same editor"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a receipt expiring in transit cannot create another avatar"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a missing original upload requires an explicit new file selection"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a late commit after a missing receipt still owns the explicitly reselected upload"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a conflicting photo stays protected until the current profile can be read"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 ambiguous 404s retain the avatar key and only query the receipt"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a rejected file can be selected again with its correct type"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 a 24-hour-old attempt checks the current avatar without uploading again"
+        },
+        {
+          "file": "e2e/web-avatar-recovery.spec.ts",
+          "name": "UC14.8 switching login cannot upload the old selection into a different profile"
+        }
+      ]
+    }
+  },
+  "iOS": {
+    "preFixFailingTests": 4,
+    "simulator": {
+      "unit": {
+        "totalTestCount": 88,
+        "passedTests": 88,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 17.0",
+        "startTime": "2026-12-30T05:27:18+00:00",
+        "finishTime": "2026-12-30T05:28:39+00:00",
+        "target": "SideSeatTests",
+        "suites": [
+          "ProfileStoreTests",
+          "ProfileAppearanceTests",
+          "SessionStoreTests",
+          "PlusSubscriptionTests"
+        ]
+      },
+      "selection": {
+        "totalTestCount": 2,
+        "passedTests": 2,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T05:25:08+00:00",
+        "finishTime": "2026-12-30T05:26:31+00:00",
+        "uiTests": [
+          {
+            "test": "ProfileAppearanceUITests/testFreeCanPreviewPlusButCanSaveOnlyFreeStyles",
+            "result": "passed"
+          },
+          {
+            "test": "VisualQAScreenshotUITests/testSystemAvatarSelectionLightDarkAndLargeType",
+            "result": "passed"
+          }
+        ]
+      },
+      "retry": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T05:22:31+00:00",
+        "finishTime": "2026-12-30T05:23:01+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalProfileRecovery",
+            "result": "passed"
+          }
+        ],
+        "isolatedApi": {
+          "mode": "retry",
+          "avatar": "upload",
+          "theme": null,
+          "uploadedReceipts": 1,
+          "rows": [
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "t": 1798608163577
+            },
+            {
+              "route": "GET /api/v1/me/membership",
+              "status": 200,
+              "tier": "FREE",
+              "expiresAt": null,
+              "t": 1798608164091
+            },
+            {
+              "route": "POST /api/v1/me/avatar",
+              "status": 201,
+              "sameKey": true,
+              "lookup": false,
+              "replayed": false,
+              "client": 503,
+              "t": 1798608175328
+            },
+            {
+              "route": "POST /api/v1/me/avatar",
+              "status": 201,
+              "sameKey": true,
+              "lookup": true,
+              "replayed": true,
+              "t": 1798608177596
+            }
+          ]
+        }
+      },
+      "restore": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T05:23:44+00:00",
+        "finishTime": "2026-12-30T05:24:18+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalProfileRecovery",
+            "result": "passed"
+          }
+        ],
+        "isolatedApi": {
+          "mode": "restore",
+          "avatar": "p02",
+          "theme": null,
+          "uploadedReceipts": 1,
+          "rows": [
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "t": 1798608235201
+            },
+            {
+              "route": "GET /api/v1/me/membership",
+              "status": 200,
+              "tier": "FREE",
+              "expiresAt": null,
+              "t": 1798608235312
+            },
+            {
+              "route": "POST /api/v1/me/avatar",
+              "status": 201,
+              "sameKey": true,
+              "lookup": false,
+              "replayed": false,
+              "client": 503,
+              "t": 1798608245789
+            },
+            {
+              "route": "POST /api/profile/avatar",
+              "status": 200,
+              "t": 1798608253585
+            }
+          ]
+        }
+      },
+      "conflict": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T05:21:56+00:00",
+        "finishTime": "2026-12-30T05:22:26+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalProfileRecovery",
+            "result": "passed"
+          }
+        ],
+        "isolatedApi": {
+          "mode": "conflict",
+          "avatar": "p08",
+          "theme": null,
+          "uploadedReceipts": 1,
+          "rows": [
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "t": 1798608126730
+            },
+            {
+              "route": "GET /api/v1/me/membership",
+              "status": 200,
+              "tier": "FREE",
+              "expiresAt": null,
+              "t": 1798608126978
+            },
+            {
+              "route": "POST /api/v1/me/avatar",
+              "status": 201,
+              "sameKey": true,
+              "lookup": false,
+              "replayed": false,
+              "changedTo": "p08",
+              "client": 503,
+              "t": 1798608140074
+            },
+            {
+              "route": "POST /api/v1/me/avatar",
+              "status": 409,
+              "sameKey": true,
+              "lookup": true,
+              "replayed": false,
+              "t": 1798608142334
+            },
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "t": 1798608142714
+            }
+          ]
+        }
+      },
+      "issue": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T05:24:21+00:00",
+        "finishTime": "2026-12-30T05:24:45+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalProfileRecovery",
+            "result": "passed"
+          }
+        ],
+        "isolatedApi": {
+          "mode": "issue",
+          "avatar": "p02",
+          "theme": null,
+          "uploadedReceipts": 0,
+          "rows": [
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "t": 1798608270036
+            },
+            {
+              "route": "GET /api/v1/me/membership",
+              "status": 200,
+              "tier": "FREE",
+              "expiresAt": null,
+              "t": 1798608270125
+            },
+            {
+              "route": "GET /api/v1/me/membership",
+              "status": 200,
+              "tier": "FREE",
+              "expiresAt": null,
+              "t": 1798608273051
+            },
+            {
+              "route": "PATCH /api/v1/me/profile",
+              "status": 503,
+              "t": 1798608275921
+            }
+          ]
+        }
+      },
+      "gift": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T05:17:08+00:00",
+        "finishTime": "2026-12-30T05:17:50+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalProfileRecovery",
+            "result": "passed"
+          }
+        ],
+        "isolatedApi": {
+          "mode": "gift",
+          "avatar": "p02",
+          "theme": "rose",
+          "uploadedReceipts": 0,
+          "rows": [
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "t": 1798607838865
+            },
+            {
+              "route": "GET /api/v1/me/membership",
+              "status": 200,
+              "tier": "PLUS",
+              "expiresAt": "2026-12-30T05:17:36.891Z",
+              "t": 1798607839100
+            },
+            {
+              "route": "GET /api/v1/me/membership",
+              "status": 200,
+              "tier": "PLUS",
+              "expiresAt": "2026-12-30T05:17:36.891Z",
+              "t": 1798607841689
+            },
+            {
+              "route": "PATCH /api/v1/me/profile",
+              "status": 200,
+              "t": 1798607864583
+            },
+            {
+              "route": "GET /api/v1/me/membership",
+              "status": 200,
+              "tier": "FREE",
+              "expiresAt": "2026-12-30T05:17:36.891Z",
+              "t": 1798607866483
+            }
+          ]
+        }
+      },
+      "late": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T05:20:37+00:00",
+        "finishTime": "2026-12-30T05:21:14+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalProfileRecovery",
+            "result": "passed"
+          }
+        ],
+        "isolatedApi": {
+          "mode": "late",
+          "avatar": "upload",
+          "theme": null,
+          "uploadedReceipts": 1,
+          "rows": [
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "t": 1798608048487
+            },
+            {
+              "route": "GET /api/v1/me/membership",
+              "status": 200,
+              "tier": "FREE",
+              "expiresAt": null,
+              "t": 1798608049104
+            },
+            {
+              "route": "POST /api/v1/me/avatar",
+              "status": null,
+              "client": 503,
+              "sameKey": true,
+              "lookup": false,
+              "t": 1798608060064
+            },
+            {
+              "route": "POST /api/v1/me/avatar",
+              "status": 404,
+              "sameKey": true,
+              "lookup": true,
+              "replayed": false,
+              "t": 1798608062260
+            },
+            {
+              "route": "DELAYED /api/v1/me/avatar",
+              "status": 201,
+              "sameKey": true,
+              "t": 1798608062406
+            },
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "shows": "p02",
+              "t": 1798608062406
+            },
+            {
+              "route": "POST /api/v1/me/avatar",
+              "status": 201,
+              "sameKey": true,
+              "lookup": false,
+              "replayed": true,
+              "t": 1798608069958
+            }
+          ]
+        }
+      },
+      "unit26": {
+        "totalTestCount": 88,
+        "passedTests": 86,
+        "failedTests": 2,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T05:24:50+00:00",
+        "finishTime": "2026-12-30T05:24:59+00:00",
+        "target": "SideSeatTests",
+        "suites": [
+          "ProfileStoreTests",
+          "ProfileAppearanceTests",
+          "SessionStoreTests",
+          "PlusSubscriptionTests"
+        ],
+        "failure": {
+          "tests": [
+            "PlusSubscriptionTests.localAskToBuy",
+            "PlusSubscriptionTests.localStoreKit"
+          ],
+          "reason": "SKTestSession, SKInternalErrorDomain Code=3 before product load"
+        }
+      }
+    },
+    "device": {
+      "model": "iPhone 14 Plus",
+      "checkedAt": "2026-12-30T05:12:25Z",
+      "state": "unavailable/offline",
+      "usb": false,
+      "physicalRuns": 0,
+      "previewBuild": null
+    }
+  },
+  "evidence": [
+    {
+      "file": "docs/qa/evidence/2026-12-30-avatar-appearance/profile-avatar-late-complete.png",
+      "sha256": "62455e78e2b0bac6ad0b7742f974ae50617b15881e075b381f8a39502c6addb5"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-avatar-appearance/profile-avatar-no-stale-error.png",
+      "sha256": "a3234a35901d8b9580a019d7c670f13e0d7214e324fd36465b3915bc216985c0"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-avatar-appearance/profile-avatar-restore-lost.png",
+      "sha256": "163d586d69491d4e55d9e28cf1accb9c6fd8e3180097e27018d663b05aff28a7"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-avatar-appearance/profile-avatar-restore-original.png",
+      "sha256": "7ed83c9f6f63350aa4ca988c74fa0c9554b4fa062e297515f7085c9c47e421a7"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-avatar-appearance/profile-gift-active.png",
+      "sha256": "cd70b30286a775cfb26cbe35c631b439c9bc855fcfc03ab80e0de727bfcf7984"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-avatar-appearance/profile-gift-expired.png",
+      "sha256": "a5ab0afb5cc2c74ef9b6d576302c1062e5e0785d45afb1dd48dd4176b346882a"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-avatar-appearance/profile-gift-free.png",
+      "sha256": "f8e5ee4cd33d2cd923d76d3c79f11c7d6df725c8f2456fb8406f180de7ab50b5"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-avatar-appearance/profile-style-save-error.png",
+      "sha256": "afeb797789e4c10867f1f1bce3a00e7e37f6f4427f5f5e8aec47fc3dc5afb9ad"
+    }
+  ],
+  "productionDeploy": null,
+  "releaseAuthorizedByThisReport": false
+}
