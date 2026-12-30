@@ -3,12 +3,13 @@ import type { Prisma } from "@prisma/client";
 
 import { requireV1User } from "@/lib/api/v1/auth";
 import { parseV1Json, v1Error, v1Success } from "@/lib/api/v1/http";
-import { runIdempotentV1Mutation } from "@/lib/api/v1/idempotent-mutation";
+import { runTransactionalV1Mutation } from "@/lib/api/v1/transactional-mutation";
 import { weeklyIntentCreateSchema } from "@/lib/validators/weekly-intent";
 import { isV2FeatureEnabled } from "@/lib/v2/feature-flags";
 import {
-  createWeeklyIntent,
+  createWeeklyIntentInTransaction,
   loadCurrentWeeklyIntent,
+  autoMatchAfterMutation,
   WeeklyIntentError,
 } from "@/lib/v2/weekly-intents";
 
@@ -112,15 +113,16 @@ export async function POST(request: Request) {
   if (parsed.data.automaticMatching && (!isV2FeatureEnabled("v2AutomaticMatching") || !isV2FeatureEnabled("v2MutualOpportunity"))) return unavailable(request);
   if (parsed.data.timePreference && !isV2FeatureEnabled("v2FlexibleTiming")) return unavailable(request);
   try {
-    return await runIdempotentV1Mutation({
+    return await runTransactionalV1Mutation({
       request,
       actorId: auth.user.id,
       scope: "weekly-intent-create-v1",
       requestBody: parsed.data,
-      execute: async () => ({
-        status: 201,
-        body: (await createWeeklyIntent(auth.user.id, parsed.data)) as unknown as Prisma.InputJsonValue,
-      }),
+      status: 201,
+      execute: async tx => (await createWeeklyIntentInTransaction(
+        tx, auth.user.id, parsed.data,
+      )) as unknown as Prisma.InputJsonValue,
+      afterCommit: () => autoMatchAfterMutation(auth.user.id),
     });
   } catch (cause) {
     if (cause instanceof WeeklyIntentError) return domainError(request, cause);

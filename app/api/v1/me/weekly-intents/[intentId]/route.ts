@@ -4,15 +4,16 @@ import { z } from "zod";
 
 import { requireV1User } from "@/lib/api/v1/auth";
 import { parseV1Json, v1Error } from "@/lib/api/v1/http";
-import { runIdempotentV1Mutation } from "@/lib/api/v1/idempotent-mutation";
+import { runTransactionalV1Mutation } from "@/lib/api/v1/transactional-mutation";
 import {
   weeklyIntentEndSchema,
   weeklyIntentPatchSchema,
 } from "@/lib/validators/weekly-intent";
 import { isV2FeatureEnabled } from "@/lib/v2/feature-flags";
 import {
-  endWeeklyIntent,
-  patchWeeklyIntent,
+  endWeeklyIntentInTransaction,
+  patchWeeklyIntentInTransaction,
+  autoMatchAfterMutation,
   WeeklyIntentError,
 } from "@/lib/v2/weekly-intents";
 
@@ -141,19 +142,17 @@ export async function PATCH(
     return unavailable(request);
   }
   try {
-    return await runIdempotentV1Mutation({
+    return await runTransactionalV1Mutation({
       request,
       actorId: auth.user.id,
       scope: `weekly-intent-patch-v1:${identifier.intentId}`,
       requestBody: parsed.data,
-      execute: async () => ({
-        status: 200,
-        body: (await patchWeeklyIntent(
-          auth.user.id,
-          identifier.intentId,
-          parsed.data,
-        )) as unknown as Prisma.InputJsonValue,
-      }),
+      status: 200,
+      execute: async tx => (await patchWeeklyIntentInTransaction(
+        tx, auth.user.id, identifier.intentId, parsed.data,
+      )) as unknown as Prisma.InputJsonValue,
+      afterCommit: parsed.data.action === "EDIT" || parsed.data.action === "RESUME"
+        ? () => autoMatchAfterMutation(auth.user.id) : undefined,
     });
   } catch (cause) {
     if (cause instanceof WeeklyIntentError) return domainError(request, cause);
@@ -180,19 +179,15 @@ export async function DELETE(
   const parsed = await parseV1Json(request, weeklyIntentEndSchema);
   if (!parsed.ok) return parsed.response;
   try {
-    return await runIdempotentV1Mutation({
+    return await runTransactionalV1Mutation({
       request,
       actorId: auth.user.id,
       scope: `weekly-intent-end-v1:${identifier.intentId}`,
       requestBody: parsed.data,
-      execute: async () => ({
-        status: 200,
-        body: (await endWeeklyIntent(
-          auth.user.id,
-          identifier.intentId,
-          parsed.data.expectedVersion,
-        )) as unknown as Prisma.InputJsonValue,
-      }),
+      status: 200,
+      execute: async tx => (await endWeeklyIntentInTransaction(
+        tx, auth.user.id, identifier.intentId, parsed.data.expectedVersion,
+      )) as unknown as Prisma.InputJsonValue,
     });
   } catch (cause) {
     if (cause instanceof WeeklyIntentError) return domainError(request, cause);

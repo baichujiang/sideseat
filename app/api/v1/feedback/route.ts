@@ -7,7 +7,7 @@ import {
   listFeedbackPosts,
   notifyFeedbackCreated,
 } from "@/lib/api/v1/feedback-service";
-import { runFeedbackMutation } from "@/lib/api/v1/feedback-mutation";
+import { runTransactionalV1Mutation } from "@/lib/api/v1/transactional-mutation";
 import { parseV1Json, v1Error, v1Success } from "@/lib/api/v1/http";
 
 export const dynamic = "force-dynamic";
@@ -61,11 +61,12 @@ export async function POST(request: Request) {
       nickname: auth.user.nickname,
       ...parsed.data,
     };
-    return await runFeedbackMutation({
+    return await runTransactionalV1Mutation({
       request,
       actorId: auth.user.id,
       scope: "native-feedback-create",
       requestBody: parsed.data,
+      status: 201,
       execute: tx => createFeedbackPost(input, tx),
       afterCommit: body => notifyFeedbackCreated(input, body.id),
     });

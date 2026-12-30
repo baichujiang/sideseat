@@ -6,7 +6,7 @@ import {
   commentOnFeedbackPost,
 } from "@/lib/api/v1/feedback-service";
 import { requireV1Cuid } from "@/lib/api/v1/ids";
-import { runFeedbackMutation } from "@/lib/api/v1/feedback-mutation";
+import { runTransactionalV1Mutation } from "@/lib/api/v1/transactional-mutation";
 import { parseV1Json, v1Error } from "@/lib/api/v1/http";
 
 export const dynamic = "force-dynamic";
@@ -30,11 +30,12 @@ export async function POST(
   if (!parsed.ok) return parsed.response;
 
   try {
-    return await runFeedbackMutation({
+    return await runTransactionalV1Mutation({
       request,
       actorId: auth.user.id,
       scope: `private-support-comment:${feedbackId}`,
       requestBody: parsed.data,
+      status: 201,
       execute: tx => commentOnFeedbackPost({
         userId: auth.user.id,
         email: auth.user.email,

@@ -5,13 +5,14 @@ import { v1Error, v1Success } from "@/lib/api/v1/http";
 import { hashIdempotencyRequest, readIdempotencyKey } from "@/lib/api/v1/idempotency";
 import { runV1Mutation } from "@/lib/api/v1/mutation";
 
-/** Feedback and its receipt must survive or roll back together. External
- * delivery is only attempted by the writer after the transaction commits. */
-export async function runFeedbackMutation<T extends Prisma.InputJsonValue>(options: {
+/** A local write and its receipt commit together. Only the original writer
+ * runs post-commit work, after the database transaction has finished. */
+export async function runTransactionalV1Mutation<T extends Prisma.InputJsonValue>(options: {
   request: Request;
   actorId: string;
   scope: string;
   requestBody: unknown;
+  status: 200 | 201;
   execute: (tx: Prisma.TransactionClient) => Promise<T>;
   afterCommit?: (body: T) => Promise<void>;
 }) {
@@ -24,7 +25,7 @@ export async function runFeedbackMutation<T extends Prisma.InputJsonValue>(optio
   const result = await runV1Mutation({
     actorId: options.actorId, scope: options.scope, key,
     requestHash: hashIdempotencyRequest(options.requestBody),
-    execute: async tx => ({ status: 201, body: await options.execute(tx) }),
+    execute: async tx => ({ status: options.status, body: await options.execute(tx) }),
   });
   switch (result.kind) {
     case "completed":
@@ -44,6 +45,6 @@ export async function runFeedbackMutation<T extends Prisma.InputJsonValue>(optio
         status: 409, retryable: true, headers: { "Retry-After": "1" },
       });
     case "not_found":
-      return v1Error(request, { code: "NOT_FOUND", message: "Feedback not found.", status: 404 });
+      return v1Error(request, { code: "NOT_FOUND", message: "Resource not found.", status: 404 });
   }
 }

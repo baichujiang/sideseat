@@ -504,8 +504,14 @@ test("Weekly Intent uses an independent feature gate and idempotent mutations", 
   );
   assert.match(featureFlags, /"v2WeeklyIntent"/);
   assert.match(featureFlags, /V2_WEEKLY_INTENT_ENABLED/);
-  assert.match(collectionRoute, /runIdempotentV1Mutation/);
-  assert.match(itemRoute, /runIdempotentV1Mutation/);
+  const transaction = readFileSync(new URL("../../lib/api/v1/transactional-mutation.ts", import.meta.url), "utf8");
+  assert.match(transaction, /await runV1Mutation\(/);
+  assert.match(collectionRoute, /await runTransactionalV1Mutation\(/);
+  assert.match(collectionRoute, /createWeeklyIntentInTransaction\(\s*tx,/);
+  assert.equal(itemRoute.match(/await runTransactionalV1Mutation\(/g)?.length, 2);
+  assert.match(itemRoute, /patchWeeklyIntentInTransaction\(\s*tx,/);
+  assert.match(itemRoute, /endWeeklyIntentInTransaction\(\s*tx,/);
+  assert.match(itemRoute, /afterCommit: parsed\.data\.action === "EDIT" \|\| parsed\.data\.action === "RESUME"/);
   assert.match(itemRoute, /parsed\.data\.action !== "PAUSE"/);
 });
 

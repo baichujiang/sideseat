@@ -177,7 +177,7 @@ function normalizedActivityText(
   return normalized;
 }
 
-async function autoMatchAfterMutation(userId: string) {
+export async function autoMatchAfterMutation(userId: string) {
   try {
     await matchAndNotifyForUser(userId);
   } catch (cause) {
@@ -336,6 +336,17 @@ export async function createWeeklyIntent(
   input: WeeklyIntentCreateInput,
   now = new Date(),
 ) {
+  const result = await prisma.$transaction(tx => createWeeklyIntentInTransaction(tx, userId, input, now));
+  await autoMatchAfterMutation(userId);
+  return result;
+}
+
+export async function createWeeklyIntentInTransaction(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  input: WeeklyIntentCreateInput,
+  now = new Date(),
+) {
   const expiresAt = intentionDeadline(input.timeWindows, input.timePreference, input.timeZone);
   assertTiming(input.timeWindows, input.timePreference, input.timeZone, now, expiresAt);
   const sport = normalizedSportSelection(
@@ -350,42 +361,38 @@ export async function createWeeklyIntent(
   );
   const activityText = normalizedActivityText(input.topic, input.activityText);
 
-  const result = await prisma.$transaction(async (tx) => {
-    await lockUser(tx, userId);
-    await lockUserIntents(tx, userId);
-    await expireCurrentRows(tx, userId, now);
-    const currentCount = await tx.weeklyIntent.count({
-      where: { userId, exploreResponseToId: null, status: { in: [...NON_TERMINAL_STATES] } },
-    });
-    if (currentCount >= MAX_NON_TERMINAL_INTENTS_PER_USER) {
-      throw new WeeklyIntentError("WEEKLY_INTENT_LIMIT_REACHED");
-    }
-    await assertCurrentCourse(tx, userId, input.courseId, now);
-    const row = await tx.weeklyIntent.create({
-      data: {
-        userId,
-        topic: input.topic,
-        togetherMode: study.togetherMode,
-        studyGoal: study.studyGoal,
-        activityText,
-        sportTag: sport.sportTag,
-        sportOtherNote: sport.sportOtherNote,
-        courseId: input.courseId ?? null,
-        timeWindows: normalizedWindows(input.timeWindows),
-        ...(input.timePreference ? { timePreference: input.timePreference } : {}),
-        automaticMatching: input.automaticMatching ?? false,
-        exploreVisible: input.exploreVisible ?? false,
-        timeZone: input.timeZone,
-        note: input.note || null,
-        policyVersion: CURRENT_POLICY_VERSION,
-        expiresAt,
-      },
-      select: ownerSelect,
-    });
-    return { intent: ownerResponse(row) };
+  await lockUser(tx, userId);
+  await lockUserIntents(tx, userId);
+  await expireCurrentRows(tx, userId, now);
+  const currentCount = await tx.weeklyIntent.count({
+    where: { userId, exploreResponseToId: null, status: { in: [...NON_TERMINAL_STATES] } },
   });
-  await autoMatchAfterMutation(userId);
-  return result;
+  if (currentCount >= MAX_NON_TERMINAL_INTENTS_PER_USER) {
+    throw new WeeklyIntentError("WEEKLY_INTENT_LIMIT_REACHED");
+  }
+  await assertCurrentCourse(tx, userId, input.courseId, now);
+  const row = await tx.weeklyIntent.create({
+    data: {
+      userId,
+      topic: input.topic,
+      togetherMode: study.togetherMode,
+      studyGoal: study.studyGoal,
+      activityText,
+      sportTag: sport.sportTag,
+      sportOtherNote: sport.sportOtherNote,
+      courseId: input.courseId ?? null,
+      timeWindows: normalizedWindows(input.timeWindows),
+      ...(input.timePreference ? { timePreference: input.timePreference } : {}),
+      automaticMatching: input.automaticMatching ?? false,
+      exploreVisible: input.exploreVisible ?? false,
+      timeZone: input.timeZone,
+      note: input.note || null,
+      policyVersion: CURRENT_POLICY_VERSION,
+      expiresAt,
+    },
+    select: ownerSelect,
+  });
+  return { intent: ownerResponse(row) };
 }
 
 export async function patchWeeklyIntent(
@@ -394,143 +401,151 @@ export async function patchWeeklyIntent(
   input: WeeklyIntentPatchInput,
   now = new Date(),
 ) {
-  const result = await prisma.$transaction(async (tx) => {
-    await lockUser(tx, userId);
-    await lockUserIntents(tx, userId);
-    await expireCurrentRows(tx, userId, now);
-    const current = await tx.weeklyIntent.findFirst({
-      where: { id: intentId, userId },
-      select: ownerSelect,
-    });
-    if (!current) throw new WeeklyIntentError("WEEKLY_INTENT_NOT_FOUND");
-    if (current.version !== input.expectedVersion) {
-      throw new WeeklyIntentError("WEEKLY_INTENT_VERSION_CONFLICT");
-    }
-    if (current.status === "ENDED" || current.status === "EXPIRED") {
-      throw new WeeklyIntentError("WEEKLY_INTENT_TERMINAL");
-    }
-
-    let data: Prisma.WeeklyIntentUpdateInput;
-    if (input.action === "PAUSE") {
-      if (current.status !== "ACTIVE") {
-        throw new WeeklyIntentError("WEEKLY_INTENT_STATE_INVALID");
-      }
-      data = { status: "PAUSED", pausedAt: now, version: { increment: 1 } };
-    } else if (input.action === "RESUME") {
-      if (current.status !== "PAUSED") {
-        throw new WeeklyIntentError("WEEKLY_INTENT_STATE_INVALID");
-      }
-      data = { status: "ACTIVE", pausedAt: null, version: { increment: 1 },
-        ...(input.automaticMatching ? { automaticMatching: true } : {}) };
-    } else {
-      const nextWindows = input.timeWindows ??
-        (current.timeWindows as WeeklyIntentCreateInput["timeWindows"]);
-      const nextPreference = input.timePreference ?? current.timePreference;
-      if (input.timeWindows !== undefined || input.timePreference !== undefined || input.timeZone !== undefined) {
-        assertTiming(nextWindows, nextPreference, input.timeZone ?? current.timeZone, now, null, current);
-      }
-      const nextCourseId = input.courseId === undefined
-        ? current.courseId
-        : input.courseId;
-      await assertCurrentCourse(tx, userId, nextCourseId, now);
-      const nextTopic = input.topic ?? current.topic;
-      const nextTogetherMode = nextTopic === SocialIntentTopic.STUDY
-        ? input.togetherMode ??
-          (current.topic === SocialIntentTopic.STUDY
-            ? current.togetherMode
-            : TogetherMode.SAME_ACTIVITY)
-        : input.togetherMode ?? TogetherMode.SAME_ACTIVITY;
-      const nextStudyGoal = nextTopic === SocialIntentTopic.STUDY
-        ? input.studyGoal !== undefined
-          ? input.studyGoal
-          : current.topic === SocialIntentTopic.STUDY
-            ? current.studyGoal
-            : null
-        : input.studyGoal ?? null;
-      const study = normalizedStudySelection(
-        nextTopic,
-        nextTogetherMode,
-        nextStudyGoal,
-      );
-      const nextActivityText =
-        nextTopic !== SocialIntentTopic.STUDY &&
-        nextTopic !== SocialIntentTopic.SPORTS
-          ? input.activityText !== undefined
-            ? input.activityText
-            : current.topic !== SocialIntentTopic.STUDY &&
-                current.topic !== SocialIntentTopic.SPORTS
-              ? current.activityText
-              : null
-          : input.activityText ?? null;
-      const activityText = normalizedActivityText(
-        nextTopic,
-        nextActivityText,
-      );
-      const nextSportTag = nextTopic === SocialIntentTopic.SPORTS
-        ? input.sportTag !== undefined
-          ? input.sportTag
-          : current.topic === SocialIntentTopic.SPORTS
-            ? current.sportTag
-            : null
-        : null;
-      if (
-        input.sportOtherNote != null &&
-        nextSportTag !== SportTag.OTHER
-      ) {
-        throw new WeeklyIntentError("WEEKLY_INTENT_SPORT_INVALID");
-      }
-      const nextSportOtherNote = nextSportTag === SportTag.OTHER
-        ? input.sportOtherNote !== undefined
-          ? input.sportOtherNote
-          : current.topic === SocialIntentTopic.SPORTS &&
-              current.sportTag === SportTag.OTHER
-            ? current.sportOtherNote
-            : null
-        : null;
-      const sport = normalizedSportSelection(
-        nextTopic,
-        nextSportTag,
-        nextSportOtherNote,
-      );
-      data = {
-        expiresAt: intentionDeadline(nextWindows, nextPreference, input.timeZone ?? current.timeZone),
-        ...(input.topic !== undefined ? { topic: input.topic } : {}),
-        togetherMode: study.togetherMode,
-        studyGoal: study.studyGoal,
-        activityText,
-        sportTag: sport.sportTag,
-        sportOtherNote: sport.sportOtherNote,
-        ...(input.courseId !== undefined
-          ? { course: input.courseId
-              ? { connect: { id: input.courseId } }
-              : { disconnect: true } }
-          : {}),
-        ...(input.timeWindows !== undefined
-          ? { timeWindows: normalizedWindows(input.timeWindows) }
-          : {}),
-        ...(input.timeZone !== undefined ? { timeZone: input.timeZone } : {}),
-        ...(input.timePreference !== undefined ? { timePreference: input.timePreference } : {}),
-        ...(input.automaticMatching ? { automaticMatching: true } : {}),
-        ...(input.exploreVisible !== undefined ? { exploreVisible: input.exploreVisible } : {}),
-        ...(input.note !== undefined ? { note: input.note || null } : {}),
-        version: { increment: 1 },
-      };
-    }
-
-    const row = await tx.weeklyIntent.update({
-      where: { id: current.id },
-      data,
-      select: ownerSelect,
-    });
-    if (input.action === "PAUSE" || input.action === "EDIT") {
-      await invalidatePendingOpportunities(tx, current.id, now);
-    }
-    return { intent: ownerResponse(row) };
-  });
+  const result = await prisma.$transaction(tx => patchWeeklyIntentInTransaction(tx, userId, intentId, input, now));
   if (input.action === "EDIT" || input.action === "RESUME") {
     await autoMatchAfterMutation(userId);
   }
   return result;
+}
+
+export async function patchWeeklyIntentInTransaction(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  intentId: string,
+  input: WeeklyIntentPatchInput,
+  now = new Date(),
+) {
+  await lockUser(tx, userId);
+  await lockUserIntents(tx, userId);
+  await expireCurrentRows(tx, userId, now);
+  const current = await tx.weeklyIntent.findFirst({
+    where: { id: intentId, userId },
+    select: ownerSelect,
+  });
+  if (!current) throw new WeeklyIntentError("WEEKLY_INTENT_NOT_FOUND");
+  if (current.version !== input.expectedVersion) {
+    throw new WeeklyIntentError("WEEKLY_INTENT_VERSION_CONFLICT");
+  }
+  if (current.status === "ENDED" || current.status === "EXPIRED") {
+    throw new WeeklyIntentError("WEEKLY_INTENT_TERMINAL");
+  }
+
+  let data: Prisma.WeeklyIntentUpdateInput;
+  if (input.action === "PAUSE") {
+    if (current.status !== "ACTIVE") {
+      throw new WeeklyIntentError("WEEKLY_INTENT_STATE_INVALID");
+    }
+    data = { status: "PAUSED", pausedAt: now, version: { increment: 1 } };
+  } else if (input.action === "RESUME") {
+    if (current.status !== "PAUSED") {
+      throw new WeeklyIntentError("WEEKLY_INTENT_STATE_INVALID");
+    }
+    data = { status: "ACTIVE", pausedAt: null, version: { increment: 1 },
+      ...(input.automaticMatching ? { automaticMatching: true } : {}) };
+  } else {
+    const nextWindows = input.timeWindows ??
+      (current.timeWindows as WeeklyIntentCreateInput["timeWindows"]);
+    const nextPreference = input.timePreference ?? current.timePreference;
+    if (input.timeWindows !== undefined || input.timePreference !== undefined || input.timeZone !== undefined) {
+      assertTiming(nextWindows, nextPreference, input.timeZone ?? current.timeZone, now, null, current);
+    }
+    const nextCourseId = input.courseId === undefined
+      ? current.courseId
+      : input.courseId;
+    await assertCurrentCourse(tx, userId, nextCourseId, now);
+    const nextTopic = input.topic ?? current.topic;
+    const nextTogetherMode = nextTopic === SocialIntentTopic.STUDY
+      ? input.togetherMode ??
+        (current.topic === SocialIntentTopic.STUDY
+          ? current.togetherMode
+          : TogetherMode.SAME_ACTIVITY)
+      : input.togetherMode ?? TogetherMode.SAME_ACTIVITY;
+    const nextStudyGoal = nextTopic === SocialIntentTopic.STUDY
+      ? input.studyGoal !== undefined
+        ? input.studyGoal
+        : current.topic === SocialIntentTopic.STUDY
+          ? current.studyGoal
+          : null
+      : input.studyGoal ?? null;
+    const study = normalizedStudySelection(
+      nextTopic,
+      nextTogetherMode,
+      nextStudyGoal,
+    );
+    const nextActivityText =
+      nextTopic !== SocialIntentTopic.STUDY &&
+      nextTopic !== SocialIntentTopic.SPORTS
+        ? input.activityText !== undefined
+          ? input.activityText
+          : current.topic !== SocialIntentTopic.STUDY &&
+              current.topic !== SocialIntentTopic.SPORTS
+            ? current.activityText
+            : null
+        : input.activityText ?? null;
+    const activityText = normalizedActivityText(
+      nextTopic,
+      nextActivityText,
+    );
+    const nextSportTag = nextTopic === SocialIntentTopic.SPORTS
+      ? input.sportTag !== undefined
+        ? input.sportTag
+        : current.topic === SocialIntentTopic.SPORTS
+          ? current.sportTag
+          : null
+      : null;
+    if (
+      input.sportOtherNote != null &&
+      nextSportTag !== SportTag.OTHER
+    ) {
+      throw new WeeklyIntentError("WEEKLY_INTENT_SPORT_INVALID");
+    }
+    const nextSportOtherNote = nextSportTag === SportTag.OTHER
+      ? input.sportOtherNote !== undefined
+        ? input.sportOtherNote
+        : current.topic === SocialIntentTopic.SPORTS &&
+            current.sportTag === SportTag.OTHER
+          ? current.sportOtherNote
+          : null
+      : null;
+    const sport = normalizedSportSelection(
+      nextTopic,
+      nextSportTag,
+      nextSportOtherNote,
+    );
+    data = {
+      expiresAt: intentionDeadline(nextWindows, nextPreference, input.timeZone ?? current.timeZone),
+      ...(input.topic !== undefined ? { topic: input.topic } : {}),
+      togetherMode: study.togetherMode,
+      studyGoal: study.studyGoal,
+      activityText,
+      sportTag: sport.sportTag,
+      sportOtherNote: sport.sportOtherNote,
+      ...(input.courseId !== undefined
+        ? { course: input.courseId
+            ? { connect: { id: input.courseId } }
+            : { disconnect: true } }
+        : {}),
+      ...(input.timeWindows !== undefined
+        ? { timeWindows: normalizedWindows(input.timeWindows) }
+        : {}),
+      ...(input.timeZone !== undefined ? { timeZone: input.timeZone } : {}),
+      ...(input.timePreference !== undefined ? { timePreference: input.timePreference } : {}),
+      ...(input.automaticMatching ? { automaticMatching: true } : {}),
+      ...(input.exploreVisible !== undefined ? { exploreVisible: input.exploreVisible } : {}),
+      ...(input.note !== undefined ? { note: input.note || null } : {}),
+      version: { increment: 1 },
+    };
+  }
+
+  const row = await tx.weeklyIntent.update({
+    where: { id: current.id },
+    data,
+    select: ownerSelect,
+  });
+  if (input.action === "PAUSE" || input.action === "EDIT") {
+    await invalidatePendingOpportunities(tx, current.id, now);
+  }
+  return { intent: ownerResponse(row) };
 }
 
 export async function endWeeklyIntent(
@@ -539,33 +554,41 @@ export async function endWeeklyIntent(
   expectedVersion: number,
   now = new Date(),
 ) {
-  return prisma.$transaction(async (tx) => {
-    await lockUser(tx, userId);
-    await lockUserIntents(tx, userId);
-    await expireCurrentRows(tx, userId, now);
-    const current = await tx.weeklyIntent.findFirst({
-      where: { id: intentId, userId },
-      select: ownerSelect,
-    });
-    if (!current) throw new WeeklyIntentError("WEEKLY_INTENT_NOT_FOUND");
-    if (current.version !== expectedVersion) {
-      throw new WeeklyIntentError("WEEKLY_INTENT_VERSION_CONFLICT");
-    }
-    if (current.status === "ENDED" || current.status === "EXPIRED") {
-      await invalidatePendingOpportunities(tx, current.id, now);
-      return { intent: ownerResponse(current) };
-    }
-    const row = await tx.weeklyIntent.update({
-      where: { id: current.id },
-      data: {
-        status: "ENDED",
-        endedAt: now,
-        pausedAt: null,
-        version: { increment: 1 },
-      },
-      select: ownerSelect,
-    });
-    await invalidatePendingOpportunities(tx, current.id, now);
-    return { intent: ownerResponse(row) };
+  return prisma.$transaction(tx => endWeeklyIntentInTransaction(tx, userId, intentId, expectedVersion, now));
+}
+
+export async function endWeeklyIntentInTransaction(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  intentId: string,
+  expectedVersion: number,
+  now = new Date(),
+) {
+  await lockUser(tx, userId);
+  await lockUserIntents(tx, userId);
+  await expireCurrentRows(tx, userId, now);
+  const current = await tx.weeklyIntent.findFirst({
+    where: { id: intentId, userId },
+    select: ownerSelect,
   });
+  if (!current) throw new WeeklyIntentError("WEEKLY_INTENT_NOT_FOUND");
+  if (current.version !== expectedVersion) {
+    throw new WeeklyIntentError("WEEKLY_INTENT_VERSION_CONFLICT");
+  }
+  if (current.status === "ENDED" || current.status === "EXPIRED") {
+    await invalidatePendingOpportunities(tx, current.id, now);
+    return { intent: ownerResponse(current) };
+  }
+  const row = await tx.weeklyIntent.update({
+    where: { id: current.id },
+    data: {
+      status: "ENDED",
+      endedAt: now,
+      pausedAt: null,
+      version: { increment: 1 },
+    },
+    select: ownerSelect,
+  });
+  await invalidatePendingOpportunities(tx, current.id, now);
+  return { intent: ownerResponse(row) };
 }
