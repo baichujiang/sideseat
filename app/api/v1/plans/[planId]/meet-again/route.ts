@@ -2,9 +2,9 @@ import { z } from "zod";
 
 import { requireV1User } from "@/lib/api/v1/auth";
 import { requireV1Cuid } from "@/lib/api/v1/ids";
-import { runIdempotentV1Mutation } from "@/lib/api/v1/idempotent-mutation";
+import { runTransactionalV1Mutation } from "@/lib/api/v1/transactional-mutation";
 import { parseV1Json, v1Error } from "@/lib/api/v1/http";
-import { PlansServiceError, mapPlansError, recordPlanMeetAgain } from "@/lib/api/v1/plans-service";
+import { PlansServiceError, currentPlanFeedback, mapPlansError, recordPlanMeetAgain } from "@/lib/api/v1/plans-service";
 
 export const dynamic = "force-dynamic";
 const schema = z.object({ value: z.enum(["YES", "NO", "WITHDRAWN"]) }).strict();
@@ -18,17 +18,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ pla
   const parsed = await parseV1Json(request, schema);
   if (!parsed.ok) return parsed.response;
   try {
-    return await runIdempotentV1Mutation({
+    return await runTransactionalV1Mutation({
       request,
       actorId: auth.user.id,
       scope: `plan-meet-again:${planId}`,
       requestBody: parsed.data,
-      execute: async () => ({
-        status: 200,
-        body: { meetAgain: await recordPlanMeetAgain({
+      status: 200,
+      execute: async tx => ({
+        meetAgain: await recordPlanMeetAgain({
           userId: auth.user.id, planId, value: parsed.data.value,
-        }) },
+        }, { tx }),
       }),
+      onReplay: async () => ({ meetAgain: await currentPlanFeedback(auth.user.id, planId, "meetAgain") }),
     });
   } catch (cause) {
     if (cause instanceof PlansServiceError) return v1Error(request, mapPlansError(cause));

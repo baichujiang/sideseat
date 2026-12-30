@@ -3,10 +3,11 @@ import { z } from "zod";
 
 import { requireV1User } from "@/lib/api/v1/auth";
 import { requireV1Cuid } from "@/lib/api/v1/ids";
-import { runIdempotentV1Mutation } from "@/lib/api/v1/idempotent-mutation";
+import { runTransactionalV1Mutation } from "@/lib/api/v1/transactional-mutation";
 import { parseV1Json, v1Error } from "@/lib/api/v1/http";
 import {
   PlansServiceError,
+  currentPlanFeedback,
   mapPlansError,
   recordPlanOutcome,
 } from "@/lib/api/v1/plans-service";
@@ -27,21 +28,18 @@ export async function POST(
   const parsed = await parseV1Json(request, outcomeSchema);
   if (!parsed.ok) return parsed.response;
   try {
-    return await runIdempotentV1Mutation({
+    return await runTransactionalV1Mutation({
       request,
       actorId: auth.user.id,
       scope: `plan-outcome:${planId}`,
       requestBody: parsed.data,
-      execute: async () => ({
-        status: 200,
-        body: {
-          outcome: await recordPlanOutcome({
-            userId: auth.user.id,
-            planId,
-            value: parsed.data.value,
-          }),
-        },
+      status: 200,
+      execute: async tx => ({
+        outcome: await recordPlanOutcome({
+          userId: auth.user.id, planId, value: parsed.data.value,
+        }, { tx }),
       }),
+      onReplay: async () => ({ outcome: await currentPlanFeedback(auth.user.id, planId, "outcome") }),
     });
   } catch (cause) {
     if (cause instanceof PlansServiceError) {

@@ -142,25 +142,28 @@ export async function listPlansForUser(userId: string) {
   return rows.map((row) => planRequestV1(row, userId));
 }
 
+function activePlanAccess(userId: string): Prisma.PlanRequestWhereInput {
+  const peer = {
+    blocksInitiated: { none: { blockedId: userId } },
+    blocksReceived: { none: { blockerId: userId } },
+  };
+  return {
+    connection: {
+      status: ConnectionStatus.ACTIVE,
+      userA: { moderationBlocks: { none: { isActive: true } } },
+      userB: { moderationBlocks: { none: { isActive: true } } },
+      OR: [{ userAId: userId, userB: peer }, { userBId: userId, userA: peer }],
+    },
+    AND: [legacyParticipantVisibleWhere],
+  };
+}
+
 export async function getPlanRequest(options: {
   userId: string;
   planId: string;
 }) {
-  const peer = {
-    blocksInitiated: { none: { blockedId: options.userId } },
-    blocksReceived: { none: { blockerId: options.userId } },
-  };
   const plan = await prisma.planRequest.findFirst({
-    where: {
-      id: options.planId,
-      connection: {
-        status: ConnectionStatus.ACTIVE,
-        userA: { moderationBlocks: { none: { isActive: true } } },
-        userB: { moderationBlocks: { none: { isActive: true } } },
-        OR: [{ userAId: options.userId, userB: peer }, { userBId: options.userId, userA: peer }],
-      },
-      AND: [legacyParticipantVisibleWhere],
-    },
+    where: { id: options.planId, ...activePlanAccess(options.userId) },
     include: planRequestV1Include,
   });
   if (!plan) {
@@ -267,13 +270,13 @@ async function recordPlanEvent(
 
 // The API owns the outer transaction when it also writes a receipt. Internal
 // callers still get the same service-level transaction and notification.
-export type DirectPlanWrite = {
-  tx: Prisma.TransactionClient;
+type PlanWrite = { tx: Prisma.TransactionClient };
+export type DirectPlanWrite = PlanWrite & {
   afterCommit: (job: () => void) => void;
 };
 
 function planTransaction<T>(
-  write: DirectPlanWrite | undefined,
+  write: PlanWrite | undefined,
   execute: (tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<T> {
   return write ? execute(write.tx) : prisma.$transaction(execute);
@@ -985,12 +988,35 @@ export async function counterProposePlanRequest(options: {
   return planRequestV1(counter, options.userId);
 }
 
+// A receipt acknowledges a command. It does not preserve prior consent or
+// access to a former contact. Read only the caller's current answer, in the
+// same query as its visibility and current-revision checks.
+export async function currentPlanFeedback(userId: string, planId: string, kind: "outcome" | "meetAgain") {
+  const where = {
+    planId, userId,
+    plan: {
+      ...activePlanAccess(userId),
+      status: "ACCEPTED", endTime: { lte: new Date() }, cancellationNotice: null,
+      OR: [
+        { commitmentId: null },
+        { commitment: { status: "CONFIRMED", currentAcceptedRevisionId: planId } },
+      ],
+    },
+  } satisfies Prisma.PlanOutcomeResponseWhereInput;
+  const select = { value: true, updatedAt: true } as const;
+  const row = kind === "outcome"
+    ? await prisma.planOutcomeResponse.findFirst({ where, select })
+    : await prisma.meetAgainPermission.findFirst({ where, select });
+  if (!row) throw new PlansServiceError("NOT_FOUND", "Plan response not found.");
+  return { planId, value: row.value, updatedAt: row.updatedAt.toISOString() };
+}
+
 export async function recordPlanOutcome(options: {
   userId: string;
   planId: string;
   value: "OCCURRED" | "DID_NOT_OCCUR" | "PREFER_NOT_TO_SAY";
-}) {
-  return prisma.$transaction(async (tx) => {
+}, write?: PlanWrite) {
+  return planTransaction(write, async (tx) => {
     const plan = await tx.planRequest.findFirst({
       where: {
         id: options.planId,
@@ -1039,11 +1065,11 @@ export async function recordPlanMeetAgain(options: {
   userId: string;
   planId: string;
   value: "YES" | "NO" | "WITHDRAWN";
-}) {
+}, write?: PlanWrite) {
   if (options.value === "YES" && !isV2FeatureEnabled("v2MeetAgain")) {
     throw new PlansServiceError("INVALID_REQUEST", "Meet Again is not available.");
   }
-  return prisma.$transaction(async (tx) => {
+  return planTransaction(write, async (tx) => {
     const snapshot = await tx.planRequest.findUnique({
       where: { id: options.planId },
       select: { connectionId: true },
