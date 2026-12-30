@@ -1,0 +1,455 @@
+{
+  "date": "2026-12-30",
+  "focus": [
+    "UC07.3"
+  ],
+  "source": {
+    "baseline": "5044526eb7c7794759f92f75e01b1057b561be2d",
+    "service": "4d36c34664f3e457bce0bca7a8771edd0e9569d1",
+    "native": "5bad5286a3b6cc38e47c4af4726022402a0340a7"
+  },
+  "iOS": {
+    "simulator": {
+      "unit": {
+        "totalTestCount": 142,
+        "passedTests": 142,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T06:50:02+00:00",
+        "finishTime": "2026-12-30T06:50:28+00:00",
+        "target": "SideSeatTests"
+      },
+      "readback": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T06:50:37+00:00",
+        "finishTime": "2026-12-30T06:51:11+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalCourseEnrollment",
+            "result": "passed"
+          }
+        ]
+      },
+      "stale": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T06:51:16+00:00",
+        "finishTime": "2026-12-30T06:51:43+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalCourseEnrollment",
+            "result": "passed"
+          }
+        ]
+      },
+      "fixture": {
+        "totalTestCount": 6,
+        "passedTests": 6,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T06:51:51+00:00",
+        "finishTime": "2026-12-30T06:54:15+00:00",
+        "uiTests": [
+          {
+            "test": "AccessibilityAuditUITests/testCourseLayoutAtLargestDynamicType",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testArchivedCourseCanBeRestoredFromCourseManagement",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testCourseReviewAndImportEntryPoints",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testCoursesOpenFromMeAndShowCourseDetail",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testEmptyMyCoursesOffersCatalogWithoutDeadEnd",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testManualCourseKeepsProfileSchoolAndKeyboardNavigation",
+            "result": "passed"
+          }
+        ]
+      }
+    },
+    "physical": {
+      "target": "iPhone 14 Plus",
+      "at": "2026-12-30T06:52:03Z",
+      "coreDevice": "unavailable",
+      "xctrace": "offline",
+      "usb": false,
+      "installed": false,
+      "launched": false,
+      "acceptedFlows": 0
+    }
+  },
+  "isolatedNode": {
+    "files": [
+      "tests/calendar/*.test.ts",
+      "tests/profile/*.test.ts",
+      "tests/membership/plus-postgres.test.ts",
+      "tests/v2/poll-contact-replay-postgres.test.ts",
+      "tests/courses/*.test.ts",
+      "tests/v2/bl-adr001-plan-safety-postgres.test.ts",
+      "tests/schedule-share/*.test.ts",
+      "tests/time-polls/availability-cells.test.ts",
+      "tests/openapi/*.test.ts"
+    ],
+    "tests": 260,
+    "pass": 260,
+    "fail": 0,
+    "skipped": 0
+  },
+  "web": {
+    "chromium": [
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a lost leave receipt cannot remove a new membership and its official timetable"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 manual creation reveals the new course even after searching for a different code"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a lost manual enrollment receipt cannot rejoin a course left on another device"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 choosing an official time is explicit and leaving removes the personal schedule"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a late first leave cannot change the replacement enrollment"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a late first reschedule cannot change the replacement enrollment"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a confirmed join cannot be submitted twice while the refreshed list is unavailable"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a conflicting course code or name requires checking the catalog before joining"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a delayed join locks conflicting actions and a lost receipt never re-enrolls after another device leaves"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 the calendar includes both lecture boundaries and omits the surrounding Tuesdays"
+      }
+    ],
+    "webkit": [
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a lost leave receipt cannot remove a new membership and its official timetable"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 manual creation reveals the new course even after searching for a different code"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a lost manual enrollment receipt cannot rejoin a course left on another device"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 choosing an official time is explicit and leaving removes the personal schedule"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a late first leave cannot change the replacement enrollment"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a late first reschedule cannot change the replacement enrollment"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a confirmed join cannot be submitted twice while the refreshed list is unavailable"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a conflicting course code or name requires checking the catalog before joining"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 a delayed join locks conflicting actions and a lost receipt never re-enrolls after another device leaves"
+      },
+      {
+        "file": "e2e/web-course-enrollment.spec.ts",
+        "name": "UC07.3 the calendar includes both lecture boundaries and omits the surrounding Tuesdays"
+      }
+    ]
+  },
+  "api": [
+    {
+      "file": "e2e/api-v1-course-revisions.spec.ts",
+      "name": "expired enrollment cannot be revived by a delayed timetable or erased by an old leave"
+    },
+    {
+      "file": "e2e/api-v1-course-revisions.spec.ts",
+      "name": "only one timetable from the same revision wins and a replay never clobbers the next choice"
+    },
+    {
+      "file": "e2e/api-v1-course-revisions.spec.ts",
+      "name": "a delayed withdrawal cannot remove a re-enrollment even when both timetables are empty"
+    },
+    {
+      "file": "e2e/api-v1-course-revisions.spec.ts",
+      "name": "replacing or leaving a timetable clears only that student's exact generated mirror rows"
+    },
+    {
+      "file": "e2e/api-v1-course-revisions.spec.ts",
+      "name": "a single course date moved elsewhere survives stale changes and choosing the same weekly timetable"
+    },
+    {
+      "file": "e2e/api-v1-course-revisions.spec.ts",
+      "name": "a second device cannot undo a completed semester review but the original receipt is replayable"
+    },
+    {
+      "file": "e2e/api-v1-course-revisions.spec.ts",
+      "name": "editing only a companion invalidates a withdrawal, and changing another slot preserves that date"
+    },
+    {
+      "file": "e2e/api-v1-course-revisions.spec.ts",
+      "name": "an empty submission from an old term cannot silently archive the new semester"
+    },
+    {
+      "file": "e2e/api-v1-course-revisions.spec.ts",
+      "name": "the fifth manual receipt stays readable and simultaneous submissions cannot exceed five"
+    },
+    {
+      "file": "e2e/api-v1-courses.spec.ts",
+      "name": "API v1 Courses › requires authentication and validates list input"
+    },
+    {
+      "file": "e2e/api-v1-courses.spec.ts",
+      "name": "API v1 Courses › searches catalog data and returns viewer state"
+    },
+    {
+      "file": "e2e/api-v1-courses.spec.ts",
+      "name": "API v1 Courses › matches multiple OCR course terms in one request"
+    },
+    {
+      "file": "e2e/api-v1-courses.spec.ts",
+      "name": "API v1 Courses › verified students can add and idempotently join a community course"
+    },
+    {
+      "file": "e2e/api-v1-courses.spec.ts",
+      "name": "API v1 Courses › unverified students cannot publish community courses"
+    },
+    {
+      "file": "e2e/api-v1-courses.spec.ts",
+      "name": "API v1 Courses › saves exactly once and exposes the saved collection"
+    },
+    {
+      "file": "e2e/api-v1-courses.spec.ts",
+      "name": "API v1 Courses › loads detail, enrolls and applies an official timetable"
+    },
+    {
+      "file": "e2e/api-v1-courses.spec.ts",
+      "name": "API v1 Courses › expires matching access and renews it through semester review"
+    },
+    {
+      "file": "e2e/api-v1-courses.spec.ts",
+      "name": "API v1 Courses › leaves idempotently and removes the private timetable"
+    }
+  ],
+  "preFixFailures": {
+    "courseAPI": 4,
+    "firstWeb": 3,
+    "lectureBoundary": 1,
+    "concurrentManualCourse": 1,
+    "timetableExceptions": 1,
+    "semesterReview": 1,
+    "partialReplacement": 1,
+    "termRollover": 1,
+    "native": {
+      "totalTestCount": 43,
+      "passedTests": 36,
+      "failedTests": 7,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T06:36:29+00:00",
+      "finishTime": "2026-12-30T06:36:44+00:00",
+      "target": "SideSeatTests"
+    }
+  },
+  "localCourseRequests": [
+    {
+      "mode": "lost",
+      "events": [
+        {
+          "route": "list",
+          "server": 200,
+          "client": 200
+        },
+        {
+          "route": "detail",
+          "server": 200,
+          "client": 200,
+          "enrolled": true,
+          "sessions": 0
+        },
+        {
+          "route": "schedule",
+          "revision": true,
+          "server": 200,
+          "client": 503
+        },
+        {
+          "route": "detail",
+          "client": 503
+        },
+        {
+          "route": "list",
+          "server": 200,
+          "client": 200
+        },
+        {
+          "route": "detail",
+          "server": 200,
+          "client": 200,
+          "enrolled": true,
+          "sessions": 1
+        },
+        {
+          "route": "leave",
+          "revision": true,
+          "server": 200,
+          "client": 503
+        },
+        {
+          "route": "list",
+          "server": 200,
+          "client": 200
+        },
+        {
+          "route": "detail",
+          "server": 200,
+          "client": 200,
+          "enrolled": false,
+          "sessions": 0
+        }
+      ],
+      "rows": [],
+      "current": 0,
+      "receipts": 2
+    },
+    {
+      "mode": "changed",
+      "events": [
+        {
+          "route": "list",
+          "server": 200,
+          "client": 200
+        },
+        {
+          "route": "detail",
+          "server": 200,
+          "client": 200,
+          "enrolled": true,
+          "sessions": 0
+        },
+        {
+          "route": "leave",
+          "revision": true,
+          "other": [
+            200,
+            200,
+            200
+          ],
+          "server": 409,
+          "client": 409
+        },
+        {
+          "route": "list",
+          "server": 200,
+          "client": 200
+        },
+        {
+          "route": "detail",
+          "server": 200,
+          "client": 200,
+          "enrolled": true,
+          "sessions": 1
+        }
+      ],
+      "rows": [
+        {
+          "sessions": [
+            {
+              "weekday": "TUE",
+              "startMinute": 600,
+              "endMinute": 690
+            }
+          ]
+        }
+      ],
+      "current": 1,
+      "receipts": 3
+    }
+  ],
+  "evidence": [
+    {
+      "file": "docs/qa/evidence/2026-12-30-course-enrollment/course-changed-outcome.png",
+      "sha256": "ebe50ec5e5bb226928ce1ce6e6deed5d9f72d5a940f6af1557c19e8c8e4d2cdb"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-course-enrollment/course-lost-outcome.png",
+      "sha256": "b6d80ac0a548b255547ca347ef3f94e468f7850f0ebfa4b843eeab8edf60f117"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-course-enrollment/course-lost-read-only.png",
+      "sha256": "2c59a2ada16504fe95cc9e9ce6d68cf5e7eb482e5c9a2f51a5cc5c72c8c3d676"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-course-enrollment/course-lost-restored.png",
+      "sha256": "26098a435e9c211c2a5beec97095921e09007cb336ac38a304527d16fe07db96"
+    }
+  ],
+  "checks": {
+    "eslintFiles": 23,
+    "scopedTypeScript": true,
+    "localOptimizedBuild": true,
+    "staticPages": 132,
+    "openApiOperations": 209,
+    "localizations": [
+      "en",
+      "de",
+      "zh-Hans"
+    ]
+  },
+  "limits": [
+    "No live deployment or Apple account actions",
+    "No charge or live push",
+    "No university provider",
+    "Existing stored expiry times were not rewritten",
+    "Legacy writes without a revision do not assert which enrollment the user saw",
+    "Backup retention below 7 days"
+  ]
+}
