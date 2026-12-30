@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 enum PlanNextStep: String, Sendable {
@@ -189,6 +190,25 @@ struct PlanShareActions: View {
     }
 }
 
+// A covered detail screen can lose its SwiftUI task while a nested sheet
+// remains interactive. Keep the plan current from the visible surface.
+private struct PlanShareRefresh: ViewModifier {
+    @Environment(SessionStore.self) private var session
+    @Environment(\.scenePhase) private var phase
+    let store: TimePollStore
+
+    func body(content: Content) -> some View {
+        content.task(id: phase) {
+            guard phase == .active else { return }
+            let login = PlanLogin(session)
+            while !Task.isCancelled, store.poll != nil, login == PlanLogin(session) {
+                await store.refreshIfDue(session: session)
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            }
+        }
+    }
+}
+
 struct PlanShareSheet: View {
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
@@ -200,6 +220,22 @@ struct PlanShareSheet: View {
     @State private var sent = false
 
     var body: some View {
+        ZStack {
+            if let current = store.poll, current.token == poll.token { shareContent(current) }
+        }
+        .onChange(of: store.poll?.token, initial: true) { _, token in
+            if token != poll.token { closeSharing() }
+        }
+        .onChange(of: PlanLogin(session)) { _, _ in closeSharing() }
+        .modifier(PlanShareRefresh(store: store))
+    }
+
+    private func closeSharing() {
+        showsContacts = false
+        dismiss()
+    }
+
+    private func shareContent(_ poll: NativeTimePoll) -> some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: SideSeatTheme.spaceXL) {
@@ -216,7 +252,7 @@ struct PlanShareSheet: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("plan-share-summary")
 
-                    if poll.isOwner && ["COLLECTING", "INVITING", "CONFIRMED"].contains(poll.planningPhase) {
+                    if PlanContactSnapshot(poll) != nil {
                         SSManagementRow(
                             title: AppLocalization.string(sent ? "Sent · invite more" : "App friends"),
                             subtitle: AppLocalization.string("Choose contacts and send a plan card."),
@@ -238,7 +274,8 @@ struct PlanShareSheet: View {
                                 shareLabel("Share web link", symbol: "square.and.arrow.up")
                             }.accessibilityIdentifier("plan-share-primary")
                             Button {
-                                UIPasteboard.general.url = poll.shareUrl; copied = true
+                                guard let current = store.poll, current.token == poll.token else { return }
+                                UIPasteboard.general.url = current.shareUrl; copied = true
                             } label: {
                                 shareLabel(copied ? "Link copied" : "Copy link", symbol: copied ? "checkmark" : "doc.on.doc")
                             }
@@ -255,12 +292,11 @@ struct PlanShareSheet: View {
             .navigationTitle("Share plan").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() }.ssToolbarAction() }.ssStandaloneAction() }
             .sheet(isPresented: $showsContacts) {
-                PlanContactInviteSheet(poll: store.poll ?? poll) {
-                    sent = true
-                    await store.load(session: session)
-                    NotificationCenter.default.post(name: .sideSeatPlansNeedsRefresh, object: nil)
-                    NotificationCenter.default.post(name: .sideSeatInboxNeedsRefresh, object: nil)
-                }.dynamicTypeSize(typeSize)
+                if let current = store.poll, current.token == poll.token {
+                    PlanContactInviteSheet(poll: current, store: store) {
+                        sent = true
+                    }.dynamicTypeSize(typeSize)
+                }
             }
         }
         .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
@@ -284,7 +320,9 @@ struct PlanShareSheet: View {
 }
 
 struct PlanContactSelection {
-    private var connectionIDs = Set<String>()
+    // Bind both identifiers. Reordering the list or replacing a row may
+    // remove a recipient, but must never redirect a selection to another peer.
+    private var selected: [String: String] = [:]
 
     static func label(for contact: NativeContactRow) -> String {
         "\(contact.displayName) · @\(contact.peer.username)"
@@ -296,24 +334,42 @@ struct PlanContactSelection {
     }
 
     func recipients(in contacts: [NativeContactRow], excluding sentTo: Set<String>) -> [NativeContactRow] {
-        contacts.filter { connectionIDs.contains($0.connectionId) && !sentTo.contains($0.peer.id) }
+        contacts.filter { contains($0) && !sentTo.contains($0.peer.id) }
     }
 
-    func contains(_ contact: NativeContactRow) -> Bool { connectionIDs.contains(contact.connectionId) }
+    func contains(_ contact: NativeContactRow) -> Bool { selected[contact.connectionId] == contact.peer.id }
 
-    mutating func remove(_ contact: NativeContactRow) { connectionIDs.remove(contact.connectionId) }
+    mutating func remove(_ contact: NativeContactRow) {
+        if contains(contact) { selected[contact.connectionId] = nil }
+    }
+
+    @discardableResult
+    mutating func reconcile(in contacts: [NativeContactRow], excluding sentTo: Set<String>) -> Bool {
+        let valid = Set(recipients(in: contacts, excluding: sentTo).map(\.connectionId))
+        guard valid.count != selected.count else { return false }
+        selected = selected.filter { valid.contains($0.key) }
+        return true
+    }
 
     mutating func toggle(_ contact: NativeContactRow, excluding sentTo: Set<String>) {
+        selected = selected.filter { !sentTo.contains($0.value) }
         if contains(contact) { remove(contact) }
-        else if connectionIDs.count < 19 && !sentTo.contains(contact.peer.id) {
-            connectionIDs.insert(contact.connectionId)
+        else if selected.count < 19 && !sentTo.contains(contact.peer.id) {
+            selected[contact.connectionId] = contact.peer.id
         }
     }
 
+    // A visible subset may be used for display, never to silently shrink a send.
+    func completeBatch(in contacts: [NativeContactRow], excluding sentTo: Set<String>, directoryReady: Bool) -> [NativeContactRow]? {
+        guard directoryReady, !selected.isEmpty else { return nil }
+        let batch = recipients(in: contacts, excluding: sentTo)
+        guard batch.count == selected.count, Set(batch.map(\.connectionId)).count == selected.count else { return nil }
+        return batch
+    }
+
     func request(in contacts: [NativeContactRow], excluding sentTo: Set<String>, version: Int) -> SharePlanContactsRequest? {
-        let ids = recipients(in: contacts, excluding: sentTo).map(\.connectionId).sorted()
-        guard !ids.isEmpty else { return nil }
-        return SharePlanContactsRequest(connectionIds: ids, version: version)
+        guard let batch = completeBatch(in: contacts, excluding: sentTo, directoryReady: true) else { return nil }
+        return SharePlanContactsRequest(recipients: batch, version: version)
     }
 }
 
@@ -321,115 +377,208 @@ struct PlanContactInviteSheet: View {
     @Environment(SessionStore.self) private var session
     @Environment(\.dismiss) private var dismiss
     let poll: NativeTimePoll
-    let onSent: () async -> Void
+    let store: TimePollStore
+    let onSent: () -> Void
     @State private var contacts = ContactsStore()
     @State private var search = ""
     @State private var selection = PlanContactSelection()
     @State private var sending = false
     @State private var issue: String?
-    @State private var requestKey = UUID().uuidString
+    @State private var login: PlanLogin?
+    @State private var reviewedPlan: PlanContactSnapshot?
 
-    private var sentTo: Set<String> { Set(poll.sharedWithUserIds ?? []) }
+    private var currentPlan: PlanContactSnapshot? { PlanContactSnapshot(store.poll) }
+    private var canReview: Bool { reviewedPlan != nil && reviewedPlan == currentPlan && login == PlanLogin(session) }
+    private var directoryReady: Bool { contacts.hasLoaded && !contacts.isLoading && contacts.issue == nil }
+    private var sentTo: Set<String> { Set(store.poll?.sharedWithUserIds ?? []) }
     private var filtered: [NativeContactRow] {
         PlanContactSelection.results(in: contacts.contacts, query: search)
     }
     private var selected: [NativeContactRow] {
         selection.recipients(in: contacts.contacts, excluding: sentTo)
     }
+    private var batch: [NativeContactRow]? {
+        selection.completeBatch(in: contacts.contacts, excluding: sentTo, directoryReady: directoryReady && canReview)
+    }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if contacts.isLoading && !contacts.hasLoaded {
-                    ProgressView("Loading contacts")
-                } else if let error = contacts.issue {
-                    ContentUnavailableView {
-                        Label("Couldn't load contacts", systemImage: "wifi.exclamationmark")
-                    } description: { Text(error) } actions: {
-                        Button("Retry") { Task { await contacts.load(using: session) } }
-                    }
-                } else if contacts.contacts.isEmpty {
-                    ContentUnavailableView("No contacts yet", systemImage: "person.crop.circle.badge.plus",
-                        description: Text("Add friends to your contacts to invite them in the App. Use a web link for friends without the App."))
-                } else {
-                    List {
-                        if !selected.isEmpty {
-                            Section("Selected recipients") {
-                                ForEach(selected) { contact in
-                                    Button {
-                                        selection.remove(contact)
-                                        requestKey = UUID().uuidString
-                                        issue = nil
-                                    } label: {
-                                        Label(PlanContactSelection.label(for: contact), systemImage: "minus.circle")
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                    .accessibilityHint("Remove recipient")
-                                    .accessibilityIdentifier("remove-recipient-\(contact.peer.id)")
-                                    .disabled(sending)
-                                }
-                            }
-                        }
-                        Section {
-                            ForEach(filtered) { contact in
-                                let alreadySent = sentTo.contains(contact.peer.id)
-                                Button {
-                                    selection.toggle(contact, excluding: sentTo)
-                                    issue = nil; requestKey = UUID().uuidString
-                                } label: {
-                                    HStack(spacing: SideSeatTheme.spaceSM) {
-                                        InitialAvatar(name: contact.displayName, url: contact.peer.avatarUrl, size: 40)
-                                        VStack(alignment: .leading, spacing: SideSeatTheme.spaceXS) {
-                                            Text(contact.displayName).foregroundStyle(SideSeatTheme.textPrimary)
-                                            Text(verbatim: "@\(contact.peer.username)").font(.caption).foregroundStyle(.secondary)
-                                            if alreadySent { Text("Already sent").font(.caption).foregroundStyle(.secondary) }
-                                        }
-                                        Spacer(minLength: 0)
-                                        Image(systemName: alreadySent || selection.contains(contact) ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(alreadySent ? SideSeatTheme.textSecondaryStrong : SideSeatTheme.utilityAction)
-                                    }.padding(.vertical, SideSeatTheme.spaceXS)
-                                }
-                                .disabled(sending || alreadySent || selected.count >= 19 && !selection.contains(contact))
-                                .accessibilityIdentifier("plan-contact-\(contact.peer.id)")
-                                .accessibilityValue(alreadySent ? AppLocalization.string("Already sent") : selection.contains(contact) ? "Selected" : "Not selected")
-                            }
-                            if filtered.isEmpty { Text("No matching contacts").foregroundStyle(.secondary) }
-                        } header: { Text(poll.title) } footer: {
-                            Text(LocalizedStringKey(poll.planningPhase == "COLLECTING"
-                                ? poll.hasFixedTime ? "Friends receive a plan card and suggest activities for the set time." : "Friends receive a plan card and fill their availability in the App."
-                                : "Friends receive a plan card and decide whether to attend."))
-                        }
-                    }
+            contactContent
+                .searchable(text: $search, prompt: "Search contacts")
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if canReview && directoryReady { sendBar }
                 }
-            }
-            .searchable(text: $search, prompt: "Search contacts")
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
-                    if let issue { Text(issue).font(.footnote).foregroundStyle(SideSeatTheme.danger).accessibilityIdentifier("plan-contact-error") }
-                    PlanActionButton(title: String(format: AppLocalization.string("Send plan to %d contacts"), selected.count),
-                        symbol: "paperplane.fill", kind: .commit, isLoading: sending,
-                        accessibilityID: "plan-contact-send") { Task { await send() } }
-                        .disabled(selected.isEmpty || sending)
-                }.padding(SideSeatTheme.spaceMD).background(SideSeatTheme.surface)
-                    .overlay(alignment: .top) { Divider() }
-            }
-            .navigationTitle("Invite contacts").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() }.ssToolbarAction().disabled(sending) }.ssStandaloneAction() }
-            .task { await contacts.load(using: session) }
-        }.interactiveDismissDisabled(sending)
+                .navigationTitle("Invite contacts")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", systemImage: "xmark") { dismiss() }
+                            .ssToolbarAction().disabled(sending)
+                    }.ssStandaloneAction()
+                }
+        }
+        .interactiveDismissDisabled(sending)
+        .modifier(PlanShareRefresh(store: store))
+        .task {
+            guard login == nil else { return }
+            login = PlanLogin(session)
+            reviewedPlan = PlanContactSnapshot(poll)
+            guard canReview else { return }
+            await contacts.load(using: session)
+        }
+        .onChange(of: PlanLogin(session)) { _, _ in dismiss() }
+        .onChange(of: store.poll?.token, initial: true) { _, token in
+            if token != poll.token { dismiss() }
+        }
+        .onChange(of: currentPlan) { _, _ in checkPlan() }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in checkPlan() }
+        .onChange(of: sentTo) { _, _ in reconcileSelection() }
+        .onChange(of: contacts.contacts) { _, _ in reconcileSelection() }
     }
 
-    private func send() async {
-        guard !sending, let request = selection.request(in: contacts.contacts, excluding: sentTo,
-                                                       version: poll.invitationVersion ?? 0) else { return }
-        sending = true; issue = nil
-        defer { sending = false }
+    private func checkPlan() {
+        guard let reviewedPlan, reviewedPlan != currentPlan else { return }
+        self.reviewedPlan = nil
+        selection = PlanContactSelection()
+    }
+
+    private func reconcileSelection() {
+        if selection.reconcile(in: contacts.contacts, excluding: sentTo) {
+            selection = PlanContactSelection()
+            issue = AppLocalization.string("Your contacts or recipients changed. Review your selection before sending.")
+        }
+    }
+
+    @ViewBuilder private var contactContent: some View {
+        if login != PlanLogin(session) {
+            ProgressView("Loading contacts")
+        } else if !canReview {
+            ContentUnavailableView("This plan changed. Reopen it before inviting contacts.", systemImage: "calendar.badge.exclamationmark")
+                .accessibilityIdentifier("plan-contact-changed")
+        } else if contacts.isLoading || !contacts.hasLoaded {
+            ProgressView("Loading contacts")
+        } else if let error = contacts.issue {
+            ContentUnavailableView {
+                Label("Couldn't load contacts", systemImage: "wifi.exclamationmark")
+            } description: { Text(error) } actions: {
+                Button("Retry") { Task { await contacts.load(using: session) } }
+            }
+        } else if contacts.contacts.isEmpty {
+            ContentUnavailableView("No contacts yet", systemImage: "person.crop.circle.badge.plus",
+                description: Text("Add friends to your contacts to invite them in the App. Use a web link for friends without the App."))
+        } else {
+            contactList
+        }
+    }
+
+    private var contactList: some View {
+        List {
+            if !selected.isEmpty {
+                Section("Selected recipients") {
+                    ForEach(selected) { contact in removeButton(for: contact) }
+                }
+            }
+            Section {
+                ForEach(filtered) { contact in contactButton(for: contact) }
+                if filtered.isEmpty { Text("No matching contacts").foregroundStyle(.secondary) }
+            } header: { Text(poll.title) } footer: {
+                Text(LocalizedStringKey(poll.planningPhase == "COLLECTING"
+                    ? poll.hasFixedTime ? "Friends receive a plan card and suggest activities for the set time." : "Friends receive a plan card and fill their availability in the App."
+                    : "Friends receive a plan card and decide whether to attend."))
+            }
+        }
+    }
+
+    private func removeButton(for contact: NativeContactRow) -> some View {
+        Button {
+            selection.remove(contact)
+            issue = nil
+        } label: {
+            Label(PlanContactSelection.label(for: contact), systemImage: "minus.circle")
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityHint("Remove recipient")
+        .accessibilityIdentifier("remove-recipient-\(contact.peer.id)")
+        .disabled(sending)
+    }
+
+    private func contactButton(for contact: NativeContactRow) -> some View {
+        let alreadySent = sentTo.contains(contact.peer.id)
+        let chosen = selection.contains(contact)
+        let value = AppLocalization.string(alreadySent ? "Already sent" : chosen ? "Selected" : "Not selected")
+        return Button {
+            selection.toggle(contact, excluding: sentTo)
+            issue = nil
+        } label: {
+            HStack(spacing: SideSeatTheme.spaceSM) {
+                InitialAvatar(name: contact.displayName, url: contact.peer.avatarUrl, size: 40)
+                VStack(alignment: .leading, spacing: SideSeatTheme.spaceXS) {
+                    Text(contact.displayName).foregroundStyle(SideSeatTheme.textPrimary)
+                    Text(verbatim: "@\(contact.peer.username)").font(.caption).foregroundStyle(.secondary)
+                    if alreadySent { Text("Already sent").font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: alreadySent || chosen ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(alreadySent ? SideSeatTheme.textSecondaryStrong : SideSeatTheme.utilityAction)
+            }.padding(.vertical, SideSeatTheme.spaceXS)
+        }
+        .disabled(sending || alreadySent || (selected.count >= 19 && !chosen))
+        .accessibilityIdentifier("plan-contact-\(contact.peer.id)")
+        .accessibilityValue(value)
+    }
+
+    private var sendBar: some View {
+        let count = selected.count
+        let title: String
+        switch count {
+        case 0: title = AppLocalization.string("Send plan")
+        case 1: title = AppLocalization.string("Send plan to 1 contact")
+        default: title = String(format: AppLocalization.string("Send plan to %d contacts"), count)
+        }
+        return VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
+            if count >= 19 {
+                Text("To choose someone else, remove one of the 19 selected contacts.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if let issue {
+                Text(issue).font(.footnote).foregroundStyle(SideSeatTheme.danger)
+                    .accessibilityIdentifier("plan-contact-error")
+            }
+            PlanActionButton(title: title, symbol: "paperplane.fill", kind: .commit, isLoading: sending,
+                             accessibilityID: "plan-contact-send", action: sendSelected)
+                .disabled(batch == nil || sending || !store.canMutate)
+        }
+        .padding(SideSeatTheme.spaceMD).background(SideSeatTheme.surface)
+        .overlay(alignment: .top) { Divider() }
+    }
+
+    private func sendSelected() {
+        guard let login, !sending, store.canMutate, let recipients = batch,
+              let shown = store.poll, reviewedPlan == PlanContactSnapshot(shown) else { return }
+        sending = true
+        issue = nil
+        Task { await send(recipients, from: shown, login: login) }
+    }
+
+    private func send(_ recipients: [NativeContactRow], from shown: NativeTimePoll, login: PlanLogin) async {
+        defer { if login == PlanLogin(session) { sending = false } }
         do {
-            let _: APIEnvelope<SharePlanContactsResult> = try await session.sendAuthorized(
-                "/api/v1/time-polls/\(poll.token)/contacts", method: .post,
-                body: request, idempotencyKey: requestKey)
-            await onSent(); dismiss()
-        } catch { issue = AppLocalization.string(String.LocalizationValue(error.localizedDescription)) }
+            try await store.shareContacts(recipients, from: shown, login: login, session: session)
+            guard login == PlanLogin(session) else { return }
+            onSent()
+            dismiss()
+        } catch {
+            guard login == PlanLogin(session), !(error is CancellationError) else { return }
+            issue = AppLocalization.string(String.LocalizationValue(error.localizedDescription))
+            if (error as? APIClientError)?.statusCode == 404 {
+                selection = PlanContactSelection()
+                await store.load(session: session)
+                guard login == PlanLogin(session), canReview else { return }
+                await contacts.load(using: session)
+            } else if (error as? APIClientError)?.statusCode == 409 || error is TimePollStore.ContactShareError {
+                await store.load(session: session)
+            }
+        }
     }
 }
 

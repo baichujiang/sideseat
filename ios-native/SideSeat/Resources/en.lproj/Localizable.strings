@@ -826,6 +826,7 @@
 "Limit participants" = "Limit participants";
 "Loading plan" = "Loading plan";
 "Plan unavailable" = "Plan unavailable";
+"The plan may have been deleted, or you may no longer have access." = "The plan may have been deleted, or you may no longer have access.";
 "No plans yet" = "No plans yet";
 "Try another search or create a plan." = "Try another search or create a plan.";
 "Keep personal events and confirmed plans in one schedule." = "Keep personal events and confirmed plans in one schedule.";
@@ -3101,11 +3102,14 @@
 "Friends receive a plan card and fill their availability in the App." = "Friends receive a plan card and fill their availability in the App.";
 "Friends receive a plan card and decide whether to attend." = "Friends receive a plan card and decide whether to attend.";
 "Send plan to %d contacts" = "Send plan to %d contacts";
+"Send plan to 1 contact" = "Send plan to 1 contact";
+"To choose someone else, remove one of the 19 selected contacts." = "To choose someone else, remove one of the 19 selected contacts.";
 "Invite contacts" = "Invite contacts";
 "Has not filled availability yet" = "Has not filled availability yet";
 "One of these contacts is unavailable. Refresh your contacts." = "One of these contacts is unavailable. Refresh your contacts.";
 "This plan's participant list is full. Choose fewer contacts." = "This plan's participant list is full. Choose fewer contacts.";
 "This plan changed. Reopen it before inviting contacts." = "This plan changed. Reopen it before inviting contacts.";
+"Your contacts or recipients changed. Review your selection before sending." = "Your contacts or recipients changed. Review your selection before sending.";
 "This plan has ended or expired." = "This plan has ended or expired.";
 
 /* Plan detail hierarchy and inline activity ideas */

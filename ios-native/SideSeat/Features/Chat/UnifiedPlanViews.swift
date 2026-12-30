@@ -118,9 +118,7 @@ struct PlanInvitationSettingsView: View {
                 }.ssStandaloneAction()
             }
             .sheet(isPresented: $showsContacts) {
-                PlanContactInviteSheet(poll: currentPoll) {
-                    await store.load(session: session)
-                }
+                PlanContactInviteSheet(poll: currentPoll, store: store) {}
             }
         }.tint(SideSeatTheme.utilityAction)
             .accessibilityIdentifier("unified-plan-invitation-editor")

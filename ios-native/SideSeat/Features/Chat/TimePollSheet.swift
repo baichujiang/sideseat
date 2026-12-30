@@ -418,8 +418,19 @@ struct TimePollDetailView: View {
                 }
             } else if let error = store.error {
                 ContentUnavailableView {
-                    Label("Couldn't load the poll", systemImage: "wifi.exclamationmark")
-                } description: { Text(error) } actions: { Button("Retry") { Task { await store.load(session: session) } } }
+                    if store.isUnavailable {
+                        Label("Plan unavailable", systemImage: "calendar.badge.exclamationmark")
+                    } else {
+                        Label("Couldn't load the poll", systemImage: "wifi.exclamationmark")
+                    }
+                } description: {
+                    if store.isUnavailable {
+                        Text("The plan may have been deleted, or you may no longer have access.")
+                    } else {
+                        Text(error)
+                    }
+                } actions: { Button("Retry") { Task { await store.load(session: session) } } }
+                .accessibilityIdentifier(store.isUnavailable ? "plan-detail-unavailable" : "plan-detail-load-error")
             } else { loadingSurface }
         }
         .padding(.top, SideSeatTheme.spaceSM)
@@ -544,11 +555,20 @@ struct TimePollDetailView: View {
             persistFinalDraft()
         }
         .onChange(of: invitationCapacity) { _, _ in persistFinalDraft() }
+        .onChange(of: store.poll?.token) { _, token in
+            if token != nil {
+                restoreFinalDraft()
+            } else {
+                showsSharing = false; showsPeople = false; showsDelete = false
+                restoredFinalDraft = false
+                resetInvitationEditor()
+            }
+        }
         .onChange(of: store.poll?.invitationVersion) { previous, _ in
-            guard previous != nil else { return }
-            choosingAgain = false; pickingFinalTime = false; finalSelected = []; preparedInvitation = false
-            extraInviteeIDs = []; invitationActivityID = nil; invitationCapacity = .init()
-            originalInviteeIDs = []; reviewRoster = false; showsInvitationSettings = false
+            // Losing access is not a new invitation. Keep the saved draft for a
+            // later read of this account and version.
+            guard previous != nil, store.poll != nil else { return }
+            resetInvitationEditor()
             if let userID = session.currentUser?.id {
                 UserDefaults.standard.removeObject(forKey: TimePollFinalDraft.key(userID: userID, token: store.token))
             }
@@ -558,7 +578,7 @@ struct TimePollDetailView: View {
             restoreFinalDraft()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
-                if scenePhase == .active && !sendingInvitations { await store.load(session: session) }
+                if scenePhase == .active && !sendingInvitations { await store.refreshIfDue(session: session) }
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -566,7 +586,7 @@ struct TimePollDetailView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .sideSeatPlansNeedsRefresh)) { _ in
             Task {
-                guard store.canMutate && !sendingInvitations else { return }
+                guard !sendingInvitations else { return }
                 await store.load(session: session)
             }
         }
@@ -871,6 +891,12 @@ struct TimePollDetailView: View {
         if shareAfterSubmission && store.saved && !store.submissionFailed { showsSharing = true }
     }
 
+    private func resetInvitationEditor() {
+        choosingAgain = false; pickingFinalTime = false; finalSelected = []; preparedInvitation = false
+        extraInviteeIDs = []; invitationActivityID = nil; invitationCapacity = .init()
+        originalInviteeIDs = []; reviewRoster = false; showsInvitationSettings = false
+    }
+
     private func restoreFinalDraft() {
         guard !restoredFinalDraft, let poll = store.poll, let userID = session.currentUser?.id else { return }
         restoredFinalDraft = true
@@ -953,7 +979,7 @@ struct TimePollDetailView: View {
 
     private func delete() async {
         struct Result: Decodable, Sendable { let deleted: Bool }
-        guard !deleting else { return }
+        guard !deleting, store.poll != nil else { return }
         deleting = true
         defer { deleting = false }
         let epoch = session.authorizationGeneration

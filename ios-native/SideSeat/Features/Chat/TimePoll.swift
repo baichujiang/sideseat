@@ -75,6 +75,8 @@ struct NativeTimePoll: Decodable, Sendable {
     var activitySelection: NativePlanActivity? = nil
     var invitees: [Participant]? = nil
     var sharedWithUserIds: [String]? = nil
+    // Supplied only by servers that support checking the organizer's shared plan.
+    var shareRevision: String? = nil
     var invitationCandidates: [Participant] { invitees ?? participants }
     /// Response and invitation IDs differ. The server marks the response
     /// identity that is actually selected for the latest invitation.
@@ -179,6 +181,7 @@ struct NativeTimePoll: Decodable, Sendable {
 struct SharePlanContactsRequest: Encodable, Sendable {
     let connectionIds: [String]
     let version: Int
+    var expectedShareRevision: String? = nil
 }
 
 struct SharePlanContactsResult: Decodable, Sendable {

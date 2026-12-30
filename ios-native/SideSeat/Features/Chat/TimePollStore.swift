@@ -1,10 +1,47 @@
 import Foundation
 import Observation
 
+/// Freeze what the organizer reviewed. Replies and unrelated deliveries can
+/// refresh without changing this plan or invalidating the selected recipients.
+struct PlanContactSnapshot: Equatable, Sendable {
+    let token: String
+    let version: Int?
+    let shareRevision: String?
+    let phase: String
+    let title: String
+    let location: String?
+    let start: Date?
+    let end: Date?
+
+    init?(_ poll: NativeTimePoll?, at now: Date = Date()) {
+        guard let poll, poll.isOwner, poll.chosenStart.map({ $0 > now }) ?? true else { return nil }
+        let phase = poll.planningPhase(at: now)
+        guard ["COLLECTING", "INVITING", "CONFIRMED"].contains(phase) else { return nil }
+        token = poll.token
+        version = poll.invitationVersion
+        shareRevision = poll.shareRevision
+        self.phase = phase
+        title = poll.title
+        location = poll.location
+        start = poll.chosenStart
+        end = poll.chosenEnd
+    }
+}
+
+extension SharePlanContactsRequest {
+    init?(recipients: [NativeContactRow], version: Int, expectedShareRevision: String? = nil) {
+        let ids = recipients.map(\.connectionId)
+        guard (1...19).contains(ids.count), Set(ids).count == ids.count,
+              Set(recipients.map(\.peer.id)).count == ids.count else { return nil }
+        self.init(connectionIds: ids.sorted(), version: version, expectedShareRevision: expectedShareRevision)
+    }
+}
+
 @MainActor @Observable
 final class TimePollStore {
     let token: String
     private(set) var poll: NativeTimePoll?
+    private(set) var isUnavailable = false
     var selected = Set<Int>() { didSet { if selected != oldValue { draftDidChange() } } }
     var displayName = "" { didSet { if displayName != oldValue { draftDidChange() } } }
     private(set) var saving = false
@@ -33,6 +70,16 @@ final class TimePollStore {
     private var edited = false
     private var revision = 0
     private var refreshID = UUID()
+    @ObservationIgnored private var lastPlanRead: ContinuousClock.Instant?
+    private struct ContactAttempt {
+        let login: PlanLogin
+        let plan: PlanContactSnapshot
+        let request: SharePlanContactsRequest
+        let peers: Set<String>
+        let key: String
+        let operation = UUID()
+    }
+    @ObservationIgnored private var contactAttempt: ContactAttempt?
     private var nameEdited: Bool {
         displayName.trimmingCharacters(in: .whitespacesAndNewlines) != poll?.myDisplayName
     }
@@ -41,7 +88,7 @@ final class TimePollStore {
         return restoredIntent || (!poll.didRespond && edited) || selected != Set(poll.mySlotIds) || nameEdited
     }
     var saved: Bool { !saving && poll?.didRespond == true && !hasChanges }
-    var canMutate: Bool { !acting && !saving }
+    var canMutate: Bool { !isUnavailable && !acting && !saving }
 
     private func draftDidChange() {
         guard !applyingSnapshot else { return }
@@ -60,13 +107,20 @@ final class TimePollStore {
     }
 
     private func bindDraft(session: SessionStore) {
+        if let attempt = contactAttempt, attempt.login != PlanLogin(session) {
+            if refreshID == attempt.operation {
+                refreshID = UUID()
+                acting = false
+            }
+            contactAttempt = nil
+        }
         let key = session.currentUser.map { "plan.availability-draft.v1.\($0.id).\(token)" }
         guard key != draftKey else { return }
         if draftKey != nil {
             // A different account must be able to load immediately. Retire
             // pending work before it can restore a retry or unlock new work.
             refreshID = UUID()
-            saving = false; acting = false; submissionFailed = false; failure = nil
+            saving = false; acting = false; submissionFailed = false; failure = nil; isUnavailable = false
             applyingSnapshot = true
             poll = nil; selected = []; displayName = ""; edited = false; restoredIntent = false
             applyingSnapshot = false
@@ -79,7 +133,7 @@ final class TimePollStore {
     private func restoreDraft() {
         guard !hydratedDraft, let poll, let draftKey else { return }
         hydratedDraft = true
-        storedDraft = draftDefaults?.data(forKey: draftKey)
+        if let draftDefaults { storedDraft = draftDefaults.data(forKey: draftKey) }
         guard let data = storedDraft,
               let draft = try? JSONDecoder().decode(Draft.self, from: data), draft.version == 1 else { return }
         let validIds = Set(poll.slots.map(\.id))
@@ -92,18 +146,18 @@ final class TimePollStore {
     }
 
     private func persistDraft(ifUnchanged: Bool = false) {
-        guard hydratedDraft, let draftKey, let draftDefaults else { return }
+        guard hydratedDraft, let draftKey else { return }
         // A previous detail screen can finish saving after a new screen has
         // already replaced the draft for the same account and plan.
-        guard !ifUnchanged || storedDraft == draftDefaults.data(forKey: draftKey) else { return }
+        if ifUnchanged, let draftDefaults, storedDraft != draftDefaults.data(forKey: draftKey) { return }
         if hasChanges || (saving && edited) {
             let draft = Draft(version: 1, displayName: displayName.trimmingCharacters(in: .whitespacesAndNewlines),
                               slotIds: selected.sorted(), nameEdited: nameEdited, awaitingReceipt: awaitingReceipt)
             guard let data = try? JSONEncoder().encode(draft) else { return }
-            draftDefaults.set(data, forKey: draftKey)
+            draftDefaults?.set(data, forKey: draftKey)
             storedDraft = data
         } else {
-            draftDefaults.removeObject(forKey: draftKey)
+            draftDefaults?.removeObject(forKey: draftKey)
             storedDraft = nil
         }
     }
@@ -118,24 +172,49 @@ final class TimePollStore {
         selected = selection
     }
 
+    // The detail, share and recipient sheets may be visible simultaneously.
+    // Coalesce only background reads. A retry or a conflict must load immediately.
+    func refreshIfDue(session: SessionStore) async {
+        guard !Task.isCancelled, lastPlanRead.map({ $0.duration(to: .now) >= .seconds(8) }) ?? true else { return }
+        await load(session: session)
+    }
+
     @discardableResult
     func load(session: SessionStore) async -> Bool {
         bindDraft(session: session)
-        guard !saving && !acting else { return false }
-        let generation = session.authorizationGeneration
+        guard !saving && !acting && !Task.isCancelled else { return false }
+        lastPlanRead = .now
+        let login = PlanLogin(session)
         let currentRevision = revision
         let request = UUID()
         refreshID = request
+        #if DEBUG
+        if let fixture = UITestingPlanRecipients.poll(for: token) {
+            merge(fixture, preservingDraft: hasChanges)
+            return true
+        }
+        #endif
         do {
             let response: APIEnvelope<NativeTimePoll> = try await session.sendAuthorized("/api/v1/time-polls/\(token)")
-            guard generation == session.authorizationGeneration,
-                  request == refreshID, !saving, !acting else { return false }
+            guard !Task.isCancelled, login == PlanLogin(session), request == refreshID, !saving, !acting else { return false }
             merge(response.data, preservingDraft: hasChanges || currentRevision != revision)
             if failure?.action != .availability || response.data.planningPhase != "COLLECTING" { failure = nil }
             return true
         } catch {
-            if generation == session.authorizationGeneration, currentRevision == revision,
-               request == refreshID, !saving, !acting { failure = (.refresh, error.localizedDescription) }
+            guard !Task.isCancelled, login == PlanLogin(session), request == refreshID, !saving, !acting else { return false }
+            if let status = (error as? APIClientError)?.statusCode, status == 403 || status == 404 {
+                // Only a current detail read can revoke access. A contact POST
+                // may instead mean that one recipient is no longer available.
+                if hasChanges { persistDraft(ifUnchanged: true) }
+                hydratedDraft = false
+                restoredDraft = false
+                contactAttempt = nil
+                isUnavailable = true
+                poll = nil
+                failure = (.refresh, error.localizedDescription)
+            } else if currentRevision == revision {
+                failure = (.refresh, error.localizedDescription)
+            }
             return false
         }
     }
@@ -143,6 +222,7 @@ final class TimePollStore {
     func accept(_ value: NativeTimePoll) {
         applyingSnapshot = true
         defer { applyingSnapshot = false }
+        isUnavailable = false
         poll = value
         selected = Set(value.mySlotIds)
         displayName = value.myDisplayName
@@ -152,6 +232,7 @@ final class TimePollStore {
     private func merge(_ value: NativeTimePoll, preservingDraft: Bool) {
         if preservingDraft {
             let keepName = nameEdited
+            isUnavailable = false
             poll = value
             if !keepName {
                 applyingSnapshot = true
@@ -170,6 +251,73 @@ final class TimePollStore {
             if failure?.action == .availability { failure = nil }
             persistDraft(ifUnchanged: true)
         }
+    }
+
+    enum ContactShareError: LocalizedError {
+        case changed
+        var errorDescription: String? {
+            AppLocalization.string("This plan changed. Reopen it before inviting contacts.")
+        }
+    }
+
+    /// Keep a retry bound to the exact original selection and invitation,
+    /// including when the picker is dismissed and opened again.
+    func shareContacts(_ recipients: [NativeContactRow], from shown: NativeTimePoll,
+                       login: PlanLogin, session: SessionStore) async throws {
+        guard login == PlanLogin(session), let userID = login.userID, !Task.isCancelled else {
+            throw CancellationError()
+        }
+        bindDraft(session: session)
+        let peers = Set(recipients.map(\.peer.id))
+        guard canMutate, let current = poll, token == shown.token,
+              let plan = PlanContactSnapshot(current), plan == PlanContactSnapshot(shown),
+              !peers.contains(userID), peers.isDisjoint(with: current.sharedWithUserIds ?? []),
+              peers.isDisjoint(with: shown.sharedWithUserIds ?? []),
+              let request = SharePlanContactsRequest(recipients: recipients, version: plan.version ?? 0,
+                                                     expectedShareRevision: plan.shareRevision)
+        else { throw ContactShareError.changed }
+
+        let key = contactAttempt.flatMap { prior in
+            prior.login == login && prior.plan == plan && prior.peers == peers &&
+                prior.request.connectionIds == request.connectionIds ? prior.key : nil
+        } ?? UUID().uuidString
+        let attempt = ContactAttempt(login: login, plan: plan, request: request, peers: peers, key: key)
+        contactAttempt = attempt
+        refreshID = attempt.operation
+        acting = true
+        defer { if refreshID == attempt.operation { acting = false } }
+        let result = try await postContacts(request, key: key, session: session)
+        guard login == PlanLogin(session), refreshID == attempt.operation else { throw CancellationError() }
+        // Replays project today's plan. A newer invitation is trustworthy only
+        // when this organizer can still see the entire requested recipient set.
+        guard let latest = poll, latest.token == token, latest.isOwner,
+              result.token == token, result.isOwner,
+              (result.invitationVersion ?? 0) >= max(request.version, latest.invitationVersion ?? 0),
+              result.updatedAt >= latest.updatedAt,
+              peers.isSubset(of: result.sharedWithUserIds ?? []) else { throw ContactShareError.changed }
+
+        merge(result, preservingDraft: hasChanges)
+        contactAttempt = nil
+        if failure?.action == .refresh { failure = nil }
+        // The detail screen rechecks on this notification. The receipt already
+        // excludes delivered contacts if that follow-up read has no network.
+        NotificationCenter.default.post(name: .sideSeatPlansNeedsRefresh, object: nil)
+        NotificationCenter.default.post(name: .sideSeatInboxNeedsRefresh, object: nil)
+    }
+
+    private func postContacts(_ request: SharePlanContactsRequest, key: String,
+                              session: SessionStore) async throws -> NativeTimePoll {
+        #if DEBUG
+        if UITestingPlanRecipients.poll(for: token) != nil {
+            try UITestingPlanRecipients.share(request, token: token)
+            guard let updated = UITestingPlanRecipients.poll(for: token) else { throw APIClientError.invalidResponse }
+            return updated
+        }
+        #endif
+        let result: APIEnvelope<SharePlanContactsResult> = try await session.sendAuthorized(
+            "/api/v1/time-polls/\(token)/contacts", method: .post, body: request, idempotencyKey: key
+        )
+        return result.data.poll
     }
 
     func mutate<Body: Encodable & Sendable>(_ action: String, method: HTTPMethod = .post, body: Body, session: SessionStore) async {

@@ -1,6 +1,63 @@
 import Foundation
 
 #if DEBUG
+/// The real picker sends connection IDs. A subsequent poll read exposes the
+/// corresponding user IDs, without contacting a server or delivering a card.
+@MainActor
+enum UITestingPlanRecipients {
+    nonisolated static var enabled: Bool {
+        let process = ProcessInfo.processInfo
+        let flags = process.arguments
+        return flags.contains("--ui-testing-plan-recipients")
+            && flags.contains("--ui-testing-authenticated")
+            && flags.contains("--ui-testing-ephemeral-credentials")
+            && flags.contains("--ui-testing-local-api")
+            && !flags.contains("--ui-testing-time-poll-live")
+            && process.environment["SIDESEAT_API_BASE_URL_OVERRIDE"] == "http://127.0.0.1:9"
+    }
+
+    nonisolated static var contacts: [NativeContactRow] {
+        ["a", "b", "c"].map { key in
+            NativeContactRow(connectionId: "connection-\(key)",
+                peer: .init(id: "peer-\(key)", username: "alex_\(key)", nickname: "Alex", avatarUrl: nil),
+                remark: nil, courseName: nil, updatedAt: "2026-07-17T12:00:00Z")
+        }
+    }
+
+    private static var sent: Set<String> = ["peer-c"]
+
+    static func poll(for token: String) -> NativeTimePoll? {
+        guard enabled, token == "uitestcontactsabcdefgh1234567890" else { return nil }
+        let day = "2099-06-17"
+        let start = ISO8601DateFormatter().date(from: day + "T10:00:00Z")!
+        let slots = ["10:00", "10:15"].enumerated().map { index, label in
+            NativeTimePoll.Slot(id: index, date: day, row: label, label: label,
+                start: start.addingTimeInterval(Double(index * 900)),
+                end: start.addingTimeInterval(Double((index + 1) * 900)))
+        }
+        return NativeTimePoll(
+            token: token, title: "Library meetup", timeZone: "UTC", dates: [day],
+            startMinute: 600, endMinute: 630, slots: slots,
+            participants: [.init(id: "owner", displayName: "Sam", slotIds: [0, 1], isMe: true, isGuest: false)],
+            mySlotIds: [0, 1], myDisplayName: "Sam", didRespond: true, isOwner: true,
+            updatedAt: Date(timeIntervalSince1970: 1_800_000_000 + Double(sent.count)),
+            shareUrl: URL(string: "http://127.0.0.1:9/time-polls/\(token)")!,
+            summary: .init(counts: [1, 1], participantCount: 1, maximum: 1, common: true, windows: []),
+            location: "Library", durationMinutes: 30, expectedCount: nil, planningMode: "FIND_TIME",
+            phase: "COLLECTING", expiresAt: nil, invitationVersion: 0, chosenStart: nil, chosenEnd: nil,
+            invitations: [], sharedWithUserIds: sent.sorted())
+    }
+
+    static func share(_ request: SharePlanContactsRequest, token: String) throws {
+        guard let current = poll(for: token), request.version == current.invitationVersion,
+              !request.connectionIds.isEmpty else { throw APIClientError.invalidResponse }
+        let recipients = contacts.filter { request.connectionIds.contains($0.connectionId) }.map(\.peer.id)
+        guard recipients.count == request.connectionIds.count, sent.isDisjoint(with: recipients)
+        else { throw APIClientError.invalidResponse }
+        sent.formUnion(recipients)
+    }
+}
+
 /// Hermetic multi-peer chat fixtures for `--ui-testing-authenticated`.
 enum UITestingChatFixtures {
     @MainActor static var canceledPlan: NativePlanRequest?
@@ -194,7 +251,8 @@ enum UITestingChatFixtures {
     }
 
     static var contacts: [NativeContactRow] {
-        allPeers.enumerated().map { index, peer in
+        if UITestingPlanRecipients.enabled { return UITestingPlanRecipients.contacts }
+        return allPeers.enumerated().map { index, peer in
             NativeContactRow(
                 connectionId: peer.connectionID,
                 peer: peer.author,

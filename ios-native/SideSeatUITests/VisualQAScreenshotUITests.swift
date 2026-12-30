@@ -2903,6 +2903,186 @@ final class VisualQAScreenshotUITests: XCTestCase {
     }
 
     @MainActor
+    func testSameNamedPlanContactsKeepOnlyChosenRecipient() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-testing-authenticated", "--ui-testing-skip-tutorial", "--ui-testing-language=en",
+            "--ui-testing-plan-recipients", "--ui-testing-deep-link=/time-polls/uitestcontactsabcdefgh1234567890"
+        ]
+        launchFixture(app)
+        verifySameNamedPlanRecipients(app, evidence: "same-name-recipients")
+    }
+
+    #if targetEnvironment(simulator)
+    @MainActor
+    func testLocalAPISameNamedPlanContactsKeepOnlyChosenRecipient() throws {
+        let app = XCUIApplication()
+        try launchLocalContactPlan(app)
+        verifySameNamedPlanRecipients(app, evidence: "local-api-same-name-recipients")
+    }
+
+    @MainActor
+    func testLocalAPIPlanChangesWhileChoosingRecipients() throws {
+        // A separate loopback client changes its own synthetic plan after the
+        // first attachment. This UI test never issues a destructive request.
+        let change = ProcessInfo.processInfo.environment["SIDESEAT_QA_CONTACT_EVENT"]
+        try XCTSkipIf(change == nil, "Requires a coordinated second loopback client.")
+        guard let change, ["reschedule", "delete"].contains(change) else {
+            return XCTFail("Unknown local plan change.")
+        }
+        let app = XCUIApplication()
+        try launchLocalContactPlan(app)
+        defer { app.terminate() }
+        let share = app.buttons["plan-share-open"]
+        XCTAssertTrue(share.waitForExistence(timeout: 10))
+        share.tap()
+        let invite = app.buttons["plan-invite-contacts"]
+        XCTAssertTrue(invite.waitForExistence(timeout: 5))
+        invite.tap()
+        let recipient = app.buttons["plan-contact-peer-b"]
+        XCTAssertTrue(recipient.waitForExistence(timeout: 6))
+        recipient.tap()
+        let send = app.buttons["plan-contact-send"]
+        let remove = app.buttons["remove-recipient-peer-b"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 3))
+        XCTAssertTrue(send.isEnabled)
+        XCTAssertEqual(send.label, "Send plan to 1 contact")
+        saveScreenshot(app: app, name: "local-api-before-\(change)")
+        // Moving from collection to a final invitation replaces the detail
+        // hierarchy, including both sheets. Require the new publishing screen.
+        let expected = change == "delete" ? "plan-detail-unavailable" : "unified-plan-publish"
+        XCTAssertTrue(app.descendants(matching: .any)[expected].firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(send.waitForNonExistence(timeout: 4))
+        XCTAssertFalse(remove.exists || recipient.exists)
+        if change == "delete" {
+            XCTAssertFalse(share.exists || invite.exists || app.buttons["plan-copy-link"].exists)
+        }
+        saveScreenshot(app: app, name: "local-api-after-\(change)")
+        if change == "reschedule" {
+            XCTAssertTrue(share.waitForExistence(timeout: 4))
+            share.tap()
+            XCTAssertTrue(invite.waitForExistence(timeout: 5))
+            invite.tap()
+            XCTAssertTrue(recipient.waitForExistence(timeout: 6))
+            XCTAssertTrue(recipient.isEnabled)
+            XCTAssertFalse(remove.exists || send.isEnabled)
+            XCTAssertEqual(send.label, "Send plan")
+        }
+    }
+
+    @MainActor
+    private func launchLocalContactPlan(_ app: XCUIApplication) throws {
+        let environment = ProcessInfo.processInfo.environment
+        let identifier = environment["SIDESEAT_QA_CONTACT_POLL"]
+        let synthetic = environment["SIDESEAT_QA_CONTACT_TOKEN"]
+        try XCTSkipIf(identifier == nil && synthetic == nil, "Requires the isolated loopback contact plan.")
+        let prefix = "local-qa:"
+        guard let identifier, identifier.utf8.count == 32,
+              identifier.range(of: "^[A-Za-z0-9_-]{32}$", options: .regularExpression) != nil,
+              let synthetic, synthetic.hasPrefix(prefix) else {
+            return XCTFail("Provide the synthetic plan ID and a local-qa marked access token together.")
+        }
+        let access = String(synthetic.dropFirst(prefix.count))
+        guard !access.isEmpty, !access.contains(where: \.isWhitespace), access != "ui-test-access-token" else {
+            return XCTFail("The loopback fixture requires its own access token.")
+        }
+        app.launchArguments = [
+            "--ui-testing-authenticated", "--ui-testing-skip-tutorial", "--ui-testing-language=en",
+            "--ui-testing-time-poll-live", "--ui-testing-local-api", "--ui-testing-ephemeral-credentials",
+            "--ui-testing-plan-recipients-local", "--ui-testing-deep-link=/time-polls/\(identifier)"
+        ]
+        app.launchEnvironment = [
+            "SIDESEAT_API_BASE_URL_OVERRIDE": "http://127.0.0.1:3946",
+            "SIDESEAT_QA_ACCESS_TOKEN": access
+        ]
+        app.launch()
+    }
+    #endif
+
+    @MainActor
+    private func verifySameNamedPlanRecipients(_ app: XCUIApplication, evidence: String) {
+        defer { app.terminate() }
+        let share = app.buttons["plan-share-open"]
+        XCTAssertTrue(share.waitForExistence(timeout: 10))
+        share.tap()
+        let invite = app.buttons["plan-invite-contacts"]
+        XCTAssertTrue(invite.waitForExistence(timeout: 5))
+        invite.tap()
+
+        let a = app.buttons["plan-contact-peer-a"]
+        let b = app.buttons["plan-contact-peer-b"]
+        let previous = app.buttons["plan-contact-peer-c"]
+        let removeA = app.buttons["remove-recipient-peer-a"]
+        let removeB = app.buttons["remove-recipient-peer-b"]
+        let send = app.buttons["plan-contact-send"]
+        let search = app.searchFields.firstMatch
+        func filter(_ query: String) {
+            search.tap()
+            search.typeText(query + "\n")
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
+        }
+        func clearSearch() {
+            let clear = search.buttons.firstMatch
+            if !clear.isHittable { search.tap() }
+            XCTAssertTrue(clear.waitForExistence(timeout: 3))
+            clear.tap()
+            XCTAssertTrue(a.waitForExistence(timeout: 3))
+            XCTAssertTrue(b.waitForExistence(timeout: 3))
+        }
+
+        XCTAssertTrue(a.waitForExistence(timeout: 5))
+        XCTAssertTrue(a.label.contains("Alex") && a.label.contains("@alex_a"))
+        XCTAssertTrue(b.label.contains("Alex") && b.label.contains("@alex_b"))
+        XCTAssertTrue(previous.exists && !previous.isEnabled)
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertEqual(send.label, "Send plan")
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        filter("alex_a")
+        XCTAssertTrue(b.waitForNonExistence(timeout: 3))
+        a.tap()
+        XCTAssertTrue(removeA.waitForExistence(timeout: 3))
+        XCTAssertEqual(send.label, "Send plan to 1 contact")
+        clearSearch()
+        XCTAssertTrue(removeA.label.contains("@alex_a"))
+        XCTAssertFalse(removeB.exists)
+        filter("alex_b")
+        XCTAssertTrue(a.waitForNonExistence(timeout: 3))
+        b.tap()
+        XCTAssertTrue(removeB.waitForExistence(timeout: 3))
+        XCTAssertTrue(removeB.label.contains("@alex_b"))
+        XCTAssertEqual(send.label, "Send plan to 2 contacts")
+        clearSearch()
+        filter("zzzz")
+        XCTAssertTrue(app.staticTexts["No matching contacts"].waitForExistence(timeout: 5))
+        XCTAssertFalse(a.exists || b.exists || previous.exists)
+        XCTAssertTrue(removeA.isHittable && removeB.isHittable)
+        saveScreenshot(app: app, name: "\(evidence)-no-results")
+        removeA.tap()
+        XCTAssertTrue(removeA.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(removeB.exists)
+        clearSearch()
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'remove-recipient-'")).count, 1)
+        XCTAssertTrue(removeB.label.contains("@alex_b"))
+        XCTAssertTrue(send.isEnabled && send.isHittable)
+        XCTAssertEqual(send.label, "Send plan to 1 contact")
+        saveScreenshot(app: app, name: "\(evidence)-final-selection")
+        send.tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(invite.waitForExistence(timeout: 5))
+        XCTAssertTrue(invite.label.contains("Sent"))
+        saveScreenshot(app: app, name: "\(evidence)-sent")
+        invite.tap()
+        XCTAssertTrue(b.waitForExistence(timeout: 5))
+        XCTAssertFalse(b.isEnabled)
+        XCTAssertEqual(b.value as? String, "Already sent")
+        XCTAssertTrue(previous.exists && !previous.isEnabled)
+        XCTAssertTrue(a.isEnabled)
+        XCTAssertFalse(removeA.exists || removeB.exists || send.isEnabled)
+        XCTAssertEqual(send.label, "Send plan")
+        saveScreenshot(app: app, name: "\(evidence)-reopened")
+    }
+
+    @MainActor
     func testDirectChatReturnKeepsNextDraftAndSendsSameTextTwice() {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-chats",

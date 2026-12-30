@@ -13,6 +13,29 @@ final class ContactsStore {
     private(set) var issue: String?
     var searchQuery = ""
 
+    #if DEBUG
+    // Only the opt-in simulator contact test uses the real directory API.
+    // Other authenticated fixtures, including live plan tests, stay synthetic.
+    private func usesLoopbackRecipients(_ session: SessionStore) -> Bool {
+        #if targetEnvironment(simulator)
+        let process = ProcessInfo.processInfo
+        let required = ["--ui-testing-authenticated", "--ui-testing-plan-recipients-local",
+                        "--ui-testing-time-poll-live", "--ui-testing-local-api", "--ui-testing-ephemeral-credentials"]
+        let endpoint = "http://127.0.0.1:3946"
+        guard required.allSatisfy(process.arguments.contains),
+              !process.arguments.contains("--ui-testing-plan-recipients"),
+              process.environment["SIDESEAT_API_BASE_URL_OVERRIDE"] == endpoint,
+              let configuration = try? AppEnvironment.load(from: .main),
+              configuration.deployment == .development, configuration.apiBaseURL.absoluteString == endpoint,
+              let token = process.environment["SIDESEAT_QA_ACCESS_TOKEN"], !token.isEmpty,
+              token != "ui-test-access-token", session.accessToken == token else { return false }
+        return true
+        #else
+        return false
+        #endif
+    }
+    #endif
+
     func load(using session: SessionStore) async {
         isLoading = true
         issue = nil
@@ -22,7 +45,7 @@ final class ContactsStore {
         }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated"), !usesLoopbackRecipients(session) {
             contacts = Self.uiTestingContacts
             return
         }

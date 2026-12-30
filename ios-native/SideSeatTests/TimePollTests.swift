@@ -51,6 +51,336 @@ struct TimePollTests {
         #expect(selection.request(in: all, excluding: sent, version: 3) == nil)
     }
 
+    private func inviteContact(_ key: String, connection: String? = nil) -> NativeContactRow {
+        NativeContactRow(connectionId: connection ?? "connection-\(key)",
+            peer: NativeChatAuthor(id: "peer-\(key)", username: "alex_\(key)", nickname: "Alex", avatarUrl: nil),
+            remark: nil, courseName: nil, updatedAt: "2030-10-16T08:00:00Z")
+    }
+
+    @Test("A delivered or missing recipient frees the nineteenth slot, but a replaced peer is never selected")
+    func contactInviteReconciliation() throws {
+        let all = (1...21).map { inviteContact(String($0)) }
+        var selection = PlanContactSelection()
+        for row in all { selection.toggle(row, excluding: []) }
+        #expect(selection.recipients(in: all, excluding: []).count == 19)
+        let delivered: Set<String> = [all[0].peer.id]
+        selection.toggle(all[19], excluding: delivered)
+        let batch = try #require(selection.request(in: all, excluding: delivered, version: 1))
+        #expect(Set(batch.connectionIds) == Set(all[1...19].map(\.connectionId)))
+        let replacement = inviteContact("another", connection: all[1].connectionId)
+        #expect(!selection.contains(replacement))
+        selection.reconcile(in: [replacement] + all.dropFirst(2), excluding: delivered)
+        selection.toggle(all[20], excluding: delivered)
+        let current = try #require(selection.request(in: Array(all.reversed()), excluding: delivered, version: 2))
+        #expect(Set(current.connectionIds) == Set(all[2...20].map(\.connectionId)))
+    }
+
+    @Test("A loading or failed directory and a partial recipient refresh cannot submit the visible subset")
+    func contactInviteBatchRequiresReview() {
+        let a = inviteContact("a"), b = inviteContact("b")
+        var selection = PlanContactSelection()
+        selection.toggle(a, excluding: [])
+        selection.toggle(b, excluding: [])
+        #expect(selection.completeBatch(in: [b, a], excluding: [], directoryReady: true) == [b, a])
+        #expect(selection.completeBatch(in: [a, b], excluding: [], directoryReady: false) == nil)
+        #expect(selection.completeBatch(in: [a], excluding: [], directoryReady: true) == nil)
+        #expect(selection.completeBatch(in: [a, a], excluding: [], directoryReady: true) == nil)
+        #expect(selection.request(in: [a, b], excluding: [b.peer.id], version: 1) == nil)
+        let replacement = inviteContact("c", connection: b.connectionId)
+        #expect(selection.request(in: [a, replacement], excluding: [], version: 1) == nil)
+        let unrelated = selection.reconcile(in: [b, a], excluding: ["peer-z"])
+        #expect(!unrelated)
+        let invalidated = selection.reconcile(in: [a, replacement], excluding: [])
+        #expect(invalidated)
+    }
+
+    @Test("A recipient picker closes for the start or an expired collection but survives unrelated replies")
+    func contactInviteEligibility() throws {
+        let confirmed = try replyPoll(owner: true, phase: "CONFIRMED")
+        let start = try #require(confirmed.chosenStart)
+        #expect(PlanContactSnapshot(confirmed, at: start.addingTimeInterval(-1)) != nil)
+        #expect(PlanContactSnapshot(confirmed, at: start) == nil)
+        let collecting = try collectingPoll()
+        let expiry = try #require(collecting.expirationDate)
+        #expect(PlanContactSnapshot(collecting, at: expiry) == nil)
+        var otherDelivery = confirmed
+        otherDelivery.sharedWithUserIds = ["peer-z"]
+        #expect(PlanContactSnapshot(confirmed) == PlanContactSnapshot(otherDelivery))
+    }
+
+    @MainActor
+    private func contactSession(_ transport: PollContactTransport) -> SessionStore {
+        let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: transport),
+                                   credentialStore: EphemeralCredentialStore(), device: .current)
+        session.installUITestingSession()
+        return session
+    }
+
+    @MainActor
+    private func share(_ recipients: [NativeContactRow], from poll: NativeTimePoll, store: TimePollStore,
+                       session: SessionStore, login: PlanLogin? = nil) async -> Bool {
+        do {
+            try await store.shareContacts(recipients, from: poll, login: login ?? PlanLogin(session), session: session)
+            return true
+        } catch { return false }
+    }
+
+    @Test("Refreshing a plan while a contact picker is open requires fresh review before another write")
+    @MainActor
+    func contactInviteChangedPlan() async throws {
+        let api = PollContactTransport()
+        let session = contactSession(api)
+        let poll = try replyPoll(owner: true)
+        let store = TimePollStore(token: poll.token, poll: poll, draftDefaults: nil)
+        let target = inviteContact("a")
+        #expect(await share([target], from: poll, store: store, session: session) == false)
+        let published = try replyPoll(owner: true, phase: "CONFIRMED")
+        let moved = try replyPoll(owner: true, chosenStart: "2099-10-16T07:15:00Z")
+        for updated in [published, moved, try replyPoll(owner: true, version: 8),
+                        try replyPoll(owner: true, phase: "CANCELLED"), try replyPoll()] {
+            store.accept(updated)
+            #expect(PlanContactSnapshot(updated) != PlanContactSnapshot(poll))
+            #expect(await share([target], from: poll, store: store, session: session) == false)
+        }
+        #expect(await api.keys.count == 1)
+        store.accept(published)
+        #expect(await share([target], from: published, store: store, session: session) == false)
+        let keys = await api.keys
+        #expect(keys.count == 2 && Set(keys).count == 2)
+    }
+
+    @Test("A current 403 or 404 closes sharing even if the draft changed during the read, and retry restores the draft")
+    @MainActor
+    func contactInviteAccessLoss() async throws {
+        let name = "poll-share-access-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        for status in [403, 404] {
+            let api = PollContactTransport()
+            let session = contactSession(api)
+            let initial = try collectingPoll()
+            let store = TimePollStore(token: initial.token, poll: initial, draftDefaults: status == 403 ? defaults : nil)
+            store.setAvailabilityDraft([1], session: session)
+            await api.refuse(status, hold: true)
+            let read = Task { await store.load(session: session) }
+            try await api.waitForHold()
+            store.selected = [1, 2]
+            store.displayName = "Unsaved name"
+            await api.release()
+            #expect(await read.value == false)
+            #expect(store.poll == nil && store.isUnavailable && !store.canMutate)
+            #expect(store.failure?.action == .refresh)
+            #expect(await share([inviteContact("a")], from: initial, store: store, session: session) == false)
+            #expect(await api.keys.isEmpty)
+            await api.respond(collectingPollData())
+            await store.retry(session: session)
+            #expect(store.poll?.token == initial.token && !store.isUnavailable && store.canMutate)
+            #expect(store.restoredDraft && store.hasChanges && store.selected == [1, 2])
+            #expect(store.displayName == "Unsaved name" && store.error == nil)
+            #expect(await api.keys.isEmpty)
+        }
+    }
+
+    @Test("Stacked sharing surfaces coalesce periodic reads without throttling a conflict check or retry")
+    @MainActor
+    func contactInviteStackedRefresh() async throws {
+        let api = PollContactTransport()
+        let session = contactSession(api)
+        let initial = try collectingPoll()
+        let store = TimePollStore(token: initial.token, poll: initial, draftDefaults: nil)
+        await api.respond(collectingPollData(), hold: true)
+        let first = Task { await store.refreshIfDue(session: session) }
+        try await api.waitForHold()
+        await api.refuse(404)
+        await store.refreshIfDue(session: session)
+        await api.release()
+        await first.value
+        await store.refreshIfDue(session: session)
+        #expect(store.poll?.token == initial.token && !store.isUnavailable && store.error == nil)
+        #expect(await store.load(session: session) == false)
+        #expect(store.isUnavailable && store.poll == nil)
+        await api.respond(collectingPollData())
+        await store.retry(session: session)
+        #expect(!store.isUnavailable && store.poll?.token == initial.token)
+    }
+
+    @Test("Network and temporary detail failures retain the visible plan and its unsaved choices")
+    @MainActor
+    func contactInviteTransientRead() async throws {
+        let api = PollContactTransport()
+        let session = contactSession(api)
+        let initial = try collectingPoll()
+        let store = TimePollStore(token: initial.token, poll: initial, draftDefaults: nil)
+        store.setAvailabilityDraft([3], session: session)
+        for status: Int? in [nil, 503, 429] {
+            if let status { await api.refuse(status) }
+            #expect(await store.load(session: session) == false)
+            #expect(store.poll?.token == initial.token && !store.isUnavailable && store.canMutate)
+            #expect(store.hasChanges && store.selected == [3])
+        }
+        await api.respond(collectingPollData())
+        #expect(await store.load(session: session))
+        #expect(store.error == nil && store.selected == [3])
+    }
+
+    @Test("Old detail reads cannot revoke a newer plan or login, or resurrect an unavailable plan")
+    @MainActor
+    func contactInviteStaleAccessRead() async throws {
+        let api = PollContactTransport()
+        let session = contactSession(api)
+        let initial = try collectingPoll()
+        let store = TimePollStore(token: initial.token, poll: initial, draftDefaults: nil)
+        for newLogin in [false, true] {
+            await api.refuse(403, hold: true)
+            let old = Task { await store.load(session: session) }
+            try await api.waitForHold()
+            if newLogin {
+                session.installUITestingSession()
+            } else {
+                await api.respond(collectingPollData())
+                #expect(await store.load(session: session))
+            }
+            await api.release()
+            #expect(await old.value == false)
+            #expect(store.poll?.token == initial.token && !store.isUnavailable && store.error == nil)
+        }
+        await api.respond(collectingPollData(), hold: true)
+        let old = Task { await store.load(session: session) }
+        try await api.waitForHold()
+        await api.refuse(404)
+        #expect(await store.load(session: session) == false)
+        await api.release()
+        #expect(await old.value == false)
+        #expect(store.isUnavailable && store.poll == nil)
+    }
+
+    @Test("Contact sharing echoes the reviewed server revision and omits it entirely for older servers")
+    @MainActor
+    func contactInviteWireRevision() async throws {
+        let api = PollContactTransport()
+        let session = contactSession(api)
+        let legacy = try collectingPoll()
+        let store = TimePollStore(token: legacy.token, poll: legacy, draftDefaults: nil)
+        let target = inviteContact("a")
+        #expect(await share([target], from: legacy, store: store, session: session) == false)
+        let revision = String(repeating: "ab", count: 32)
+        var object = try JSONSerialization.jsonObject(with: collectingPollData()) as! [String: Any]
+        object["shareRevision"] = revision
+        await api.respond(try JSONSerialization.data(withJSONObject: object))
+        #expect(await store.load(session: session))
+        let reviewed = try #require(store.poll)
+        #expect(reviewed.shareRevision == revision)
+        #expect(await share([target], from: reviewed, store: store, session: session) == false)
+        var changed = reviewed
+        changed.shareRevision = String(repeating: "cd", count: 32)
+        store.accept(changed)
+        #expect(await share([target], from: reviewed, store: store, session: session) == false)
+        #expect(await share([target], from: changed, store: store, session: session) == false)
+        let bodies = await api.postedBodies
+        try #require(bodies.count == 3)
+        let requests = try bodies.map { try JSONSerialization.jsonObject(with: $0) as! [String: Any] }
+        #expect(!requests[0].keys.contains("expectedShareRevision"))
+        #expect(requests[1]["expectedShareRevision"] as? String == revision)
+        #expect(requests[2]["expectedShareRevision"] as? String == changed.shareRevision)
+        let keys = await api.keys
+        #expect(Set(keys).count == 3)
+    }
+
+    @Test("Contact retries retain a key only for the same login, version and sorted connection IDs")
+    @MainActor
+    func contactInviteRetryKeys() async throws {
+        let api = PollContactTransport()
+        let session = contactSession(api)
+        let poll = try collectingPoll()
+        let store = TimePollStore(token: poll.token, poll: poll, draftDefaults: nil)
+        let a = inviteContact("a"), b = inviteContact("b")
+        for recipients in [[a, b], [b, a], [b]] {
+            let delivered = await share(recipients, from: poll, store: store, session: session)
+            #expect(!delivered)
+        }
+        let revised = try replyPoll(owner: true, version: 2)
+        store.accept(revised)
+        #expect(await share([b], from: poll, store: store, session: session) == false)
+        #expect(await share([b], from: revised, store: store, session: session) == false)
+        let keys = await api.keys
+        try #require(keys.count == 4)
+        #expect(keys[0] == keys[1] && Set(keys).count == 3)
+        #expect(await api.targets == [["connection-a", "connection-b"], ["connection-a", "connection-b"],
+                                      ["connection-b"], ["connection-b"]])
+        #expect(await api.versions == [0, 0, 0, 2])
+    }
+
+    @Test("A share receipt immediately excludes delivered contacts, preserves unsaved time and outlives an earlier GET")
+    @MainActor
+    func contactInviteReceipt() async throws {
+        let api = PollContactTransport()
+        let session = contactSession(api)
+        let poll = try collectingPoll()
+        let store = TimePollStore(token: poll.token, poll: poll, draftDefaults: nil)
+        store.setAvailabilityDraft([1], session: session)
+        await api.respond(collectingPollData(), hold: true)
+        let older = Task { await store.load(session: session) }
+        try await api.waitForHold()
+        let target = inviteContact("a")
+        await api.respond(try contactReceipt([target.peer.id]))
+        let sent = await share([target], from: poll, store: store, session: session)
+        await api.release()
+        #expect(sent)
+        #expect(await older.value == false)
+        #expect(store.poll?.sharedWithUserIds == [target.peer.id])
+        #expect(store.selected == [1] && store.hasChanges)
+        #expect(await store.load(session: session) == false)
+        #expect(store.poll?.sharedWithUserIds == [target.peer.id])
+        #expect(await share([target], from: poll, store: store, session: session) == false)
+        #expect(await api.keys.count == 1)
+    }
+
+    @Test("Only the current organizer's matching receipt can confirm a contact batch, including a newer replay")
+    @MainActor
+    func contactInviteReceiptScope() async throws {
+        let api = PollContactTransport()
+        let session = contactSession(api)
+        let poll = try replyPoll(owner: true, version: 2)
+        let store = TimePollStore(token: poll.token, poll: poll, draftDefaults: nil)
+        let target = inviteContact("b")
+        for invalid in [try contactReceipt(["peer-a"], version: 2), try contactReceipt(["peer-b"], version: 1),
+                        try contactReceipt(["peer-b"], version: 2, owner: false),
+                        try contactReceipt(["peer-b"], version: 2, token: "other")] {
+            await api.respond(invalid)
+            #expect(await share([target], from: poll, store: store, session: session) == false)
+            #expect(store.poll?.sharedWithUserIds == nil)
+        }
+        await api.respond(try contactReceipt(["peer-a", "peer-b"], version: 3))
+        #expect(await share([target], from: poll, store: store, session: session))
+        #expect(store.poll?.invitationVersion == 3)
+        #expect(store.poll?.sharedWithUserIds == ["peer-a", "peer-b"])
+    }
+
+    @Test("An old login cannot finish a contact share in a new login or clear its busy state")
+    @MainActor
+    func contactInviteLateLogin() async throws {
+        let first = PollContactTransport(), second = PollContactTransport()
+        let session = contactSession(first), another = contactSession(second)
+        let poll = try collectingPoll()
+        let store = TimePollStore(token: poll.token, poll: poll, draftDefaults: nil)
+        let a = inviteContact("a"), b = inviteContact("b")
+        let login = PlanLogin(session)
+        await first.respond(try contactReceipt(["peer-a"]), hold: true)
+        let earlier = Task { await share([a], from: poll, store: store, session: session) }
+        try await first.waitForHold()
+        #expect(await share([a], from: poll, store: store, session: another, login: login) == false)
+        await second.respond(try contactReceipt(["peer-b"]), hold: true)
+        let newer = Task { await share([b], from: poll, store: store, session: another) }
+        try await second.waitForHold()
+        await first.release()
+        #expect(await earlier.value == false)
+        #expect(store.acting && store.poll?.sharedWithUserIds == nil)
+        await second.release()
+        #expect(await newer.value)
+        #expect(!store.acting && store.poll?.sharedWithUserIds == ["peer-b"])
+        #expect(await second.keys.count == 1)
+    }
+
     @Test("Pending invitees reserve link places; declining frees a place without counting shared or declined rows")
     func invitationCapacityAndReplyEligibility() throws {
         let now = try #require(ISO8601DateFormatter().date(from: "2030-10-16T06:00:00Z"))
@@ -1247,6 +1577,7 @@ private func invitationPoll(responses: [[String: Any]], candidates: [[String: An
 }
 
 private func replyPoll(owner: Bool = false, phase: String = "INVITING", version: Int? = 7, token: String = "poll",
+                       chosenStart: String = "2099-10-16T07:00:00Z",
                        status: String = "ACCEPTED", revision: String? = "2030-10-12T12:30:00.000Z") throws -> NativeTimePoll {
     var poll = try JSONSerialization.jsonObject(with: collectingPollData()) as! [String: Any]
     poll["token"] = token
@@ -1254,13 +1585,77 @@ private func replyPoll(owner: Bool = false, phase: String = "INVITING", version:
     poll["invitationVersion"] = version
     poll["isOwner"] = owner
     poll["linkJoinOpen"] = true
-    poll["chosenStart"] = "2099-10-16T07:00:00Z"
+    poll["chosenStart"] = chosenStart
     poll["chosenEnd"] = "2099-10-16T08:00:00Z"
     poll["myReplyRevision"] = revision
     poll["invitations"] = [["id": "viewer", "displayName": "Ming", "isMe": true,
                             "selected": status != "DECLINED", "status": status]]
     let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
     return try decoder.decode(NativeTimePoll.self, from: JSONSerialization.data(withJSONObject: poll))
+}
+
+private func contactReceipt(_ peers: [String], version: Int = 0, owner: Bool = true, token: String = "poll") throws -> Data {
+    var object = try JSONSerialization.jsonObject(with: collectingPollData()) as! [String: Any]
+    object["isOwner"] = owner
+    object["token"] = token
+    object["sharedWithUserIds"] = peers
+    object["invitationVersion"] = version
+    object["updatedAt"] = "2030-10-16T08:00:00Z"
+    if version > 0 {
+        object["phase"] = "INVITING"
+        object["chosenStart"] = "2099-10-16T07:00:00Z"
+        object["chosenEnd"] = "2099-10-16T08:00:00Z"
+    }
+    return try JSONSerialization.data(withJSONObject: ["poll": object])
+}
+
+private actor PollContactTransport: APITransport {
+    private var next: Data?
+    private var nextStatus = 200
+    private var holdNext = false
+    private var held: CheckedContinuation<Void, Never>?
+    private(set) var keys: [String] = []
+    private(set) var targets: [[String]] = []
+    private(set) var versions: [Int] = []
+    private(set) var postedBodies: [Data] = []
+
+    func respond(_ body: Data, hold: Bool = false) { next = body; holdNext = hold; nextStatus = 200 }
+    func refuse(_ status: Int, hold: Bool = false) {
+        next = Data(#"{"error":{"code":"UNAVAILABLE","message":"Plan unavailable","retryable":false}}"#.utf8)
+        nextStatus = status
+        holdNext = hold
+    }
+    func release() { held?.resume(); held = nil }
+    func waitForHold() async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while held == nil {
+            if ContinuousClock.now >= deadline { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let url = request.url else { throw URLError(.badURL) }
+        if request.httpMethod == "POST" {
+            guard url.path == "/api/v1/time-polls/poll/contacts",
+                  let key = request.value(forHTTPHeaderField: "Idempotency-Key"),
+                  let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any],
+                  let ids = body["connectionIds"] as? [String], let version = body["version"] as? Int else {
+                throw URLError(.unsupportedURL)
+            }
+            keys.append(key); targets.append(ids); versions.append(version)
+            postedBodies.append(request.httpBody ?? Data())
+        }
+        guard let data = next else { throw URLError(.networkConnectionLost) }
+        let status = nextStatus
+        next = nil
+        if holdNext {
+            holdNext = false
+            await withCheckedContinuation { held = $0 }
+        }
+        let envelope = Data(("{\"data\":" + String(decoding: data, as: UTF8.self) + "}").utf8)
+        return (status == 200 ? envelope : data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+    }
 }
 
 private actor PollReplyConflictTransport: APITransport {

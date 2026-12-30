@@ -410,6 +410,7 @@
 "Plan details" = "Plandetails";
 "Loading plan" = "Plan wird geladen";
 "Plan unavailable" = "Plan nicht verfügbar";
+"The plan may have been deleted, or you may no longer have access." = "Der Plan wurde möglicherweise gelöscht oder du hast keinen Zugriff mehr.";
 "Plans, %lld" = "Pläne, %lld";
 "%@, %lld" = "%@, %lld";
 "%lld unread" = "%lld ungelesen";
@@ -3100,11 +3101,14 @@
 "Friends receive a plan card and fill their availability in the App." = "Freunde erhalten eine Plankarte und tragen ihre freien Zeiten direkt in der App ein.";
 "Friends receive a plan card and decide whether to attend." = "Freunde erhalten eine Plankarte und entscheiden, ob sie teilnehmen.";
 "Send plan to %d contacts" = "Plan an %d Kontakte senden";
+"Send plan to 1 contact" = "Plan an 1 Kontakt senden";
+"To choose someone else, remove one of the 19 selected contacts." = "Entferne einen der 19 ausgewählten Kontakte, um jemand anderen auszuwählen.";
 "Invite contacts" = "Kontakte einladen";
 "Has not filled availability yet" = "Noch keine freien Zeiten eingetragen";
 "One of these contacts is unavailable. Refresh your contacts." = "Ein Kontakt ist nicht verfügbar. Aktualisiere deine Kontakte.";
 "This plan's participant list is full. Choose fewer contacts." = "Der Plan ist voll. Wähle weniger Kontakte aus.";
 "This plan changed. Reopen it before inviting contacts." = "Der Plan wurde geändert. Öffne ihn erneut, bevor du Kontakte einlädst.";
+"Your contacts or recipients changed. Review your selection before sending." = "Deine Kontakte oder Empfänger haben sich geändert. Prüfe deine Auswahl vor dem Senden.";
 "This plan has ended or expired." = "Dieser Plan ist beendet oder abgelaufen.";
 
 /* Plan detail hierarchy and inline activity ideas */
