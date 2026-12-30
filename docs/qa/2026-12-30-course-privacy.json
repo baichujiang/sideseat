@@ -1,0 +1,405 @@
+{
+  "date": "2026-12-30",
+  "focus": "UC14.7",
+  "source": {
+    "baseline": "2372fcc156fdb7aa8c7785ef94eebc3b08194c86",
+    "backendWeb": "ec7ff54ef2427a56daea397ea725ed6b4797b486",
+    "native": "fa957ca5559f86156fcf5c6bd25ed2a781cd3999"
+  },
+  "iOS": {
+    "simulator": {
+      "unit": {
+        "totalTestCount": 112,
+        "passedTests": 112,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T05:57:18+00:00",
+        "finishTime": "2026-12-30T05:57:44+00:00",
+        "target": "SideSeatTests",
+        "suites": [
+          "ProfileStoreTests",
+          "ProfileAppearanceTests",
+          "SessionStoreTests",
+          "InboxStoreTests",
+          "InboxPreviewTests",
+          "InboxChatSearchTests",
+          "CourseModelsTests",
+          "ChatSSEClientTests"
+        ]
+      },
+      "slowSave": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T05:57:47+00:00",
+        "finishTime": "2026-12-30T05:58:28+00:00",
+        "uiTests": [
+          {
+            "test": "AuthenticationUITests/testMePrivacySettingsSaveAsOneFocusedFlow",
+            "result": "passed"
+          }
+        ]
+      },
+      "confirmed": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T05:49:18+00:00",
+        "finishTime": "2026-12-30T05:49:48+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalPrivacyRecovery",
+            "result": "passed"
+          }
+        ],
+        "language": "en",
+        "localAPI": {
+          "classmateCheck": {
+            "visibleBefore": true,
+            "visibleAfter": false,
+            "totalBefore": 2,
+            "totalAfter": 2
+          },
+          "mode": "confirmed",
+          "receipts": 2,
+          "rosterHidden": true,
+          "discoveryHidden": true,
+          "contactInfoOptIn": false,
+          "rows": [
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "rosterHidden": false,
+              "discoveryHidden": false,
+              "utc": "2026-12-30T05:49:30+00:00"
+            },
+            {
+              "route": "GET /api/v1/me/membership",
+              "status": 200,
+              "utc": "2026-12-30T05:49:30+00:00"
+            },
+            {
+              "route": "PATCH /api/v1/me/profile",
+              "status": 200,
+              "changed": "hideFromCourseMembers",
+              "otherDevice": {
+                "hideFromDiscovery": true
+              },
+              "client": 503,
+              "utc": "2026-12-30T05:49:38+00:00"
+            },
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "rosterHidden": true,
+              "discoveryHidden": true,
+              "utc": "2026-12-30T05:49:39+00:00"
+            }
+          ]
+        }
+      },
+      "review": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T05:49:56+00:00",
+        "finishTime": "2026-12-30T05:50:35+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalPrivacyRecovery",
+            "result": "passed"
+          }
+        ],
+        "language": "zh-Hans",
+        "localAPI": {
+          "classmateCheck": {
+            "visibleBefore": true,
+            "visibleAfter": false,
+            "totalBefore": 2,
+            "totalAfter": 2
+          },
+          "mode": "review",
+          "receipts": 3,
+          "rosterHidden": true,
+          "discoveryHidden": true,
+          "contactInfoOptIn": false,
+          "rows": [
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "rosterHidden": false,
+              "discoveryHidden": false,
+              "utc": "2026-12-30T05:50:11+00:00"
+            },
+            {
+              "route": "GET /api/v1/me/membership",
+              "status": 200,
+              "utc": "2026-12-30T05:50:11+00:00"
+            },
+            {
+              "route": "PATCH /api/v1/me/profile",
+              "status": 200,
+              "changed": "hideFromCourseMembers",
+              "otherDevice": {
+                "hideFromDiscovery": true,
+                "hideFromCourseMembers": false
+              },
+              "client": 503,
+              "utc": "2026-12-30T05:50:21+00:00"
+            },
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "rosterHidden": false,
+              "discoveryHidden": true,
+              "utc": "2026-12-30T05:50:22+00:00"
+            },
+            {
+              "route": "PATCH /api/v1/me/profile",
+              "status": 200,
+              "changed": "hideFromCourseMembers",
+              "utc": "2026-12-30T05:50:27+00:00"
+            }
+          ]
+        }
+      },
+      "refresh": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T05:50:40+00:00",
+        "finishTime": "2026-12-30T05:51:38+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalPrivacyRecovery",
+            "result": "passed"
+          }
+        ],
+        "language": "de",
+        "localAPI": {
+          "classmateCheck": {
+            "visibleBefore": true,
+            "visibleAfter": false,
+            "totalBefore": 2,
+            "totalAfter": 2
+          },
+          "mode": "refresh",
+          "receipts": 2,
+          "rosterHidden": true,
+          "discoveryHidden": true,
+          "contactInfoOptIn": false,
+          "rows": [
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "rosterHidden": false,
+              "discoveryHidden": false,
+              "utc": "2026-12-30T05:50:53+00:00"
+            },
+            {
+              "route": "GET /api/v1/me/membership",
+              "status": 200,
+              "utc": "2026-12-30T05:50:54+00:00"
+            },
+            {
+              "route": "PATCH /api/v1/me/profile",
+              "status": 200,
+              "changed": "hideFromCourseMembers",
+              "otherDevice": {
+                "hideFromDiscovery": true
+              },
+              "client": 503,
+              "utc": "2026-12-30T05:51:16+00:00"
+            },
+            {
+              "route": "GET /api/v1/me",
+              "status": 503,
+              "utc": "2026-12-30T05:51:16+00:00"
+            },
+            {
+              "route": "GET /api/v1/me",
+              "status": 200,
+              "rosterHidden": true,
+              "discoveryHidden": true,
+              "utc": "2026-12-30T05:51:24+00:00"
+            }
+          ]
+        }
+      }
+    },
+    "physical": {
+      "target": "iPhone 14 Plus",
+      "at": "2026-12-30T05:48:47Z",
+      "coreDevice": "unavailable",
+      "xctrace": "offline",
+      "usb": false,
+      "installed": false,
+      "launched": false,
+      "acceptedFlows": 0
+    }
+  },
+  "isolatedNode": {
+    "files": [
+      "tests/chat/*.test.ts",
+      "tests/profile/*.test.ts",
+      "tests/courses/course-membership.test.ts",
+      "tests/auth/push-and-blocks-postgres.test.ts",
+      "tests/auth/native-push-retention-postgres.test.ts",
+      "tests/auth/web-push-session-postgres.test.ts",
+      "tests/auth/signup-identity.test.ts",
+      "tests/v2/poll-contact-replay-postgres.test.ts",
+      "tests/v2/bl-adr001-plan-safety-contract.test.ts",
+      "tests/v2/bl-adr001-plan-safety-postgres.test.ts",
+      "tests/v2/opportunity-message-requests-postgres.test.ts",
+      "tests/v2/mutual-opportunity-plan-closure-postgres.test.ts",
+      "tests/v2/weekly-intent-atomic-postgres.test.ts",
+      "tests/feedback/feedback-atomic-postgres.test.ts",
+      "tests/media/avatar-upload-rollback.test.ts"
+    ],
+    "tests": 170,
+    "pass": 170,
+    "fail": 0,
+    "skipped": 0,
+    "uc147": [
+      "UC14.7 failed roster save rolls back, then retry and discovery settings preserve schedules and authored messages",
+      "UC14.7 showing a profile again after moving schools cannot restore the former roster or chat access",
+      "UC14.7 blocked by viewer removes a sender from the roster, history and unread count",
+      "UC14.7 blocked viewer removes a sender from the roster, history and unread count",
+      "UC14.7 moderated removes a sender from the roster, history and unread count",
+      "UC14.7 a busy course never displaces a quiet course's last visible message in the inbox",
+      "UC14.7 toggling course visibility cannot erase a concurrent graduation year",
+      "UC14.7 privacy retries show the current choices after another edit (new receipt)",
+      "UC14.7 privacy retries show the current choices after another edit (old receipt)"
+    ],
+    "before": {
+      "privacyReplaysAndSchool": 3,
+      "blockedAndBusyInbox": 4
+    }
+  },
+  "web": {
+    "chromium": [
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 each confirmed privacy change is visible even if the profile refresh fails"
+      },
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 a lost receipt reads back the new course visibility without issuing another PATCH"
+      },
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 an uncertain setting survives section changes and a retry reads the other device's choices"
+      },
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 an unsent change is not silently retried when connectivity returns"
+      },
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 a delayed receipt must not undo newer privacy choices or unlock a remounted editor"
+      },
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 a late recovery read cannot overwrite a newer foreground result"
+      },
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 a switch in the old editor never writes the new login"
+      },
+      {
+        "file": "e2e/web-calendar-conversation.spec.ts",
+        "name": "UC11.2 retry clears the privacy error and a classmate sees only the saved visibility"
+      }
+    ],
+    "webkit": [
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 each confirmed privacy change is visible even if the profile refresh fails"
+      },
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 a lost receipt reads back the new course visibility without issuing another PATCH"
+      },
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 an uncertain setting survives section changes and a retry reads the other device's choices"
+      },
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 an unsent change is not silently retried when connectivity returns"
+      },
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 a delayed receipt must not undo newer privacy choices or unlock a remounted editor"
+      },
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 a late recovery read cannot overwrite a newer foreground result"
+      },
+      {
+        "file": "e2e/web-privacy-recovery.spec.ts",
+        "name": "UC14.7 a switch in the old editor never writes the new login"
+      },
+      {
+        "file": "e2e/web-calendar-conversation.spec.ts",
+        "name": "UC11.2 retry clears the privacy error and a classmate sees only the saved visibility"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "file": "docs/qa/evidence/2026-12-30-course-privacy/privacy-confirmed-saved.png",
+      "sha256": "f1e1be76d76c2f0e060259217a05c7d5ff057b3779f559b10c7b9177dbe30094"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-course-privacy/privacy-refresh-locked.png",
+      "sha256": "ad8269a2c10d55b04346b6fafaf1bcf2d7cf35262edd69f7fc1382b9327c93d7"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-course-privacy/privacy-refresh-saved.png",
+      "sha256": "960970eb61e8d0e0c14422418d886f59be1197a58f0ec0fb9624a20e009077a5"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-course-privacy/privacy-review-current.png",
+      "sha256": "8916259eb155a1a1e0ee47ed806de67b2bdd960d3780cf5d636ca65d7923abfc"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-course-privacy/privacy-review-saved.png",
+      "sha256": "da7478ee8b0244691f7ec40054e06c83b64cf2919695fe79b7c602fd985a0cc2"
+    }
+  ],
+  "checks": {
+    "eslintFiles": 8,
+    "scopedTypeScript": true,
+    "localOptimizedBuild": true,
+    "staticPages": 132,
+    "openApiOperations": 209,
+    "localizations": [
+      "en",
+      "de",
+      "zh-Hans"
+    ]
+  },
+  "limits": [
+    "No live deployment or Apple account actions",
+    "No charge or live push",
+    "Cross-client writes use loopback and synthetic accounts",
+    "No frozen chat code in commits",
+    "Roster UI exercised in a Development simulator with classmate visibility checked by API",
+    "Backup retention below 7 days"
+  ]
+}
