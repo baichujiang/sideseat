@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Observation
 import Testing
+import UIKit
 @testable import SideSeat
 
 @Test("Greeting display and submit use the same trimmed UTF-16 limit")
@@ -660,6 +661,182 @@ struct ChatComposerDraftTests {
     }
 }
 
+@MainActor
+@Suite("Chat composer handoff")
+struct ChatComposerSubmissionTests {
+    @Test("Deleting back to the last rendered string sends exactly what the native editor shows")
+    func nativeEditReturnsToRenderedValue() async throws {
+        let draft = ChatComposerDraft()
+        draft.updateText("a")
+        let focus = ChatComposerFocusController()
+        let view = UITextView()
+        focus.attach(view)
+        let coordinator = ChatComposerUIKitTextView(
+            draft: draft, resetVersion: draft.resetVersion, isBlocked: false,
+            accessibilityLabel: "Message", focusController: focus, onHeightChange: { _ in }, onSend: { _ in }
+        ).makeCoordinator()
+        // All three edits remain sendable, so SwiftUI need not update the coordinator.
+        for value in ["ab", "abc", "a"] {
+            view.text = value
+            coordinator.textViewDidChange(view)
+        }
+        #expect(draft.text == view.text)
+        let submission = draft.submit(using: focus) { body, accepted in
+            #expect(body == "a")
+            accepted()
+        }
+        try await #require(submission).value
+        #expect(draft.isEmpty)
+        #expect(view.text == "")
+    }
+
+    @Test("Return keeps the native text and the draft when the reply is refused")
+    func refusedReturnPreservesDraft() {
+        let draft = ChatComposerDraft()
+        let focus = ChatComposerFocusController()
+        let view = UITextView()
+        focus.attach(view)
+        let overLimit = String(repeating: "🙂", count: 250) + "a"
+        var refused = false
+        let coordinator = ChatComposerUIKitTextView(
+            draft: draft, resetVersion: draft.resetVersion, isBlocked: false,
+            accessibilityLabel: "Reply", focusController: focus, onHeightChange: { _ in },
+            onSend: { refused = GreetingText($0).exceedsLimit }
+        ).makeCoordinator()
+        view.text = overLimit
+        coordinator.textViewDidChange(view)
+        let end = NSRange(location: overLimit.utf16.count, length: 0)
+        #expect(!coordinator.textView(view, shouldChangeTextIn: end, replacementText: "\n"))
+        #expect(refused)
+        #expect(view.text == overLimit)
+        #expect(draft.text == overLimit)
+    }
+
+    @Test("A refused handoff can retry and an old acceptance cannot erase a retyped draft")
+    func retryAndRetypedDraft() async throws {
+        let draft = ChatComposerDraft()
+        let focus = ChatComposerFocusController()
+        draft.updateText("First")
+        let refused = draft.submit(using: focus) { _, _ in }
+        try await #require(refused).value
+        #expect(draft.text == "First")
+        let retry = draft.submit(using: focus) { body, accepted in
+            #expect(body == "First")
+            accepted()
+        }
+        let duplicate = draft.submit(using: focus) { _, _ in Issue.record("Duplicate handoff") }
+        #expect(duplicate == nil)
+        draft.updateText("Second")
+        draft.updateText("First")
+        try await #require(retry).value
+        #expect(draft.text == "First")
+        #expect(draft.resetVersion == 0)
+    }
+
+    @Test("An unquoted send never consumes a newly selected reply or the next draft")
+    func queuedTextKeepsNewReply() async throws {
+        let transport = ChatTestTransport(holdTextSends: true)
+        let session = try await chatSession(transport: transport)
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        await store.load(connectionID: "connection-1", using: session,
+                         apiBaseURL: URL(string: "https://api.sideseat.test")!, enableRealtime: false)
+        let nextQuote = try #require(store.messages.first)
+        let draft = ChatComposerDraft()
+        draft.updateText("First")
+        let submission = draft.submit(using: ChatComposerFocusController()) { body, accepted in
+            _ = await store.sendText(body, replyTo: nil, useCurrentReply: false, onEnqueued: accepted, using: session)
+        }
+        store.beginReply(to: nextQuote)
+        defer { Task { await transport.releaseTextSends() } }
+        for _ in 0..<400 where await transport.pendingTextSendCount < 1 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await transport.pendingTextSendCount == 1)
+        #expect(draft.isEmpty)
+        #expect(store.replyTarget?.id == nextQuote.id)
+        #expect(await transport.lastReplyToId == nil)
+        draft.updateText("Second")
+        await transport.releaseTextSends()
+        try await #require(submission).value
+        #expect(draft.text == "Second")
+        #expect(store.replyTarget?.id == nextQuote.id)
+        #expect(await transport.sentBodies == ["First"])
+    }
+}
+
+@Suite("Direct chat retraction projection")
+struct DirectChatRetractionProjectionTests {
+    private let removedAt = "2026-07-17T12:05:00Z"
+    private let author = NativeChatAuthor(id: "peer", username: "peer", nickname: nil, avatarUrl: nil)
+
+    private func row(
+        _ id: String, connection: String = "conversation", type: String = "TEXT",
+        quote: NativeDirectMessageReply? = nil, deletedAt: String? = nil
+    ) -> NativeDirectMessage {
+        NativeDirectMessage(
+            id: id, connectionId: connection, sender: author, type: type, body: "Same text",
+            createdAt: "2026-07-17T12:00:00Z",
+            imageUrl: type == "IMAGE" ? "https://example.test/old.jpg" : nil,
+            location: type == "LOCATION" ? .init(latitude: 48, longitude: 11, name: "Library") : nil,
+            actionContextId: "context", replyTo: quote, deletedAt: deletedAt
+        )
+    }
+
+    @Test("An original retraction redacts every matching quote, never the reply's own text or media")
+    func retractedOriginalRedactsQuotes() {
+        let original = row("source")
+        let reference = original.asReplyReference()
+        let first = row("first", type: "IMAGE", quote: reference)
+        let second = row("second", type: "LOCATION", quote: reference)
+        let deleted = row("source", deletedAt: removedAt)
+        let expected = NativeDirectMessageReply(id: "source", sender: author, type: "TEXT",
+                                               body: nil, deletedAt: removedAt)
+        let projected = NativeDirectMessage.honoringRetractions([first, deleted, second])
+        #expect(projected == [
+            row("first", type: "IMAGE", quote: expected),
+            original.tombstoned(at: removedAt),
+            row("second", type: "LOCATION", quote: expected)
+        ])
+        #expect(NativeDirectMessage.honoringRetractions(projected) == projected)
+        #expect(NativeDirectMessage.honoringRetractions([first], known: [deleted]) == [projected[0]])
+    }
+
+    @Test("A retracted quote on another page protects a stale original and all its references",
+          arguments: ["TEXT", "IMAGE", "LOCATION"])
+    func retractedQuoteProtectsOlderPage(_ type: String) throws {
+        let original = row("source", type: type)
+        let staleReply = row("reply", quote: original.asReplyReference())
+        let evidence = NativeDirectMessageReply(id: original.id, sender: author, type: type,
+                                               body: "Stale preview", deletedAt: removedAt)
+        let newer = row("newer", quote: evidence)
+        let older = NativeDirectMessage.honoringRetractions([original, staleReply], known: [newer])
+        try #require(older.count == 2)
+        #expect(older[0].id == original.id && older[0].type == type)
+        #expect(older[0].createdAt == original.createdAt && older[0].actionContextId == "context")
+        #expect(older[0].deletedAt == removedAt)
+        #expect(older[0].body == nil && older[0].imageUrl == nil && older[0].location == nil)
+        #expect(older[1].replyTo == older[0].asReplyReference())
+        #expect(older[1].body == staleReply.body && !older[1].isDeleted)
+        let quoteOnly = NativeDirectMessage.honoringRetractions([newer, staleReply])
+        #expect(quoteOnly.map(\.replyTo) == [older[0].asReplyReference(), older[0].asReplyReference()])
+    }
+
+    @Test("The same text or message ID in a different conversation does not transfer a retraction")
+    func scopedByConversationAndMessageID() {
+        let original = row("source")
+        let otherID = row("different")
+        let otherConnection = row("source", connection: "other")
+        let unaffected = [
+            otherID,
+            otherConnection,
+            row("reply", quote: otherID.asReplyReference()),
+            row("reply", connection: "other", quote: otherConnection.asReplyReference())
+        ]
+        let known = [original.tombstoned(at: removedAt)]
+        #expect(NativeDirectMessage.honoringRetractions(unaffected, known: known) == unaffected)
+    }
+}
+
 @Suite("Chat date parsing")
 struct ChatDateParsingTests {
     @Test("Parses fractional and standard ISO 8601 timestamps")
@@ -1183,6 +1360,127 @@ struct ChatSSEClientTests {
 
 @Suite("Inbox store")
 struct InboxStoreTests {
+    @Test("An inbox retraction clears a fresh cached original and its pending quote without refetching")
+    @MainActor
+    func inboxRetractionUpdatesFreshChat() async throws {
+        let transport = ChatTestTransport()
+        let session = try await chatSession(transport: transport)
+        let cache = DirectChatCache(inMemoryOnly: true)
+        let peer = NativeChatAuthor(id: "peer-1", username: "test_002", nickname: "Mina", avatarUrl: nil)
+        let conversation = NativeDirectConversation(id: "connection-1", isSelfNotes: false,
+            replyLimitUnlocked: true, displayName: "Mina", peer: peer)
+        let original = NativeDirectMessage(id: "msg-1", connectionId: conversation.id, sender: peer,
+            type: "IMAGE", body: "Private caption", createdAt: "2026-07-17T12:00:00Z",
+            imageUrl: "https://example.test/old.jpg", actionContextId: "context")
+        let local = NativeDirectMessage(id: "local-1", connectionId: conversation.id,
+            sender: NativeChatAuthor(id: "user-1", username: "me", nickname: nil, avatarUrl: nil),
+            type: "TEXT", body: "Keep my reply", createdAt: "2026-07-17T12:01:00Z",
+            replyTo: original.asReplyReference())
+        let savedAt = Date().addingTimeInterval(-15)
+        await cache.save(accountID: "user-1", connectionID: conversation.id, snapshot: .init(
+            conversation: conversation, messages: [original, local], sendStatuses: [local.id: .failed],
+            hasMoreOlder: true, nextCursor: "older", realtimeCursor: "stream", savedAt: savedAt))
+        let deleted = original.tombstoned(at: "2026-07-17T12:02:00Z")
+        // A later stale inbox response must not restore the already removed caption.
+        for preview in [deleted, original] {
+            let row = NativeInboxConversation(kind: .direct, id: conversation.id, displayName: "Mina",
+                avatarUrl: nil, participantAvatars: [], unreadCount: 0, pinned: false, lastActivityAt: original.createdAt,
+                peer: peer, isSelfNotes: false, course: nil, group: nil, lastMessage: preview.asInboxLastMessage())
+            await DirectChatPreloader.primeAndPrefetch(payload: .init(
+                conversations: [row], unreadTotal: 0, plansNeedingYourAction: 0), using: session, cache: cache)
+            let saved = try #require(await cache.load(accountID: "user-1", connectionID: conversation.id))
+            #expect(saved.messages.map(\.id) == [original.id, local.id])
+            #expect(saved.messages.first == deleted)
+            #expect(saved.messages.last?.replyTo == deleted.asReplyReference())
+            #expect(saved.messages.last?.body == local.body && saved.sendStatuses[local.id] == .failed)
+            #expect(saved.hasMoreOlder && saved.nextCursor == "older" && saved.realtimeCursor == "stream")
+            #expect(saved.conversation.replyLimitUnlocked == true)
+            #expect(saved.savedAt == savedAt)
+        }
+        await cache.save(accountID: "user-1", connectionID: conversation.id, snapshot: .init(
+            conversation: conversation, messages: [original, local], sendStatuses: [local.id: .failed],
+            hasMoreOlder: true, nextCursor: "older", realtimeCursor: "stream", savedAt: Date()))
+        let flushed = try #require(await cache.load(accountID: "user-1", connectionID: conversation.id))
+        #expect(flushed.messages.first == deleted)
+        #expect(flushed.messages.last?.replyTo == deleted.asReplyReference())
+        #expect(await transport.directHistoryRequestCount == 0)
+    }
+
+    @Test("A prefetch stops before the next conversation if the login changes during the first GET",
+          arguments: ["user-2", "user-1"])
+    @MainActor
+    func directPrefetchStopsAtLoginChange(_ nextUserID: String) async throws {
+        let transport = SuspendedPrefetchTransport(nextUserID: nextUserID)
+        let session = SessionStore(
+            apiClient: APIClient(environment: AppEnvironment(deployment: .development,
+                apiBaseURL: URL(string: "https://api.sideseat.test")!, bundleIdentifier: "app.sideseat.mobile.tests",
+                appVersion: "1.0.0", buildNumber: "1"), transport: transport),
+            credentialStore: ChatMemoryCredentialStore(),
+            device: NativeDevice(id: "chat-device", name: "Chat iPhone", appVersion: "1", platformVersion: "26.5"))
+        await session.login(identifier: "test_001", password: "Password123")
+        let initialLogin = PlanLogin(session)
+        try #require(initialLogin.userID == "user-1")
+        let cache = DirectChatCache(inMemoryOnly: true)
+        let payload = NativeInboxPayload.uiTestingFixture
+        let direct = payload.conversations.filter { $0.kind == .direct }
+        try #require(direct.count >= 2)
+        let prefetch = Task {
+            await DirectChatPreloader.primeAndPrefetch(payload: payload, using: session, cache: cache)
+        }
+        defer { Task { await transport.release() } }
+        for _ in 0..<400 where await transport.historyPaths.isEmpty {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await transport.historyPaths.count == 1)
+        await session.login(identifier: "next", password: "Password123")
+        try #require(session.currentUser?.id == nextUserID && initialLogin != PlanLogin(session))
+        await transport.release()
+        await prefetch.value
+        #expect(await transport.historyPaths == ["/api/v1/connections/\(direct[0].id)/messages"])
+        #expect(await cache.load(accountID: "user-2", connectionID: direct[1].id) == nil)
+    }
+
+    private actor SuspendedPrefetchTransport: APITransport {
+        private let nextUserID: String
+        private var loginCount = 0
+        private var pending: CheckedContinuation<Void, Never>?
+        private(set) var historyPaths: [String] = []
+
+        init(nextUserID: String) { self.nextUserID = nextUserID }
+
+        func release() {
+            pending?.resume()
+            pending = nil
+        }
+
+        func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+            let path = request.url?.path ?? ""
+            if path == "/api/v1/auth/login" {
+                loginCount += 1
+                return try await ChatTestTransport(loginUserID: loginCount == 1 ? "user-1" : nextUserID).data(for: request)
+            }
+            guard path.hasSuffix("/messages") else { throw APIClientError.invalidResponse }
+            historyPaths.append(path)
+            if historyPaths.count == 1 { await withCheckedContinuation { pending = $0 } }
+            throw URLError(.notConnectedToInternet)
+        }
+    }
+
+    @Test("A mismatched prefetch page or row cannot replace another conversation's cache")
+    func rejectsMismatchedDirectPrefetch() async {
+        let cache = DirectChatCache(inMemoryOnly: true)
+        let peer = NativeChatAuthor(id: "peer-1", username: "test_002", nickname: nil, avatarUrl: nil)
+        for (pageID, rowID) in [("other", "other"), ("expected", "other")] {
+            let connection = NativeDirectConversation(id: pageID, isSelfNotes: false, displayName: "Mina", peer: peer)
+            let message = NativeDirectMessage(id: "remote", connectionId: rowID, sender: peer, type: "TEXT",
+                body: "Wrong conversation", createdAt: "2026-07-17T12:00:00Z")
+            await cache.merge(accountID: "user-1", connectionID: "expected", page: .init(
+                data: .init(connection: connection, messages: [message]),
+                meta: .init(hasMore: false, nextCursor: nil, realtimeCursor: "stream")))
+            #expect(await cache.load(accountID: "user-1", connectionID: "expected") == nil)
+        }
+    }
+
     @Test("The same visible message retries on connection recovery without another incoming message")
     @MainActor
     func visibleReceiptRecovery() async throws {
@@ -2064,6 +2362,184 @@ struct DirectChatStoreTests {
         #expect(await transport.directHistoryRequestCount == 2)
     }
 
+    @Test("Overlapping history retracts a selected message even with no new IDs")
+    @MainActor
+    func overlappingHistoryRetractsQuote() async throws {
+        let transport = ChatTestTransport(paginatePlanHistory: true)
+        let session = try await chatSession(transport: transport)
+        let cache = DirectChatCache(inMemoryOnly: true)
+        let store = DirectChatStore(cache: cache)
+        await store.load(connectionID: "connection-1", using: session,
+                         apiBaseURL: URL(string: "https://api.sideseat.test")!, enableRealtime: false)
+        let original = try #require(store.messages.first { $0.id == "latest-message" })
+        store.beginReply(to: original)
+        try #require(store.replyTarget != nil && store.hasMoreOlder)
+        await transport.retractOverlappingHistory()
+        await store.loadOlder(using: session)
+        #expect(store.replyTarget == nil)
+        #expect(store.messages.count == 1 && store.messages.first?.isDeleted == true)
+        #expect(store.messages.first?.body == nil)
+        #expect(!store.hasMoreOlder)
+        #expect(store.enqueueText("Do not send", replyTo: original, using: session) == nil)
+        for _ in 0..<200 {
+            if await cache.load(accountID: "user-1", connectionID: "connection-1")?.hasMoreOlder == false { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let saved = try #require(await cache.load(accountID: "user-1", connectionID: "connection-1"))
+        #expect(saved.messages == store.messages)
+        #expect(!saved.hasMoreOlder && saved.nextCursor == nil)
+    }
+
+    @Test("Return hands off the first draft before the next character in the same event")
+    @MainActor
+    func immediateTypingDoesNotAppendToSubmittedBody() async throws {
+        let transport = ChatTestTransport()
+        let session = try await chatSession(transport: transport)
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        await store.load(connectionID: "connection-1", using: session,
+                         apiBaseURL: URL(string: "https://api.sideseat.test")!, enableRealtime: false)
+        let focus = ChatComposerFocusController()
+        let draft = ChatComposerDraft()
+        let field = UITextView()
+        focus.attach(field)
+        var delivery: Task<Bool, Never>?
+        let coordinator = ChatComposerUIKitTextView(
+            draft: draft, resetVersion: draft.resetVersion, isBlocked: false,
+            accessibilityLabel: "Message", focusController: focus, onHeightChange: { _ in },
+            onSend: { text in
+                delivery = store.enqueueText(text, onEnqueued: {
+                    draft.clear()
+                    focus.clearSubmittedText()
+                }, using: session)
+            }
+        ).makeCoordinator()
+        field.text = "71829"
+        coordinator.textViewDidChange(field)
+        let end = NSRange(location: 5, length: 0)
+        #expect(!coordinator.textView(field, shouldChangeTextIn: end, replacementText: "\n"))
+        #expect(field.text.isEmpty && draft.isEmpty)
+        field.text += "71829"
+        coordinator.textViewDidChange(field)
+        #expect(try await #require(delivery).value)
+        #expect(draft.text == "71829" && field.text == "71829")
+        #expect(await transport.sentBodies == ["71829"])
+    }
+
+    @Test("A receipt for the first of two identical messages leaves the second in flight")
+    @MainActor
+    func identicalTextReceiptsRetireOnlyTheirOwnRow() async throws {
+        let transport = ChatTestTransport(holdTextSends: true)
+        let session = try await chatSession(transport: transport)
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        let url = URL(string: "https://api.sideseat.test")!
+        await store.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+        let first = Task { await store.sendText("Same", using: session) }
+        defer { Task { await transport.releaseTextSends() } }
+        for _ in 0..<400 where await transport.pendingTextSendCount < 1 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await transport.pendingTextSendCount == 1)
+        let firstID = try #require(store.messages.first { $0.id.hasPrefix("local-") }?.id)
+        let second = Task { await store.sendText("Same", using: session) }
+        for _ in 0..<400 where await transport.pendingTextSendCount < 2 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await transport.pendingTextSendCount == 2)
+        let nextID = try #require(store.messages.first { $0.id.hasPrefix("local-") && $0.id != firstID }?.id)
+        await transport.releaseFirstTextSend()
+        #expect(await first.value)
+        #expect(store.sendStatuses[firstID] == nil)
+        #expect(store.sendStatuses[nextID] == .sending)
+        #expect(store.messages.contains { $0.id == nextID })
+        #expect(store.messages.filter { $0.body == "Same" }.count == 2)
+        await transport.releaseTextSends()
+        #expect(await second.value)
+        let delivered = store.messages.filter { $0.body == "Same" }
+        #expect(Set(delivered.map(\.id)).count == 2)
+        #expect(delivered.allSatisfy { !$0.id.hasPrefix("local-") && store.sendStatuses[$0.id] == .sent })
+    }
+
+    @Test("A refreshing history page cannot erase a send confirmed after the request started")
+    @MainActor
+    func postReceiptSurvivesEarlierHistory() async throws {
+        let transport = ChatTestTransport()
+        await transport.showPrivateAnswerCard()
+        let session = try await chatSession(transport: transport)
+        let cache = DirectChatCache(inMemoryOnly: true)
+        let store = DirectChatStore(cache: cache)
+        let url = URL(string: "https://api.sideseat.test")!
+        await store.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+        await transport.holdPrivateHistory()
+        let refresh = Task {
+            await store.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+        }
+        defer { Task { await transport.releasePrivateHistory() } }
+        for _ in 0..<400 where await transport.directHistoryRequestCount < 2 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await transport.directHistoryRequestCount == 2)
+        try #require(await store.sendText("After refresh started", using: session))
+        let sent = try #require(store.messages.first { $0.body == "After refresh started" })
+        await transport.releasePrivateHistory()
+        await refresh.value
+        let expected = Set(["feedback-card", "arriving-message", sent.id])
+        #expect(Set(store.messages.map(\.id)) == expected)
+        #expect(store.sendStatuses[sent.id] == .sent)
+        let latest = try #require(await cache.load(accountID: "user-1", connectionID: "connection-1"))
+        #expect(Set(latest.messages.map(\.id)) == expected)
+        await cache.save(accountID: "user-1", connectionID: "connection-1", snapshot: DirectChatCacheSnapshot(
+            conversation: latest.conversation, messages: [], hasMoreOlder: false, nextCursor: nil,
+            realtimeCursor: nil, savedAt: latest.savedAt.addingTimeInterval(-1)
+        ))
+        let preserved = try #require(await cache.load(accountID: "user-1", connectionID: "connection-1"))
+        #expect(preserved.messages == latest.messages)
+    }
+
+    @Test("Logging in again as the same user isolates a late receipt and preserves the retry key")
+    @MainActor
+    func lateReceiptCannotCrossLogin() async throws {
+        let oldTransport = ChatTestTransport(holdTextSends: true)
+        let oldSession = try await chatSession(transport: oldTransport)
+        let newSession = try await chatSession(transport: ChatTestTransport())
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        let url = URL(string: "https://api.sideseat.test")!
+        await store.load(connectionID: "connection-1", using: oldSession, apiBaseURL: url, enableRealtime: false)
+        let send = Task { await store.sendText("Previous login", using: oldSession) }
+        defer { Task { await oldTransport.releaseTextSends() } }
+        for _ in 0..<400 where await oldTransport.pendingTextSendCount < 1 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await oldTransport.pendingTextSendCount == 1)
+        let local = try #require(store.messages.first { $0.id.hasPrefix("local-") })
+        await store.load(connectionID: "connection-1", using: newSession, apiBaseURL: url, enableRealtime: false)
+        await oldTransport.releaseTextSends()
+        #expect(await send.value == false)
+        #expect(store.sendStatuses[local.id] == .failed)
+        #expect(store.messages.filter { $0.body == "Previous login" } == [local])
+        var enqueued = false
+        let accepted = await store.sendText("Stale session", onEnqueued: { enqueued = true }, using: oldSession)
+        #expect(!accepted && !enqueued)
+        #expect(await oldTransport.sentBodies == ["Previous login"])
+    }
+
+    @Test("An identical history row confirms neither the unsent draft nor a different failed send")
+    func identicalHistoryCannotDetermineReceiptIdentity() {
+        func row(_ id: String, _ author: String) -> NativeDirectMessage {
+            NativeDirectMessage(
+                id: id, connectionId: "connection-1",
+                sender: NativeChatAuthor(id: author, username: "test", nickname: nil, avatarUrl: nil),
+                type: "TEXT", body: "Same", createdAt: "2026-08-04T12:01:00.000Z"
+            )
+        }
+        let merged = DirectChatPageReconciler.reconcile(
+            cached: [row("local-a", "user-1"), row("local-b", "user-1"), row("local-c", "user-2")],
+            sendStatuses: ["local-a": .sending, "local-b": .failed, "local-c": .failed],
+            remote: [row("remote", "user-1")], hasMore: false, accountID: "user-1"
+        )
+        #expect(merged.messages.map(\.id) == ["local-a", "local-b", "remote"])
+        #expect(merged.sendStatuses == ["local-a": .sending, "local-b": .failed, "remote": .sent])
+    }
+
     @Test("Keeps consecutive text sends responsive on a slow connection")
     @MainActor
     func consecutiveSendsStayOptimistic() async throws {
@@ -2282,6 +2758,232 @@ struct DirectChatStoreTests {
         #expect(deleted)
         #expect(await transport.deletedMessageID == own.id)
         #expect(store.messages.contains(where: { $0.id == own.id && $0.isDeleted }))
+    }
+
+    @MainActor
+    private func attachmentSession(_ transport: DirectAttachmentTransport) async throws -> SessionStore {
+        let session = SessionStore(
+            apiClient: APIClient(
+                environment: AppEnvironment(deployment: .development, apiBaseURL: URL(string: "https://api.sideseat.test")!,
+                                            bundleIdentifier: "app.sideseat.mobile.tests", appVersion: "1", buildNumber: "1"),
+                transport: transport
+            ),
+            credentialStore: ChatMemoryCredentialStore(),
+            device: NativeDevice(id: "chat-attachments", name: "Test", appVersion: "1", platformVersion: "17")
+        )
+        await session.login(identifier: "test_001", password: "fixture")
+        try #require(session.currentUser != nil)
+        return session
+    }
+
+    @Test("A photo upload finishing after deletion cannot restore the removed quote in a failed draft")
+    @MainActor
+    func uploadRespectsRetractionWhileSuspended() async throws {
+        let api = DirectAttachmentTransport()
+        let session = try await attachmentSession(api)
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        await store.load(connectionID: "connection-1", using: session,
+                         apiBaseURL: URL(string: "https://api.sideseat.test")!, enableRealtime: false)
+        try #require(await store.sendImage(data: Data([1]), mimeType: "image/jpeg", fileName: "first.jpg",
+                                           caption: "Removed", using: session))
+        let first = try #require(store.messages.first { $0.body == "Removed" })
+        store.beginReply(to: first)
+        await api.holdNext(.upload)
+        await api.dropNext(.message)
+        let send = Task {
+            await store.sendImage(data: Data([2]), mimeType: "image/jpeg", fileName: "second.jpg",
+                                  caption: "Keep", using: session)
+        }
+        defer { Task { await api.release() } }
+        try await api.waitUntilHeld()
+        try #require(await store.deleteMessage(first.id, using: session))
+        await api.release()
+        #expect(await send.value == false)
+        let failed = try #require(store.messages.first { $0.body == "Keep" })
+        #expect(store.sendStatuses[failed.id] == .failed && failed.imageUrl != nil)
+        #expect(failed.replyTo?.id == first.id && failed.replyTo?.deletedAt != nil)
+        #expect(failed.replyTo?.body == nil)
+    }
+
+    @Test("A photo retries only its unfinished stage and keeps the original reply and key across restart")
+    @MainActor
+    func imageRetriesUploadThenPost() async throws {
+        let api = DirectAttachmentTransport()
+        let session = try await attachmentSession(api)
+        let cache = DirectChatCache(inMemoryOnly: true)
+        let url = try #require(URL(string: "https://api.sideseat.test"))
+        let store = DirectChatStore(cache: cache)
+        await store.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+        store.beginReply(to: try #require(store.messages.first))
+        await api.dropNext(.upload)
+        let sent = await store.sendImage(data: Data([1, 2, 3]), mimeType: "image/jpeg", fileName: "photo.jpg",
+                                         caption: "Original", actionContextID: "context-A", using: session)
+        #expect(!sent)
+        let draft = try #require(store.messages.first { $0.type == "IMAGE" })
+        #expect(draft.imageUrl == nil && store.canRetryAttachment(draft, using: session))
+        #expect(await api.posts.isEmpty)
+        await api.dropNext(.message)
+        #expect(await store.retryFailedSend(draft.id, using: session) == false)
+        let uploaded = try #require(store.messages.first { $0.id == draft.id })
+        #expect(uploaded.imageUrl != nil && store.canRetryAttachment(uploaded, using: session))
+        for _ in 0..<150 {
+            let snapshot = await cache.load(accountID: "user-1", connectionID: "connection-1")
+            if snapshot?.sendStatuses[draft.id] == .failed,
+               snapshot?.messages.first(where: { $0.id == draft.id })?.imageUrl != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let reopened = DirectChatStore(cache: cache)
+        await reopened.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+        #expect(await reopened.retryFailedSend(draft.id, using: session))
+        #expect(await reopened.retryFailedSend(draft.id, using: session) == false)
+        let uploads = await api.uploadKeys
+        let posts = await api.posts
+        #expect(uploads.count == 2 && Set(uploads).count == 1 && uploads.first != draft.id)
+        #expect(await api.postKeys == [draft.id, draft.id])
+        #expect(await api.receiptCount == 1)
+        #expect(posts.count == 2 && posts.first == posts.last)
+        #expect(posts.first?.body == "Original" && posts.first?.imageUrl == uploaded.imageUrl)
+        #expect(posts.first?.replyToId == "msg-1" && posts.first?.actionContextId == "context-A")
+        #expect(reopened.messages.filter { $0.type == "IMAGE" }.count == 1)
+        #expect(reopened.sendStatuses[draft.id] == nil)
+    }
+
+    @Test("A photo upload finishing after changing conversations never posts to the next chat")
+    @MainActor
+    func uploadCannotFollowConversationSwitch() async throws {
+        let api = DirectAttachmentTransport()
+        let session = try await attachmentSession(api)
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        let url = try #require(URL(string: "https://api.sideseat.test"))
+        await store.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+        await api.holdNext(.upload)
+        let sending = Task {
+            await store.sendImage(data: Data([42]), mimeType: "image/jpeg", fileName: "photo.jpg", using: session)
+        }
+        try await api.waitUntilHeld()
+        await store.load(connectionID: "connection-2", using: session, apiBaseURL: url, enableRealtime: false)
+        await api.release()
+        #expect(await sending.value == false)
+        #expect(await api.posts.isEmpty)
+        #expect(store.conversation?.id == "connection-2" && store.sendIssue == nil)
+        #expect(!store.messages.contains { $0.type == "IMAGE" })
+    }
+
+    @Test("A late upload error after signing in again cannot label the new login's draft as failed")
+    @MainActor
+    func uploadFailureBelongsToOriginalLogin() async throws {
+        let api = DirectAttachmentTransport()
+        let session = try await attachmentSession(api)
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        let url = try #require(URL(string: "https://api.sideseat.test"))
+        await store.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+        await api.holdNext(.upload)
+        await api.dropNext(.upload)
+        let sending = Task {
+            await store.sendImage(data: Data([42]), mimeType: "image/jpeg", fileName: "photo.jpg", using: session)
+        }
+        try await api.waitUntilHeld()
+        await session.login(identifier: "test_001", password: "fixture")
+        await api.release()
+        #expect(await sending.value == false)
+        #expect(store.sendIssue == nil)
+        #expect(await store.sendLocation(latitude: 50, longitude: 11, using: session) == false)
+        #expect(await api.posts.isEmpty)
+        await store.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+        if let orphaned = store.messages.first(where: { $0.type == "IMAGE" }) {
+            #expect(orphaned.imageUrl == nil)
+            #expect(!store.canRetryAttachment(orphaned, using: session))
+            #expect(await store.retryFailedSend(orphaned.id, using: session) == false)
+        }
+    }
+
+    @Test("A pin retry retains the same coordinates, reply and context despite a newer draft")
+    @MainActor
+    func locationRetryIsInPlace() async throws {
+        let api = DirectAttachmentTransport()
+        let session = try await attachmentSession(api)
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        let url = try #require(URL(string: "https://api.sideseat.test"))
+        await store.load(connectionID: "connection-1", using: session, apiBaseURL: url, enableRealtime: false)
+        let peer = try #require(store.messages.first)
+        store.beginReply(to: peer)
+        await api.dropNext(.message)
+        let sent = await store.sendLocation(latitude: 48.137, longitude: 11.575, name: "Library",
+                                            actionContextID: "context-A", using: session)
+        #expect(!sent)
+        let failed = try #require(store.messages.first { $0.type == "LOCATION" })
+        #expect(store.canRetryAttachment(failed, using: session))
+        store.beginReply(to: peer)
+        await api.holdNext(.message)
+        let retry = Task { await store.retryFailedSend(failed.id, using: session) }
+        try await api.waitUntilHeld()
+        #expect(await store.retryFailedSend(failed.id, using: session) == false)
+        await api.release()
+        #expect(await retry.value)
+        let posts = await api.posts
+        #expect(posts.count == 2 && posts.first == posts.last)
+        #expect(posts.first?.locationLat == 48.137 && posts.first?.locationLng == 11.575)
+        #expect(posts.first?.locationName == "Library" && posts.first?.replyToId == peer.id)
+        #expect(posts.first?.actionContextId == "context-A")
+        #expect(await api.postKeys == [failed.id, failed.id])
+        #expect(await api.receiptCount == 1)
+        #expect(store.replyTarget?.id == peer.id)
+        #expect(store.messages.filter { $0.type == "LOCATION" }.count == 1)
+        #expect(store.sendIssue == nil && !store.isSending)
+    }
+
+    @Test("Two delivered pins block new messages but allow reconciliation of the second pin's lost receipt")
+    @MainActor
+    func locationRetryAtReplyLimit() async throws {
+        let api = DirectAttachmentTransport()
+        let session = try await attachmentSession(api)
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        let url = try #require(URL(string: "https://api.sideseat.test"))
+        await store.load(connectionID: "connection-2", using: session, apiBaseURL: url, enableRealtime: false)
+        #expect(await store.sendLocation(latitude: 49, longitude: 11, name: "First", using: session))
+        await api.dropNext(.message)
+        #expect(await store.sendLocation(latitude: 50, longitude: 12, name: "Second", using: session) == false)
+        let failed = try #require(store.messages.first { store.sendStatuses[$0.id] == .failed })
+        await store.refreshMessages(using: session)
+        #expect(store.isUnrepliedSendBlocked)
+        #expect(await store.sendLocation(latitude: 51, longitude: 13, using: session) == false)
+        #expect(await store.retryFailedSend(failed.id, using: session))
+        let keys = await api.postKeys
+        #expect(keys.count == 3 && Array(keys.suffix(2)) == [failed.id, failed.id])
+        #expect(await api.receiptCount == 2)
+        #expect(store.messages.filter { $0.type == "LOCATION" }.count == 2)
+        #expect(store.sendStatuses[failed.id] == nil && store.isUnrepliedSendBlocked)
+    }
+
+    @Test("A delayed pin retry cannot unlock or alter another account's in-flight pin")
+    @MainActor
+    func previousLoginCannotFinishLocationRetry() async throws {
+        let oldAPI = DirectAttachmentTransport()
+        let newAPI = DirectAttachmentTransport(userID: "user-2")
+        let first = try await attachmentSession(oldAPI)
+        let second = try await attachmentSession(newAPI)
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        let url = try #require(URL(string: "https://api.sideseat.test"))
+        await store.load(connectionID: "connection-1", using: first, apiBaseURL: url, enableRealtime: false)
+        await oldAPI.dropNext(.message)
+        _ = await store.sendLocation(latitude: 48, longitude: 11, name: "First", using: first)
+        let failed = try #require(store.messages.first { $0.type == "LOCATION" })
+        #expect(await store.retryFailedSend(failed.id, using: second) == false)
+        await oldAPI.holdNext(.message)
+        let retry = Task { await store.retryFailedSend(failed.id, using: first) }
+        try await oldAPI.waitUntilHeld()
+        await store.load(connectionID: "connection-1", using: second, apiBaseURL: url, enableRealtime: false)
+        await newAPI.holdNext(.message)
+        let pin = Task { await store.sendLocation(latitude: 50, longitude: 12, name: "Second", using: second) }
+        try await newAPI.waitUntilHeld()
+        await oldAPI.release()
+        #expect(await retry.value == false)
+        #expect(store.isSending && store.sendIssue == nil)
+        #expect(!store.messages.contains { $0.location?.name == "First" })
+        await newAPI.release()
+        #expect(await pin.value)
+        #expect(store.messages.compactMap { $0.location?.name } == ["Second"])
+        #expect(await newAPI.receiptCount == 1)
     }
 
     @Test("Sends a location pin and reports a peer message")
@@ -3186,6 +3888,100 @@ private final class ChatNotificationProbe: @unchecked Sendable {
     }
 }
 
+/// Synthetic private uploads and message receipts. Each reply can be dropped
+/// after commit or released after switching to a new conversation.
+private actor DirectAttachmentTransport: APITransport {
+    enum Step { case upload, message }
+
+    struct Post: Decodable, Equatable, Sendable {
+        let type: String
+        let imageUrl: String?
+        let body: String?
+        let replyToId: String?
+        let actionContextId: String?
+        let locationLat: Double?
+        let locationLng: Double?
+        let locationName: String?
+    }
+
+    private let userID: String
+    private let base: ChatTestTransport
+    private var hold: Step?
+    private var drop: Step?
+    private var held: CheckedContinuation<Void, Never>?
+    private var receipts: [String: Data] = [:]
+    private(set) var uploadKeys: [String] = []
+    private(set) var postKeys: [String] = []
+    private(set) var posts: [Post] = []
+    var receiptCount: Int { receipts.count }
+
+    init(userID: String = "user-1") {
+        self.userID = userID
+        base = ChatTestTransport(loginUserID: userID)
+    }
+
+    func holdNext(_ step: Step) { hold = step }
+    func dropNext(_ step: Step) { drop = step }
+    func release() { held?.resume(); held = nil }
+    func waitUntilHeld() async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while held == nil {
+            if ContinuousClock.now >= deadline { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let url = request.url else { throw URLError(.badURL) }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        if request.httpMethod == "GET", url.path == "/api/v1/connections/connection-2/messages" {
+            let saved = try receipts.values.compactMap {
+                try JSONDecoder().decode([String: NativeDirectMessage].self, from: $0)["data"]
+            }.filter { $0.connectionId == "connection-2" }.sorted { $0.id < $1.id }
+            let messages = String(decoding: try JSONEncoder().encode(saved), as: UTF8.self)
+            let page = #"{"data":{"connection":{"id":"connection-2","isSelfNotes":false,"displayName":"Peer","peer":{"id":"other","username":"other"}},"messages":\#(messages)},"meta":{"hasMore":false,"nextCursor":null,"realtimeCursor":"second"}}"#
+            return (Data(page.utf8), response)
+        }
+        guard request.httpMethod == "POST", url.path.hasSuffix("/chat-images") || url.path.hasSuffix("/messages"),
+              let key = request.value(forHTTPHeaderField: "Idempotency-Key") else {
+            return try await base.data(for: request)
+        }
+        let step: Step = url.path.hasSuffix("/chat-images") ? .upload : .message
+        let data: Data
+        if step == .upload {
+            uploadKeys.append(key)
+            data = Data(#"{"data":{"url":"https://media.sideseat.test/chat/fixture.jpg"}}"#.utf8)
+        } else {
+            let post = try JSONDecoder().decode(Post.self, from: request.httpBody ?? Data())
+            posts.append(post)
+            postKeys.append(key)
+            let pin: NativeChatLocation?
+            if let lat = post.locationLat, let lng = post.locationLng {
+                pin = NativeChatLocation(latitude: lat, longitude: lng, name: post.locationName)
+            } else {
+                pin = nil
+            }
+            let message = NativeDirectMessage(
+                id: "server-\(key)", connectionId: String(url.path.split(separator: "/")[3]),
+                sender: NativeChatAuthor(id: userID, username: "test", nickname: nil, avatarUrl: nil),
+                type: post.type, body: post.body, createdAt: "2026-07-17T12:01:00Z",
+                imageUrl: post.imageUrl, location: pin, actionContextId: post.actionContextId
+            )
+            if receipts[key] == nil { receipts[key] = try JSONEncoder().encode(["data": message]) }
+            data = receipts[key]!
+        }
+        let loseResponse = drop == step
+        if loseResponse { drop = nil }
+        if hold == step {
+            hold = nil
+            await withCheckedContinuation { held = $0 }
+        }
+        if loseResponse { throw URLError(.networkConnectionLost) }
+        return (data, response)
+    }
+}
+
 private actor ChatTestTransport: APITransport {
     private let loginUserID: String
     private let failDirectRead: Bool
@@ -3249,6 +4045,8 @@ private actor ChatTestTransport: APITransport {
     func showPrivateAnswerCard() { hasPrivateAnswerCard = true }
     private var delayPrivateHistory = false
     private var waitingHistory: CheckedContinuation<Void, Never>?
+    private var overlappingRetraction = false
+    func retractOverlappingHistory() { overlappingRetraction = true }
     func holdPrivateHistory() { delayPrivateHistory = true }
     func releasePrivateHistory() {
         delayPrivateHistory = false
@@ -3294,6 +4092,10 @@ private actor ChatTestTransport: APITransport {
         remainingTextSendFailures = textSendFailures
         self.paginatePlanHistory = paginatePlanHistory
         remainingPlanMutationRetryableConflicts = planMutationRetryableConflicts
+    }
+
+    func releaseFirstTextSend() {
+        if !textSendWaiters.isEmpty { textSendWaiters.removeFirst().resume() }
     }
 
     func releaseTextSends() {
@@ -3497,6 +4299,14 @@ private actor ChatTestTransport: APITransport {
                     url: request.url!,
                     resolvingAgainstBaseURL: false
                 )?.queryItems?.first(where: { $0.name == "cursor" })?.value
+                if cursor != nil, overlappingRetraction {
+                    return response(request, 200, #"""
+                    {"data":{"connection":{"id":"connection-1","isSelfNotes":false,"displayName":"Mina","peer":{"id":"peer-1","username":"peer"}},
+                    "messages":[{"id":"latest-message","connectionId":"connection-1","sender":{"id":"peer-1","username":"peer"},
+                    "type":"TEXT","createdAt":"2026-08-31T12:00:00Z","deletedAt":"2026-08-31T12:03:00Z"}]},
+                    "meta":{"hasMore":false,"nextCursor":null,"realtimeCursor":"new"}}
+                    """#)
+                }
                 if cursor == nil && paginatePlanHistory {
                     return response(
                         request,

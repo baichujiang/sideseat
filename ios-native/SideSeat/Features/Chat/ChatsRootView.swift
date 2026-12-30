@@ -209,15 +209,18 @@ struct ChatsRootView: View {
     }
 
     private func loadInboxAndPrefetch() async {
+        let login = PlanLogin(session)
         await store.load(using: session)
+        guard !Task.isCancelled, login == PlanLogin(session) else { return }
         await notifications.refresh(using: session)
-        guard let payload = store.payload else { return }
+        guard !Task.isCancelled, login == PlanLogin(session), let payload = store.payload else { return }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
             return
         }
         #endif
         Task {
+            guard login == PlanLogin(session) else { return }
             await DirectChatPreloader.primeAndPrefetch(
                 payload: payload,
                 using: session
@@ -810,11 +813,18 @@ struct IntentionChatView: View {
                     HStack(alignment: .bottom, spacing: SideSeatTheme.spaceSM) {
                         ChatComposerTextInput(draft: draft, placeholder: AppLocalization.string("Write a reply…"),
                             isBlocked: isWorking, focusController: focus) { body in
-                            guard body.count <= 500 else { lengthIssue = true; return }
-                            Task {
-                                if let updated = await store.interact("REPLY", opportunity: opportunity, body: body, using: session) {
-                                    draft.clear(); focus.blur(); opportunity = updated
-                                }
+                            let reply = GreetingText(body)
+                            lengthIssue = reply.exceedsLimit
+                            guard reply.canSubmit, canReply, !isWorking else { return }
+                            let login = session.authorizationGeneration
+                            let target = opportunity
+                            draft.submit(using: focus) { _, accepted in
+                                guard session.authorizationGeneration == login, target.id == opportunity.id, canReply,
+                                      let updated = await store.interact("REPLY", opportunity: target, body: reply.value, using: session),
+                                      session.authorizationGeneration == login, target.id == opportunity.id else { return }
+                                accepted()
+                                focus.blur()
+                                opportunity = updated
                             }
                         }
                     }

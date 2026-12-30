@@ -11,8 +11,8 @@ import XCTest
     override func tearDown() { app?.terminate() }
 
     func testLocalChatEntriesAcrossAppearanceAndTextSizes() {
-        for (language, appearance, large) in [("zh-Hans", "light", false), ("zh-Hans", "dark", false),
-                                               ("de", "light", true), ("de", "dark", true)] {
+        for (language, appearance, large) in [("de", "light", true), ("de", "dark", true),
+                                               ("zh-Hans", "light", false), ("zh-Hans", "dark", false)] {
             let tag = "\(language)-\(appearance)-\(large ? "largest" : "normal")"
             launch(language: language, appearance: appearance, large: large, context: true)
             openChat("ui-connection-leo")
@@ -76,13 +76,17 @@ import XCTest
             reveal(participant); tap(participant)
             let participantSheet = app.descendants(matching: .any)["participant-context-sheet"].firstMatch
             XCTAssertTrue(participantSheet.waitForExistence(timeout: 8))
-            closeSheet(participantSheet)
-            goBack()
+            // Both the parent and the nested sheet expose a localized Done.
+            closeSheet(participantSheet, button: app.buttons["participant-context-done"])
+            let infoDone = app.buttons["direct-chat-info-done"]
+            assertTarget(infoDone); tap(infoDone)
+            XCTAssertTrue(info.waitForNonExistence(timeout: 8))
             XCTAssertTrue(app.buttons["direct-chat-actions"].waitForExistence(timeout: 8))
             XCTAssertEqual(field.value as? String, draft, "Opening and cancelling destinations must keep the unsent draft")
             XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-bubble-ui-local-' AND label CONTAINS %@", draft)).firstMatch.exists)
             goBack()
-            XCTAssertTrue(app.buttons["inbox-row-ui-connection-leo"].waitForExistence(timeout: 8))
+            let returned = visibleInboxRow("ui-connection-leo")
+            XCTAssertTrue(returned.isHittable)
             app.terminate()
         }
     }
@@ -92,6 +96,10 @@ import XCTest
         openChat("ui-connection")
         let unread = app.buttons["chat-unread-jump"]
         assertTarget(unread)
+        let messages = app.scrollViews["chat-message-list"]
+        XCTAssertTrue(messages.waitForExistence(timeout: 8))
+        XCTAssertLessThanOrEqual(unread.frame.maxY, messages.frame.minY + 0.5,
+                                 "The unread button must leave plan text and actions unobstructed")
         capture("fixture-chat-unread-jump")
         tap(unread)
         XCTAssertTrue(unread.waitForNonExistence(timeout: 8))
@@ -99,7 +107,6 @@ import XCTest
         XCTAssertTrue(firstUnread.waitForExistence(timeout: 8))
         XCTAssertTrue(firstUnread.isHittable)
         let latest = app.buttons["chat-new-messages"]
-        let messages = app.scrollViews["chat-message-list"]
         XCTAssertTrue(messages.waitForExistence(timeout: 8))
         for _ in 0..<6 where !latest.exists || !latest.isHittable { messages.swipeDown(velocity: .slow) }
         assertTarget(latest)
@@ -125,14 +132,30 @@ import XCTest
     }
 
     private func openChat(_ connectionID: String) {
-        let row = app.buttons["inbox-row-\(connectionID)"]
-        XCTAssertTrue(row.waitForExistence(timeout: 8)); tap(row)
+        let row = visibleInboxRow(connectionID)
+        XCTAssertTrue(row.isHittable); tap(row)
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["direct-chat-actions"].waitForExistence(timeout: 8))
     }
 
-    private func closeSheet(_ sheet: XCUIElement) {
-        let done = toolbarButton(["完成", "Done", "Fertig"])
+    private func visibleInboxRow(_ connectionID: String) -> XCUIElement {
+        // Accessibility text can push even the third row beyond the lazy list's
+        // loaded range. Scroll the list without assuming the row already exists.
+        let list = app.collectionViews["inbox-list"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 8))
+        let row = app.buttons["inbox-row-\(connectionID)"]
+        for _ in 0..<6 {
+            if row.exists && row.isHittable && row.frame.midY < app.tabBars.firstMatch.frame.minY { return row }
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.78))
+            let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.33))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
+        }
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        return row
+    }
+
+    private func closeSheet(_ sheet: XCUIElement, button: XCUIElement? = nil) {
+        let done = button ?? toolbarButton(["完成", "Done", "Fertig"])
         // Native floating sheets project their logical controls into a narrower card.
         let window = app.windows.firstMatch.frame
         let frames = "sheet=\(sheet.frame), done=\(done.frame), window=\(window)"

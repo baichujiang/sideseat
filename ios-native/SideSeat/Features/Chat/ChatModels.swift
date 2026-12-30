@@ -338,6 +338,8 @@ final class ChatComposerDraft {
     }
 
     @ObservationIgnored private(set) var text = ""
+    @ObservationIgnored private var edit: UInt64 = 0
+    @ObservationIgnored private var pendingEdit: UInt64?
     private var presentationState = PresentationState.empty
     private(set) var resetVersion = 0
 
@@ -349,6 +351,7 @@ final class ChatComposerDraft {
     }
 
     func updateText(_ value: String) {
+        edit &+= 1
         text = value
         let nextState: PresentationState
         if value.isEmpty {
@@ -363,8 +366,32 @@ final class ChatComposerDraft {
         }
     }
 
+    /// Keep a refused send editable. Once the store owns a local bubble the next
+    /// draft can start immediately, even while the first POST is still in flight.
+    @discardableResult
+    func submit(
+        using focus: ChatComposerFocusController,
+        send: @escaping @MainActor (String, @escaping @MainActor () -> Void) async -> Void
+    ) -> Task<Void, Never>? {
+        guard canSend, pendingEdit == nil, !focus.hasMarkedText else { return nil }
+        let submittedEdit = edit
+        let body = text
+        pendingEdit = submittedEdit
+        return Task {
+            defer { if pendingEdit == submittedEdit { pendingEdit = nil } }
+            await send(body) { [self] in
+                guard pendingEdit == submittedEdit else { return }
+                pendingEdit = nil
+                guard edit == submittedEdit else { return }
+                clear()
+                focus.clearSubmittedText()
+            }
+        }
+    }
+
     func clear() {
         guard !text.isEmpty else { return }
+        edit &+= 1
         text = ""
         presentationState = .empty
         resetVersion &+= 1
@@ -374,6 +401,14 @@ final class ChatComposerDraft {
 @MainActor
 final class ChatComposerFocusController {
     private weak var textView: UITextView?
+
+    var hasMarkedText: Bool { textView?.markedTextRange != nil }
+
+    func clearSubmittedText() {
+        // Clear UIKit synchronously before another keystroke can append to the sent body.
+        guard !hasMarkedText else { return }
+        textView?.text = ""
+    }
 
     var isFocused: Bool {
         textView?.isFirstResponder == true
@@ -1500,26 +1535,64 @@ extension NativeDirectMessage {
             id: id,
             sender: sender,
             type: type,
-            body: body,
+            body: isDeleted ? nil : body,
             deletedAt: deletedAt
         )
     }
 
+    /// Either the original or a quote on another page can be the first evidence
+    /// of a retraction. Only project onto the requested rows, in their original order.
+    nonisolated static func honoringRetractions(
+        _ messages: [NativeDirectMessage], known: [NativeDirectMessage] = []
+    ) -> [NativeDirectMessage] {
+        var dates: [String: [String: String]] = [:]
+        for page in [known, messages] {
+            for message in page {
+                if let quote = message.replyTo, let date = quote.deletedAt {
+                    dates[message.connectionId, default: [:]][quote.id] = date
+                }
+                if let date = message.deletedAt {
+                    dates[message.connectionId, default: [:]][message.id] = date
+                }
+            }
+        }
+        guard !dates.isEmpty else { return messages }
+        return messages.map { message in
+            guard let retractions = dates[message.connectionId] else { return message }
+            return message.applyingRetractions(retractions)
+        }
+    }
+
     func tombstoned(at isoDate: String = ISO8601DateFormatter().string(from: Date())) -> NativeDirectMessage {
-        NativeDirectMessage(
+        applyingRetractions([id: isoDate])
+    }
+
+    private nonisolated func applyingRetractions(_ dates: [String: String]) -> NativeDirectMessage {
+        let removal = deletedAt ?? dates[id]
+        let quote = replyTo.map { original in
+            guard let date = original.deletedAt ?? dates[original.id] else { return original }
+            return NativeDirectMessageReply(id: original.id, sender: original.sender, type: original.type,
+                                            body: nil, deletedAt: date)
+        }
+        guard removal != nil || quote != replyTo else { return self }
+        return NativeDirectMessage(
             id: id,
             connectionId: connectionId,
             sender: sender,
             type: type,
-            body: nil,
+            body: removal == nil ? body : nil,
             createdAt: createdAt,
-            imageUrl: nil,
-            location: nil,
+            imageUrl: removal == nil ? imageUrl : nil,
+            location: removal == nil ? location : nil,
             availabilityShareId: availabilityShareId,
             planRequestId: planRequestId,
             planRequest: planRequest,
-            replyTo: replyTo,
-            deletedAt: isoDate
+            actionInterestId: actionInterestId,
+            actionContextId: actionContextId,
+            actionInterest: actionInterest,
+            mutualOpportunity: mutualOpportunity,
+            replyTo: quote,
+            deletedAt: removal
         )
     }
 }

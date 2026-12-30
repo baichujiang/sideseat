@@ -41,6 +41,7 @@ final class DirectChatStore {
     private var apiBaseURL: URL?
     private var currentUserID: String = ""
     private var conversationEpoch = UUID()
+    @ObservationIgnored private var conversationLogin: PlanLogin?
     /// Set while prepending history so scroll policy does not treat it as new arrivals.
     private var suppressNextScrollDecision = false
     private var lastAcknowledgedMessageID: String?
@@ -174,7 +175,15 @@ final class DirectChatStore {
         enableRealtime: Bool = true
     ) async {
         stop()
-        if self.connectionID != connectionID || currentUserID != (session.currentUser?.id ?? "") {
+        let login = PlanLogin(session)
+        let switched = self.connectionID != connectionID || conversationLogin != login
+        let previousSnapshot = switched && cacheWriteTask != nil ? cacheSnapshot() : nil
+        let previousAccount = currentUserID
+        if switched {
+            cacheWriteTask?.cancel()
+            cacheWriteTask = nil
+            clearPendingUploads()
+            conversationLogin = login
             conversationEpoch = UUID()
             responseAttempts = PlanResponseAttempts()
             confirmedAnswers.removeAll()
@@ -202,6 +211,7 @@ final class DirectChatStore {
         self.apiBaseURL = apiBaseURL
         currentUserID = session.currentUser?.id ?? ""
         let epoch = conversationEpoch
+        func isCurrent() -> Bool { epoch == conversationEpoch && login == PlanLogin(session) }
         hasCachedSnapshot = false
         isLoading = true
         issue = nil
@@ -255,20 +265,30 @@ final class DirectChatStore {
         }
         #endif
 
-        if !currentUserID.isEmpty,
+        // Flush the old thread before another write can cancel its debounced
+        // snapshot. An in-flight row restores as failed with its original key.
+        if let previousSnapshot {
+            await cache.save(accountID: previousAccount, connectionID: previousSnapshot.conversation.id,
+                             snapshot: previousSnapshot)
+            guard isCurrent() else { return }
+        }
+        if !switched, conversation?.id == connectionID {
+            hasCachedSnapshot = true
+            isLoading = false
+        } else if !currentUserID.isEmpty,
            let snapshot = await cache.load(
                accountID: currentUserID,
                connectionID: connectionID
            )
         {
-            guard epoch == conversationEpoch else { return }
+            guard isCurrent() else { return }
             restore(snapshot)
             hasCachedSnapshot = true
             applyUnreadJump(unreadCount: stagedUnread)
             isLoading = false
         }
 
-        guard epoch == conversationEpoch else { return }
+        guard isCurrent() else { return }
         if enableRealtime {
             startRealtime(using: session)
         }
@@ -276,14 +296,14 @@ final class DirectChatStore {
 
         do {
             let page = try await fetchPage(cursor: nil, using: session)
-            guard epoch == conversationEpoch else { return }
+            guard isCurrent() else { return }
             applyNetworkPage(page)
             applyUnreadJump(unreadCount: stagedUnread)
             issue = nil
             isLoading = false
             await persistCache()
         } catch {
-            guard epoch == conversationEpoch else { return }
+            guard isCurrent() else { return }
             issue = error.localizedDescription
             if Self.shouldDiscardCachedConversation(after: error) {
                 await discardCachedConversation()
@@ -305,10 +325,21 @@ final class DirectChatStore {
     }
 
     private func discardCachedConversation() async {
+        let account = currentUserID
+        let thread = connectionID
+        conversationEpoch = UUID()
+        clearPendingUploads()
+        isSending = false
+        isActingOnPlan = false
+        isLoadingOlder = false
+        sendIssue = nil
+        responseAttempts = PlanResponseAttempts()
+        confirmedAnswers.removeAll()
+        outcomeFeedback.removeAll()
+        planMutationKeys.removeAll()
         let pendingCacheWrite = cacheWriteTask
         pendingCacheWrite?.cancel()
         cacheWriteTask = nil
-        await pendingCacheWrite?.value
         stop()
         conversation = nil
         messages = []
@@ -322,11 +353,9 @@ final class DirectChatStore {
         pendingRemoteCount = 0
         planRecoveryRoute = nil
         clearUnreadJump()
-        if !currentUserID.isEmpty, !connectionID.isEmpty {
-            await cache.remove(
-                accountID: currentUserID,
-                connectionID: connectionID
-            )
+        await pendingCacheWrite?.value
+        if !account.isEmpty, !thread.isEmpty {
+            await cache.remove(accountID: account, connectionID: thread)
         }
     }
 
@@ -374,13 +403,10 @@ final class DirectChatStore {
             guard epoch == conversationEpoch, generation == session.authorizationGeneration else { return }
             let existing = Set(messages.map(\.id))
             let older = page.data.messages.filter { !existing.contains($0.id) }
-            guard !older.isEmpty else {
-                hasMoreOlder = page.meta.hasMore
-                self.nextCursor = page.meta.nextCursor
-                return
-            }
-            suppressNextScrollDecision = true
-            messages = older + messages
+            // Even a completely overlapping page can retract a cached message.
+            if !older.isEmpty { suppressNextScrollDecision = true }
+            messages = NativeDirectMessage.honoringRetractions(older + messages, known: page.data.messages)
+            discardRetractedReply()
             hasMoreOlder = page.meta.hasMore
             self.nextCursor = page.meta.nextCursor
             scheduleCachePersist()
@@ -592,6 +618,10 @@ final class DirectChatStore {
     /// Retries a failed optimistic text send in place.
     @discardableResult
     func retryFailedSend(_ messageID: String, using session: SessionStore) async -> Bool {
+        guard conversationLogin == PlanLogin(session), conversation?.id == connectionID else { return false }
+        if messageID.hasPrefix("local-attachment-") {
+            return await retryFailedAttachment(messageID, using: session)
+        }
         guard
             messageID.hasPrefix("local-"), currentUserID == session.currentUser?.id,
             let message = messages.first(where: { $0.id == messageID }),
@@ -604,6 +634,7 @@ final class DirectChatStore {
         else { return false }
 
         let epoch = conversationEpoch
+        let login = PlanLogin(session)
         isSending = true
         sendIssue = nil
         sendStatuses[messageID] = .sending
@@ -628,17 +659,25 @@ final class DirectChatStore {
                 ),
                 idempotencyKey: messageID
             )
-            guard epoch == conversationEpoch else { return false }
+            guard epoch == conversationEpoch, login == PlanLogin(session) else { return false }
+            try validateTextReceipt(response.data)
             messages.removeAll { $0.id == messageID }
             sendStatuses.removeValue(forKey: messageID)
             upsert(response.data)
             return true
         } catch {
-            guard epoch == conversationEpoch else { return false }
+            guard epoch == conversationEpoch, login == PlanLogin(session) else { return false }
             sendStatuses[messageID] = .failed
             scheduleCachePersist()
             noteSendFailure(error)
             return false
+        }
+    }
+
+    private func validateTextReceipt(_ message: NativeDirectMessage) throws {
+        guard !message.id.isEmpty, !message.id.hasPrefix("local-"), message.type == "TEXT",
+              message.sender.id == currentUserID, message.connectionId == connectionID else {
+            throw APIClientError.invalidResponse
         }
     }
 
@@ -647,17 +686,38 @@ final class DirectChatStore {
         _ raw: String,
         replyTo: NativeDirectMessage? = nil,
         actionContextID: String? = nil,
+        useCurrentReply: Bool = true,
+        onEnqueued: (@MainActor () -> Void)? = nil,
         using session: SessionStore
     ) async -> Bool {
+        guard let delivery = enqueueText(raw, replyTo: replyTo, actionContextID: actionContextID,
+                                         useCurrentReply: useCurrentReply, onEnqueued: onEnqueued, using: session)
+        else { return false }
+        return await delivery.value
+    }
+
+    /// Accept or refuse the editor's draft in the same UIKit event. Only
+    /// delivery may be deferred, as another character can arrive before a Task runs.
+    @discardableResult
+    func enqueueText(
+        _ raw: String,
+        replyTo: NativeDirectMessage? = nil,
+        actionContextID: String? = nil,
+        useCurrentReply: Bool = true,
+        onEnqueued: (@MainActor () -> Void)? = nil,
+        using session: SessionStore
+    ) -> Task<Bool, Never>? {
         let body = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { return false }
+        let login = PlanLogin(session)
+        guard !body.isEmpty, login == conversationLogin, conversation?.id == connectionID else { return nil }
         if isUnrepliedSendBlocked {
             sendIssue = AppLocalization.string( "Wait for a reply before sending more messages.")
-            return false
+            return nil
         }
         sendIssue = nil
 
-        let reply = replyTo ?? replyTarget
+        let reply = replyTo ?? (useCurrentReply ? replyTarget : nil)
+        if let reply, reply.connectionId != connectionID || isRetracted(reply) { return nil }
         let replyToId = reply?.id
 
         #if DEBUG
@@ -680,14 +740,15 @@ final class DirectChatStore {
             sendStatuses[optimistic.id] = .sent
             pendingRemoteCount = 0
             clearReply(ifMatching: replyToId)
+            onEnqueued?()
             publishInboxPreview(for: optimistic)
-            return true
+            return Task { true }
         }
         #endif
 
         // The optimistic ID is retained in the per-account chat cache. It
         // also identifies this logical send after a lost response or restart.
-        guard currentUserID == session.currentUser?.id, !connectionID.isEmpty else { return false }
+        guard currentUserID == session.currentUser?.id, !connectionID.isEmpty else { return nil }
         let epoch = conversationEpoch
         let localID = "local-\(UUID().uuidString)"
         let optimistic = NativeDirectMessage(
@@ -709,20 +770,32 @@ final class DirectChatStore {
         sendStatuses[localID] = .sending
         pendingRemoteCount = 0
         clearReply(ifMatching: replyToId)
+        onEnqueued?()
         scheduleCachePersist()
 
+        return Task {
+            guard epoch == conversationEpoch, login == PlanLogin(session) else { return false }
+            return await deliverText(optimistic, epoch: epoch, login: login, using: session)
+        }
+    }
+
+    private func deliverText(
+        _ pending: NativeDirectMessage, epoch: UUID, login: PlanLogin, using session: SessionStore
+    ) async -> Bool {
+        let localID = pending.id
         do {
             let response: APIEnvelope<NativeDirectMessage> = try await session.sendAuthorized(
                 "api/v1/connections/\(connectionID)/messages",
                 method: .post,
                 body: NativeDirectTextMessageRequest(
-                    body: body,
-                    replyToId: replyToId,
-                    actionContextId: actionContextID
+                    body: pending.body ?? "",
+                    replyToId: pending.replyTo?.id,
+                    actionContextId: pending.actionContextId
                 ),
                 idempotencyKey: localID
             )
-            guard epoch == conversationEpoch else { return false }
+            guard epoch == conversationEpoch, login == PlanLogin(session) else { return false }
+            try validateTextReceipt(response.data)
             // The optimistic row already handled the visible scroll. Replacing its
             // local ID with the server ID must not start a second animation.
             suppressNextScrollDecision = true
@@ -731,12 +804,20 @@ final class DirectChatStore {
             upsert(response.data)
             return true
         } catch {
-            guard epoch == conversationEpoch else { return false }
+            guard epoch == conversationEpoch, login == PlanLogin(session) else { return false }
             sendStatuses[localID] = .failed
             scheduleCachePersist()
             noteSendFailure(error)
             return false
         }
+    }
+
+    // Before the upload is acknowledged there is no remote URL to retry.
+    // Keep file bytes in this conversation only, never in the disk snapshot.
+    @ObservationIgnored private var pendingUploads: [String: MultipartUploadFile] = [:]
+
+    private func clearPendingUploads() {
+        pendingUploads.removeAll()
     }
 
     @discardableResult
@@ -748,95 +829,8 @@ final class DirectChatStore {
         actionContextID: String? = nil,
         using session: SessionStore
     ) async -> Bool {
-        guard !isSending, currentUserID == session.currentUser?.id else { return false }
-        let epoch = conversationEpoch
-        if isUnrepliedSendBlocked {
-            sendIssue = AppLocalization.string( "Wait for a reply before sending more messages.")
-            return false
-        }
-        isSending = true
-        sendIssue = nil
-        defer { if epoch == conversationEpoch { isSending = false } }
-
-        let reply = replyTarget
-        let replyToId = reply?.id
-        let localID = "local-\(UUID().uuidString)"
-        let optimistic = NativeDirectMessage(
-            id: localID,
-            connectionId: connectionID,
-            sender: NativeChatAuthor(
-                id: currentUserID,
-                username: session.currentUser?.username ?? "me",
-                nickname: session.currentUser?.nickname,
-                avatarUrl: session.currentUser?.avatarUrl
-            ),
-            type: "IMAGE",
-            body: caption,
-            createdAt: ISO8601DateFormatter().string(from: Date()),
-            imageUrl: nil,
-            actionContextId: actionContextID,
-            replyTo: reply?.asReplyReference()
-        )
-        messages.append(optimistic)
-        sendStatuses[localID] = .sending
-        pendingRemoteCount = 0
-        clearReply(ifMatching: replyToId)
-        scheduleCachePersist()
-
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
-            let sent = NativeDirectMessage(
-                id: "ui-local-image-\(UUID().uuidString)",
-                connectionId: connectionID.isEmpty ? "ui-connection" : connectionID,
-                sender: optimistic.sender,
-                type: "IMAGE",
-                body: caption,
-                createdAt: optimistic.createdAt,
-                imageUrl: "https://example.com/ui-uploaded.jpg",
-                actionContextId: actionContextID,
-                replyTo: reply?.asReplyReference()
-            )
-            messages.removeAll { $0.id == localID }
-            upsert(sent)
-            return true
-        }
-        #endif
-
-        do {
-            let upload: APIEnvelope<NativeChatImageUpload> = try await session.uploadAuthorized(
-                "api/connections/\(connectionID)/chat-images",
-                file: MultipartUploadFile(
-                    fieldName: "file",
-                    fileName: fileName,
-                    mimeType: mimeType,
-                    data: data
-                ),
-                idempotencyKey: UUID().uuidString
-            )
-            guard epoch == conversationEpoch else { return false }
-            let response: APIEnvelope<NativeDirectMessage> = try await session.sendAuthorized(
-                "api/v1/connections/\(connectionID)/messages",
-                method: .post,
-                body: NativeDirectImageMessageRequest(
-                    imageUrl: upload.data.url,
-                    body: caption,
-                    replyToId: replyToId,
-                    actionContextId: actionContextID
-                ),
-                idempotencyKey: UUID().uuidString
-            )
-            guard epoch == conversationEpoch else { return false }
-            messages.removeAll { $0.id == localID }
-            sendStatuses.removeValue(forKey: localID)
-            upsert(response.data)
-            return true
-        } catch {
-            guard epoch == conversationEpoch else { return false }
-            sendStatuses[localID] = .failed
-            scheduleCachePersist()
-            noteSendFailure(error)
-            return false
-        }
+        let file = MultipartUploadFile(fieldName: "file", fileName: fileName, mimeType: mimeType, data: data)
+        return await sendAttachment(image: file, caption: caption, actionContextID: actionContextID, using: session)
     }
 
     @discardableResult
@@ -847,80 +841,145 @@ final class DirectChatStore {
         actionContextID: String? = nil,
         using session: SessionStore
     ) async -> Bool {
-        guard !isSending, currentUserID == session.currentUser?.id else { return false }
-        let epoch = conversationEpoch
+        let pin = NativeChatLocation(latitude: latitude, longitude: longitude, name: name)
+        return await sendAttachment(location: pin, actionContextID: actionContextID, using: session)
+    }
+
+    private func sendAttachment(
+        image: MultipartUploadFile? = nil, caption: String? = nil, location: NativeChatLocation? = nil,
+        actionContextID: String?, using session: SessionStore
+    ) async -> Bool {
+        guard !isSending, conversationLogin == PlanLogin(session), currentUserID == session.currentUser?.id,
+              conversation?.id == connectionID, !connectionID.isEmpty else { return false }
         if isUnrepliedSendBlocked {
-            sendIssue = AppLocalization.string( "Wait for a reply before sending more messages.")
+            sendIssue = AppLocalization.string("Wait for a reply before sending more messages.")
             return false
+        }
+        let reply = replyTarget
+        guard reply == nil || reply?.connectionId == connectionID else { return false }
+        // Older app versions used a different, unrecorded random key per POST.
+        // Only new drafts are known to be safe to replay using their local ID.
+        let localID = "local-attachment-\(UUID().uuidString)"
+        let draft = NativeDirectMessage(
+            id: localID, connectionId: connectionID,
+            sender: NativeChatAuthor(
+                id: currentUserID, username: session.currentUser?.username ?? "me",
+                nickname: session.currentUser?.nickname, avatarUrl: session.currentUser?.avatarUrl
+            ),
+            type: image == nil ? "LOCATION" : "IMAGE", body: caption,
+            createdAt: ISO8601DateFormatter().string(from: Date()), location: location,
+            actionContextId: actionContextID, replyTo: reply?.asReplyReference()
+        )
+        pendingUploads[localID] = image
+        messages.append(draft)
+        pendingRemoteCount = 0
+        clearReply(ifMatching: reply?.id)
+        return await submitAttachment(draft, using: session)
+    }
+
+    func canRetryAttachment(_ message: NativeDirectMessage, using session: SessionStore) -> Bool {
+        guard sendStatuses[message.id] == .failed, message.id.hasPrefix("local-attachment-"),
+              !message.isDeleted, message.connectionId == connectionID, conversation?.id == connectionID,
+              conversationLogin == PlanLogin(session),
+              message.sender.id == currentUserID, currentUserID == session.currentUser?.id else { return false }
+        switch message.type {
+        case "LOCATION": return message.location != nil
+        case "IMAGE": return pendingUploads[message.id] != nil || message.imageUrl?.hasPrefix("https://") == true
+        default: return false
+        }
+    }
+
+    private func retryFailedAttachment(_ messageID: String, using session: SessionStore) async -> Bool {
+        guard !isSending, let draft = messages.first(where: { $0.id == messageID }),
+              canRetryAttachment(draft, using: session) else { return false }
+        // An upload-only attempt has never sent a message. A previous POST,
+        // however, might already occupy the last slot and needs its receipt.
+        if pendingUploads[messageID] != nil && isUnrepliedSendBlocked {
+            sendIssue = AppLocalization.string("Wait for a reply before sending more messages.")
+            return false
+        }
+        return await submitAttachment(draft, using: session)
+    }
+
+    private func submitAttachment(_ draft: NativeDirectMessage, using session: SessionStore) async -> Bool {
+        let epoch = conversationEpoch
+        let generation = session.authorizationGeneration
+        let localID = draft.id
+        func isCurrent() -> Bool {
+            epoch == conversationEpoch && generation == session.authorizationGeneration &&
+                currentUserID == session.currentUser?.id && connectionID == draft.connectionId &&
+                conversation?.id == draft.connectionId
         }
         isSending = true
         sendIssue = nil
-        defer { if epoch == conversationEpoch { isSending = false } }
-
-        let reply = replyTarget
-        let replyToId = reply?.id
-        let localID = "local-\(UUID().uuidString)"
-        let optimistic = NativeDirectMessage(
-            id: localID,
-            connectionId: connectionID,
-            sender: NativeChatAuthor(
-                id: currentUserID,
-                username: session.currentUser?.username ?? "me",
-                nickname: session.currentUser?.nickname,
-                avatarUrl: session.currentUser?.avatarUrl
-            ),
-            type: "LOCATION",
-            body: nil,
-            createdAt: ISO8601DateFormatter().string(from: Date()),
-            location: NativeChatLocation(latitude: latitude, longitude: longitude, name: name),
-            actionContextId: actionContextID,
-            replyTo: reply?.asReplyReference()
-        )
-        messages.append(optimistic)
         sendStatuses[localID] = .sending
-        pendingRemoteCount = 0
-        clearReply(ifMatching: replyToId)
         scheduleCachePersist()
+        defer { if epoch == conversationEpoch { isSending = false } }
 
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
             let sent = NativeDirectMessage(
-                id: "ui-local-location",
-                connectionId: connectionID.isEmpty ? "ui-connection" : connectionID,
-                sender: optimistic.sender,
-                type: "LOCATION",
-                body: nil,
-                createdAt: optimistic.createdAt,
-                location: NativeChatLocation(latitude: latitude, longitude: longitude, name: name),
-                actionContextId: actionContextID,
-                replyTo: reply?.asReplyReference()
+                id: "ui-\(localID)", connectionId: draft.connectionId, sender: draft.sender,
+                type: draft.type, body: draft.body, createdAt: draft.createdAt,
+                imageUrl: draft.type == "IMAGE" ? "https://example.com/ui-uploaded.jpg" : nil,
+                location: draft.location, actionContextId: draft.actionContextId, replyTo: draft.replyTo
             )
+            pendingUploads[localID] = nil
             messages.removeAll { $0.id == localID }
+            sendStatuses[localID] = nil
             upsert(sent)
             return true
         }
         #endif
 
         do {
+            let body: any Encodable & Sendable
+            if let pin = draft.location {
+                body = NativeDirectLocationMessageRequest(
+                    locationLat: pin.latitude, locationLng: pin.longitude, locationName: pin.name,
+                    replyToId: draft.replyTo?.id, actionContextId: draft.actionContextId
+                )
+            } else {
+                let imageURL: String
+                if let file = pendingUploads[localID] {
+                    let upload: APIEnvelope<NativeChatImageUpload> = try await session.uploadAuthorized(
+                        "api/connections/\(draft.connectionId)/chat-images", file: file,
+                        idempotencyKey: "upload-\(localID)"
+                    )
+                    guard isCurrent(), let index = messages.firstIndex(where: { $0.id == localID }) else { return false }
+                    guard upload.data.url.hasPrefix("https://") else { throw APIClientError.invalidResponse }
+                    imageURL = upload.data.url
+                    // A lost message receipt must retry the exact original URL and body.
+                    messages[index] = NativeDirectMessage(
+                        id: localID, connectionId: draft.connectionId, sender: draft.sender,
+                        type: draft.type, body: draft.body, createdAt: draft.createdAt,
+                        imageUrl: imageURL, actionContextId: draft.actionContextId, replyTo: messages[index].replyTo
+                    )
+                    pendingUploads[localID] = nil
+                    scheduleCachePersist()
+                } else if let url = draft.imageUrl {
+                    imageURL = url
+                } else {
+                    throw APIClientError.invalidResponse
+                }
+                body = NativeDirectImageMessageRequest(
+                    imageUrl: imageURL, body: draft.body,
+                    replyToId: draft.replyTo?.id, actionContextId: draft.actionContextId
+                )
+            }
             let response: APIEnvelope<NativeDirectMessage> = try await session.sendAuthorized(
-                "api/v1/connections/\(connectionID)/messages",
-                method: .post,
-                body: NativeDirectLocationMessageRequest(
-                    locationLat: latitude,
-                    locationLng: longitude,
-                    locationName: name,
-                    replyToId: replyToId,
-                    actionContextId: actionContextID
-                ),
-                idempotencyKey: UUID().uuidString
+                "api/v1/connections/\(draft.connectionId)/messages",
+                method: .post, body: body, idempotencyKey: localID
             )
-            guard epoch == conversationEpoch else { return false }
+            guard isCurrent() else { return false }
+            guard response.data.connectionId == draft.connectionId, response.data.sender.id == currentUserID,
+                  response.data.type == draft.type else { throw APIClientError.invalidResponse }
             messages.removeAll { $0.id == localID }
-            sendStatuses.removeValue(forKey: localID)
+            sendStatuses[localID] = nil
             upsert(response.data)
             return true
         } catch {
-            guard epoch == conversationEpoch else { return false }
+            guard isCurrent() else { return false }
             sendStatuses[localID] = .failed
             scheduleCachePersist()
             noteSendFailure(error)
@@ -941,7 +1000,9 @@ final class DirectChatStore {
 
     @discardableResult
     func deleteMessage(_ messageID: String, using session: SessionStore) async -> Bool {
-        guard let existing = messages.first(where: { $0.id == messageID }),
+        let epoch = conversationEpoch
+        let login = PlanLogin(session)
+        guard login == conversationLogin, let existing = messages.first(where: { $0.id == messageID }),
               existing.sender.id == currentUserID,
               existing.supportsUserDeletion,
               !existing.isDeleted
@@ -961,10 +1022,12 @@ final class DirectChatStore {
                 "api/connections/\(connectionID)/messages/\(messageID)",
                 method: .delete
             )
+            guard epoch == conversationEpoch, login == PlanLogin(session) else { return false }
             upsert(existing.tombstoned())
             if replyTarget?.id == messageID { clearReply() }
             return true
         } catch {
+            guard epoch == conversationEpoch, login == PlanLogin(session) else { return false }
             sendIssue = error.localizedDescription
             return false
         }
@@ -1690,8 +1753,21 @@ final class DirectChatStore {
         }
     }
 
+    func isRetracted(_ message: NativeDirectMessage) -> Bool {
+        message.isDeleted || messages.contains {
+            $0.connectionId == message.connectionId && (
+                ($0.id == message.id && $0.isDeleted) ||
+                ($0.replyTo?.id == message.id && $0.replyTo?.deletedAt != nil)
+            )
+        }
+    }
+
+    private func discardRetractedReply() {
+        if let replyTarget, isRetracted(replyTarget) { clearReply() }
+    }
+
     func beginReply(to message: NativeDirectMessage) {
-        guard !message.isDeleted else { return }
+        guard !isRetracted(message), message.connectionId == connectionID else { return }
         replyTarget = message
     }
 
@@ -1746,7 +1822,7 @@ final class DirectChatStore {
 
     private func restore(_ snapshot: DirectChatCacheSnapshot) {
         conversation = snapshot.conversation
-        messages = snapshot.messages
+        messages = NativeDirectMessage.honoringRetractions(snapshot.messages)
         sendStatuses = snapshot.sendStatuses.mapValues { status in
             status == .sending ? .failed : status
         }
@@ -1765,6 +1841,7 @@ final class DirectChatStore {
             accountID: currentUserID
         )
         messages = reconciled.messages
+        discardRetractedReply()
         sendStatuses = reconciled.sendStatuses
         hasMoreOlder = page.meta.hasMore
         nextCursor = page.meta.nextCursor
@@ -1813,7 +1890,7 @@ final class DirectChatStore {
         let connectionID = connectionID
         let cache = cache
         cacheWriteTask?.cancel()
-        cacheWriteTask = Task {
+        cacheWriteTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 100_000_000)
             guard !Task.isCancelled else { return }
             await cache.save(
@@ -1821,6 +1898,7 @@ final class DirectChatStore {
                 connectionID: connectionID,
                 snapshot: snapshot
             )
+            if !Task.isCancelled { self?.cacheWriteTask = nil }
         }
     }
 
@@ -1830,6 +1908,7 @@ final class DirectChatStore {
         let unresolved = responseAttempts.unresolved
         let beforeRead = confirmedAnswers
         let feedbackAtRead = outcomeFeedback
+        let idsAtRead = Set(messages.map(\.id))
         var queryItems: [URLQueryItem] = [
             URLQueryItem(name: "limit", value: cursor == nil ? "30" : "50"),
             URLQueryItem(name: "readCursor", value: "message")
@@ -1837,12 +1916,26 @@ final class DirectChatStore {
         if let cursor {
             queryItems.append(URLQueryItem(name: "cursor", value: cursor))
         }
-        let page: NativeDirectMessagePageResponse = try await session.sendAuthorized(
+        var page: NativeDirectMessagePageResponse = try await session.sendAuthorized(
             "api/v1/connections/\(connectionID)/messages",
             queryItems: queryItems
         )
         guard epoch == conversationEpoch, generation == session.authorizationGeneration else { throw CancellationError() }
-        guard page.data.connection.id == connectionID else { throw APIClientError.invalidResponse }
+        guard page.data.connection.id == connectionID,
+              page.data.messages.allSatisfy({ $0.connectionId == connectionID })
+        else { throw APIClientError.invalidResponse }
+        if cursor == nil {
+            // A slow first-page response can predate a successful POST or SSE.
+            // Keep the new IDs; pre-existing rows still follow the server page.
+            let incoming = Set(page.data.messages.map(\.id))
+            let arrivals = messages.filter {
+                !$0.id.hasPrefix("local-") && !idsAtRead.contains($0.id) && !incoming.contains($0.id)
+            }
+            if !arrivals.isEmpty {
+                page = .init(data: .init(connection: page.data.connection, messages: page.data.messages + arrivals),
+                             meta: page.meta)
+            }
+        }
         let cards = page.data.messages.compactMap(\.planRequest)
         responseAttempts.confirm(cards, since: unresolved, using: session)
         for card in cards {
@@ -2153,40 +2246,7 @@ final class DirectChatStore {
         do {
             let page = try await fetchPage(cursor: nil, using: session)
             guard epoch == conversationEpoch, generation == session.authorizationGeneration else { return }
-            conversation = page.data.connection
-            let locals = messages.filter { message in
-                message.id.hasPrefix("local-") &&
-                    (sendStatuses[message.id] == .sending || sendStatuses[message.id] == .failed)
-            }
-            let localStatuses = Dictionary(
-                uniqueKeysWithValues: locals.compactMap { message in
-                    sendStatuses[message.id].map { (message.id, $0) }
-                }
-            )
-            messages = page.data.messages
-            hasMoreOlder = page.meta.hasMore
-            nextCursor = page.meta.nextCursor
-            realtimeCursor = page.meta.realtimeCursor
-            // Keep in-flight / failed optimistic rows across stream resets.
-            for local in locals {
-                let echoed = messages.contains {
-                    $0.sender.id == currentUserID &&
-                        $0.body == local.body &&
-                        $0.type == local.type
-                }
-                if !echoed {
-                    messages.append(local)
-                    if let status = localStatuses[local.id] {
-                        sendStatuses[local.id] = status
-                    }
-                } else {
-                    sendStatuses.removeValue(forKey: local.id)
-                }
-            }
-            messages.sort { lhs, rhs in
-                (lhs.createdDate ?? .distantPast) < (rhs.createdDate ?? .distantPast)
-                    || ((lhs.createdDate == rhs.createdDate) && lhs.id < rhs.id)
-            }
+            applyNetworkPage(page)
             scheduleCachePersist()
         } catch {
             guard epoch == conversationEpoch, generation == session.authorizationGeneration else { return }
@@ -2198,22 +2258,17 @@ final class DirectChatStore {
     }
 
     private func upsert(_ message: NativeDirectMessage) {
+        guard message.connectionId == connectionID else { return }
+        let previous = messages
         if let index = messages.firstIndex(where: { $0.id == message.id }) {
             messages[index] = message
         } else {
-            // Drop matching in-flight optimistic locals only — keep failed ones for retry.
-            if message.sender.id == currentUserID {
-                messages.removeAll {
-                    $0.id.hasPrefix("local-") &&
-                        $0.sender.id == currentUserID &&
-                        $0.body == message.body &&
-                        $0.type == message.type &&
-                        sendStatuses[$0.id] == .sending
-                }
-            }
             messages.append(message)
             messages.sort(by: Self.messageOrder)
         }
+        messages = NativeDirectMessage.honoringRetractions(messages, known: previous)
+        discardRetractedReply()
+        guard let message = messages.first(where: { $0.id == message.id }) else { return }
         sendStatuses[message.id] = .sent
         if message.sender.id == currentUserID || message.sender.id == "ui-test-user" {
             publishInboxPreview(for: message)

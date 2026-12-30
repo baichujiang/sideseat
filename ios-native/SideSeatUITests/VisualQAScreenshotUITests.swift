@@ -2903,6 +2903,71 @@ final class VisualQAScreenshotUITests: XCTestCase {
     }
 
     @MainActor
+    func testDirectChatReturnKeepsNextDraftAndSendsSameTextTwice() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-chats",
+            "--ui-testing-skip-tutorial", "--ui-testing-language=en"]
+        launchFixture(app)
+        defer { app.terminate() }
+
+        let leo = app.buttons["inbox-row-ui-connection-leo"].firstMatch
+        XCTAssertTrue(leo.waitForExistence(timeout: 8))
+        leo.tap()
+        let timeline = app.scrollViews["chat-message-list"].firstMatch
+        let field = app.textViews["chat-composer-field"].firstMatch
+        let send = app.buttons["chat-composer-send"].firstMatch
+        XCTAssertTrue(timeline.descendants(matching: .any)["chat-bubble-ui-leo-msg-3"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+
+        // One typing sequence leaves no idle wait between Return and the next draft.
+        // Query within the timeline so keyboard suggestions and the editor never count.
+        let text = "71829"
+        let labels = timeline.staticTexts.matching(NSPredicate(format: "label == %@", text))
+        let sent = timeline.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "chat-bubble-ui-local-")
+        )
+        field.typeText(text + "\n" + text)
+        XCTAssertTrue(labels.firstMatch.waitForExistence(timeout: 5))
+        let first = Set(sent.allElementsBoundByIndex.map(\.identifier))
+        XCTAssertEqual(first.count, 1)
+        XCTAssertEqual(labels.count, 1)
+        XCTAssertEqual(field.value as? String, text)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertTrue(send.isEnabled && send.isHittable)
+        saveScreenshot(app: app, name: "chat-return-next-draft")
+        send.tap()
+        XCTAssertTrue(labels.element(boundBy: 1).waitForExistence(timeout: 5))
+        let both = Set(sent.allElementsBoundByIndex.map(\.identifier))
+        XCTAssertTrue(first.isSubset(of: both))
+        XCTAssertEqual(both.count, 2)
+        XCTAssertEqual(labels.count, 2)
+        XCTAssertTrue((field.value as? String ?? "").isEmpty)
+        XCTAssertFalse(send.isEnabled)
+        saveScreenshot(app: app, name: "chat-return-two-identical-sends")
+
+        let privateDraft = "29364"
+        field.typeText(privateDraft)
+        XCTAssertEqual(field.value as? String, privateDraft)
+        app.navigationBars.buttons.firstMatch.tap()
+        let mina = app.buttons["inbox-row-ui-connection"].firstMatch
+        XCTAssertTrue(mina.waitForExistence(timeout: 5))
+        mina.tap()
+        XCTAssertTrue(timeline.descendants(matching: .any)["chat-bubble-ui-unread-12"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue((field.value as? String ?? "").isEmpty)
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertEqual(sent.count, 0)
+        XCTAssertFalse(timeline.staticTexts[privateDraft].exists)
+        XCTAssertEqual(labels.count, 0)
+        let unread = app.buttons["chat-unread-jump"].firstMatch
+        XCTAssertTrue(unread.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(unread.frame.maxY, timeline.frame.minY + 0.5)
+        saveScreenshot(app: app, name: "chat-return-other-contact")
+    }
+
+    @MainActor
     func testCaptureChatBubbles() throws {
         let appearance = Self.resolvedAppearance()
         XCTAssertTrue(["light", "dark"].contains(appearance), "appearance must be light|dark")
@@ -2910,17 +2975,19 @@ final class VisualQAScreenshotUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = [
             "--ui-testing-authenticated",
+            "--ui-testing-skip-tutorial",
             "--ui-testing-chats",
             "--ui-testing-language=zh-Hans",
             "--ui-testing-appearance=\(appearance)",
         ]
-        app.launch()
+        launchFixture(app)
 
-        let row = app.descendants(matching: .any)["inbox-row-ui-connection-leo"]
+        let row = app.buttons["inbox-row-ui-connection-leo"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 5))
-        let ownBubble = app.descendants(matching: .any)["chat-bubble-ui-leo-msg-2"]
+        let ownBubble = app.scrollViews["chat-message-list"].firstMatch
+            .descendants(matching: .any)["chat-bubble-ui-leo-msg-2"].firstMatch
         XCTAssertTrue(ownBubble.waitForExistence(timeout: 5))
         RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         saveScreenshot(app: app, name: "chat-bubbles-\(appearance)")

@@ -376,7 +376,9 @@ struct ParticipantContextSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done", systemImage: "checkmark") { dismiss() }.ssToolbarAction()
+                    Button("Done", systemImage: "checkmark") { dismiss() }
+                        .ssToolbarAction()
+                        .accessibilityIdentifier("participant-context-done")
                 }.ssStandaloneAction()
             }
         }

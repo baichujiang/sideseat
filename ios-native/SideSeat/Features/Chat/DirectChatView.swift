@@ -6,6 +6,24 @@ import UIKit
 
 struct DirectChatView: View {
     @Environment(SessionStore.self) private var session
+    let connectionID: String
+    var initialFocus: DirectChatFocus? = nil
+
+    private struct ConversationIdentity: Hashable {
+        let connectionID: String
+        let login: UInt64
+    }
+
+    var body: some View {
+        // A replaced navigation destination must not inherit the previous
+        // contact's text, selected quote, UIKit editor or in-flight sends.
+        DirectChatConversationView(connectionID: connectionID, initialFocus: initialFocus)
+            .id(ConversationIdentity(connectionID: connectionID, login: session.authorizationGeneration))
+    }
+}
+
+private struct DirectChatConversationView: View {
+    @Environment(SessionStore.self) private var session
     @Environment(AppContainer.self) private var container
     @Environment(RouterPath.self) private var router
     @Environment(DeepLinkRouter.self) private var deepLinkRouter
@@ -16,6 +34,7 @@ struct DirectChatView: View {
     @State private var composerHeight: CGFloat = ChatComposerUIKitTextView.minimumHeight + 34
     @State private var composerTextHeight: CGFloat = ChatComposerUIKitTextView.minimumHeight
     @State private var latestControlHeight: CGFloat = 0
+    @State private var unreadControlHeight: CGFloat = 0
     @State private var messageViewportHeight: CGFloat = 0
     @State private var messageBottomY: CGFloat?
     @State private var readingAnchorsByTextSize: [DynamicTypeSize: String] = [:]
@@ -35,7 +54,6 @@ struct DirectChatView: View {
     @State private var selectedHeaderPlan: NativePlanRequest?
     @State private var arrangementNow = Date()
     @State private var composerDraft = ChatComposerDraft()
-    @State private var replyDraft: NativeDirectMessage?
     @State private var isNearBottom = true
     @State private var keyboardBottomAnchor = ChatKeyboardBottomAnchorState()
     @State private var hasPreparedInitialViewport = false
@@ -146,12 +164,16 @@ struct DirectChatView: View {
         GeometryReader { geometry in
             let minimumMessages = max(88, messageLineHeight * 2)
             let composerChrome = max(34, composerHeight - composerTextHeight)
+            let controls = latestControlHeight + unreadControlHeight
             let inputLimit = max(ChatComposerUIKitTextView.minimumHeight,
-                                 geometry.size.height - planHeaderHeight - latestControlHeight - minimumMessages - composerChrome)
+                                 geometry.size.height - planHeaderHeight - controls - minimumMessages - composerChrome)
             VStack(spacing: 0) {
-                arrangementHeader(maximumHeight: max(44, geometry.size.height - composerHeight - latestControlHeight - minimumMessages))
+                arrangementHeader(maximumHeight: max(44, geometry.size.height - composerHeight - controls - minimumMessages))
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { planHeaderHeight = $0 }
+                unreadMessagesControl
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { unreadControlHeight = $0 }
                 ZStack {
                     if hasPreparedInitialViewport {
                         GeometryReader { viewport in
@@ -175,6 +197,24 @@ struct DirectChatView: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
             }
         }
+    }
+
+    private var unreadMessagesControl: some View {
+        // Keep the entire hit target clear of plan text and actions, including
+        // when an incoming card is scrolled partway beneath the fixed header.
+        VStack(spacing: 0) {
+            if store.unreadJumpCount > 0, let target = store.unreadJumpMessageID {
+                ChatUnreadJumpButton(count: store.unreadJumpCount) {
+                    store.clearUnreadJump()
+                    scrollToMessageID = target
+                }
+                .padding(.trailing, 12)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .opacity(isInitialViewportVisible ? 1 : 0)
+        .allowsHitTesting(isInitialViewportVisible)
+        .accessibilityHidden(!isInitialViewportVisible)
     }
 
     var body: some View {
@@ -393,7 +433,6 @@ struct DirectChatView: View {
                         using: session
                     )
                     if sent {
-                        replyDraft = nil
                         isNearBottom = true
                         NotificationCenter.default.post(
                             name: .sideSeatChatScrollToBottom,
@@ -607,6 +646,7 @@ struct DirectChatView: View {
                                     avatarURL: avatarURL,
                                     currentUserID: session.currentUser?.id ?? "ui-test-user",
                                     status: store.sendStatuses[message.id],
+                                    canRetryAttachment: store.canRetryAttachment(message, using: session),
                                     isActingOnPlan: store.isActingOnPlan,
                                     outcomeFeedback: message.planRequest.flatMap { store.outcomeFeedback[$0.id] },
                                     canProposeFromAction: canProposePlan(from: message),
@@ -749,21 +789,6 @@ struct DirectChatView: View {
                 }
                 .padding(.bottom, 10)
             }
-            .overlay(alignment: .topTrailing) {
-                if store.unreadJumpCount > 0, store.unreadJumpMessageID != nil {
-                    ChatUnreadJumpButton(count: store.unreadJumpCount) {
-                        let targetID = store.unreadJumpMessageID
-                        store.clearUnreadJump()
-                        guard let targetID else { return }
-                        releaseMessageListBottomPin()
-                        withAnimation(.easeOut(duration: 0.25)) {
-                            proxy.scrollTo(targetID, anchor: .top)
-                        }
-                    }
-                    .padding(.top, 10)
-                    .padding(.trailing, 12)
-                }
-            }
             .onChange(of: scrollToMessageID) { _, messageID in
                 guard let messageID else { return }
                 releaseMessageListBottomPin()
@@ -859,12 +884,14 @@ struct DirectChatView: View {
         }
     }
 
-    private var usesInlineReplyPreview: Bool {
-        replyDraft != nil && dynamicTypeSize.isAccessibilitySize && keyboardBottomAnchor.isKeyboardVisible
-    }
-
     private func composer(maximumInputHeight: CGFloat) -> some View {
-        VStack(spacing: 6) {
+        // A retraction can update a card in place without changing the timeline's IDs.
+        // Keep only one quote target and never show a stale copy in the editor.
+        let target = store.replyTarget
+        let invalid = target.map { $0.connectionId != connectionID || store.isRetracted($0) } ?? false
+        let replyDraft = invalid ? nil : target
+        let usesInlineReplyPreview = replyDraft != nil && dynamicTypeSize.isAccessibilitySize && keyboardBottomAnchor.isKeyboardVisible
+        return VStack(spacing: 6) {
             if store.isUnrepliedSendBlocked || store.showUnrepliedHint {
                 UnrepliedReplyBanner(
                     blocked: store.isUnrepliedSendBlocked,
@@ -900,7 +927,6 @@ struct DirectChatView: View {
                     }
                     Spacer(minLength: 8)
                     Button {
-                        replyDraft = nil
                         store.clearReply()
                     } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -922,7 +948,6 @@ struct DirectChatView: View {
                     // quote never takes away the message viewport while typing.
                     HStack(spacing: 0) {
                         Button {
-                            replyDraft = nil
                             store.clearReply()
                         } label: {
                             Image(systemName: "arrowshape.turn.up.left.circle.fill")
@@ -966,13 +991,11 @@ struct DirectChatView: View {
                 ChatComposerTextInput(
                     draft: composerDraft,
                     placeholder: replyDraft == nil ? AppLocalization.string("Message") : AppLocalization.string("Reply"),
-                    isBlocked: store.isUnrepliedSendBlocked,
+                    isBlocked: store.isUnrepliedSendBlocked || store.conversation?.id != connectionID,
                     focusController: composerFocus,
                     maximumHeight: maximumInputHeight,
                     onMeasuredHeight: { composerTextHeight = $0 }
-                ) { text in
-                    Task { await send(text) }
-                }
+                ) { _ in sendDraft(reply: replyDraft) }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -980,6 +1003,10 @@ struct DirectChatView: View {
             .accessibilityIdentifier("chat-composer")
         }
         .background(.bar)
+        .onChange(of: invalid ? target?.id : nil, initial: true) { _, expired in
+            guard let expired, store.replyTarget?.id == expired else { return }
+            store.clearReply()
+        }
     }
 
     /// Retained for rendering/data compatibility. MVP composer no longer exposes this tray.
@@ -1333,11 +1360,11 @@ struct DirectChatView: View {
     }
 
     private func beginReply(to message: NativeDirectMessage) {
+        guard message.connectionId == connectionID, !store.isRetracted(message) else { return }
         UISelectionFeedbackGenerator().selectionChanged()
         withAnimation(.easeOut(duration: 0.18)) {
-            replyDraft = message
+            store.beginReply(to: message)
         }
-        store.beginReply(to: message)
 
         guard !composerFocus.isFocused else { return }
         Task { @MainActor in
@@ -1381,9 +1408,6 @@ struct DirectChatView: View {
             ) {
                 Task {
                     let deleted = await store.deleteMessage(message.id, using: session)
-                    if deleted, replyDraft?.id == message.id {
-                        replyDraft = nil
-                    }
                     if deleted {
                         showActionNotice(
                             AppLocalization.string("Message deleted"),
@@ -1426,19 +1450,18 @@ struct DirectChatView: View {
         }
     }
 
-    private func send(_ text: String) async {
-        let normalizedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedText.isEmpty,
-              !store.isUnrepliedSendBlocked
-        else { return }
-        let reply = replyDraft
-        composerDraft.clear()
-        replyDraft = nil
-        isNearBottom = true
-        _ = await store.sendText(
-            text,
-            replyTo: reply,
-            actionContextID: activeActionContextID,
+    private func sendDraft(reply: NativeDirectMessage?) {
+        guard !store.isUnrepliedSendBlocked, store.conversation?.id == connectionID,
+              reply?.id == store.replyTarget?.id else { return }
+        guard composerDraft.canSend, !composerFocus.hasMarkedText else { return }
+        store.enqueueText(
+            composerDraft.text, replyTo: reply, actionContextID: activeActionContextID,
+            useCurrentReply: false,
+            onEnqueued: {
+                composerDraft.clear()
+                composerFocus.clearSubmittedText()
+                isNearBottom = true
+            },
             using: session
         )
     }
@@ -1467,7 +1490,6 @@ struct DirectChatView: View {
         isNearBottom = true
         if ok {
             composerDraft.clear()
-            replyDraft = nil
         }
         NotificationCenter.default.post(
             name: .sideSeatChatScrollToBottom,
@@ -1594,13 +1616,12 @@ struct ChatComposerTextInput: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             ChatComposerUIKitTextView(
-                text: draft.text,
+                draft: draft,
                 resetVersion: draft.resetVersion,
                 isBlocked: isBlocked,
                 accessibilityLabel: placeholder,
                 focusController: focusController,
                 availableHeight: maximumHeight,
-                onTextChange: draft.updateText,
                 onHeightChange: { height in
                     guard abs(editorHeight - height) > 0.5 else { return }
                     editorHeight = height
@@ -1659,15 +1680,14 @@ struct ChatComposerTextInput: View {
 
     private func submit(_ text: String) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !isBlocked
+              !isBlocked, !focusController.hasMarkedText
         else { return }
 
-        draft.clear()
         onSend(text)
     }
 }
 
-private struct ChatComposerUIKitTextView: UIViewRepresentable {
+struct ChatComposerUIKitTextView: UIViewRepresentable {
     static var minimumHeight: CGFloat {
         ceil(UIFont.preferredFont(forTextStyle: .body).lineHeight)
     }
@@ -1676,13 +1696,12 @@ private struct ChatComposerUIKitTextView: UIViewRepresentable {
         ceil(UIFont.preferredFont(forTextStyle: .body).lineHeight * 4)
     }
 
-    let text: String
+    let draft: ChatComposerDraft
     let resetVersion: Int
     let isBlocked: Bool
     let accessibilityLabel: String
     let focusController: ChatComposerFocusController
     var availableHeight: CGFloat? = nil
-    let onTextChange: (String) -> Void
     let onHeightChange: (CGFloat) -> Void
     let onSend: (String) -> Void
 
@@ -1711,8 +1730,8 @@ private struct ChatComposerUIKitTextView: UIViewRepresentable {
         )
         textView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textView.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        textView.text = text
-        textView.selectedRange = NSRange(location: text.utf16.count, length: 0)
+        textView.text = draft.text
+        textView.selectedRange = NSRange(location: draft.text.utf16.count, length: 0)
         context.coordinator.rememberSelection(textView.selectedRange, in: textView)
         context.coordinator.appliedResetVersion = resetVersion
         focusController.attach(textView)
@@ -1732,8 +1751,8 @@ private struct ChatComposerUIKitTextView: UIViewRepresentable {
         {
             context.coordinator.appliedResetVersion = resetVersion
             let selectedRange = textView.selectedRange
-            if textView.text != text {
-                textView.text = text
+            if textView.text != draft.text {
+                textView.text = draft.text
             }
             textView.selectedRange = NSRange(
                 location: min(selectedRange.location, textView.text.utf16.count),
@@ -1793,9 +1812,9 @@ private struct ChatComposerUIKitTextView: UIViewRepresentable {
             let sequence = inputSequence
             inputStartedAt = nil
             #endif
-            if parent.text != textView.text {
-                parent.onTextChange(textView.text)
-            }
+            // Text edits do not re-render SwiftUI while sendability stays the
+            // same. A previous render's string is not a valid equality check.
+            parent.draft.updateText(textView.text)
             rememberSelection(textView.selectedRange, in: textView)
             updateHeight(for: textView)
             #if DEBUG
@@ -1840,10 +1859,6 @@ private struct ChatComposerUIKitTextView: UIViewRepresentable {
                   !parent.isBlocked
             else { return false }
 
-            textView.text = ""
-            parent.onTextChange("")
-            lastSelectedRange = NSRange(location: 0, length: 0)
-            scheduleHeightUpdate(for: textView, force: true)
             parent.onSend(message)
             return false
         }
@@ -1972,6 +1987,7 @@ private struct DirectMessageBubble: View {
     var avatarURL: String? = nil
     let currentUserID: String
     let status: NativeMessageSendStatus?
+    let canRetryAttachment: Bool
     let isActingOnPlan: Bool
     let outcomeFeedback: PlansStore.ResponseFeedback?
     let canProposeFromAction: Bool
@@ -1995,7 +2011,7 @@ private struct DirectMessageBubble: View {
     let onOpenScheduleShare: (String) -> Void
 
     private var canRetrySend: Bool {
-        status == .failed && message.type == "TEXT" && !(message.body?.isEmpty ?? true)
+        status == .failed && (canRetryAttachment || (message.type == "TEXT" && !(message.body?.isEmpty ?? true)))
     }
 
     var body: some View {
@@ -2162,8 +2178,11 @@ private struct DirectMessageBubble: View {
                     replyStrip(reply)
                         .padding(.horizontal, 4)
                 }
-                ChatMessageImageView(imageURL: message.imageUrl) {
-                    if let url = resolvableURL(message.imageUrl) {
+                // A local draft's URL is the private upload reference for a
+                // retry. Only a delivered message supplies the display URL.
+                let displayURL = message.id.hasPrefix("local-") ? nil : message.imageUrl
+                ChatMessageImageView(imageURL: displayURL) {
+                    if let url = resolvableURL(displayURL) {
                         onOpenImage(url)
                     }
                 }

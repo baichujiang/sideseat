@@ -40,48 +40,36 @@ enum DirectChatPageReconciler {
     ) -> (messages: [NativeDirectMessage], sendStatuses: [String: NativeMessageSendStatus]) {
         var statuses = sendStatuses
         let remoteIDs = Set(remote.map(\.id))
-        let oldestRemoteDate = remote.compactMap(\.createdDate).min()
+        let oldestRemote = remote.min(by: messageOrder)
         var merged: [String: NativeDirectMessage] = [:]
 
         for message in cached {
             if message.id.hasPrefix("local-") {
+                guard message.sender.id == accountID else {
+                    statuses.removeValue(forKey: message.id)
+                    continue
+                }
                 merged[message.id] = message
                 continue
             }
             guard !remoteIDs.contains(message.id) else { continue }
-            if hasMore,
-               let oldestRemoteDate,
-               let messageDate = message.createdDate,
-               messageDate < oldestRemoteDate
-            {
+            if hasMore, let oldestRemote, messageOrder(message, oldestRemote) {
                 merged[message.id] = message
             } else {
                 statuses.removeValue(forKey: message.id)
             }
         }
 
+        // Content is not a request ID. Two independent sends can have identical
+        // text or no caption. Only the matching POST can retire its local row.
         for message in remote {
-            if message.sender.id == accountID {
-                let echoedLocalIDs = merged.values.compactMap { local -> String? in
-                    guard local.id.hasPrefix("local-"),
-                          statuses[local.id] == .sending,
-                          local.type == message.type,
-                          local.body == message.body
-                    else { return nil }
-                    return local.id
-                }
-                for localID in echoedLocalIDs {
-                    merged.removeValue(forKey: localID)
-                    statuses.removeValue(forKey: localID)
-                }
-            }
             merged[message.id] = message
             statuses[message.id] = .sent
         }
 
         return (
-            merged.values.sorted(by: messageOrder),
-            statuses
+            NativeDirectMessage.honoringRetractions(merged.values.sorted(by: messageOrder), known: cached),
+            statuses.filter { merged[$0.key] != nil }
         )
     }
 
@@ -167,14 +155,29 @@ actor DirectChatCache {
         connectionID: String,
         snapshot: DirectChatCacheSnapshot
     ) {
-        guard let data = try? encoder.encode(snapshot) else { return }
+        guard snapshot.conversation.id == connectionID,
+              snapshot.messages.allSatisfy({ $0.connectionId == connectionID }) else { return }
         let key = Self.key(accountID: accountID, connectionID: connectionID)
         let context = ModelContext(container)
         var descriptor = FetchDescriptor<CachedDirectChatRecord>(
             predicate: #Predicate { $0.key == key }
         )
         descriptor.fetchLimit = 1
-        if let record = try? context.fetch(descriptor).first {
+        let record = try? context.fetch(descriptor).first
+        if let record, record.updatedAt > snapshot.savedAt { return }
+        // A foreground editor may flush an old copy after the inbox has
+        // already recorded a retraction. The save time cannot undo it.
+        let previous = record.flatMap {
+            try? decoder.decode(DirectChatCacheSnapshot.self, from: $0.snapshotData)
+        }
+        let sanitized = DirectChatCacheSnapshot(
+            conversation: snapshot.conversation,
+            messages: NativeDirectMessage.honoringRetractions(snapshot.messages, known: previous?.messages ?? []),
+            sendStatuses: snapshot.sendStatuses, hasMoreOlder: snapshot.hasMoreOlder,
+            nextCursor: snapshot.nextCursor, realtimeCursor: snapshot.realtimeCursor, savedAt: snapshot.savedAt
+        )
+        guard let data = try? encoder.encode(sanitized) else { return }
+        if let record {
             record.snapshotData = data
             record.updatedAt = snapshot.savedAt
         } else {
@@ -196,6 +199,8 @@ actor DirectChatCache {
         connectionID: String,
         page: NativeDirectMessagePageResponse
     ) {
+        guard page.data.connection.id == connectionID,
+              page.data.messages.allSatisfy({ $0.connectionId == connectionID }) else { return }
         let previous = load(accountID: accountID, connectionID: connectionID)
         let reconciled = DirectChatPageReconciler.reconcile(
             cached: previous?.messages ?? [],
@@ -236,26 +241,24 @@ actor DirectChatCache {
         let conversation = NativeDirectConversation(
             id: row.id,
             isSelfNotes: row.isSelfNotes,
+            replyLimitUnlocked: previous?.conversation.replyLimitUnlocked,
             displayName: row.displayName,
             peer: peer
         )
         var messages = previous?.messages ?? []
-        if let latest = row.lastMessage,
-           !messages.contains(where: { $0.id == latest.id })
-        {
-            messages.append(
-                NativeDirectMessage(
-                    id: latest.id,
-                    connectionId: row.id,
-                    sender: latest.sender,
-                    type: latest.type,
-                    body: latest.body,
-                    createdAt: latest.createdAt,
-                    imageUrl: latest.imageUrl,
-                    deletedAt: latest.deletedAt
-                )
+        if let latest = row.lastMessage {
+            let preview = NativeDirectMessage(
+                id: latest.id, connectionId: row.id, sender: latest.sender, type: latest.type,
+                body: latest.body, createdAt: latest.createdAt, imageUrl: latest.imageUrl,
+                deletedAt: latest.deletedAt
             )
-            messages.sort(by: Self.messageOrder)
+            if !messages.contains(where: { $0.id == latest.id }) {
+                messages.append(preview)
+                messages.sort(by: Self.messageOrder)
+            }
+            // A retraction can be the only change in a preview. Keep the full
+            // cached cards and pagination, including when history is still fresh.
+            messages = NativeDirectMessage.honoringRetractions(messages, known: [preview])
         }
         save(
             accountID: accountID,
@@ -318,14 +321,18 @@ enum DirectChatPreloader {
         using session: SessionStore,
         cache: DirectChatCache = .shared
     ) async {
-        guard let accountID = session.currentUser?.id else { return }
+        let login = PlanLogin(session)
+        guard let accountID = login.userID else { return }
+        func isCurrent() -> Bool { !Task.isCancelled && login == PlanLogin(session) }
         let direct = payload.conversations.filter { $0.kind == .direct }
 
         for row in direct {
+            guard isCurrent() else { return }
             await cache.prime(accountID: accountID, conversation: row)
         }
 
         for row in direct.prefix(preloadCount) {
+            guard isCurrent() else { return }
             if await cache.isFresh(
                 accountID: accountID,
                 connectionID: row.id,
@@ -333,11 +340,13 @@ enum DirectChatPreloader {
             ) {
                 continue
             }
+            guard isCurrent() else { return }
             do {
                 let page: NativeDirectMessagePageResponse = try await session.sendAuthorized(
                     "api/v1/connections/\(row.id)/messages",
                     queryItems: [URLQueryItem(name: "limit", value: "30"), URLQueryItem(name: "readCursor", value: "message")]
                 )
+                guard isCurrent() else { return }
                 await cache.merge(
                     accountID: accountID,
                     connectionID: row.id,
