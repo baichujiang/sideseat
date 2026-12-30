@@ -185,11 +185,15 @@ final class HomeScheduleStore {
             guard sameLogin() else { return }
             let refreshedWindow = DateInterval(start: start, end: end)
             var refreshedSchedule = response.data
+            var overflow: [NativeHomeStudyEntry] = []
             let feedIDs = Set(response.data.initialCalendarCategories.compactMap { category in
                 category.subscriptionURL == nil ? nil : category.id
             })
             if !feedIDs.isEmpty {
                 var entries: [NativeHomeStudyEntry] = []
+                var matching = feedIDs
+                var changed = false
+                var truncated = false
                 let failedIDs: Set<String>
                 do {
                     let subscriptions: APIEnvelope<NativeHomeSubscriptionSchedule> = try await session.sendAuthorized(
@@ -199,19 +203,35 @@ final class HomeScheduleStore {
                             URLQueryItem(name: "windowEnd", value: end.ISO8601Format()),
                         ]
                     )
-                    entries = subscriptions.data.studyEntries
-                    failedIDs = feedIDs.intersection(subscriptions.data.failedCategoryIds ?? [])
+                    let result = subscriptions.data
+                    matching = result.matchingFeeds(in: response.data.initialCalendarCategories)
+                    changed = result.sourceChangeDetected == true || matching != feedIDs
+                        || (result.sources?.count ?? feedIDs.count) != feedIDs.count
+                    failedIDs = matching.intersection(result.failedCategoryIds ?? [])
+                    truncated = !matching.isDisjoint(with: result.truncatedCategoryIds ?? [])
+                    entries = result.studyEntries.filter { entry in
+                        guard let id = entry.categoryId else { return false }
+                        return matching.contains(id) && !failedIDs.contains(id)
+                            && entry.id.hasPrefix("icsfeed:\(id):")
+                    }
                 } catch {
                     failedIDs = feedIDs
                 }
                 guard sameLogin() else { return }
-                if !failedIDs.isEmpty {
+                if changed {
+                    subscriptionIssue = AppLocalization.string("A calendar subscription changed. Pull to refresh.")
+                } else if !failedIDs.isEmpty {
                     subscriptionIssue = AppLocalization.string("Calendar subscriptions could not be refreshed.")
+                } else if truncated {
+                    subscriptionIssue = AppLocalization.string(
+                        "Some subscriptions have more than 400 events. Open the original calendar to see all events."
+                    )
                 }
                 let saved = response.data.savedSubscriptionEntries(
-                    from: scheduleWithReminders, failedIDs: failedIDs, in: refreshedWindow
+                    from: scheduleWithReminders, failedIDs: failedIDs, in: refreshedWindow, confirmedFeeds: matching
                 )
                 upcomingSubscriptions = saved.upcoming
+                overflow = saved.overflow
                 refreshedSchedule = response.data.mergingSubscriptionEntries(saved.visible + entries)
             } else {
                 upcomingSubscriptions = []
@@ -232,7 +252,7 @@ final class HomeScheduleStore {
                 )
                 guard sameLogin(), !Task.isCancelled else { return }
                 reconcileUpcomingIfNeeded(page: scheduleWithReminders, window: refreshedWindow,
-                                           using: session, userID: userID)
+                                           overflow: overflow, using: session, userID: userID)
             }
         } catch {
             guard sameLogin() else { return }
@@ -248,7 +268,8 @@ final class HomeScheduleStore {
     /// or which near events should inherit slots freed by a course withdrawal.
     /// Never replace the visible page or its cache with this reminder-only read.
     private func reconcileUpcomingIfNeeded(
-        page: NativeHomeSchedule, window: DateInterval, using session: SessionStore, userID: String
+        page: NativeHomeSchedule, window: DateInterval, overflow: [NativeHomeStudyEntry],
+        using session: SessionStore, userID: String
     ) {
         let calendar = Calendar.sideSeatBerlin
         let today = calendar.startOfDay(for: Date())
@@ -268,7 +289,7 @@ final class HomeScheduleStore {
             guard let self, !Task.isCancelled, self.reminderGeneration == generation,
                   session.authorizationGeneration == epoch, session.currentUser?.id == userID,
                   let current = self.schedule, let savedAt = self.lastSyncedAt,
-                  let upcoming = response?.data.reminderSnapshot(
+                  var upcoming = response?.data.reminderSnapshot(
                     for: DateInterval(start: today, end: end), preservingFeedsFrom: page
                   ) else { return }
 
@@ -277,14 +298,25 @@ final class HomeScheduleStore {
             // from both layers so even an offline restart cannot register them.
             let allowed = Set(upcoming.studyEntries.lazy.filter { $0.id.hasPrefix("icsfeed:") }.map(\.id))
             let filtered = current.retainingSubscriptions(allowed)
-            let oldCount = self.upcomingSubscriptions.count
+            let oldEntries = self.upcomingSubscriptions
             self.upcomingSubscriptions.removeAll { !allowed.contains($0.id) }
+            if self.upcomingSubscriptions.count < oldEntries.count, !overflow.isEmpty {
+                let active = upcoming.matchingSubscriptions(from: page)
+                let slots = CalendarReminderPlanner.maximumPendingCount - self.upcomingSubscriptions.count
+                let replacements = Array(overflow.lazy.filter { entry in
+                    guard let id = entry.categoryId else { return false }
+                    return active.contains(id)
+                }.prefix(slots))
+                self.upcomingSubscriptions += replacements
+                upcoming = upcoming.mergingSubscriptionEntries(replacements)
+            }
             let changedPage = filtered.studyEntries.count != current.studyEntries.count
             if changedPage { self.replaceSchedule(filtered) }
             let classes: [NativeHomeClassBlock]? = current.classBlocks == upcoming.classBlocks ? nil : upcoming.classBlocks
-            if changedPage || self.upcomingSubscriptions.count != oldCount || classes != nil {
+            if changedPage || self.upcomingSubscriptions != oldEntries || classes != nil {
                 await self.cache.updateReminders(
-                    for: userID, savedAt: savedAt, retaining: allowed, classBlocks: classes
+                    for: userID, savedAt: savedAt, retaining: allowed, classBlocks: classes,
+                    upcoming: self.upcomingSubscriptions
                 )
                 guard !Task.isCancelled, self.reminderGeneration == generation,
                       session.authorizationGeneration == epoch, session.currentUser?.id == userID else { return }
@@ -496,14 +528,15 @@ actor HomeScheduleCache {
     /// Read, compare and update on this actor without suspending. A delayed
     /// response cannot recreate a cleared cache or overwrite a newer page.
     func updateReminders(
-        for userID: String, savedAt: Date, retaining allowed: Set<String>, classBlocks: [NativeHomeClassBlock]?
+        for userID: String, savedAt: Date, retaining allowed: Set<String>, classBlocks: [NativeHomeClassBlock]?,
+        upcoming: [NativeHomeStudyEntry]? = nil
     ) {
         guard !Task.isCancelled, let cached = load(for: userID), cached.savedAt == savedAt else { return }
         save(
             schedule: cached.schedule.retainingSubscriptions(allowed),
             window: DateInterval(start: cached.windowStart, end: cached.windowEnd),
             userID: userID, savedAt: savedAt,
-            upcomingSubscriptions: (cached.upcomingSubscriptions ?? []).filter { allowed.contains($0.id) },
+            upcomingSubscriptions: upcoming ?? (cached.upcomingSubscriptions ?? []).filter { allowed.contains($0.id) },
             reminderClassBlocks: classBlocks
         )
     }

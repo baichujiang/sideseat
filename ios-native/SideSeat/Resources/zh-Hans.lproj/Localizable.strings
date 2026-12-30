@@ -677,6 +677,8 @@
 "Buddy post unavailable" = "搭子帖不可用";
 "Bug" = "缺陷";
 "Calendar subscriptions could not be refreshed." = "无法刷新日历订阅。";
+"Updating calendar…" = "正在更新日历…";
+"Some subscriptions have more than 400 events. Open the original calendar to see all events." = "部分订阅超过 400 项，请到原日历查看全部日程。";
 "Cancel activity" = "取消活动";
 "Cancel signup" = "取消报名";
 "Check your inbox, then choose a new password." = "请查收邮箱，然后设置新密码。";
@@ -3414,6 +3416,10 @@
 "Remove recipient" = "移除收件人";
 "Allowed · sync pending" = "已允许，等待同步";
 "Checking permission…" = "正在检查权限…";
+"Save could not be confirmed. Tap Save again without changes to check." = "无法确认是否已保存。保持内容不变，再点“保存”核对结果。";
+"No receipt found. Check your calendars before tapping Save again to create this calendar." = "没有找到保存记录。请先核对日历列表，再点“保存”创建日历。";
+"This calendar was removed after it was created." = "此日历已在创建后被删除。";
+"A calendar subscription changed. Pull to refresh." = "日历订阅已变更，请下拉刷新。";
 "To get reminders, open Settings → Notifications → SideSeat and turn on Allow Notifications." = "要接收提醒，请前往“设置” → “通知” → “SideSeat”，打开“允许通知”。";
 "To get reminders, open Settings → Apps → SideSeat → Notifications and turn on Allow Notifications." = "要接收提醒，请前往“设置” → “App” → “SideSeat” → “通知”，打开“允许通知”。";
 "Photo preview" = "照片预览";
@@ -3469,3 +3475,12 @@
 "No receipt was found. Check your calendar before repeating this change." = "未找到保存记录。请核对日历后再决定是否重新提交。";
 "Check your calendar before trying again." = "请先核对日历再重试。";
 "A selected contact is no longer available. Review your companions before saving." = "有已选联系人不再可用。请核对同行人后再保存。";
+"You have 5 active links. Revoke one before adding another." = "已有 5 条有效链接。请先撤销一条再添加。";
+"No receipt was found. Review active connections before creating another link." = "未找到创建回执。请先核对有效连接，再决定是否创建新链接。";
+"This calendar link has been revoked. Refresh your connections." = "此日历链接已撤销。请刷新连接列表。";
+"The link may already exist. Check its status to recover it without creating another." = "链接可能已创建。点按“核对结果”可找回原链接，不会重复创建。";
+"Revocation could not be confirmed. Review the connection before revoking it again." = "无法确认撤销结果。请核对连接后再决定是否重新撤销。";
+"Revocation is unconfirmed. Check the status of this connection." = "尚未确认撤销结果。请核对此连接的状态。";
+"Created %@" = "创建于 %@";
+"I checked my connections. Create link" = "已核对连接，确认创建链接";
+"Apple Calendar could not open. Copy the private link to add it manually." = "无法打开 Apple 日历。请复制私密链接后手动添加。";

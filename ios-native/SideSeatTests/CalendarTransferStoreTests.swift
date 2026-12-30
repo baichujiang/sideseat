@@ -394,6 +394,211 @@ struct CalendarTransferStoreTests {
         }
     }
 
+    @Test("A pending Apple Calendar link survives unrelated revocation and reopening the sheet")
+    @MainActor
+    func connectionRetryAfterReopen() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let first = CalendarConnectionStore()
+        await first.load(using: session)
+        let old = try #require(first.connections.first)
+        await transport.dropNextWriteResponse()
+        #expect(await first.create(using: session) == nil)
+        #expect(first.hasPendingCreation)
+        #expect(await first.revoke(old, using: session))
+        let second = CalendarConnectionStore()
+        await second.load(using: session)
+        #expect(second.hasPendingCreation)
+        let url = try #require(await second.create(using: session))
+        #expect(second.canUse(url, using: session))
+        #expect(!second.hasPendingCreation)
+        let calls = await transport.subscriptionRequests.filter { $0.httpMethod == "POST" }
+        #expect(calls.map { $0.value(forHTTPHeaderField: "Idempotency-Replay-Only") } == [nil, "true"])
+        #expect(Set(calls.compactMap { $0.value(forHTTPHeaderField: "Idempotency-Key") }).count == 1)
+    }
+
+    @Test("Only a missing receipt allows a confirmed same-key subscription write", arguments: ["POST", "DELETE"])
+    @MainActor
+    func missingConnectionReceipt(method: String) async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CalendarConnectionStore()
+        let original = try #require(await store.create(using: session))
+        let connection = try #require(store.connections.first)
+        func attempt(_ key: String? = nil) async -> Bool {
+            if method == "POST" { return await store.create(using: session, confirming: key) != nil }
+            return await store.revoke(connection, using: session, confirming: key)
+        }
+        await transport.dropNextWriteResponse()
+        #expect(await attempt() == false)
+        #expect(!store.canUse(original, using: session))
+        #expect(store.latestSubscriptionURL == nil)
+        await transport.setSubscriptionReply(404,
+            #"{"error":{"code":"NOT_FOUND","message":"Unknown route","retryable":false}}"#)
+        #expect(await attempt() == false)
+        #expect(store.missingCreationKey == nil)
+        #expect(store.revocationConfirmation(connection.id) == nil)
+        await transport.setSubscriptionReply(404,
+            #"{"error":{"code":"NOT_FOUND","field":"Idempotency-Key","message":"Missing receipt","retryable":false}}"#)
+        #expect(await attempt() == false)
+        let key = try #require(method == "POST" ? store.missingCreationKey : store.revocationConfirmation(connection.id))
+        #expect(await attempt(UUID().uuidString) == false)
+        #expect(await attempt(key))
+        #expect(await attempt(key) == false)
+        let calls = Array(await transport.subscriptionRequests.dropFirst())
+        #expect(calls.allSatisfy { $0.httpMethod == method && $0.value(forHTTPHeaderField: "Idempotency-Key") == key })
+        #expect(calls.map { $0.value(forHTTPHeaderField: "Idempotency-Replay-Only") } == [nil, "true", "true", nil])
+    }
+
+    @Test("A revoked create receipt never offers the old URL and a new intent gets a fresh key")
+    @MainActor
+    func revokedConnectionReceipt() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CalendarConnectionStore()
+        await transport.dropNextWriteResponse()
+        #expect(await store.create(using: session) == nil)
+        let key = try #require(await transport.createIdempotencyKey)
+        await transport.setSubscriptionReply(404,
+            #"{"error":{"code":"NOT_FOUND","field":"linkId","message":"Revoked","retryable":false}}"#)
+        #expect(await store.create(using: session) == nil)
+        #expect(!store.hasPendingCreation)
+        #expect(store.latestSubscriptionURL == nil)
+        #expect(store.issue != nil)
+        #expect(await store.create(using: session) != nil)
+        #expect(await transport.createIdempotencyKey != key)
+    }
+
+    @Test("Malformed revocation replies never confirm a removal", arguments: [false, true])
+    @MainActor
+    func unconfirmedConnectionRevocation(wrongID: Bool) async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CalendarConnectionStore()
+        let url = try #require(await store.create(using: session))
+        let target = try #require(store.connections.first)
+        await transport.setSubscriptionReply(200, wrongID
+            ? #"{"data":{"id":"other","revoked":true}}"#
+            : #"{"data":{"id":"connection-new","revoked":false}}"#)
+        #expect(await store.revoke(target, using: session) == false)
+        #expect(store.connections == [target])
+        #expect(store.needsRevocationCheck(target.id))
+        #expect(store.issue != nil)
+        #expect(store.listIssue == nil)
+        #expect(!store.canUse(url, using: session))
+        #expect(await store.revoke(target, using: session))
+        #expect(store.connections.isEmpty)
+    }
+
+    @Test("Two unconfirmed revocations keep independent keys and cannot copy a disputed URL")
+    @MainActor
+    func connectionRevocationsKeepTargets() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CalendarConnectionStore()
+        await store.load(using: session)
+        let old = try #require(store.connections.first)
+        let url = try #require(await store.create(using: session))
+        let latest = try #require(store.copyableConnection)
+        await transport.dropNextWriteResponse()
+        #expect(await store.revoke(old, using: session) == false)
+        #expect(store.canUse(url, using: session))
+        await transport.dropNextWriteResponse()
+        #expect(await store.revoke(latest, using: session) == false)
+        #expect(!store.canUse(url, using: session))
+        #expect(await store.revoke(old, using: session))
+        #expect(store.connections == [latest])
+        #expect(await store.revoke(latest, using: session))
+        let calls = await transport.subscriptionRequests.filter { $0.httpMethod == "DELETE" }
+        try #require(calls.count == 4)
+        let keys = calls.map { $0.value(forHTTPHeaderField: "Idempotency-Key") }
+        #expect(keys[0] != keys[1])
+        #expect(keys[0] == keys[2])
+        #expect(keys[1] == keys[3])
+        #expect(calls.map { $0.value(forHTTPHeaderField: "Idempotency-Replay-Only") } == [nil, nil, "true", "true"])
+    }
+
+    @Test("Dismissing during a slow create suppresses its result but lets the next sheet check it")
+    @MainActor
+    func cancelledConnectionPresentation() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let first = CalendarConnectionStore()
+        let second = CalendarConnectionStore()
+        await transport.pauseSubscriptionReply()
+        let create = Task { await first.create(using: session) }
+        try await transport.waitForSubscription()
+        create.cancel()
+        #expect(await second.create(using: session) == nil)
+        await transport.resumeSubscriptionReply()
+        #expect(await create.value == nil)
+        #expect(first.latestSubscriptionURL == nil)
+        #expect(await second.create(using: session) != nil)
+        let calls = await transport.subscriptionRequests
+        #expect(calls.map { $0.value(forHTTPHeaderField: "Idempotency-Replay-Only") } == [nil, "true"])
+        #expect(Set(calls.compactMap { $0.value(forHTTPHeaderField: "Idempotency-Key") }).count == 1)
+    }
+
+    #if DEBUG
+    @Test("No URL, delayed response or old revoke action survives a new login")
+    @MainActor
+    func connectionOwnerChanged() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let first = CalendarConnectionStore()
+        let url = try #require(await first.create(using: session))
+        let old = try #require(first.connections.first)
+        await transport.pauseSubscriptionReply()
+        let creating = Task { await first.create(using: session) }
+        try await transport.waitForSubscription()
+        session.installUITestingSession()
+        await transport.resumeSubscriptionReply()
+        #expect(await creating.value == nil)
+        #expect(first.connections.isEmpty)
+        #expect(!first.canUse(url, using: session))
+        #expect(await first.revoke(old, using: session) == false)
+        let current = CalendarConnectionStore()
+        #expect(await current.create(using: session) != nil)
+        let calls = await transport.subscriptionRequests
+        #expect(calls.count == 3)
+        #expect(calls.allSatisfy { $0.httpMethod == "POST" && $0.value(forHTTPHeaderField: "Idempotency-Replay-Only") == nil })
+        #expect(Set(calls.compactMap { $0.value(forHTTPHeaderField: "Idempotency-Key") }).count == 3)
+    }
+    #endif
+
+    @Test("Five connections block new writes but allow recovering the fifth link", arguments: [false, true])
+    @MainActor
+    func subscriptionLimit(pending: Bool) async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CalendarConnectionStore()
+        if pending {
+            await transport.dropNextWriteResponse()
+            #expect(await store.create(using: session) == nil)
+        }
+        let rows = ["connection-new", "other-a", "other-b", "other-c", "other-d"].map {
+            #"{"id":"\#($0)","label":"Apple Calendar","createdAt":"2026-08-29T18:00:00.000Z","lastAccessedAt":null}"#
+        }.joined(separator: ",")
+        await transport.setSubscriptionReply(200, #"{"data":{"connections":[\#(rows)]}}"#)
+        await store.load(using: session)
+        #expect(store.atLimit)
+        #expect(Set(store.connections.map { $0.displayLabel(in: store.connections) }).count == 5)
+        let result = await store.create(using: session)
+        #expect((result != nil) == pending)
+        #expect(store.connections.count == 5)
+        let calls = await transport.subscriptionRequests.filter { $0.httpMethod == "POST" }
+        #expect(calls.count == (pending ? 2 : 0))
+        if pending { #expect(calls.last?.value(forHTTPHeaderField: "Idempotency-Replay-Only") == "true") }
+    }
+
     @Test("Apple Calendar links are validated and converted without losing their token")
     func appleCalendarLinkConversion() throws {
         let source = try #require(
@@ -638,8 +843,33 @@ struct CalendarTransferStoreTests {
         #expect(Set(calls.compactMap { $0.value(forHTTPHeaderField: "Idempotency-Key") }).count == 2)
     }
 
+    @Test("A failed list refresh cannot roll back confirmed category changes or restore a replaced feed")
     @MainActor
-    private func makeSession(transport: CalendarTransferTestTransport) -> SessionStore {
+    func categoryRefreshTimesOut() async throws {
+        let transport = CategoryRefreshTimeoutTransport()
+        let session = makeSession(transport: transport)
+        session.installUITestingSession()
+        let store = CalendarCategoryStore()
+        let a = "https://example.test/a"
+        let b = "https://example.test/b"
+        #expect(await store.create(name: "Winter", color: "#117755", subscriptionURL: a, using: session))
+        #expect(store.issue != nil)
+        let initial = try #require(store.categories.first)
+        #expect(initial.icsSubscriptionUrl == a)
+        #expect(await store.update(initial, name: "Winter", color: initial.color, subscriptionURL: b, using: session))
+        let updated = try #require(store.categories.first)
+        #expect(updated.icsSubscriptionUrl == b)
+        #expect(await store.update(updated, name: "Winter", color: "#228866",
+                                   subscriptionURL: updated.icsSubscriptionUrl, using: session))
+        #expect(await transport.patchSources == [b, b])
+        #expect(store.categories.count == 1)
+        #expect(await store.delete(updated, using: session))
+        #expect(store.issue != nil)
+        #expect(store.categories.isEmpty)
+    }
+
+    @MainActor
+    private func makeSession(transport: any APITransport) -> SessionStore {
         SessionStore(
             apiClient: APIClient(
                 environment: AppEnvironment(
@@ -659,6 +889,33 @@ struct CalendarTransferStoreTests {
                 platformVersion: "26.5"
             )
         )
+    }
+}
+
+private actor CategoryRefreshTimeoutTransport: APITransport {
+    private(set) var patchSources: [String] = []
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let url = request.url, url.path.hasPrefix("/api/v1/calendar/categories") else {
+            throw URLError(.badURL)
+        }
+        let body: [String: Any]
+        switch request.httpMethod {
+        case "GET": throw URLError(.timedOut)
+        case "DELETE": body = ["categoryId": "winter", "deleted": true, "detachedEventCount": 0]
+        case "POST", "PATCH":
+            guard let data = request.httpBody,
+                  var input = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let source = input["icsSubscriptionUrl"] as? String else { throw URLError(.badURL) }
+            if request.httpMethod == "PATCH" { patchSources.append(source) }
+            input["id"] = "winter"
+            input["sortOrder"] = 1
+            body = input
+        default: throw URLError(.badURL)
+        }
+        let response = HTTPURLResponse(url: url, statusCode: request.httpMethod == "POST" ? 201 : 200,
+                                       httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        return (try JSONSerialization.data(withJSONObject: ["data": body]), response)
     }
 }
 
@@ -868,6 +1125,23 @@ private actor CalendarTransferTestTransport: APITransport {
     func beforeNextExportResponse(_ hook: @escaping @MainActor @Sendable () -> Void) { exportHook = hook }
     var uniqueImportCount: Int { importReceipts.count }
     private(set) var exportYear: String?
+    private(set) var subscriptionRequests: [URLRequest] = []
+    private var subscriptionReply: (Int, String)?
+    private var pauseNextSubscription = false
+    private var subscriptionGate: CheckedContinuation<Void, Never>?
+    func setSubscriptionReply(_ status: Int, _ body: String) { subscriptionReply = (status, body) }
+    func pauseSubscriptionReply() { pauseNextSubscription = true }
+    func waitForSubscription() async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while subscriptionGate == nil {
+            if ContinuousClock.now >= deadline { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+    func resumeSubscriptionReply() {
+        subscriptionGate?.resume()
+        subscriptionGate = nil
+    }
     private(set) var createIdempotencyKey: String?
     private(set) var revokeIdempotencyKey: String?
     private let subscriptionURL: String
@@ -899,6 +1173,17 @@ private actor CalendarTransferTestTransport: APITransport {
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        if request.url?.path.hasPrefix("/api/v1/calendar/subscriptions") == true {
+            subscriptionRequests.append(request)
+            if pauseNextSubscription {
+                pauseNextSubscription = false
+                await withCheckedContinuation { subscriptionGate = $0 }
+            }
+            if let (status, body) = subscriptionReply {
+                subscriptionReply = nil
+                return response(for: request, status: status, body: body)
+            }
+        }
         switch request.url?.path {
         case "/api/v1/auth/login":
             return response(
@@ -1012,13 +1297,14 @@ private actor CalendarTransferTestTransport: APITransport {
                 status: 200,
                 body: #"{"data":{"connections":[{"id":"connection-existing","label":"Apple Calendar","createdAt":"2026-08-28T18:00:00.000Z","lastAccessedAt":"2026-08-29T09:00:00.000Z"}]}}"#
             )
-        case "/api/v1/calendar/subscriptions/connection-new":
+        case "/api/v1/calendar/subscriptions/connection-new", "/api/v1/calendar/subscriptions/connection-existing":
+            let id = try #require(request.url?.lastPathComponent)
             revokeIdempotencyKey = request.value(forHTTPHeaderField: "Idempotency-Key")
             try checkResponse()
             return response(
                 for: request,
                 status: 200,
-                body: #"{"data":{"id":"connection-new","revoked":true}}"#
+                body: #"{"data":{"id":"\#(id)","revoked":true}}"#
             )
         default:
             return response(

@@ -17,10 +17,12 @@ final class SessionStore {
     private var refreshOperation: (id: UUID, epoch: UInt64, task: Task<AuthPayload, Error>)?
     @ObservationIgnored private(set) var pollCreationRecovery = TimePollCreationStore.Recovery()
     @ObservationIgnored private(set) var calendarImportRecovery = CalendarTransferStore.Recovery()
+    @ObservationIgnored private(set) var calendarCategoryRecovery = CalendarCategoryStore.Recovery()
     private var sessionEpoch: UInt64 = 0 {
         didSet {
             pollCreationRecovery = .init()
             calendarImportRecovery = .init()
+            calendarCategoryRecovery = .init()
         }
     }
 
@@ -33,6 +35,7 @@ final class SessionStore {
                 }
                 pollCreationRecovery = .init()
                 calendarImportRecovery = .init()
+                calendarCategoryRecovery = .init()
             }
         }
     }

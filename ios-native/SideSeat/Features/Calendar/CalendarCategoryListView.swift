@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 import UIKit
 
@@ -108,12 +109,18 @@ struct CalendarCategoryListView: View {
 }
 
 struct CalendarConnectionView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(SessionStore.self) private var session
 
     @State private var connectionStore = CalendarConnectionStore()
+    @State private var connectionTask: Task<Void, Never>?
+    @State private var presentation = UUID()
+    #if DEBUG
+    @State private var testClipboard: URL?
+    #endif
     @State private var transferStore = CalendarTransferStore()
     @State private var pendingRevocation: NativeCalendarSubscriptionConnection?
     @State private var isShowingImporter = false
@@ -149,8 +156,9 @@ struct CalendarConnectionView: View {
 
                     calendarFilesSection
 
-                    if let issue = connectionStore.issue {
+                    if let issue = connectionStore.listIssue {
                         Label(issue, systemImage: "exclamationmark.triangle.fill")
+                            .accessibilityIdentifier("calendar-connection-issue")
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(SideSeatTheme.danger)
                             .padding(.horizontal, SideSeatTheme.spaceXS)
@@ -173,8 +181,20 @@ struct CalendarConnectionView: View {
             }
             .task { await connectionStore.load(using: session) }
             .refreshable { await connectionStore.load(using: session) }
-            .onDisappear { fileTask?.cancel() }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active, !connectionStore.isMutating, connectionStore.isCurrent(session) else { return }
+                Task { await connectionStore.load(using: session) }
+            }
+            .onDisappear {
+                fileTask?.cancel()
+                cancelConnectionAction()
+            }
             .onChange(of: session.authorizationGeneration) { _, _ in
+                cancelConnectionAction()
+                connectionStore.invalidate()
+                pendingRevocation = nil
+                connectionNotice = nil
+                dismiss()
                 fileTask?.cancel()
                 fileLogin = nil
                 importConfirmation = nil
@@ -231,7 +251,7 @@ struct CalendarConnectionView: View {
             .ssActionPrompt(
                 isPresented: revocationBinding,
                 title: AppLocalization.string("Revoke calendar connection?"),
-                message: AppLocalization.string("Apple Calendar will stop receiving updates from this private link."),
+                message: revocationNotice,
                 systemImage: "link",
                 dismissOnTapOutside: true,
                 onDismiss: { pendingRevocation = nil },
@@ -247,10 +267,10 @@ struct CalendarConnectionView: View {
                         id: "calendar-connection-revoke-confirm",
                         title: AppLocalization.string("Revoke"),
                         role: .destructive
-                    ) { [connection = pendingRevocation] in
-                        guard let connection else { return }
+                    ) { [connection = pendingRevocation, ticket = presentation] in
+                        guard let connection, presentation == ticket else { return }
                         pendingRevocation = nil
-                        Task { _ = await connectionStore.revoke(connection, using: session) }
+                        revokeConnection(connection)
                     },
                 ]
             }
@@ -300,6 +320,18 @@ struct CalendarConnectionView: View {
         )
     }
 
+    private var revocationNotice: String {
+        let warning = AppLocalization.string("Apple Calendar will stop receiving updates from this private link.")
+        guard let connection = pendingRevocation else { return warning }
+        return connection.displayLabel(in: connectionStore.connections) + "\n"
+            + creationDate(connection) + "\n\n" + warning
+    }
+
+    private func creationDate(_ connection: NativeCalendarSubscriptionConnection) -> String {
+        guard let date = Date.sideSeatChatISO8601(connection.createdAt) else { return connection.createdAt }
+        return String(format: AppLocalization.string("Created %@"), date.formatted(date: .abbreviated, time: .standard))
+    }
+
     private var revocationBinding: Binding<Bool> {
         Binding(
             get: { pendingRevocation != nil },
@@ -327,28 +359,41 @@ struct CalendarConnectionView: View {
                 .foregroundStyle(SideSeatTheme.textSecondaryStrong)
                 .fixedSize(horizontal: false, vertical: true)
 
+            if connectionStore.atLimit {
+                Text("You have 5 active links. Revoke one before adding another.")
+                    .font(.footnote)
+                    .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                    .accessibilityIdentifier("calendar-connection-limit")
+            }
             SSPrimaryButton(
                 title: AppLocalization.string(
-                    connectionStore.connections.isEmpty
-                        ? "Add to Apple Calendar"
-                        : "Add another Apple Calendar"
+                    connectionStore.hasPendingCreation ? "Check status"
+                        : connectionStore.connections.isEmpty ? "Add to Apple Calendar" : "Add another Apple Calendar"
                 ),
-                isLoading: connectionStore.isMutating,
+                isLoading: connectionStore.isMutating && connectionStore.hasPendingCreation,
                 fill: .product,
                 accessibilityID: "calendar-connection-add-apple"
             ) {
-                Task { await connectAppleCalendar() }
+                startConnection()
             }
-            .disabled(connectionStore.isMutating)
+            .disabled(connectionStore.isMutating || (connectionStore.atLimit && !connectionStore.hasPendingCreation))
+
+            if let key = connectionStore.missingCreationKey {
+                Button("I checked my connections. Create link") { startConnection(confirming: key) }
+                    .buttonStyle(.bordered)
+                    .disabled(connectionStore.isMutating || connectionStore.atLimit)
+                    .accessibilityIdentifier("calendar-connection-confirm-create")
+            }
 
             if let url = connectionStore.latestSubscriptionURL {
                 Divider()
+                if connectionStore.connections.count > 1, let latest = connectionStore.copyableConnection {
+                    Text(latest.displayLabel(in: connectionStore.connections) + " · " + creationDate(latest))
+                        .font(.footnote)
+                        .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                }
                 Button {
-                    UIPasteboard.general.url = url
-                    showConnectionNotice(
-                        AppLocalization.string("Private calendar link copied."),
-                        style: .neutral
-                    )
+                    copyConnection(url)
                 } label: {
                     Label("Copy private subscription link", systemImage: "doc.on.doc")
                         .font(.subheadline.weight(.semibold))
@@ -358,6 +403,7 @@ struct CalendarConnectionView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(SSPressButtonStyle())
+                .disabled(connectionStore.isMutating || connectionStore.isLoading)
                 .accessibilityIdentifier("calendar-connection-copy-link")
             }
         }
@@ -553,9 +599,10 @@ struct CalendarConnectionView: View {
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
-    @ViewBuilder
     private func connectionRow(_ connection: NativeCalendarSubscriptionConnection) -> some View {
-        HStack(spacing: SideSeatTheme.spaceMD) {
+        let check = connectionStore.needsRevocationCheck(connection.id)
+        let label = connection.displayLabel(in: connectionStore.connections)
+        return HStack(spacing: SideSeatTheme.spaceMD) {
             ZStack {
                 Circle()
                     .fill(connectionTint.opacity(0.12))
@@ -566,29 +613,40 @@ struct CalendarConnectionView: View {
             .frame(width: 40, height: 40)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(connection.label)
+                Text(label)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(SideSeatTheme.textPrimary)
-                Text(connectionStatus(connection))
+                Text(creationDate(connection))
+                    .font(.footnote)
+                    .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(check ? AppLocalization.string("Revocation is unconfirmed. Check the status of this connection.")
+                           : connectionStatus(connection))
                     .font(.footnote)
                     .foregroundStyle(SideSeatTheme.textSecondaryStrong)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            Button(role: .destructive) {
-                pendingRevocation = connection
+            Button(role: check ? nil : .destructive) {
+                if check {
+                    revokeConnection(connection)
+                } else {
+                    pendingRevocation = connection
+                }
             } label: {
-                Image(systemName: "trash")
+                Image(systemName: check ? "arrow.clockwise" : "trash")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(SideSeatTheme.danger)
+                    .foregroundStyle(check ? connectionTint : SideSeatTheme.danger)
                     .frame(width: 36, height: 36)
-                    .background(SideSeatTheme.danger.opacity(0.09), in: Circle())
+                    .background((check ? connectionTint : SideSeatTheme.danger).opacity(0.09), in: Circle())
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(SSActionButtonStyle(horizontalPadding: 0, size: .icon))
-            .accessibilityLabel("Revoke")
+            .disabled(connectionStore.isMutating)
+            .accessibilityLabel(AppLocalization.string(check ? "Check status" : "Revoke"))
+            .accessibilityValue(label + ", " + creationDate(connection))
             .accessibilityIdentifier("calendar-connection-revoke-\(connection.id)")
         }
         .padding(.horizontal, SideSeatTheme.spaceMD)
@@ -628,57 +686,83 @@ struct CalendarConnectionView: View {
         }
     }
 
-    @MainActor
-    private func connectAppleCalendar() async {
-        guard let httpsURL = await connectionStore.create(using: session) else {
-            showConnectionNotice(
-                connectionStore.issue
-                    ?? AppLocalization.string(
-                        "Could not create the Apple Calendar connection. Please try again."
-                    ),
-                style: .failure
-            )
-            return
-        }
-
-        guard let webcalURL = CalendarSubscriptionLink.appleCalendarURL(from: httpsURL) else {
-            UIPasteboard.general.url = httpsURL
-            showConnectionNotice(
-                AppLocalization.string(
-                    "Apple Calendar could not open, so the private link was copied."
-                ),
-                style: .failure
-            )
-            return
-        }
-
+    private func cancelConnectionAction() {
+        presentation = UUID()
+        connectionTask?.cancel()
+        connectionTask = nil
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        testClipboard = nil
+        #endif
+    }
+
+    private func copyConnection(_ url: URL) {
+        guard !connectionStore.isLoading, !connectionStore.isMutating,
+              connectionStore.canUse(url, using: session) else { return }
+        #if DEBUG
+        if CalendarConnectionStore.liveLocalTest || ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+            testClipboard = url
+        } else {
+            UIPasteboard.general.url = url
+        }
+        #else
+        UIPasteboard.general.url = url
+        #endif
+        showConnectionNotice(AppLocalization.string("Private calendar link copied."), style: .neutral)
+    }
+
+    private func revokeConnection(_ connection: NativeCalendarSubscriptionConnection) {
+        guard connectionTask == nil, !connectionStore.isMutating else { return }
+        let ticket = presentation
+        let key = connectionStore.revocationConfirmation(connection.id)
+        connectionTask = Task { @MainActor in
+            defer { if presentation == ticket { connectionTask = nil } }
+            guard !Task.isCancelled, presentation == ticket, connectionStore.isCurrent(session) else { return }
+            let revoked = await connectionStore.revoke(connection, using: session, confirming: key)
+            guard !Task.isCancelled, presentation == ticket, connectionStore.isCurrent(session) else { return }
+            if !revoked, let message = connectionStore.issue {
+                showConnectionNotice(message, style: .failure)
+            }
+        }
+    }
+
+    private func startConnection(confirming key: String? = nil) {
+        guard connectionTask == nil, !connectionStore.isMutating else { return }
+        let ticket = presentation
+        let login = session.calendarImportRecovery
+        connectionTask = Task { @MainActor in
+            defer { if presentation == ticket { connectionTask = nil } }
+            guard !Task.isCancelled, presentation == ticket, login === session.calendarImportRecovery else { return }
+            let url = await connectionStore.create(using: session, confirming: key)
+            guard !Task.isCancelled, presentation == ticket, connectionStore.isCurrent(session) else { return }
+            if let url {
+                openConnection(url, ticket: ticket)
+            } else if let message = connectionStore.issue {
+                showConnectionNotice(message, style: .failure)
+            }
+        }
+    }
+
+    private func openConnection(_ url: URL, ticket: UUID) {
+        guard connectionStore.canUse(url, using: session),
+              let webcalURL = CalendarSubscriptionLink.appleCalendarURL(from: url) else { return }
+        #if DEBUG
+        if CalendarConnectionStore.liveLocalTest || ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
             showConnectionNotice(
-                AppLocalization.string(
-                    "Continue in Apple Calendar and confirm the subscription."
-                ),
-                style: .confirmation
+                AppLocalization.string("Continue in Apple Calendar and confirm the subscription."), style: .confirmation
             )
             return
         }
         #endif
-
         openURL(webcalURL) { accepted in
             Task { @MainActor in
+                guard presentation == ticket, connectionStore.canUse(url, using: session) else { return }
                 if accepted {
                     showConnectionNotice(
-                        AppLocalization.string(
-                            "Continue in Apple Calendar and confirm the subscription."
-                        ),
-                        style: .confirmation
+                        AppLocalization.string("Continue in Apple Calendar and confirm the subscription."), style: .confirmation
                     )
                 } else {
-                    UIPasteboard.general.url = httpsURL
                     showConnectionNotice(
-                        AppLocalization.string(
-                            "Apple Calendar could not open, so the private link was copied."
-                        ),
+                        AppLocalization.string("Apple Calendar could not open. Copy the private link to add it manually."),
                         style: .failure
                     )
                 }
@@ -965,6 +1049,34 @@ private struct CalendarCategoryRow: View {
     }
 }
 
+/// Saving the category finishes before Home refreshes. Keep this editor
+/// locked through both awaits and dismissal, even after the store unlocks.
+@MainActor
+@Observable
+final class CalendarCategorySubmission {
+    private(set) var isSubmitting = false
+    private var login: CalendarCategoryStore.Recovery?
+
+    func bind(using session: SessionStore) {
+        if login == nil { login = session.calendarCategoryRecovery }
+    }
+
+    func submit(
+        using session: SessionStore, mutation: @MainActor () async -> Bool,
+        refresh: @MainActor () async -> Void
+    ) async -> Bool {
+        guard !isSubmitting, !Task.isCancelled, login === session.calendarCategoryRecovery else { return false }
+        isSubmitting = true
+        guard await mutation() else {
+            isSubmitting = false
+            return false
+        }
+        guard login === session.calendarCategoryRecovery, !Task.isCancelled else { return false }
+        await refresh()
+        return login === session.calendarCategoryRecovery && !Task.isCancelled
+    }
+}
+
 private struct CalendarCategoryEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(SessionStore.self) private var session
@@ -977,6 +1089,9 @@ private struct CalendarCategoryEditorView: View {
     @State private var color: String
     @State private var subscriptionURL: String
     @State private var showDeleteConfirmation = false
+    @State private var submission = CalendarCategorySubmission()
+
+    private var isBusy: Bool { submission.isSubmitting || store.isMutating }
 
     init(
         category: NativeCalendarCategory?,
@@ -1057,6 +1172,7 @@ private struct CalendarCategoryEditorView: View {
                 Section {
                     Label(issue, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(SideSeatTheme.danger)
+                        .accessibilityIdentifier("calendar-editor-issue")
                 }
             }
 
@@ -1070,14 +1186,28 @@ private struct CalendarCategoryEditorView: View {
                 }
             }
         }
+        .disabled(isBusy)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isBusy {
+                HStack(spacing: SideSeatTheme.spaceSM) {
+                    ProgressView().accessibilityHidden(true)
+                    Text("Updating calendar…")
+                        .font(.subheadline.weight(.medium))
+                        .accessibilityIdentifier("calendar-editor-progress")
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(.regularMaterial)
+            }
+        }
         .navigationTitle(category == nil ? "New calendar" : "Edit calendar")
         .navigationBarTitleDisplayMode(.inline)
-        .interactiveDismissDisabled(store.isMutating)
+        .navigationBarBackButtonHidden(isBusy)
+        .interactiveDismissDisabled(isBusy)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save", systemImage: "checkmark") { Task { await save() } }.ssToolbarAction()
                     .accessibilityIdentifier("calendar-save")
-                    .disabled(store.isMutating || trimmedName.isEmpty)
+                    .disabled(isBusy || trimmedName.isEmpty)
                     .ssConfirmationActionStyle()
             }.ssStandaloneAction()
         }
@@ -1106,11 +1236,15 @@ private struct CalendarCategoryEditorView: View {
                     systemImage: "trash",
                     role: .destructive
                 ) {
-                    Task { await delete() }
+                    Task { await save(deleting: true) }
                 },
             ]
         }
-        .onAppear { store.clearIssue() }
+        .onAppear {
+            submission.bind(using: session)
+            store.clearIssue()
+        }
+        .onChange(of: session.authorizationGeneration) { _, _ in dismiss() }
     }
 
     private var palette: [String] {
@@ -1153,33 +1287,21 @@ private struct CalendarCategoryEditorView: View {
         return category.name
     }
 
-    private func save() async {
-        let succeeded: Bool
-        if let category {
-            succeeded = await store.update(
-                category,
-                name: nameForSave,
-                color: color,
-                subscriptionURL: normalizedSubscription,
-                using: session
+    private func save(deleting: Bool = false) async {
+        let saved = await submission.submit(using: session, mutation: {
+            if let category {
+                if deleting { return await store.delete(category, using: session) }
+                return await store.update(
+                    category, name: nameForSave, color: color,
+                    subscriptionURL: normalizedSubscription, using: session
+                )
+            }
+            guard !deleting else { return false }
+            return await store.create(
+                name: trimmedName, color: color, subscriptionURL: normalizedSubscription, using: session
             )
-        } else {
-            succeeded = await store.create(
-                name: trimmedName,
-                color: color,
-                subscriptionURL: normalizedSubscription,
-                using: session
-            )
-        }
-        guard succeeded else { return }
-        await onSaved()
-        dismiss()
-    }
-
-    private func delete() async {
-        guard let category, await store.delete(category, using: session) else { return }
-        await onSaved()
-        dismiss()
+        }, refresh: onSaved)
+        if saved { dismiss() }
     }
 }
 

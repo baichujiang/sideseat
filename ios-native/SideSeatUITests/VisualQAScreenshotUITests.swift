@@ -4054,11 +4054,155 @@ final class VisualQAScreenshotUITests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    /// Simulate a lost create response, then stall the Home refresh after receipt lookup.
+    @MainActor
+    func testLocalCalendarCategoryRecovery() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["SIDESEAT_QA_CALENDAR_ACTION"] == "category-lost",
+              let marker = environment["SIDESEAT_QA_CALENDAR_TOKEN"] else {
+            throw XCTSkip("Requires the isolated category fixture.")
+        }
+        let token = String(marker.dropFirst("local-qa:".count))
+        guard marker.hasPrefix("local-qa:"), !token.isEmpty, !token.contains(where: \.isWhitespace) else {
+            return XCTFail("Provide the complete local category fixture.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-testing-authenticated", "--ui-testing-skip-tutorial", "--ui-testing-ephemeral-credentials",
+            "--ui-testing-local-api", "--ui-testing-time-poll-live", "--ui-testing-calendar-event-live",
+            "--ui-testing-calendar-categories-live", "--ui-testing-language=en", "--ui-testing-appearance=light",
+            "-AppleLanguages", "(en)",
+        ]
+        app.launchEnvironment = [
+            "SIDESEAT_API_BASE_URL_OVERRIDE": "http://127.0.0.1:3942",
+            "SIDESEAT_QA_ACCESS_TOKEN": token,
+        ]
+        app.launch()
+        defer { app.terminate() }
+        func capture(_ state: String) {
+            let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            item.name = "link-category-\(state)"
+            item.lifetime = .keepAlways
+            add(item)
+        }
+        let manage = app.buttons["manage-calendars"]
+        guard manage.waitForExistence(timeout: 12) else { return XCTFail("Missing calendars") }
+        manage.tap()
+        let addButton = app.buttons["calendar-add"]
+        guard addButton.waitForExistence(timeout: 5) else { return XCTFail("Missing add") }
+        addButton.tap()
+        let name = app.textFields["calendar-name"]
+        guard name.waitForExistence(timeout: 5) else { return XCTFail("Missing name") }
+        name.tap()
+        name.typeText("Winter labs")
+        let save = app.buttons["calendar-save"]
+        save.tap()
+        let issue = app.descendants(matching: .any)["calendar-editor-issue"].firstMatch
+        guard issue.waitForExistence(timeout: 8) else {
+            capture("missing-issue")
+            return XCTFail("Expected an unconfirmed save")
+        }
+        XCTAssertEqual(name.value as? String, "Winter labs")
+        XCTAssertTrue(save.isEnabled)
+        capture("lost")
+        save.tap()
+        guard issue.waitForNonExistence(timeout: 5) else {
+            capture("retry-error")
+            return XCTFail("Expected the existing receipt")
+        }
+        XCTAssertTrue(save.exists)
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertFalse(name.isEnabled)
+        XCTAssertTrue(app.staticTexts["calendar-editor-progress"].exists)
+        capture("refresh")
+        XCTAssertTrue(save.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Winter labs"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Winter labs")).count, 1)
+        capture("confirmed")
+    }
+
+    /// Dedicated loopback simulator. Apple Calendar and the system clipboard stay untouched.
+    @MainActor
+    func testLocalCalendarConnectionRecovery() throws {
+        let environment = ProcessInfo.processInfo.environment
+        let mode = environment["SIDESEAT_QA_CALENDAR_ACTION"] ?? ""
+        guard ["connection-lost", "connection-missing"].contains(mode),
+              let marker = environment["SIDESEAT_QA_CALENDAR_TOKEN"] else {
+            throw XCTSkip("Requires the isolated calendar connection fixture.")
+        }
+        let token = String(marker.dropFirst("local-qa:".count))
+        guard marker.hasPrefix("local-qa:"), !token.isEmpty, !token.contains(where: \.isWhitespace) else {
+            return XCTFail("Provide the complete local calendar connection fixture.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-testing-authenticated", "--ui-testing-skip-tutorial", "--ui-testing-ephemeral-credentials",
+            "--ui-testing-local-api", "--ui-testing-time-poll-live", "--ui-testing-calendar-connections-live",
+            "--ui-testing-language=en", "--ui-testing-appearance=light", "-AppleLanguages", "(en)",
+        ]
+        app.launchEnvironment = [
+            "SIDESEAT_API_BASE_URL_OVERRIDE": "http://127.0.0.1:3942",
+            "SIDESEAT_QA_ACCESS_TOKEN": token,
+        ]
+        app.launch()
+        defer { app.terminate() }
+        func capture(_ name: String) {
+            let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            item.name = "link-\(mode)-\(name)"
+            item.lifetime = .keepAlways
+            add(item)
+        }
+        func tap(_ button: XCUIElement, _ name: String) -> Bool {
+            guard button.waitForExistence(timeout: 15) else {
+                capture("missing-\(name)")
+                XCTFail("Missing \(name)")
+                return false
+            }
+            if !button.isHittable { app.swipeUp() }
+            button.tap()
+            return true
+        }
+        let addLink = app.buttons["calendar-connection-add-apple"]
+        let notice = app.buttons["calendar-connection-notice-ok"]
+        let copy = app.buttons["calendar-connection-copy-link"]
+        let revoke = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "calendar-connection-revoke-")).firstMatch
+        guard tap(app.buttons["calendar-connections"], "connections"),
+              tap(addLink, "add"), tap(notice, "unconfirmed") else { return }
+        XCTAssertFalse(copy.exists)
+        XCTAssertEqual(addLink.label, "Check status")
+        guard tap(addLink, "check"), tap(notice, "checked") else { return }
+        if mode == "connection-missing" {
+            XCTAssertFalse(copy.exists)
+            let confirm = app.buttons["calendar-connection-confirm-create"]
+            guard confirm.waitForExistence(timeout: 5) else { return XCTFail("Expected explicit creation") }
+            capture("confirm")
+            guard tap(confirm, "confirm"), tap(notice, "created") else { return }
+        }
+        guard copy.waitForExistence(timeout: 5) else {
+            capture("no-copy")
+            return XCTFail("Expected a single recovered private link")
+        }
+        capture("created")
+        guard tap(copy, "copy"), tap(notice, "copied"), tap(revoke, "revoke"),
+              tap(app.buttons["calendar-connection-revoke-confirm"], "approve"),
+              tap(notice, "revoke-unconfirmed") else { return }
+        XCTAssertFalse(copy.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["calendar-connection-issue"].firstMatch.exists)
+        capture("unconfirmed")
+        guard tap(revoke, "recheck") else { return }
+        XCTAssertTrue(revoke.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(copy.exists)
+        XCTAssertEqual(addLink.label, "Add to Apple Calendar")
+        capture("revoked")
+    }
+
     /// Dedicated simulator with local SideSeatLab.ics and a loopback fault injector.
     @MainActor
     func testLocalCalendarFileTransfer() throws {
         let environment = ProcessInfo.processInfo.environment
-        guard let marker = environment["SIDESEAT_QA_CALENDAR_TOKEN"] else {
+        guard environment["SIDESEAT_QA_CALENDAR_ACTION"]?.hasPrefix("connection-") != true,
+              environment["SIDESEAT_QA_CALENDAR_ACTION"] != "category-lost",
+              let marker = environment["SIDESEAT_QA_CALENDAR_TOKEN"] else {
             throw XCTSkip("Requires an isolated calendar fixture.")
         }
         let mode = environment["SIDESEAT_QA_CALENDAR_ACTION"] ?? ""

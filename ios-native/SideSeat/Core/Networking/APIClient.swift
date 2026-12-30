@@ -72,11 +72,14 @@ actor APIClient {
         }
         if calendarReplayOnly {
             let writesCollection = method == .post && [
-                "api/v1/calendar/import", "api/v1/calendar/events/batch", "api/v1/calendar/events"
+                "api/v1/calendar/import", "api/v1/calendar/events/batch", "api/v1/calendar/events",
+                "api/v1/calendar/categories", "api/v1/calendar/subscriptions"
             ].contains(path)
             let writesEvent = (method == .patch || method == .delete)
                 && path.hasPrefix("api/v1/calendar/events/") && path.split(separator: "/").count == 5
-            guard writesCollection || writesEvent else { throw APIClientError.invalidResponse }
+            let revokesSubscription = method == .delete
+                && path.hasPrefix("api/v1/calendar/subscriptions/") && path.split(separator: "/").count == 5
+            guard writesCollection || writesEvent || revokesSubscription else { throw APIClientError.invalidResponse }
         }
         if pollCreation == .replayOnly || calendarReplayOnly {
             request.setValue("true", forHTTPHeaderField: "Idempotency-Replay-Only")

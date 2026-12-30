@@ -3370,7 +3370,10 @@ final class AuthenticationUITests: XCTestCase {
         XCTAssertLessThanOrEqual(search.frame.maxX, connections.frame.minX)
         XCTAssertLessThanOrEqual(connections.frame.maxX, calendars.frame.minX)
         XCTAssertLessThan(abs(calendars.frame.midY - connections.frame.midY), 4)
-        XCTAssertLessThanOrEqual(calendars.frame.maxY, viewMode.frame.minY)
+        // XCUI reports this shared edge as a computed CGFloat on one side and
+        // a Float-backed accessibility coordinate on the other. Compare at the
+        // source precision without adding a layout or pixel allowance.
+        XCTAssertLessThanOrEqual(Float(calendars.frame.maxY), Float(viewMode.frame.minY))
         let windowFrame = app.windows.firstMatch.frame
         let tabBar = app.tabBars.firstMatch
         XCTAssertTrue(tabBar.exists)

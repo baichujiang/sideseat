@@ -683,7 +683,9 @@
 "Buddy post" = "Buddy post";
 "Buddy post unavailable" = "Buddy post unavailable";
 "Bug" = "Fehler";
-"Calendar subscriptions could not be refreshed." = "Calendar subscriptions could not be refreshed.";
+"Calendar subscriptions could not be refreshed." = "Kalenderabonnements konnten nicht aktualisiert werden.";
+"Updating calendar…" = "Kalender wird aktualisiert…";
+"Some subscriptions have more than 400 events. Open the original calendar to see all events." = "Einige Abos enthalten mehr als 400 Termine. Öffne den ursprünglichen Kalender, um alle Termine zu sehen.";
 "Cancel activity" = "Aktivität absagen";
 "Cancel signup" = "Cancel signup";
 "Check your inbox, then choose a new password." = "Prüfe dein Postfach und wähle dann ein neues Passwort.";
@@ -3413,6 +3415,10 @@
 "Remove recipient" = "Kontakt entfernen";
 "Allowed · sync pending" = "Erlaubt · Synchronisierung ausstehend";
 "Checking permission…" = "Berechtigung wird geprüft…";
+"Save could not be confirmed. Tap Save again without changes to check." = "Speichern nicht bestätigt. Tippe ohne Änderungen erneut auf „Speichern“, um den Status zu prüfen.";
+"No receipt found. Check your calendars before tapping Save again to create this calendar." = "Keine Bestätigung gefunden. Prüfe deine Kalender, bevor du diesen Kalender mit „Speichern“ anlegst.";
+"This calendar was removed after it was created." = "Dieser Kalender wurde nach dem Erstellen entfernt.";
+"A calendar subscription changed. Pull to refresh." = "Ein Kalenderabo wurde geändert. Ziehe zum Aktualisieren nach unten.";
 "To get reminders, open Settings → Notifications → SideSeat and turn on Allow Notifications." = "Öffne „Einstellungen“ → „Mitteilungen“ → „SideSeat“ und aktiviere „Mitteilungen erlauben“, um Erinnerungen zu erhalten.";
 "To get reminders, open Settings → Apps → SideSeat → Notifications and turn on Allow Notifications." = "Öffne „Einstellungen“ → „Apps“ → „SideSeat“ → „Mitteilungen“ und aktiviere „Mitteilungen erlauben“, um Erinnerungen zu erhalten.";
 "Photo preview" = "Fotovorschau";
@@ -3468,3 +3474,12 @@
 "No receipt was found. Check your calendar before repeating this change." = "Keine Bestätigung gefunden. Prüfe deinen Kalender, bevor du diese Änderung erneut sendest.";
 "Check your calendar before trying again." = "Prüfe deinen Kalender vor dem nächsten Versuch.";
 "A selected contact is no longer available. Review your companions before saving." = "Ein ausgewählter Kontakt ist nicht mehr verfügbar. Prüfe vor dem Speichern deine Begleitpersonen.";
+"You have 5 active links. Revoke one before adding another." = "Du hast 5 aktive Links. Widerrufe einen, bevor du einen weiteren hinzufügst.";
+"No receipt was found. Review active connections before creating another link." = "Keine Bestätigung gefunden. Prüfe die aktiven Verbindungen, bevor du einen weiteren Link erstellst.";
+"This calendar link has been revoked. Refresh your connections." = "Dieser Kalenderlink wurde widerrufen. Aktualisiere deine Verbindungen.";
+"The link may already exist. Check its status to recover it without creating another." = "Der Link wurde möglicherweise erstellt. Prüfe den Status, um ihn abzurufen, ohne einen weiteren Link zu erstellen.";
+"Revocation could not be confirmed. Review the connection before revoking it again." = "Der Widerruf konnte nicht bestätigt werden. Prüfe die Verbindung, bevor du sie erneut widerrufst.";
+"Revocation is unconfirmed. Check the status of this connection." = "Der Widerruf ist unbestätigt. Prüfe den Status dieser Verbindung.";
+"Created %@" = "Erstellt am %@";
+"I checked my connections. Create link" = "Verbindungen geprüft. Link erstellen";
+"Apple Calendar could not open. Copy the private link to add it manually." = "Apple Kalender ließ sich nicht öffnen. Kopiere den privaten Link, um ihn manuell hinzuzufügen.";

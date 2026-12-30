@@ -24,7 +24,7 @@ struct NativeHomeSchedule: Codable, Sendable {
         )
     }
 
-    private func matchingSubscriptions(from previous: NativeHomeSchedule) -> Set<String> {
+    func matchingSubscriptions(from previous: NativeHomeSchedule) -> Set<String> {
         Set(initialCalendarCategories.compactMap { category -> String? in
             guard let url = category.subscriptionURL,
                   previous.initialCalendarCategories.contains(where: {
@@ -68,11 +68,14 @@ struct NativeHomeSchedule: Codable, Sendable {
     /// Reuse an unavailable feed only while its category and URL still match.
     /// Keep a bounded reminder horizon outside the page, never in the visible agenda.
     func savedSubscriptionEntries(
-        from previous: NativeHomeSchedule?, failedIDs: Set<String>, in range: DateInterval, now: Date = Date()
-    ) -> (visible: [NativeHomeStudyEntry], upcoming: [NativeHomeStudyEntry]) {
-        guard let previous else { return ([], []) }
-        let reusable = matchingSubscriptions(from: previous)
-        guard !reusable.isEmpty else { return ([], []) }
+        from previous: NativeHomeSchedule?, failedIDs: Set<String>, in range: DateInterval,
+        confirmedFeeds: Set<String>? = nil, now: Date = Date()
+    ) -> (visible: [NativeHomeStudyEntry], upcoming: [NativeHomeStudyEntry], overflow: [NativeHomeStudyEntry]) {
+        guard let previous else { return ([], [], []) }
+        var reusable = matchingSubscriptions(from: previous)
+        // Reject changed sources before they can consume the nearest 48 slots.
+        if let confirmedFeeds { reusable.formIntersection(confirmedFeeds) }
+        guard !reusable.isEmpty else { return ([], [], []) }
 
         let calendar = Calendar.sideSeatBerlin
         let today = calendar.startOfDay(for: now)
@@ -95,8 +98,12 @@ struct NativeHomeSchedule: Codable, Sendable {
                 upcoming.append((entry, reminder?.priority ?? (.distantFuture, entry.startISO)))
             }
         }
-        let nearest = upcoming.sorted { $0.priority < $1.priority }.prefix(CalendarReminderPlanner.maximumPendingCount)
-        return (visible, nearest.map(\.entry))
+        let ordered = upcoming.sorted { $0.priority < $1.priority }.map(\.entry)
+        let limit = CalendarReminderPlanner.maximumPendingCount
+        // A subsequent reminder-only read can still disqualify an entire feed.
+        // Keep alternatives until that read finishes, never in the disk cache.
+        let overflow = reusable.count > 1 ? Array(ordered.dropFirst(limit)) : []
+        return (visible, Array(ordered.prefix(limit)), overflow)
     }
 
     func items(on date: Date, calendar: Calendar = .sideSeatBerlin) -> [HomeAgendaItem] {
@@ -286,8 +293,28 @@ struct NativeHomeScheduleWindow: Codable, Sendable {
 }
 
 struct NativeHomeSubscriptionSchedule: Codable, Sendable {
+    struct Source: Codable, Sendable {
+        let id: String
+        let icsSubscriptionUrl: String
+    }
+
     let studyEntries: [NativeHomeStudyEntry]
     let failedCategoryIds: [String]?
+    let sources: [Source]?
+    let sourceChangeDetected: Bool?
+    var truncatedCategoryIds: [String]? = nil
+
+    /// Two requests can straddle a source edit on another device. Only use
+    /// rows (including cached rows) from the exact calendar that was requested.
+    func matchingFeeds(in categories: [NativeHomeCalendarCategory]) -> Set<String> {
+        Set(categories.compactMap { category -> String? in
+            guard let url = category.subscriptionURL else { return nil }
+            if let sources, !sources.contains(where: {
+                $0.id == category.id && $0.icsSubscriptionUrl == url
+            }) { return nil }
+            return category.id
+        })
+    }
 }
 
 struct NativeHomeClassBlock: Codable, Equatable, Sendable {

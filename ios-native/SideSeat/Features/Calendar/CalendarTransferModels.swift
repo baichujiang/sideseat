@@ -34,6 +34,16 @@ struct NativeCalendarSubscriptionConnection: Decodable, Identifiable, Sendable, 
     let label: String
     let createdAt: String
     let lastAccessedAt: String?
+
+    /// Creation time distinguishes most identically labelled links. If two
+    /// devices created a link in the same second, add a short record suffix.
+    func displayLabel(in connections: [Self]) -> String {
+        let second = createdAt.prefix(19)
+        let duplicate = connections.contains {
+            $0.id != id && $0.label == label && $0.createdAt.prefix(19) == second
+        }
+        return duplicate ? "\(label) · \(id.suffix(5))" : label
+    }
 }
 
 struct NativeCalendarSubscriptionList: Decodable, Sendable {

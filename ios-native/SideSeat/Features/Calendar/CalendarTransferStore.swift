@@ -46,23 +46,6 @@ enum CalendarSubscriptionLink {
     }
 }
 
-// Only the pending subscription operation in this sheet may be retried.
-// Never put a private URL in the idempotency header or defaults.
-private struct CalendarRetryKey<Payload: Equatable> {
-    private var pending: (epoch: UInt64, payload: Payload, key: String)?
-
-    mutating func key(for payload: Payload, epoch: UInt64) -> String {
-        if let pending, pending.epoch == epoch, pending.payload == payload {
-            return pending.key
-        }
-        let key = UUID().uuidString
-        pending = (epoch, payload, key)
-        return key
-    }
-
-    mutating func reset() { pending = nil }
-}
-
 @MainActor
 @Observable
 final class CalendarTransferStore {
@@ -87,8 +70,13 @@ final class CalendarTransferStore {
 
     // The session owns unconfirmed attempts across sheet presentations.
     // File contents, names and URLs are never stored in the retry history.
-    @MainActor final class Recovery {
+    @MainActor @Observable final class Recovery {
         fileprivate var keys: [Data: String] = [:]
+        // A dismissed sheet can leave an operation unconfirmed. Keep only
+        // opaque request keys and target IDs for the lifetime of this login.
+        fileprivate var creatingLink: String?
+        fileprivate var revokingLinks: [String: String] = [:]
+        fileprivate var writingConnection = false
     }
 
     struct MissingImport {
@@ -229,36 +217,116 @@ final class CalendarTransferStore {
 @MainActor
 @Observable
 final class CalendarConnectionStore {
-    private(set) var connections: [NativeCalendarSubscriptionConnection] = []
+    private static let maximumConnections = 5
+    @ObservationIgnored private weak var owner: SessionStore?
+    private var login: CalendarTransferStore.Recovery?
+    private var invalidated = false
+    private var records: [NativeCalendarSubscriptionConnection] = []
+    private var latestLink: (id: String, url: URL)?
     private(set) var isLoading = false
-    private(set) var isMutating = false
-    private(set) var issue: String?
-    private(set) var latestSubscriptionURL: URL?
-    private var creationRetry = CalendarRetryKey<String>()
-    private var revocationRetry = CalendarRetryKey<String>()
-    private var latestConnectionID: String?
+    private var issueConnectionID: String?
+    private(set) var issue: String? {
+        didSet { issueConnectionID = nil }
+    }
+
+    var listIssue: String? {
+        if let id = issueConnectionID, needsRevocationCheck(id), connections.contains(where: { $0.id == id }) {
+            return nil
+        }
+        return issue
+    }
+    private(set) var missingCreationKey: String?
+    private var missingRevocations: [String: String] = [:]
     // A pull-to-refresh may finish after a local create or revoke.
-    // Reconcile just the touched IDs, preserving the rest of the server list.
     private var changedDuringLoad: Set<String> = []
 
-    private func clearLink() {
-        latestConnectionID = nil
-        latestSubscriptionURL = nil
+    var connections: [NativeCalendarSubscriptionConnection] { currentLogin == nil ? [] : records }
+    var isMutating: Bool { currentLogin?.writingConnection == true }
+    var hasPendingCreation: Bool { currentLogin?.creatingLink != nil }
+    var atLimit: Bool { connections.count >= Self.maximumConnections }
+    var latestSubscriptionURL: URL? {
+        guard let login = currentLogin, let latestLink, login.creatingLink == nil,
+              login.revokingLinks[latestLink.id] == nil else { return nil }
+        return latestLink.url
     }
+
+    private var currentLogin: CalendarTransferStore.Recovery? {
+        guard !invalidated, let owner, owner.currentUser != nil, login === owner.calendarImportRecovery else { return nil }
+        return login
+    }
+
+    func isCurrent(_ session: SessionStore) -> Bool { owner === session && currentLogin != nil }
+
+    private func bind(using session: SessionStore) -> CalendarTransferStore.Recovery? {
+        guard !invalidated, session.currentUser != nil else { return nil }
+        if login == nil {
+            owner = session
+            login = session.calendarImportRecovery
+        }
+        guard isCurrent(session) else {
+            invalidate()
+            return nil
+        }
+        return login
+    }
+
+    func invalidate() {
+        invalidated = true
+        login = nil
+        latestLink = nil
+        records = []
+        issue = nil
+        missingCreationKey = nil
+        missingRevocations.removeAll()
+    }
+
+    var copyableConnection: NativeCalendarSubscriptionConnection? {
+        guard latestSubscriptionURL != nil else { return nil }
+        return records.first { $0.id == latestLink?.id }
+    }
+
+    func canUse(_ url: URL, using session: SessionStore) -> Bool {
+        isCurrent(session) && latestSubscriptionURL == url
+    }
+
+    func needsRevocationCheck(_ id: String) -> Bool {
+        guard let key = currentLogin?.revokingLinks[id] else { return false }
+        return missingRevocations[id] != key
+    }
+
+    func revocationConfirmation(_ id: String) -> String? { missingRevocations[id] }
 
     private func removeConnection(_ id: String) {
         if isLoading { changedDuringLoad.insert(id) }
-        connections.removeAll { $0.id == id }
-        if latestConnectionID == id { clearLink() }
+        records.removeAll { $0.id == id }
+        if latestLink?.id == id { latestLink = nil }
+        login?.revokingLinks.removeValue(forKey: id)
+        missingRevocations.removeValue(forKey: id)
     }
 
-    func clearIssue() {
-        issue = nil
+    #if DEBUG
+    static var liveLocalTest: Bool {
+        #if targetEnvironment(simulator)
+        let process = ProcessInfo.processInfo
+        guard process.arguments.contains("--ui-testing-calendar-connections-live"),
+              process.arguments.contains("--ui-testing-local-api"),
+              let app = try? AppEnvironment.load(from: .main),
+              let local = AppEnvironment.debugAPIBaseURLOverride(
+                deployment: app.deployment, arguments: process.arguments, environment: process.environment
+              ) else { return false }
+        return app.apiBaseURL == local
+        #else
+        return false
+        #endif
     }
+
+    private static var usesFixture: Bool {
+        ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") && !liveLocalTest
+    }
+    #endif
 
     func load(using session: SessionStore) async {
-        guard !isLoading, !isMutating else { return }
-        let epoch = session.authorizationGeneration
+        guard !isLoading, !Task.isCancelled, let login = bind(using: session) else { return }
         isLoading = true
         issue = nil
         defer {
@@ -267,36 +335,46 @@ final class CalendarConnectionStore {
         }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
-            connections = []
-            return
-        }
+        if Self.usesFixture { return }
         #endif
 
         do {
             let response: APIEnvelope<NativeCalendarSubscriptionList> = try await session.sendAuthorized(
                 "api/v1/calendar/subscriptions"
             )
-            guard epoch == session.authorizationGeneration else { return }
-            connections = connections.filter { changedDuringLoad.contains($0.id) }
+            guard !Task.isCancelled, isCurrent(session) else { return }
+            records = records.filter { changedDuringLoad.contains($0.id) }
                 + response.data.connections.filter { !changedDuringLoad.contains($0.id) }
-            if let latestConnectionID, !connections.contains(where: { $0.id == latestConnectionID }) {
-                clearLink()
+            let active = Set(records.map(\.id))
+            if let latestLink, !active.contains(latestLink.id) { self.latestLink = nil }
+            if !login.writingConnection {
+                login.revokingLinks = login.revokingLinks.filter { active.contains($0.key) }
+                missingRevocations = missingRevocations.filter { active.contains($0.key) }
             }
         } catch {
-            guard epoch == session.authorizationGeneration, changedDuringLoad.isEmpty else { return }
+            guard isCurrent(session), !Task.isCancelled, changedDuringLoad.isEmpty else { return }
             issue = error.localizedDescription
         }
     }
 
-    func create(using session: SessionStore) async -> URL? {
-        guard !isMutating else { return nil }
-        isMutating = true
+    func create(using session: SessionStore, confirming: String? = nil) async -> URL? {
+        guard !Task.isCancelled, let login = bind(using: session), !login.writingConnection else { return nil }
+        let previous = login.creatingLink
+        if let confirming, confirming != previous || confirming != missingCreationKey { return nil }
+        let replayOnly = previous != nil && confirming == nil
+        guard replayOnly || !atLimit else {
+            issue = AppLocalization.string("You have 5 active links. Revoke one before adding another.")
+            return nil
+        }
+        let key = previous ?? UUID().uuidString
+        login.creatingLink = key
+        login.writingConnection = true
+        missingCreationKey = nil
         issue = nil
-        defer { isMutating = false }
+        defer { login.writingConnection = false }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if Self.usesFixture {
             let connection = NativeCalendarSubscriptionConnection(
                 id: "ui-calendar-connection",
                 label: "Apple Calendar",
@@ -315,63 +393,106 @@ final class CalendarConnectionStore {
                 "api/v1/calendar/subscriptions",
                 method: .post,
                 body: NativeCalendarSubscriptionCreateRequest(label: "Apple Calendar"),
-                idempotencyKey: creationRetry.key(for: "Apple Calendar", epoch: session.authorizationGeneration)
+                idempotencyKey: key, calendarReplayOnly: replayOnly
             )
-            creationRetry.reset()
-            return recordCreatedConnection(
-                response.data.connection,
-                subscriptionURL: response.data.subscriptionUrl
-            )
+            guard !Task.isCancelled, isCurrent(session) else { return nil }
+            return recordCreatedConnection(response.data.connection, subscriptionURL: response.data.subscriptionUrl)
+        } catch APIClient.CalendarImportReceiptError.missing {
+            guard !Task.isCancelled, isCurrent(session), replayOnly else { return nil }
+            missingCreationKey = key
+            issue = AppLocalization.string("No receipt was found. Review active connections before creating another link.")
         } catch {
-            issue = error.localizedDescription
-            return nil
+            guard isCurrent(session), !Task.isCancelled else { return nil }
+            if case APIClientError.server(let status, let payload) = error, !payload.retryable {
+                if replayOnly && status == 404 && payload.code == "NOT_FOUND" && payload.field == "linkId" {
+                    login.creatingLink = nil
+                    issue = AppLocalization.string("This calendar link has been revoked. Refresh your connections.")
+                    return nil
+                }
+                if !replayOnly && status == 409 && payload.code == "INVALID_REQUEST" {
+                    login.creatingLink = nil
+                    issue = AppLocalization.string("You have 5 active links. Revoke one before adding another.")
+                    return nil
+                }
+                if previous == nil && (status == 422 || status == 429) {
+                    login.creatingLink = nil
+                    issue = error.localizedDescription
+                    return nil
+                }
+            }
+            issue = AppLocalization.string("The link may already exist. Check its status to recover it without creating another.")
         }
+        return nil
     }
 
     private func recordCreatedConnection(
         _ connection: NativeCalendarSubscriptionConnection,
         subscriptionURL: String
     ) -> URL? {
-        guard let url = CalendarSubscriptionLink.validatedHTTPSURL(from: subscriptionURL) else {
+        guard !connection.id.isEmpty,
+              let url = CalendarSubscriptionLink.validatedHTTPSURL(from: subscriptionURL),
+              url.path.hasPrefix("/api/public/calendar-subscriptions/"),
+              url.pathExtension == "ics" else {
             issue = AppLocalization.string(
                 "The server returned an invalid calendar subscription link. Please try again."
             )
             return nil
         }
         if isLoading { changedDuringLoad.insert(connection.id) }
-        connections.removeAll { $0.id == connection.id }
-        connections.insert(connection, at: 0)
-        latestConnectionID = connection.id
-        latestSubscriptionURL = url
+        records.removeAll { $0.id == connection.id }
+        records.insert(connection, at: 0)
+        login?.creatingLink = nil
+        latestLink = (connection.id, url)
         return url
     }
 
-    func revoke(_ connection: NativeCalendarSubscriptionConnection, using session: SessionStore) async -> Bool {
-        guard !isMutating else { return false }
-        isMutating = true
+    func revoke(
+        _ connection: NativeCalendarSubscriptionConnection, using session: SessionStore, confirming: String? = nil
+    ) async -> Bool {
+        guard !Task.isCancelled, let login = bind(using: session), !login.writingConnection,
+              records.contains(where: { $0.id == connection.id }) else { return false }
+        let id = connection.id
+        let previous = login.revokingLinks[id]
+        if let confirming, confirming != previous || confirming != missingRevocations[id] { return false }
+        let key = previous ?? UUID().uuidString
+        let replayOnly = previous != nil && confirming == nil
+        login.revokingLinks[id] = key
+        login.writingConnection = true
+        missingRevocations[id] = nil
         issue = nil
-        defer { isMutating = false }
+        defer { login.writingConnection = false }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
-            removeConnection(connection.id)
+        if Self.usesFixture {
+            removeConnection(id)
             return true
         }
         #endif
 
         do {
-            let _: APIEnvelope<NativeCalendarSubscriptionRevokeResult> = try await session.sendAuthorized(
-                "api/v1/calendar/subscriptions/\(connection.id)",
+            let response: APIEnvelope<NativeCalendarSubscriptionRevokeResult> = try await session.sendAuthorized(
+                "api/v1/calendar/subscriptions/\(id)",
                 method: .delete,
-                idempotencyKey: revocationRetry.key(for: connection.id, epoch: session.authorizationGeneration)
+                idempotencyKey: key, calendarReplayOnly: replayOnly
             )
-            revocationRetry.reset()
-            creationRetry.reset()
-            removeConnection(connection.id)
+            guard !Task.isCancelled, isCurrent(session) else { return false }
+            guard response.data.id == id, response.data.revoked else { throw APIClientError.invalidResponse }
+            removeConnection(id)
             return true
+        } catch APIClient.CalendarImportReceiptError.missing {
+            guard isCurrent(session), !Task.isCancelled, replayOnly else { return false }
+            missingRevocations[id] = key
+            issue = AppLocalization.string("Revocation could not be confirmed. Review the connection before revoking it again.")
         } catch {
-            issue = error.localizedDescription
-            return false
+            guard isCurrent(session), !Task.isCancelled else { return false }
+            if case APIClientError.server(404, let payload) = error, !payload.retryable,
+               payload.code == "NOT_FOUND", payload.field == "linkId" {
+                removeConnection(id)
+                return true
+            }
+            issue = AppLocalization.string("Revocation is unconfirmed. Check the status of this connection.")
+            issueConnectionID = id
         }
+        return false
     }
 }

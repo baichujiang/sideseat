@@ -666,6 +666,154 @@ struct HomeScheduleTests {
         await cache.clear()
     }
 
+    @Test("A feed removed or changed during loading cannot keep its old events or pending alerts",
+          arguments: ["replaced", "removed", "added", "same", "lateFailure", "truncated"])
+    @MainActor
+    func subscriptionSnapshotConsistency(_ mode: String) async throws {
+        let now = Date()
+        let start = now.addingTimeInterval(3600), end = now.addingTimeInterval(7200)
+        let oldNear = entry(id: "icsfeed:source:previous", start: start, end: end, categoryID: "source")
+        let next = entry(id: "icsfeed:source:fresh", start: start, end: end, categoryID: "source")
+        let far = entry(id: "icsfeed:source:far", start: start.addingTimeInterval(21 * 86400),
+                        end: end.addingTimeInterval(21 * 86400), categoryID: "source")
+        let personal = entry(id: "regular", start: start, end: end)
+        let range = DateInterval(start: now.addingTimeInterval(-3600), end: end.addingTimeInterval(86400))
+        let primary = NativeHomeSchedule(
+            window: .init(start: range.start.ISO8601Format(), end: range.end.ISO8601Format(), timeZone: "Europe/Berlin"),
+            classBlocks: [], studyEntries: [personal], companionOptions: [],
+            initialCalendarCategories: [.init(id: "source", name: "Course", color: "#117755", presetKey: nil,
+                                              icsSubscriptionUrl: "https://example.test/a")]
+        )
+        let transport = HomeSubscriptionTransport(primary: primary, partial: next, mode: mode)
+        let session = SessionStore(apiClient: APIClient(environment: .homeStartupTest, transport: transport),
+                                   credentialStore: EphemeralCredentialStore(), device: .homeStartupTest)
+        session.installUITestingSession()
+        let user = try #require(session.currentUser?.id)
+        let cache = HomeScheduleCache(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        await cache.save(schedule: primary.mergingSubscriptionEntries([oldNear]), window: range, userID: user,
+                         savedAt: now, upcomingSubscriptions: [far])
+        let store = HomeScheduleStore(cache: cache, reminders: nil)
+        // The current page has no overlap with the original 21 days ahead entry.
+        await store.load(using: session, around: now.addingTimeInterval(-30 * 86400))
+        let current = try #require(store.schedule)
+        let cached = try #require(await cache.load(for: user))
+        let accepts = mode == "same" || mode == "added" || mode == "truncated"
+        if mode == "truncated" { #expect(store.subscriptionIssue?.contains("400") == true) }
+        #expect((store.subscriptionIssue == nil) == (mode == "same"))
+        #expect(Set(current.studyEntries.map(\.id)) == Set(accepts ? [personal.id, next.id] : [personal.id]))
+        #expect(cached.schedule.studyEntries == current.studyEntries)
+        #expect((cached.upcomingSubscriptions ?? []).map(\.id) == (accepts ? [far.id] : []))
+        await cache.clear()
+    }
+
+    @Test("Adding a subscribed calendar after response loss checks the original attempt across sheets",
+          arguments: ["lost", "missing", "removed", "edit", "switch"])
+    @MainActor
+    func categoryCreationAfterLoss(_ mode: String) async throws {
+        let transport = CategoryReceiptTransport(mode: mode)
+        func session() -> SessionStore {
+            let value = SessionStore(apiClient: APIClient(environment: .homeStartupTest, transport: transport),
+                                     credentialStore: EphemeralCredentialStore(), device: .homeStartupTest)
+            value.installUITestingSession()
+            return value
+        }
+        let first = session()
+        func submit(_ store: CalendarCategoryStore, _ account: SessionStore, _ path: String) async -> Bool {
+            await store.create(name: "Winter", color: "#117755", subscriptionURL: "https://example.test/" + path,
+                               using: account)
+        }
+        let original = CalendarCategoryStore()
+        let attempt = await submit(original, first, "one")
+        #expect(!attempt)
+        #expect(original.issue != nil)
+        let reopened = CalendarCategoryStore()
+        let again = await submit(reopened, mode == "switch" ? session() : first, mode == "edit" ? "two" : "one")
+        let sent = await transport.sent
+        try #require(sent.count == 2)
+        let newIntent = mode == "switch" || mode == "edit"
+        #expect((sent[1].key == sent[0].key) == !newIntent)
+        #expect(sent[0].check == false && sent[1].check == !newIntent)
+        #expect(again == (mode != "missing" && mode != "removed"))
+        if mode == "missing" || mode == "removed" {
+            #expect(reopened.issue != nil)
+            let confirmed = await submit(reopened, first, "one")
+            #expect(confirmed)
+            let final = try #require(await transport.sent.last)
+            #expect(final.check == false)
+            #expect((final.key == sent[0].key) == (mode == "missing"))
+        }
+        #expect(reopened.categories.map(\.id) == ["winter"])
+    }
+
+    @Test("A saved category cannot submit again while Home is still refreshing")
+    @MainActor
+    func categoryEditorSubmissionLock() async throws {
+        let transport = CategoryReceiptTransport(mode: "lost")
+        let session = SessionStore(apiClient: APIClient(environment: .homeStartupTest, transport: transport),
+                                   credentialStore: EphemeralCredentialStore(), device: .homeStartupTest)
+        session.installUITestingSession()
+        let store = CalendarCategoryStore()
+        let submission = CalendarCategorySubmission()
+        submission.bind(using: session)
+        @MainActor func create() async -> Bool {
+            await store.create(name: "Winter", color: "#117755", subscriptionURL: nil, using: session)
+        }
+        let failed = await submission.submit(using: session, mutation: create, refresh: {})
+        #expect(!failed && !submission.isSubmitting)
+        let saved = await submission.submit(using: session, mutation: create, refresh: {
+            #expect(!store.isMutating)
+            #expect(submission.isSubmitting)
+            let repeated = await submission.submit(using: session, mutation: create, refresh: {})
+            #expect(!repeated)
+        })
+        #expect(saved)
+        let duringDismissal = await submission.submit(using: session, mutation: create, refresh: {})
+        #expect(!duringDismissal)
+        let calls = await transport.sent
+        #expect(calls.map(\.check) == [false, true])
+        #expect(Set(calls.map(\.key)).count == 1)
+    }
+
+    @Test("Retiring a busy feed frees all 48 slots for other sources before and after the ICS response",
+          arguments: ["earlyBudget", "lateBudget"])
+    @MainActor
+    func retainedSubscriptionAfterFeedRemoval(_ mode: String) async throws {
+        let now = Date()
+        let far = now.addingTimeInterval(90 * 86400)
+        let feedA = NativeHomeCalendarCategory(id: "source", name: "A", color: "#117755", presetKey: nil,
+                                              icsSubscriptionUrl: "https://example.test/a")
+        let feedB = NativeHomeCalendarCategory(id: "other", name: "B", color: "#117755", presetKey: nil,
+                                              icsSubscriptionUrl: "https://example.test/other")
+        let previous = NativeHomeSchedule(
+            window: .init(start: now.addingTimeInterval(-86400).ISO8601Format(),
+                          end: now.addingTimeInterval(48 * 86400).ISO8601Format(), timeZone: "Europe/Berlin"),
+            classBlocks: [], studyEntries: [], companionOptions: [], initialCalendarCategories: [feedA, feedB]
+        )
+        let busy = (1...48).map { hour in
+            let start = now.addingTimeInterval(Double(hour) * 3600)
+            return entry(id: "icsfeed:source:\(hour)", start: start, end: start.addingTimeInterval(900), categoryID: "source")
+        }
+        let later = entry(id: "icsfeed:other:later", start: now.addingTimeInterval(72 * 3600),
+                          end: now.addingTimeInterval(73 * 3600), categoryID: "other")
+        let transport = HomeSubscriptionTransport(primary: previous, partial: nil, mode: mode)
+        let session = SessionStore(apiClient: APIClient(environment: .homeStartupTest, transport: transport),
+                                   credentialStore: EphemeralCredentialStore(), device: .homeStartupTest)
+        session.installUITestingSession()
+        let owner = try #require(session.currentUser?.id)
+        let cache = HomeScheduleCache(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        await cache.save(schedule: previous.mergingSubscriptionEntries(busy + [later]),
+                         window: DateInterval(start: now, duration: 45 * 86400), userID: owner, savedAt: now)
+        let recorder = HomeReminderRecorder()
+        let store = HomeScheduleStore(cache: cache, reminders: recorder)
+        await store.load(using: session, around: far)
+        await store.reminderRefresh?.value
+        let saved = try #require(await cache.load(for: owner))
+        #expect(saved.upcomingSubscriptions == [later])
+        #expect(saved.schedule.studyEntries.isEmpty)
+        #expect(recorder.titles == [later.id])
+        await cache.clear()
+    }
+
     @Test("An upcoming subscription survives a distant page, relaunch and failed return refresh")
     @MainActor
     func subscriptionRecoveryAcrossPages() async throws {
@@ -1290,14 +1438,46 @@ private actor HomeReminderTransport: APITransport {
     }
 }
 
+private actor CategoryReceiptTransport: APITransport {
+    let mode: String
+    private(set) var sent: [(key: String, check: Bool)] = []
+    init(mode: String) { self.mode = mode }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let url = request.url, url.path == "/api/v1/calendar/categories" else { throw URLError(.badURL) }
+        let category = ##"{"id":"winter","name":"Winter","color":"#117755","sortOrder":1}"##
+        var data = #"{"data":{"categories":[\#(category)]}}"#
+        var status = 200
+        if request.httpMethod == "POST" {
+            guard let key = request.value(forHTTPHeaderField: "Idempotency-Key") else { throw URLError(.badURL) }
+            let check = request.value(forHTTPHeaderField: "Idempotency-Replay-Only") == "true"
+            sent.append((key, check))
+            if sent.count == 1 { throw URLError(.networkConnectionLost) }
+            if check && (mode == "missing" || mode == "removed") {
+                let field = mode == "missing" ? "Idempotency-Key" : "categoryId"
+                status = 404
+                data = #"{"error":{"code":"NOT_FOUND","message":"Missing","field":"\#(field)","retryable":false}}"#
+            } else {
+                status = 201
+                data = #"{"data":\#(category)}"#
+            }
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        return (Data(data.utf8), response)
+    }
+}
+
 private actor HomeSubscriptionTransport: APITransport {
     private var primary: NativeHomeSchedule
     let partial: NativeHomeStudyEntry?
+    let mode: String?
     private var recovered = false
 
-    init(primary: NativeHomeSchedule, partial: NativeHomeStudyEntry?) {
+    init(primary: NativeHomeSchedule, partial: NativeHomeStudyEntry?, mode: String? = nil) {
         self.primary = primary
         self.partial = partial
+        self.mode = mode
     }
 
     func recover() { recovered = true }
@@ -1313,7 +1493,30 @@ private actor HomeSubscriptionTransport: APITransport {
         case "/api/v1/home/schedule":
             data = try JSONEncoder().encode(primary)
         case "/api/v1/home/schedule/ics-subscriptions":
-            if recovered {
+            if mode == "earlyBudget" || mode == "lateBudget" {
+                let sources = primary.initialCalendarCategories.compactMap { category -> NativeHomeSubscriptionSchedule.Source? in
+                    guard let url = category.subscriptionURL, mode == "lateBudget" || category.id == "other" else { return nil }
+                    return .init(id: category.id, icsSubscriptionUrl: url)
+                }
+                let encoded = try JSONEncoder().encode(sources)
+                data = Data(#"{"studyEntries":[],"sources":"#.utf8) + encoded + Data("}".utf8)
+                primary = NativeHomeSchedule(
+                    window: primary.window, classBlocks: [], studyEntries: [], companionOptions: [],
+                    initialCalendarCategories: primary.initialCalendarCategories.filter { $0.id == "other" }
+                )
+            } else if let mode, let partial {
+                var feeds: [NativeHomeSubscriptionSchedule.Source] = []
+                if mode != "removed" {
+                    let path = mode == "replaced" || mode == "lateFailure" ? "b" : "a"
+                    feeds.append(.init(id: "source", icsSubscriptionUrl: "https://example.test/\(path)"))
+                }
+                if mode == "added" { feeds.append(.init(id: "other", icsSubscriptionUrl: "https://example.test/other")) }
+                data = try JSONEncoder().encode(NativeHomeSubscriptionSchedule(
+                    studyEntries: [partial], failedCategoryIds: mode == "lateFailure" ? ["source"] : [],
+                    sources: feeds, sourceChangeDetected: mode == "removed",
+                    truncatedCategoryIds: mode == "truncated" ? ["source"] : nil
+                ))
+            } else if recovered {
                 data = Data(#"{"studyEntries":[]}"#.utf8)
             } else if let partial {
                 let entries = try JSONEncoder().encode([partial])

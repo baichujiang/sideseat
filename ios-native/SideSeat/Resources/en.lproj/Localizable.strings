@@ -676,6 +676,8 @@
 "Buddy post unavailable" = "Buddy post unavailable";
 "Bug" = "Bug";
 "Calendar subscriptions could not be refreshed." = "Calendar subscriptions could not be refreshed.";
+"Updating calendar…" = "Updating calendar…";
+"Some subscriptions have more than 400 events. Open the original calendar to see all events." = "Some subscriptions have more than 400 events. Open the original calendar to see all events.";
 "Cancel activity" = "Cancel activity";
 "Cancel signup" = "Cancel signup";
 "Check your inbox, then choose a new password." = "Check your inbox, then choose a new password.";
@@ -3414,6 +3416,10 @@
 "Remove recipient" = "Remove recipient";
 "Allowed · sync pending" = "Allowed · sync pending";
 "Checking permission…" = "Checking permission…";
+"Save could not be confirmed. Tap Save again without changes to check." = "Save could not be confirmed. Tap Save again without changes to check.";
+"No receipt found. Check your calendars before tapping Save again to create this calendar." = "No receipt found. Check your calendars before tapping Save again to create this calendar.";
+"This calendar was removed after it was created." = "This calendar was removed after it was created.";
+"A calendar subscription changed. Pull to refresh." = "A calendar subscription changed. Pull to refresh.";
 "To get reminders, open Settings → Notifications → SideSeat and turn on Allow Notifications." = "To get reminders, open Settings → Notifications → SideSeat and turn on Allow Notifications.";
 "To get reminders, open Settings → Apps → SideSeat → Notifications and turn on Allow Notifications." = "To get reminders, open Settings → Apps → SideSeat → Notifications and turn on Allow Notifications.";
 "Photo preview" = "Photo preview";
@@ -3469,3 +3475,12 @@
 "No receipt was found. Check your calendar before repeating this change." = "No receipt was found. Check your calendar before repeating this change.";
 "Check your calendar before trying again." = "Check your calendar before trying again.";
 "A selected contact is no longer available. Review your companions before saving." = "A selected contact is no longer available. Review your companions before saving.";
+"You have 5 active links. Revoke one before adding another." = "You have 5 active links. Revoke one before adding another.";
+"No receipt was found. Review active connections before creating another link." = "No receipt was found. Review active connections before creating another link.";
+"This calendar link has been revoked. Refresh your connections." = "This calendar link has been revoked. Refresh your connections.";
+"The link may already exist. Check its status to recover it without creating another." = "The link may already exist. Check its status to recover it without creating another.";
+"Revocation could not be confirmed. Review the connection before revoking it again." = "Revocation could not be confirmed. Review the connection before revoking it again.";
+"Revocation is unconfirmed. Check the status of this connection." = "Revocation is unconfirmed. Check the status of this connection.";
+"Created %@" = "Created %@";
+"I checked my connections. Create link" = "I checked my connections. Create link";
+"Apple Calendar could not open. Copy the private link to add it manually." = "Apple Calendar could not open. Copy the private link to add it manually.";
