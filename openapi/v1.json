@@ -921,12 +921,20 @@
     "/api/v1/me/avatar": {
       "post": {
         "operationId": "uploadCurrentProfileAvatar",
+        "description": "Retry identical image bytes with the original Idempotency-Key. A replay returns the current profile if the uploaded avatar is still selected. A replacement during upload or before replay returns 409 STATE_CONFLICT. Refresh the profile before choosing another avatar.",
         "security": [
           {
             "bearerAuth": []
           }
         ],
         "parameters": [
+          {
+            "name": "Idempotency-Replay-Only",
+            "in": "header",
+            "required": false,
+            "description": "Check the same file and key without a new upload. Missing or expired receipts return 404 with error.field Idempotency-Key.",
+            "schema": { "type": "string", "enum": ["true"] }
+          },
           {
             "name": "Idempotency-Key",
             "in": "header",
@@ -992,6 +1000,9 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
             "$ref": "#/components/responses/Error"
           },
           "409": {

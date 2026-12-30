@@ -45,6 +45,19 @@ export function idempotencyRecordId(scope: string, actorId: string, key: string)
   return sha256(`${scope}\0${actorId}\0${key}`);
 }
 
+/** A read-only recovery must never acquire a claim, even at the expiry boundary. */
+export async function lookupReceipt(
+  db: Pick<PrismaClient, "apiIdempotencyRecord">, id: string, requestHash: string,
+): Promise<Exclude<IdempotencyClaim, { kind: "owner" }> | { kind: "not_found" }> {
+  const record = await db.apiIdempotencyRecord.findUnique({
+    where: { id }, select: { expiresAt: true, requestHash: true, responseStatus: true, responseBody: true },
+  });
+  if (!record || record.expiresAt <= new Date()) return { kind: "not_found" };
+  if (record.requestHash !== requestHash) return { kind: "conflict" };
+  if (record.responseStatus === null || record.responseBody === null) return { kind: "in_progress" };
+  return { kind: "replay", status: record.responseStatus, body: record.responseBody };
+}
+
 export async function claimIdempotency(
   db: IdempotencyDb,
   options: {

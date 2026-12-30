@@ -9,6 +9,8 @@ import {
   claimIdempotency,
   completeIdempotency,
   hashIdempotencyRequest,
+  idempotencyRecordId,
+  lookupReceipt,
   readIdempotencyKey,
 } from "@/lib/api/v1/idempotency";
 import {
@@ -16,7 +18,7 @@ import {
   rateLimitHeaders,
   rateLimitSubject,
 } from "@/lib/api/v1/rate-limit";
-import { currentProfileDto } from "@/lib/api/v1/profile-service";
+import { currentProfileDto, loadNativeCurrentProfile } from "@/lib/api/v1/profile-service";
 import {
   isTrustedUserAvatarBlobUrl,
   userCustomAvatarBlobPrefix,
@@ -38,13 +40,28 @@ function localeFromRequest(request: Request): "en" | "zh-CN" {
   return language.startsWith("zh") ? "zh-CN" : "en";
 }
 
+class AvatarChanged extends Error {}
+
+// Provider and ORM messages can include the image URL or the upload payload.
+function uploadErrorKind(cause: unknown) {
+  return cause instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,62}Error$/.test(cause.name)
+    ? cause.name : "UnknownError";
+}
+
+function receiptAvatarUrl(body: Prisma.JsonValue) {
+  // Both the original profile snapshot and the compact receipt carry this URL.
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const avatar = body.avatar;
+  if (!avatar || typeof avatar !== "object" || Array.isArray(avatar)) return null;
+  return typeof avatar.url === "string" ? avatar.url : null;
+}
+
 function avatarMutationResponse(
   request: Request,
   result:
     | { kind: "updated"; status: number; body: Prisma.InputJsonValue; oldAvatarUrl: string | null; nextAvatarUrl: string }
     | { kind: "conflict" }
-    | { kind: "in_progress" }
-    | { kind: "replay"; status: number; body: Prisma.JsonValue },
+    | { kind: "in_progress" },
 ) {
   switch (result.kind) {
     case "updated":
@@ -63,12 +80,6 @@ function avatarMutationResponse(
         retryable: true,
         headers: { "Retry-After": "1" },
       });
-    case "replay":
-      return v1Success(result.body, {
-        request,
-        status: result.status,
-        headers: { "Idempotency-Replayed": "true" },
-      });
   }
 }
 
@@ -77,6 +88,13 @@ export async function POST(request: Request) {
   if (!auth.ok) return auth.response;
 
   const key = readIdempotencyKey(request);
+  const replayOnly = request.headers.get("Idempotency-Replay-Only");
+  if (replayOnly !== null && replayOnly !== "true") {
+    return v1Error(request, {
+      code: "INVALID_REQUEST", field: "Idempotency-Replay-Only", status: 422,
+      message: "Only true is valid for Idempotency-Replay-Only.",
+    });
+  }
   if (!key) {
     return v1Error(request, {
       code: "IDEMPOTENCY_KEY_REQUIRED",
@@ -116,27 +134,25 @@ export async function POST(request: Request) {
 
     const image = await validateNativeImageFile(file);
     const locale = localeFromRequest(request);
+    const scope = "native-profile-avatar-upload";
+    const requestHash = hashIdempotencyRequest({
+      contentType: image.contentType,
+      width: image.width,
+      height: image.height,
+      byteSize: image.bytes.byteLength,
+      bytes: image.bytes.toString("base64"),
+    });
     let uploadedAvatarUrl: string | undefined;
-    const result = await prisma.$transaction(async (tx) => {
+    const write = () => prisma.$transaction(async (tx) => {
       await tx.apiIdempotencyRecord.deleteMany({ where: { expiresAt: { lt: new Date() } } });
-      const claim = await claimIdempotency(tx, {
-        scope: "native-profile-avatar-upload",
-        actorId: auth.user.id,
-        key,
-        requestHash: hashIdempotencyRequest({
-          contentType: image.contentType,
-          width: image.width,
-          height: image.height,
-          byteSize: image.bytes.byteLength,
-          bytes: image.bytes.toString("base64"),
-        }),
-      });
+      const claim = await claimIdempotency(tx, { scope, actorId: auth.user.id, key, requestHash });
       if (claim.kind !== "owner") return claim;
 
       const oldProfile = await tx.user.findUnique({
         where: { id: auth.user.id },
         select: { avatarUrl: true },
       });
+      if (!oldProfile) throw new AvatarChanged();
       const uploaded = await uploadNativeImage({
         userId: auth.user.id,
         image,
@@ -146,7 +162,9 @@ export async function POST(request: Request) {
       uploadedAvatarUrl = uploaded.url;
 
       const profile = await tx.user.update({
-        where: { id: auth.user.id },
+        // A preset or another upload may have won while the file was in flight.
+        // Refuse to overwrite it and use the same rollback cleanup as a failed write.
+        where: { id: auth.user.id, avatarUrl: oldProfile.avatarUrl },
         data: { avatarUrl: uploaded.url },
         include: {
           lifePhotos: {
@@ -158,22 +176,29 @@ export async function POST(request: Request) {
             select: { tag: true, proficiency: true },
           },
         },
+      }).catch((error: unknown) => {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+          throw new AvatarChanged();
+        }
+        throw error;
       });
       const blockedCount = await tx.block.count({ where: { blockerId: auth.user.id } });
-      await queueMediaDeletion(tx, [oldProfile?.avatarUrl]);
+      const oldAvatarUrl = oldProfile.avatarUrl && isTrustedUserAvatarBlobUrl(auth.user.id, oldProfile.avatarUrl)
+        ? oldProfile.avatarUrl : null;
+      if (oldAvatarUrl) await queueMediaDeletion(tx, [oldAvatarUrl]);
       const body = {
         avatar: uploaded,
         profile: currentProfileDto(profile, { blockedCount, locale }),
       } satisfies Prisma.InputJsonObject;
       await completeIdempotency(tx, claim, {
         status: 201,
-        body,
+        body: { avatar: uploaded },
       });
       return {
         kind: "updated",
         status: 201,
         body,
-        oldAvatarUrl: oldProfile?.avatarUrl ?? null,
+        oldAvatarUrl,
         nextAvatarUrl: uploaded.url,
       } as const;
     }).catch(async (cause) => {
@@ -184,24 +209,53 @@ export async function POST(request: Request) {
           await processMediaDeletionJobs({ urls: [uploadedAvatarUrl] });
         } catch (cleanupCause) {
           console.error("Failed avatar upload cleanup remains unconfirmed", {
-            error: cleanupCause instanceof Error ? cleanupCause.name : "UnknownError",
+            error: uploadErrorKind(cleanupCause),
           });
         }
       }
       throw cause;
     });
 
+    const result = replayOnly
+      ? await lookupReceipt(prisma, idempotencyRecordId(scope, auth.user.id, key), requestHash)
+      : await write();
+    if (result.kind === "not_found") {
+      return v1Error(request, {
+        code: "NOT_FOUND", field: "Idempotency-Key", status: 404, message: "Avatar upload receipt not found.",
+      });
+    }
+    if (result.kind === "replay") {
+      const url = receiptAvatarUrl(result.body);
+      if (!url || !isTrustedUserAvatarBlobUrl(auth.user.id, url)) throw new AvatarChanged();
+      const profile = await loadNativeCurrentProfile({ user: auth.user, locale });
+      if (!profile || profile.avatarUrl !== url) throw new AvatarChanged();
+      // The exact validated bytes were matched by the claim. Never replay a
+      // stored copy of profile details, even for receipts from older clients.
+      const avatar = { url, contentType: image.contentType, width: image.width, height: image.height, byteSize: image.bytes.byteLength };
+      return v1Success({ avatar, profile }, {
+        request, status: result.status, headers: { "Idempotency-Replayed": "true" },
+      });
+    }
     const response = avatarMutationResponse(request, result);
     if (
       result.kind === "updated" &&
       result.oldAvatarUrl &&
-      result.oldAvatarUrl !== result.nextAvatarUrl &&
-      isTrustedUserAvatarBlobUrl(auth.user.id, result.oldAvatarUrl)
+      result.oldAvatarUrl !== result.nextAvatarUrl
     ) {
-      await processMediaDeletionJobs({ urls: [result.oldAvatarUrl] });
+      try {
+        await processMediaDeletionJobs({ urls: [result.oldAvatarUrl] });
+      } catch {
+        // The committed job will retry. Its delivery cannot undo this upload.
+        console.error("Avatar saved. Deferred cleanup remains queued.");
+      }
     }
     return response;
   } catch (cause) {
+    if (cause instanceof AvatarChanged) {
+      return v1Error(request, {
+        code: "STATE_CONFLICT", message: "Your avatar changed. Refresh your profile before saving again.", status: 409,
+      });
+    }
     if (cause instanceof MediaUploadRateLimitError) return v1Error(request, { code: "RATE_LIMITED", message: cause.message, status: 429, retryable: true, headers: cause.headers });
     if (cause instanceof MediaStorageUnavailableError) return v1Error(request, { code: "INTERNAL_ERROR", message: cause.message, status: 503, retryable: true });
     if (cause instanceof NativeImageUploadError) {
@@ -212,7 +266,7 @@ export async function POST(request: Request) {
         field: cause.field,
       });
     }
-    console.error("POST /api/v1/me/avatar", cause);
+    console.error("POST /api/v1/me/avatar", { error: uploadErrorKind(cause) });
     return v1Error(request, {
       code: "INTERNAL_ERROR",
       message: "The profile photo could not be uploaded.",

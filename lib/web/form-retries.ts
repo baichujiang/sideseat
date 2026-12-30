@@ -3,6 +3,10 @@
 export class FormRetries {
   private readonly attempts = new Map<string, { startedAt: number; key: string }>();
 
+  known(signature: string): boolean {
+    return this.attempts.has(signature);
+  }
+
   key(signature: string, now = Date.now()): string | null {
     const previous = this.attempts.get(signature);
     // The server can reclaim a key after 24 hours. Never silently send a
@@ -11,6 +15,10 @@ export class FormRetries {
     const key = crypto.randomUUID();
     this.attempts.set(signature, { startedAt: now, key });
     return key;
+  }
+
+  forget(signature: string) {
+    this.attempts.delete(signature);
   }
 
   clear() {

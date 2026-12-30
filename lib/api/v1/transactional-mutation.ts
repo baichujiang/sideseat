@@ -2,21 +2,9 @@ import "server-only";
 
 import type { Prisma } from "@prisma/client";
 import { v1Error, v1Success } from "@/lib/api/v1/http";
-import { hashIdempotencyRequest, idempotencyRecordId, readIdempotencyKey } from "@/lib/api/v1/idempotency";
-import { runV1Mutation, type V1MutationResult } from "@/lib/api/v1/mutation";
+import { hashIdempotencyRequest, idempotencyRecordId, lookupReceipt, readIdempotencyKey } from "@/lib/api/v1/idempotency";
+import { runV1Mutation } from "@/lib/api/v1/mutation";
 import { prisma } from "@/lib/db/prisma";
-
-// Unlike a retry, an explicit receipt lookup may never acquire a new claim.
-// In particular, keep the expired record untouched and skip cleanup hooks.
-async function lookupReceipt(id: string, requestHash: string): Promise<Exclude<V1MutationResult<never>, { kind: "completed" }>> {
-  const record = await prisma.apiIdempotencyRecord.findUnique({
-    where: { id }, select: { expiresAt: true, requestHash: true, responseStatus: true, responseBody: true },
-  });
-  if (!record || record.expiresAt <= new Date()) return { kind: "not_found" };
-  if (record.requestHash !== requestHash) return { kind: "conflict" };
-  if (record.responseStatus === null || record.responseBody === null) return { kind: "in_progress" };
-  return { kind: "replay", status: record.responseStatus, body: record.responseBody };
-}
 
 /** A local write and its receipt commit together. Only the original writer
  * runs post-commit work, after the database transaction has finished. */
@@ -54,7 +42,7 @@ export async function runTransactionalV1Mutation<T extends Prisma.InputJsonValue
   }
   const requestHash = hashIdempotencyRequest(options.requestBody);
   const result = options.replayOnly
-    ? await lookupReceipt(idempotencyRecordId(options.scope, options.actorId, key), requestHash)
+    ? await lookupReceipt(prisma, idempotencyRecordId(options.scope, options.actorId, key), requestHash)
     : await runV1Mutation({
       actorId: options.actorId, scope: options.scope, key, requestHash,
       projectReceipt: options.projectReceipt,

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { StudentVerificationStatus } from "@prisma/client";
 import {
   ArrowRight,
@@ -25,9 +25,10 @@ import { useAuthLanguage } from "./auth-language";
 import { RecoveryEmail } from "./recovery-email";
 import { PasswordField } from "./password-field";
 import { WebPushSettings } from "./web-push-settings";
-import { AccountLogout } from "./web-shell";
+import { AccountLogout, useWebUser } from "./web-shell";
 import { LocaleProvider } from "@/components/i18n/locale-provider";
 import { apiFetch } from "@/lib/auth/api-fetch";
+import { closeStaleWorkspace } from "@/lib/auth/workspace-change";
 import {
   LANGUAGE_TAG_OPTIONS,
   LANGUAGE_PROFICIENCY_OPTIONS,
@@ -717,43 +718,147 @@ function Feedback() {
     </>
   );
 }
+type AvatarCheck = { owner: string; signature: string; missingReceipt: boolean };
 function ProfileForm({
   profile,
   saved,
+  avatarRetries,
+  avatarCheck,
+  setAvatarCheck,
+  updateAvatar,
 }: {
   profile: Profile;
   saved: () => void;
+  avatarRetries: FormRetries;
+  avatarCheck?: AvatarCheck;
+  setAvatarCheck: (check?: AvatarCheck) => void;
+  updateAvatar: (owner: string, url: string | null) => void;
 }) {
   const router = useRouter();
+  const user = useWebUser();
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState(""),
     [languages, setLanguages] = useState(false);
   const file = useRef<HTMLInputElement>(null);
-  async function upload(selected: File) {
-    setBusy(true);
-    setError("");
+  const pending = useRef<AbortController | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [avatarStatus, setAvatarStatus] = useState<{ error?: string; saved?: boolean; resend?: string }>({});
+  useLayoutEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
+  }, [profile.id, user.webSessionId]);
+
+  async function checkAvatar(check: AvatarCheck, signal: AbortSignal) {
+    setAvatarCheck(check);
     try {
+      // The visible profile may predate the other device's change. Only a
+      // successful read begun after this receipt can authorize a new choice.
+      const current = await webRequest<Profile>("/api/v1/me", "GET", undefined, signal);
+      if (signal.aborted) return;
+      if (!current?.id || (current.avatarUrl !== null && typeof current.avatarUrl !== "string")) return;
+      if (current.id !== check.owner) return closeStaleWorkspace();
+      updateAvatar(profile.id, current.avatarUrl);
+      router.refresh();
+      if (!check.missingReceipt) avatarRetries.forget(check.signature);
+      setAvatarCheck();
+      setAvatarStatus({ error: check.missingReceipt
+        ? "未找到头像上传回执。请核对当前头像，如需上传请重新选择图片。"
+        : "头像已更改，本次未覆盖。请核对当前头像，如需更换请重新选择图片。",
+        resend: check.missingReceipt ? check.signature : undefined });
+    } catch (cause) {
+      if (signal.aborted) return;
+      if (cause instanceof WebApiError && cause.status === 401) closeStaleWorkspace();
+    }
+  }
+
+  async function upload(selected?: File) {
+    if (busy || pending.current || (!selected && !avatarCheck)) return;
+    if (user.id !== profile.id || !user.webSessionId) return closeStaleWorkspace();
+    setAvatarStatus({});
+    setNotice("");
+    setError("");
+    if (selected && (!selected.size || selected.size > 2 * 1024 * 1024)) {
+      setAvatarStatus({ error: "请选择不超过 2 MB 的 JPG、PNG 或 WebP 图片。" });
+      return;
+    }
+    const request = new AbortController();
+    pending.current = request;
+    setUploading(true);
+    try {
+      if (avatarCheck) {
+        await checkAvatar(avatarCheck, request.signal);
+        return;
+      }
+      if (!selected) return;
+      // Different photos often share a filename and size. Retain only the
+      // digest and request key, never the selected photo, between retries.
+      const digest = await crypto.subtle.digest("SHA-256", await selected.arrayBuffer());
+      if (request.signal.aborted) return;
+      const signature = profile.id + ":" + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      // A lookup can miss an upload still committing. An explicit reselection
+      // after checking the profile may write once, with the original key/TTL.
+      const known = avatarRetries.known(signature);
+      const replayOnly = known && avatarStatus.resend !== signature;
+      const key = avatarRetries.key(signature);
+      if (!key) {
+        saved();
+        setAvatarStatus({ error: "重试期限已过。请刷新页面，核对当前头像后再选择图片。" });
+        return;
+      }
       const form = new FormData();
       form.set("file", selected);
       const response = await apiFetch("/api/v1/me/avatar", {
         method: "POST",
         headers: {
-          "Idempotency-Key": crypto.randomUUID(),
+          "Idempotency-Key": key,
+          ...(replayOnly ? { "Idempotency-Replay-Only": "true" } : {}),
+          "X-SideSeat-Page-Session": user.webSessionId,
           "Accept-Language": "zh-CN",
         },
+        signal: request.signal,
         body: form,
       });
+      if (request.signal.aborted) return;
+      if (response.status === 401) {
+        // The workspace check unmounts the form. Finish receiving this
+        // response before its abort handler runs, even for an empty 401.
+        await response.arrayBuffer().catch(() => undefined);
+        if (request.signal.aborted) return;
+        closeStaleWorkspace();
+        setAvatarStatus({ error: "暂时无法确认登录状态，请核对账号后重试。" });
+        return;
+      }
       const data = await response.json();
-      if (!response.ok)
-        throw new Error(data.error?.message ?? "头像上传失败。");
-      saved();
+      if (request.signal.aborted) return;
+      const missingReceipt = replayOnly && response.status === 404 && data.error?.code === "NOT_FOUND"
+        && data.error.retryable === false && data.error.field === "Idempotency-Key";
+      if (missingReceipt || (response.status === 409 && data.error?.code === "STATE_CONFLICT")) {
+        await checkAvatar({ owner: profile.id, signature, missingReceipt }, request.signal);
+        return;
+      }
+      if (!response.ok || data.data?.profile?.id !== profile.id ||
+          typeof data.data?.avatar?.url !== "string" || !data.data.avatar.url || data.data.avatar.url !== data.data.profile.avatarUrl) {
+        // A rejected file says nothing about an earlier, uncertain upload.
+        const rejected = response.status === 422 && data.error?.code === "INVALID_REQUEST";
+        if (!known && rejected) avatarRetries.forget(signature);
+        setAvatarStatus({ error: response.status === 422 ? "请选择有效的 JPG、PNG 或 WebP 图片。"
+          : response.status === 429 ? "上传次数过多，请稍后重试。"
+          : "未收到头像更新确认，请重新选择同一张图片重试。",
+          resend: rejected && avatarStatus.resend === signature ? signature : undefined });
+        return;
+      }
+      avatarRetries.forget(signature);
+      updateAvatar(profile.id, data.data.avatar.url);
       router.refresh();
-      setNotice("头像已更新。");
-    } catch (cause) {
-      setError(messageOf(cause));
+      setAvatarStatus({ saved: true });
+    } catch {
+      if (!request.signal.aborted) setAvatarStatus({ error: "未收到头像更新确认，请重新选择同一张图片重试。" });
     } finally {
-      setBusy(false);
+      if (pending.current === request) {
+        pending.current = null;
+        setUploading(false);
+      }
     }
   }
   return (
@@ -770,29 +875,37 @@ function ProfileForm({
         </div>
         <button
           className="sw-button sw-small"
-          disabled={busy}
+          disabled={busy || uploading || !!avatarCheck}
           onClick={() => file.current?.click()}
         >
           <ImagePlus size={14} />
-          更换头像
+          {uploading ? (avatarCheck ? "核对中…" : "上传中…") : "更换头像"}
         </button>
         <input
           ref={file}
           type="file"
           hidden
           accept="image/jpeg,image/png,image/webp"
+          disabled={busy || uploading || !!avatarCheck}
           onChange={(event) => {
             if (event.target.files?.[0]) void upload(event.target.files[0]);
             event.target.value = "";
           }}
         />
       </div>
+      <ErrorNotice message={avatarCheck && !uploading ? "暂时无法刷新当前头像。请重新核对后再选择图片。" : avatarStatus.error}
+        retry={avatarCheck && !busy && !uploading ? () => void upload() : undefined}
+        retryLabel="重新核对头像" />
+      {avatarStatus.saved && <p className="sw-save-status" role="status">头像已更新。</p>}
       <form
         onSubmit={async (event) => {
           event.preventDefault();
+          if (busy || pending.current) return;
           const form = new FormData(event.currentTarget);
           setBusy(true);
           setError("");
+          setNotice("");
+          setAvatarStatus({});
           try {
             await webRequest("/api/v1/me/profile", "PATCH", {
               nickname: form.get("nickname"),
@@ -912,7 +1025,7 @@ function ProfileForm({
           </p>
         ) : null}
         <div className="sw-form-actions">
-          <button className="sw-button sw-primary" disabled={busy}>
+          <button className="sw-button sw-primary" disabled={busy || uploading}>
             {busy ? "保存中…" : "保存资料"}
             <Check size={15} />
           </button>
@@ -931,6 +1044,9 @@ function ProfileForm({
 export function MePage({ language }: { language: Language }) {
   const { t } = useAuthLanguage(language);
   const profile = useWebResource<Profile>("/api/v1/me");
+  // Keep uncertain uploads across settings tabs only within this workspace.
+  const [avatarRetries] = useState(() => new FormRetries());
+  const [avatarCheck, setAvatarCheck] = useState<AvatarCheck>();
   const section = useSearchParams().get("section");
   const [tab, setTab] = useState(section === "recovery" ? "account" : "profile");
   useEffect(() => {
@@ -1002,6 +1118,13 @@ export function MePage({ language }: { language: Language }) {
                 key={profile.data.id}
                 profile={profile.data}
                 saved={profile.reload}
+                avatarRetries={avatarRetries}
+                avatarCheck={avatarCheck?.owner === profile.data.id ? avatarCheck : undefined}
+                setAvatarCheck={setAvatarCheck}
+                updateAvatar={(owner, avatarUrl) => {
+                  profile.setData(current => current?.id === owner ? { ...current, avatarUrl } : current);
+                  profile.reload();
+                }}
               />
             ) : tab === "courses" ? (
               <Courses />

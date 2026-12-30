@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import * as crypto from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { inspect } from "node:util";
 import vm from "node:vm";
 import ts from "typescript";
 import { currentUserV1 } from "../../lib/api/v1/user-dto";
@@ -18,7 +19,7 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const oldURL = "https://qa-unit.public.blob.vercel-storage.com/avatars/custom/owner_test/old.png";
 const unrelatedURL = "https://qa-unit.public.blob.vercel-storage.com/avatars/custom/unrelated/keep.png";
 const digest = (value: string) => crypto.createHash("sha256").update(value).digest("hex");
-type Mode = "rollback" | "commit-uncertain" | "delete-fails" | "queue-fails" | "success" | "replay" | "provider-ambiguous" | "profile-read-fails";
+type Mode = "rollback" | "commit-uncertain" | "delete-fails" | "queue-fails" | "success" | "replay" | "provider-ambiguous" | "profile-read-fails" | "cleanup-read-fails";
 type Job = { id: string; url: string; store: string; attempts: number; availableAt: Date; lastError: string | null };
 type Snapshot = { avatar: string; jobs: Job[] };
 type RelationSelection = { orderBy?: Record<string, "asc" | "desc">; select?: Record<string, boolean> };
@@ -32,7 +33,7 @@ function scenario(mode: Mode) {
     avatar: oldURL, jobs: [] as Job[], objects: new Set([oldURL, unrelatedURL]),
     put: [] as string[], deleted: [] as string[], outsideQueue: [] as string[][],
     scopedQueries: [] as string[][], logs: [] as unknown[][], completeCalls: 0,
-    originalError: Object.assign(new Error("injected transaction outcome"), { name: "OriginalTransactionError" }),
+    originalError: Object.assign(new Error("injected transaction outcome for " + oldURL), { name: "OriginalTransactionError" }),
     cleanupError: Object.assign(new Error("injected cleanup unavailable"), { name: "CleanupUnavailable" }),
   };
 
@@ -141,6 +142,7 @@ function scenario(mode: Mode) {
           const urls = [...where.url.in];
           state.scopedQueries.push(urls);
           assert.ok(urls.every(url => url === oldURL || state.put.includes(url)));
+          if (mode === "cleanup-read-fails") throw new Error("Cannot read job for " + urls[0] + " after saving " + state.avatar);
           return snapshot.jobs.filter(job => urls.includes(job.url) && job.availableAt <= where.availableAt.lte).slice(0, take);
         },
         deleteMany: async ({ where }: { where: { id: string } }) => {
@@ -260,7 +262,9 @@ function scenario(mode: Mode) {
 }
 
 function originalErrorRetained(state: ReturnType<typeof scenario>["state"]) {
-  assert.ok(state.logs.some(args => args[0] === "POST /api/v1/me/avatar" && args[1] === state.originalError));
+  assert.ok(state.logs.some(args => args[0] === "POST /api/v1/me/avatar"
+    && (args[1] as { error?: string })?.error === state.originalError.name));
+  assert.doesNotMatch(inspect(state.logs), /https?:\/\//);
   assert.ok(state.objects.has(unrelatedURL), "Unrelated media must remain untouched");
 }
 
@@ -333,6 +337,42 @@ test("successful201 keeps the new avatar and cleans only the old avatar", async 
   assert.equal(state.logs.length, 0);
 });
 
+test("a cleanup lookup failure after commit keeps the 201 response and only the old photo queued", async () => {
+  const { state, run } = scenario("cleanup-read-fails");
+  const response = await run();
+  assert.equal(response.status, 201);
+  const { data } = await response.json();
+  const [newURL] = state.put;
+  assert.equal(data.avatar.url, newURL);
+  assert.equal(data.profile.avatarUrl, newURL);
+  assert.equal(state.avatar, newURL);
+  assert.equal(state.completeCalls, 1);
+  assert.deepEqual(state.scopedQueries, [[oldURL]]);
+  assert.deepEqual(state.jobs.map(job => job.url), [oldURL]);
+  assert.deepEqual(state.outsideQueue, []);
+  assert.deepEqual(state.deleted, []);
+  assert.deepEqual(state.objects, new Set([oldURL, unrelatedURL, newURL]));
+  assert.ok(state.logs.length);
+  assert.doesNotMatch(inspect(state.logs), /https?:\/\//);
+});
+
+test("replacing a URL owned by another user never queues that user's photo", async () => {
+  const { state, run } = scenario("success");
+  state.avatar = unrelatedURL;
+  const response = await run();
+  assert.equal(response.status, 201);
+  const { data } = await response.json();
+  assert.equal(data.profile.avatarUrl, state.put[0]);
+  assert.equal(state.avatar, state.put[0]);
+  assert.equal(state.completeCalls, 1);
+  assert.deepEqual(state.jobs, []);
+  assert.deepEqual(state.scopedQueries, []);
+  assert.deepEqual(state.outsideQueue, []);
+  assert.deepEqual(state.deleted, []);
+  assert.ok(state.objects.has(unrelatedURL));
+  assert.doesNotMatch(inspect(state.logs), /https?:\/\//);
+});
+
 test("upload201 retains both saved language proficiencies and readiness exactly like a fresh profile GET", async () => {
   const { run, freshGETProfile } = scenario("success");
   const response = await run();
@@ -347,16 +387,33 @@ test("upload201 retains both saved language proficiencies and readiness exactly 
   assert.equal(data.profile.readiness.ready, true);
 });
 
-test("idempotency replay returns the prior201 without uploading or queuing anything", async () => {
-  const { state, run, replayBody } = scenario("replay");
+test("idempotency replay returns 201 with the current profile without uploading or queuing anything", async () => {
+  const { state, run, replayBody, freshGETProfile } = scenario("replay");
   const response = await run();
   assert.equal(response.status, 201);
   assert.equal(response.headers.get("Idempotency-Replayed"), "true");
-  assert.deepEqual((await response.json()).data, replayBody);
+  const { data } = await response.json();
+  assert.equal(data.avatar.url, replayBody.avatar.url);
+  assert.deepEqual(data.profile, await freshGETProfile());
   assert.deepEqual(state.put, []);
   assert.deepEqual(state.outsideQueue, []);
   assert.deepEqual(state.deleted, []);
   assert.equal(state.avatar, oldURL);
+  assert.equal(state.completeCalls, 0);
+});
+
+test("a stale avatar receipt cannot resurrect a replaced image or return the old profile", async () => {
+  const { state, run } = scenario("replay");
+  state.avatar = "p08";
+  const response = await run();
+  assert.equal(response.status, 409);
+  const body = await response.json();
+  assert.equal(body.error.code, "STATE_CONFLICT");
+  assert.equal(body.data, undefined);
+  assert.equal(JSON.stringify(body).includes(oldURL), false);
+  assert.equal(state.avatar, "p08");
+  assert.deepEqual(state.put, []);
+  assert.deepEqual(state.deleted, []);
   assert.equal(state.completeCalls, 0);
 });
 
