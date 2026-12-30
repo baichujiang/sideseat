@@ -20,8 +20,10 @@ export async function runTransactionalV1Mutation<T extends Prisma.InputJsonValue
   afterCommit?: (body: T) => Promise<void>;
   /** Omit receipt-only context from the initial response. */
   projectCompleted?: (body: T) => Prisma.InputJsonValue;
-  onReplay?: (body: Prisma.JsonValue) => Promise<Prisma.JsonValue>;
-}) {
+} & (
+  | { projectReceipt?: never; onReplay?: (body: Prisma.JsonValue) => Promise<Prisma.JsonValue> }
+  | { projectReceipt: (body: T) => Prisma.InputJsonValue; onReplay: (body: Prisma.JsonValue) => Promise<Prisma.JsonValue> }
+)) {
   const { request } = options;
   const key = readIdempotencyKey(request);
   if (!key) return v1Error(request, {
@@ -40,6 +42,7 @@ export async function runTransactionalV1Mutation<T extends Prisma.InputJsonValue
   const result = await runV1Mutation({
     actorId: options.actorId, scope: options.scope, key,
     requestHash: hashIdempotencyRequest(options.requestBody),
+    projectReceipt: options.projectReceipt,
     execute: async tx => ({ status: options.status, body: await options.execute(tx) }),
   });
   switch (result.kind) {

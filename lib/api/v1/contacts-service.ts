@@ -8,6 +8,7 @@ import {
 } from "@prisma/client";
 
 import { nicknameToKey } from "@/lib/auth/nickname-key";
+import { RETIRED_SYSTEM_USERNAMES } from "@/lib/auth/retired-system-users";
 import {
   type ConnectionDatabase,
   withCanonicalConnectionScope,
@@ -54,12 +55,21 @@ export class ContactsServiceError extends Error {
 }
 
 export async function listAcceptedContacts(userId: string): Promise<NativeContactRow[]> {
+  // An accepted link can outlive a block or moderation decision. Refreshing
+  // the picker after a refused share must not offer that same contact again.
+  const visiblePeer: Prisma.UserWhereInput = {
+    id: { not: userId },
+    username: { notIn: [...RETIRED_SYSTEM_USERNAMES] },
+    blocksInitiated: { none: { blockedId: userId } },
+    blocksReceived: { none: { blockerId: userId } },
+    moderationBlocks: { none: { isActive: true } },
+  };
   const links = await prisma.friendLink.findMany({
     where: {
       status: FriendLinkStatus.ACCEPTED,
       connection: {
         status: ConnectionStatus.ACTIVE,
-        OR: [{ userAId: userId }, { userBId: userId }],
+        OR: [{ userAId: userId, userB: visiblePeer }, { userBId: userId, userA: visiblePeer }],
       },
     },
     include: {

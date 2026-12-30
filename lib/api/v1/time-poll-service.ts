@@ -1,7 +1,7 @@
 import "server-only";
 
-import type { Prisma } from "@prisma/client";
-import { randomBytes } from "node:crypto";
+import type { Prisma, TimePoll } from "@prisma/client";
+import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/db/prisma";
 import { v1Error } from "@/lib/api/v1/http";
@@ -15,8 +15,8 @@ export class TimePollError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-async function blockedUserIds(userId: string) {
-  const blocks = await prisma.block.findMany({ where: { OR: [{ blockerId: userId }, { blockedId: userId }] }, select: { blockerId: true, blockedId: true } });
+async function blockedUserIds(userId: string, db: Prisma.TransactionClient = prisma) {
+  const blocks = await db.block.findMany({ where: { OR: [{ blockerId: userId }, { blockedId: userId }] }, select: { blockerId: true, blockedId: true } });
   return blocks.map((block) => block.blockerId === userId ? block.blockedId : block.blockerId);
 }
 
@@ -36,17 +36,17 @@ function activitySummary(poll: { activityTopic: string | null; activityChosenAt:
     ideaCount: ideas.length, hasParticipated: ideas.some(idea => isActor(idea, actor) || idea.interests.some(person => isActor(person, actor))) } : null;
 }
 
-async function accessiblePoll(token: string, actor: TimePollActor | null) {
+async function accessiblePoll(token: string, actor: TimePollActor | null, db: Prisma.TransactionClient = prisma) {
   const userId = accountId(actor);
-  const hidden = userId ? await blockedUserIds(userId) : [];
+  const hidden = userId ? await blockedUserIds(userId, db) : [];
   const visible = { OR: [{ userId: null }, { userId: { notIn: hidden } }] };
-  const poll = await prisma.timePoll.findFirst({
+  const poll = await db.timePoll.findFirst({
     where: { token, creatorId: { notIn: hidden } },
     include: { responses: { where: visible, orderBy: { id: "asc" } }, invitations: { where: visible, orderBy: { id: "asc" } },
       activityIdeas: { where: visible, orderBy: [{ createdAt: "asc" }, { id: "asc" }], include: { interests: { where: visible, orderBy: { id: "asc" } } } } },
   });
   if (!poll) throw new TimePollError(404, "Plan unavailable.");
-  if (actor && typeof actor !== "string" && !await prisma.timePollGuest.findFirst({ where: { id: actor.guestId, pollId: poll.id } })) {
+  if (actor && typeof actor !== "string" && !await db.timePollGuest.findFirst({ where: { id: actor.guestId, pollId: poll.id } })) {
     throw new TimePollError(403, "This participant session is unavailable. Reopen the shared link.");
   }
   return poll;
@@ -56,19 +56,30 @@ function replyRevision(row?: { updatedAt: Date }) {
   return row?.updatedAt?.toISOString() ?? "none";
 }
 
-export async function getTimePoll(token: string, actor: TimePollActor | null, appOrigin: string) {
-  const poll = await accessiblePoll(token, actor);
+// Invitation versions advance on reschedules, but not on edits or publication.
+// Ignore updatedAt: replies and other deliveries must not invalidate a review.
+export function pollShareRevision(poll: Pick<TimePoll, "id" | "invitationVersion" | "phase" | "title" |
+  "location" | "chosenStart" | "chosenEnd" | "timeZone" | "dates" | "startMinute" | "endMinute">) {
+  return createHash("sha256").update(JSON.stringify([
+    poll.id, poll.invitationVersion, poll.phase, poll.title, poll.location, poll.chosenStart,
+    poll.chosenEnd, poll.timeZone, poll.dates, poll.startMinute, poll.endMinute,
+  ])).digest("hex");
+}
+
+export async function getTimePoll(token: string, actor: TimePollActor | null, appOrigin: string,
+  db: Prisma.TransactionClient = prisma) {
+  const poll = await accessiblePoll(token, actor, db);
   const userId = accountId(actor);
-  const viewer = userId ? await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { username: true, nickname: true } }) : null;
-  const guest = actor && typeof actor !== "string" ? await prisma.timePollGuest.findUniqueOrThrow({ where: { id: actor.guestId } }) : null;
+  const viewer = userId ? await db.user.findUniqueOrThrow({ where: { id: userId }, select: { username: true, nickname: true } }) : null;
+  const guest = actor && typeof actor !== "string" ? await db.timePollGuest.findUniqueOrThrow({ where: { id: actor.guestId } }) : null;
   // Anonymous link probes, copy actions and the organizer's own views are
   // not proof of sharing. Avoid reordering the plan or storing viewer details.
   if (!poll.firstSharedAt && actor && poll.creatorId !== userId) {
-    await prisma.$executeRaw`UPDATE "TimePoll" SET "firstSharedAt" = CURRENT_TIMESTAMP
+    await db.$executeRaw`UPDATE "TimePoll" SET "firstSharedAt" = CURRENT_TIMESTAMP
       WHERE "id" = ${poll.id} AND "firstSharedAt" IS NULL`;
   }
   const slots = poll.slots as unknown as PollSlot[];
-  const legacyGuestIds = poll.creatorId === userId ? new Set((await prisma.timePollGuest.findMany({
+  const legacyGuestIds = poll.creatorId === userId ? new Set((await db.timePollGuest.findMany({
     where: { pollId: poll.id, NOT: { credentialHash: { startsWith: "v2:" } } }, select: { id: true },
   })).map(guest => guest.id)) : null;
   const recoveryStatus = (guestId: string | null) => legacyGuestIds && guestId ? { needsGuestRecovery: legacyGuestIds.has(guestId) } : {};
@@ -91,7 +102,10 @@ export async function getTimePoll(token: string, actor: TimePollActor | null, ap
     supportReference: poll.id,
     ...(userId ? { canReportOrganizer: poll.creatorId !== userId } : {}),
     startMinute: poll.startMinute, endMinute: poll.endMinute, slots, participants,
-    ...(poll.creatorId === userId ? { invitees, sharedWithUserIds: poll.invitations.flatMap(person => person.userId && person.userId !== userId ? [person.userId] : []) } : {}),
+    ...(poll.creatorId === userId ? {
+      invitees, shareRevision: pollShareRevision(poll),
+      sharedWithUserIds: poll.invitations.flatMap(person => person.userId && person.userId !== userId ? [person.userId] : []),
+    } : {}),
     mySlotIds: mine?.slotIds ?? [], myDisplayName: mine?.displayName ?? invitation?.displayName ?? guest?.displayName ?? (viewer ? viewer.nickname?.trim() || viewer.username : ""),
     didRespond: Boolean(mine), preferenceSubmitted, isOwner: poll.creatorId === userId,
     updatedAt: poll.updatedAt.toISOString(), shareUrl: `${appOrigin}/time-polls/${poll.token}`,

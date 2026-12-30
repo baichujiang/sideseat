@@ -22,4 +22,32 @@
 .fieldset{border:0;padding:0;margin:0;min-width:0}
 .inlineInvite :global(.sw-form-actions){padding-top:16px;border-top:1px solid var(--sw-line);position:sticky;bottom:0;background:var(--sw-paper);padding-bottom:12px;z-index:5}
 .inlineInvite :global(.sw-field input){font-size:14px;min-height:44px}
+.shareSummary{overflow-wrap:anywhere;padding-bottom:12px}
+.shareSummary strong,.shareContacts h3{font-size:16px;font-weight:600}
+.shareSummary p,.shareContacts p,.recipientName :global(.sw-muted){font-size:14px;color:#535e4f}
+.shareNote{font-size:14px;color:#405b3c;padding-bottom:12px}
+.recipientSearch{display:flex;align-items:center;gap:12px;padding:12px 0 8px}
+.shareContacts .recipientSearch input{flex:1;min-width:0;font-size:16px;min-height:44px;padding:8px 10px}
+.shareContacts .recipientSearch button{flex:none;min-height:44px;font-size:14px;white-space:nowrap;color:#a34227}
+.selectedRecipients{display:flex;flex-wrap:wrap;gap:6px;max-height:106px;overflow-y:auto;padding-top:6px}
+.shareContacts .selectedRecipients button{
+  min-height:44px;max-width:100%;border-radius:10px;padding:4px 10px;
+  background:var(--sw-green-soft);color:#405b3c;font-size:14px;line-height:1.35;
+  text-align:left;outline-offset:-2px;
+}
+.selectedRecipients button span:first-child{min-width:0;overflow-wrap:anywhere}
+.selectedRecipients button span:last-child{flex:none;font-size:18px}
+.recipientList{max-height:32vh;overflow-y:auto;overflow-wrap:anywhere;margin-top:8px}
+.recipientList label{
+  min-height:48px;margin:0;padding:8px;gap:10px;cursor:pointer;border-radius:9px;
+  color:var(--sw-ink);font-size:15px;line-height:1.35;
+}
+.recipientList label:has(input:checked){background:var(--sw-green-soft)}
+.recipientList label:has(input:disabled){cursor:default}
+.recipientList label input{flex:none;width:20px;height:20px;margin:0;accent-color:#506a49}
+.recipientName{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;flex:1;gap:1px}
+.recipientName span{min-width:0;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
+.recipientName :global(.sw-muted){word-break:break-all}
+.recipientName span:first-child{font-weight:600}
+.recipientList :global(.sw-label){flex:none;font-size:13px;color:#405b3c}
 @media(max-width:650px){.inlineInvite{padding:21px 18px}.inlineInvite :global(.sw-field input){font-size:16px}.workspace{gap:12px!important}.workspace :global(.sw-panel-heading){margin-bottom:18px}.inlineInvite :global(.sw-form-actions button){min-height:46px;white-space:normal}.workspace :global(.sw-poll-submit){flex-wrap:wrap;gap:12px}.workspace :global(.sw-poll-submit button){min-height:44px}}

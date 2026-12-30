@@ -22,6 +22,7 @@ import { activeIosDevices, webLease } from "@/lib/push/lease";
 import { isWebPushConfigured } from "@/lib/push/vapid-env";
 import { sendWebPushNotification } from "@/lib/push/web-push-server";
 import { getInboxUnreadTotal } from "@/lib/queries/inbox-merge";
+import { timePollPhase } from "@/lib/time-polls/lifecycle";
 import { isSupportedWebPushDestination } from "@/lib/validators/push-subscription";
 
 function truncate(s: string, max: number) {
@@ -164,10 +165,11 @@ export async function notifyUserWebPush(
 export async function notifyUserPush(
   userId: string,
   payload: UserPushPayload,
+  stillRelevant?: () => Promise<boolean>,
 ): Promise<void> {
   await Promise.all([
-    notifyWebDevices(userId, payload),
-    notifyNativeDevices(userId, payload),
+    notifyWebDevices(userId, payload, undefined, stillRelevant),
+    notifyNativeDevices(userId, payload, undefined, stillRelevant),
   ]);
 }
 
@@ -250,6 +252,7 @@ export type DirectChatNotificationParams = {
   >;
   planId?: string;
   planTitle?: string;
+  pollCard?: { pollId: string; version: number; messageId: string };
 };
 
 export function scheduleNewDirectChatMessageNotification(
@@ -267,7 +270,31 @@ type DeliverableDirectNotificationConnection = Readonly<{
   userBId: string;
 }>;
 
-type DirectDelivery = Pick<DirectChatNotificationParams, "connectionId" | "senderId" | "planId" | "kind">;
+type DirectDelivery = Pick<DirectChatNotificationParams, "connectionId" | "senderId" | "planId" | "kind" | "planTitle" | "pollCard">;
+
+// Cards are ordinary chat messages, not PlanRequests. Never use a queued
+// title after the invitation changed, expired or was withdrawn.
+async function currentPollCard(params: DirectDelivery, peerId: string) {
+  const card = params.pollCard;
+  if (!card || !params.planTitle || params.kind !== "plan_invite") return false;
+  const poll = await prisma.timePoll.findFirst({
+    where: {
+      id: card.pollId, creatorId: params.senderId, invitationVersion: card.version,
+      title: params.planTitle, canceledAt: null,
+      invitations: { some: { userId: peerId, version: card.version, status: { in: ["SHARED", "INVITED"] } } },
+    },
+    select: { phase: true, chosenStart: true, dates: true, timeZone: true, endMinute: true },
+  });
+  if (!poll || !["COLLECTING", "INVITING", "CONFIRMED"].includes(timePollPhase(poll))
+      || (poll.chosenStart && poll.chosenStart <= new Date())) return false;
+  return Boolean(await prisma.message.findFirst({
+    where: {
+      id: card.messageId, connectionId: params.connectionId, senderId: params.senderId, deletedAt: null,
+      connection: { friendLink: { is: { status: "ACCEPTED" } } },
+    },
+    select: { id: true },
+  }));
+}
 
 // A queued invite can outlive the proposal. Stable accepted revisions also
 // retain ACCEPTED after cancellation or replacement by another revision.
@@ -338,7 +365,9 @@ async function deliverableDirectNotificationConnection(
         })
       : Promise.resolve({ id: "direct-message" }),
   ]);
-  return pairBlock || !visiblePlan ? null : connection;
+  if (pairBlock || !visiblePlan) return null;
+  if (params.pollCard && !await currentPollCard(params, peerId)) return null;
+  return connection;
 }
 
 /** Participant message/Plan pushes never bypass a current pair safety barrier. */
@@ -396,7 +425,7 @@ export async function notifyNewDirectChatMessage(
       connectionId: params.connectionId,
       ...(params.planId ? { planId: params.planId } : {}),
     },
-  });
+  }, params.pollCard ? () => isDirectChatNotificationDeliverable(params) : undefined);
 }
 
 function directNotificationContent(options: {

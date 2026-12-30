@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import test from "node:test";
 import ts from "typescript";
 import type { UserPushPayload } from "../../lib/push/apns-payload";
@@ -72,7 +72,7 @@ function fixture(phase = "CONFIRMED") {
     "@/lib/push/notify-user": { notifyUserPush: async (userId: string, payload: typeof deliveries[number]["payload"]) => { deliveries.push({ userId, payload }); } },
   });
   const service = loadModule<{ cancelPollPlan: (token: string, userId: string, version: number, appOrigin: string) => Promise<unknown> }>("lib/api/v1/time-poll-service.ts", {
-    "server-only": {}, "node:crypto": { randomBytes }, "@/lib/db/prisma": { prisma }, "@/lib/api/v1/http": {},
+    "server-only": {}, "node:crypto": { createHash, randomBytes }, "@/lib/db/prisma": { prisma }, "@/lib/api/v1/http": {},
     "@/lib/time-polls/domain": { summarizePoll: () => ({}) },
     "@/lib/time-polls/collaboration": collaboration,
     "@/lib/time-polls/planning": { lockPollPlan: async () => poll },

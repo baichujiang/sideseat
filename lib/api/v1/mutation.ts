@@ -19,6 +19,8 @@ export async function runV1Mutation<T extends Prisma.InputJsonValue>(options: {
   key: string;
   scope: string;
   requestHash: string;
+  /** Persist stable identifiers only when the caller rebuilds the response on replay. */
+  projectReceipt?: (body: T) => Prisma.InputJsonValue;
   execute: (
     tx: Prisma.TransactionClient,
   ) => Promise<{ status: number; body: T } | null>;
@@ -38,7 +40,9 @@ export async function runV1Mutation<T extends Prisma.InputJsonValue>(options: {
       await tx.apiIdempotencyRecord.delete({ where: { id: claim.recordId } });
       return { kind: "not_found" } as const;
     }
-    await completeIdempotency(tx, claim, response);
+    await completeIdempotency(tx, claim, options.projectReceipt
+      ? { status: response.status, body: options.projectReceipt(response.body) }
+      : response);
     return { kind: "completed", ...response } as const;
   });
 }

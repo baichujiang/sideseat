@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatInTimeZone } from "date-fns-tz";
 import { focusClockGap, clockWithOffset, RepeatedPollTime, resolvePollTime } from "./poll-local-time";
 import {
@@ -49,6 +49,9 @@ import {
 } from "./ui";
 import { useDirectPlanWrite } from "./use-direct-plan-write";
 import { useWebUser } from "./web-shell";
+import type { NativeContactRow } from "@/lib/api/v1/contacts-service";
+import { closeStaleWorkspace } from "@/lib/auth/workspace-change";
+import { FormRetries } from "@/lib/web/form-retries";
 type PollSummary = {
   token: string;
   title: string;
@@ -94,6 +97,8 @@ export type DirectPlan = {
 type PollDetail = SharedTimePoll & {
   isOwner: boolean;
   shareUrl: string;
+  shareRevision?: string;
+  sharedWithUserIds?: string[];
   invitees?: {
     id: string;
     displayName: string;
@@ -479,6 +484,8 @@ export function DirectPlanModal({
 export function PlanDetailPage({ token }: { token: string }) {
   const resource = useWebResource<PollDetail>(
     `/api/v1/time-polls/${encodeURIComponent(token)}`,
+    undefined,
+    { unavailableMessage: "计划已删除或当前账号无权查看。" },
   );
   return (
     <>
@@ -510,6 +517,198 @@ function replacePlanDraft(key: string, previous: string, next?: string) {
   }
 }
 
+const maxShareContacts = 19;
+
+function PlanShareDialog({
+  poll, canSend, busy, updated, recentShares, retries, reload, onClose,
+}: {
+  poll: PollDetail;
+  canSend: boolean;
+  busy: boolean;
+  updated: boolean;
+  recentShares: string[];
+  retries: FormRetries;
+  reload: () => void;
+  onClose: (notice?: string, peerIds?: string[]) => void;
+}) {
+  const contacts = useWebResource<{ contacts: NativeContactRow[] }>(canSend ? "/api/v1/contacts" : null, 0);
+  const [query, setQuery] = useState("");
+  const [ids, setIds] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [note, setNote] = useState(updated ? "计划已更新，请重新选择联系人并核对新安排。" : "");
+  const [sending, setSending] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  // A new plan version mounts a new dialog. An earlier response must never
+  // close it, clear its recipient list or announce success for the new version.
+  useLayoutEffect(() => () => pending.current?.abort(), []);
+  const locked = sending || busy;
+  const shared = new Set([...(poll.sharedWithUserIds ?? []), ...recentShares]);
+  const rows = contacts.data?.contacts ?? [];
+  const selected = rows.filter(row => ids.includes(row.connectionId) && !shared.has(row.peer.id));
+  const term = query.trim().toLowerCase();
+  const matches = rows.filter(({ peer, remark }) =>
+    [remark, peer.nickname, "@" + peer.username].some(text => text?.toLowerCase().includes(term)));
+  const atLimit = selected.length >= maxShareContacts;
+
+  // Prune only on an actual roster read. A failed refresh or a search filter
+  // is not evidence that someone is no longer a contact.
+  useEffect(() => {
+    const roster = contacts.data?.contacts;
+    if (!roster || sending || !ids.length) return;
+    const sent = new Set([...(poll.sharedWithUserIds ?? []), ...recentShares]);
+    const remaining = ids.filter(id => roster.some(row => row.connectionId === id && !sent.has(row.peer.id)));
+    if (remaining.length !== ids.length) {
+      setIds(remaining);
+      setError("");
+      setNote(ids.every(id => roster.some(row => row.connectionId === id && sent.has(row.peer.id)))
+        ? "所选联系人均已分享，无需再次发送。"
+        : "已移除已分享或不再可用的联系人，请核对名单。");
+    }
+  }, [contacts.data, ids, poll.sharedWithUserIds, recentShares, sending]);
+
+  function choose(id: string, checked: boolean) {
+    if (pending.current || locked || (checked && atLimit)) return;
+    setError("");
+    setNote("");
+    setIds(checked ? [...ids, id] : ids.filter(value => value !== id));
+  }
+
+  async function send() {
+    if (!canSend || locked || pending.current || contacts.error || !selected.length ||
+      selected.length !== ids.length || selected.length > maxShareContacts) return;
+    const body = {
+      connectionIds: [...ids].sort(), version: poll.invitationVersion,
+      ...(poll.shareRevision ? { expectedShareRevision: poll.shareRevision } : {}),
+    };
+    const key = retries.key(JSON.stringify([poll.token, body]));
+    if (!key) {
+      setError("重试期限已过，请刷新页面并核对已分享名单。");
+      return;
+    }
+    const request = new AbortController();
+    pending.current = request;
+    setSending(true);
+    setError("");
+    setNote("");
+    try {
+      // Send the entire selection atomically, including after a lost receipt.
+      const result = await webRequest<{ deliveries: { connectionId: string }[] }>(
+        `/api/v1/time-polls/${poll.token}/contacts`, "POST", body, request.signal, key,
+      );
+      if (request.signal.aborted) return;
+      retries.clear();
+      const sent = result.deliveries.length;
+      onClose(sent === 0 ? "所选联系人已收到计划。"
+        : sent < ids.length ? `已发送给 ${sent} 人，其余人已收到。`
+        : `已发送给 ${sent} 位联系人。`, selected.map(row => row.peer.id));
+      refreshWebData();
+      reload();
+    } catch (cause) {
+      if (request.signal.aborted) return;
+      if (cause instanceof WebApiError && cause.status === 401) {
+        closeStaleWorkspace();
+      } else if (cause instanceof WebApiError && [403, 404, 409].includes(cause.status)) {
+        contacts.reload();
+        reload();
+        setError(cause.message.includes("participant list is full") ? "计划剩余名额不足，请减少所选人数。"
+          : cause.message.includes("Wait for a reply") ? "有联系人尚未回复消息，请等待回复或调整名单。"
+          : cause.status === 409 ? "计划或发送状态已变化，请核对后重试。"
+          : "计划或联系人已不可用，请核对最新名单。");
+      } else {
+        setError("未能确认发送结果，请重试。");
+      }
+    } finally {
+      if (!request.signal.aborted) {
+        pending.current = null;
+        setSending(false);
+      }
+    }
+  }
+
+  async function copy() {
+    if (pending.current || locked) return;
+    const request = new AbortController();
+    pending.current = request;
+    setSending(true);
+    try {
+      await navigator.clipboard.writeText(poll.shareUrl);
+      if (!request.signal.aborted) onClose("计划链接已复制。");
+    } catch {
+      if (!request.signal.aborted) setError("无法自动复制，请选中链接手动复制。");
+    } finally {
+      if (!request.signal.aborted) {
+        pending.current = null;
+        setSending(false);
+      }
+    }
+  }
+
+  return (
+    <Modal title="分享计划" onClose={() => { if (!pending.current) onClose(); }}>
+      <div className={workspaceStyles.shareSummary}>
+        <strong>{poll.title}</strong>
+        <p className="sw-muted">
+          {[phaseNames[poll.phase], poll.location, poll.chosenStart
+            ? formatInTimeZone(poll.chosenStart, poll.timeZone, "yyyy-MM-dd HH:mm") + " · " + poll.timeZone
+            : poll.dates.length > 1 ? poll.dates[0] + " 等 " + poll.dates.length + " 天" : poll.dates[0]]
+            .filter(Boolean).join(" · ")}
+        </p>
+      </div>
+      {canSend && note && <p role="status" className={workspaceStyles.shareNote}>{note}</p>}
+      <Field label="计划链接">
+        <input readOnly value={poll.shareUrl} onFocus={event => event.target.select()} />
+      </Field>
+      <button type="button" className="sw-button sw-primary" disabled={locked} onClick={copy}>
+        <Copy size={15} />复制链接
+      </button>
+      {canSend ? <div className={workspaceStyles.shareContacts}>
+        <div className="sw-line" />
+        <h3>分享给联系人</h3>
+        <ErrorNotice message={contacts.error ? "无法加载联系人，请重试。" : ""} retry={contacts.reload} />
+        {contacts.loading ? <Loading /> : contacts.data && <>
+          <div className={workspaceStyles.recipientSearch}>
+            <input type="search" className="sw-search" aria-label="搜索联系人" placeholder="搜索备注、昵称或 @用户名"
+              value={query} disabled={locked} onChange={event => setQuery(event.target.value)} />
+            {query && <button type="button" className="sw-text-button"
+              disabled={locked} onClick={() => setQuery("")}>清空搜索</button>}
+          </div>
+          <p role="status" className="sw-muted">已选 {selected.length}/{maxShareContacts}
+            {atLimit && " · 最多选择 19 位联系人，请先移除一位。"}
+          </p>
+          {selected.length > 0 && <div className={workspaceStyles.selectedRecipients} role="group" aria-label="已选联系人">
+            {selected.map(({ connectionId, peer }) => <button key={connectionId} disabled={locked}
+              type="button" className="sw-text-button" aria-label={`移除 @${peer.username}`}
+              onClick={() => choose(connectionId, false)}><span>@{peer.username}</span><span aria-hidden="true">×</span></button>)}
+          </div>}
+          <div className={workspaceStyles.recipientList}>
+            {!matches.length && <p className="sw-muted">{rows.length ? "未找到匹配的联系人" : "暂无可分享的联系人"}</p>}
+            {matches.map(({ connectionId, peer, remark }) => {
+              const sent = shared.has(peer.id);
+              const checked = !sent && ids.includes(connectionId);
+              return <label className="sw-check" key={connectionId}>
+                <input type="checkbox" checked={checked} disabled={locked || sent || (!checked && atLimit)}
+                  onChange={event => choose(connectionId, event.target.checked)} />
+                <span className={workspaceStyles.recipientName}>
+                  <span>{remark?.trim() || peer.nickname?.trim()}</span>
+                  <span className="sw-muted">@{peer.username}</span>
+                </span>
+                {sent && <span className="sw-label">已分享</span>}
+              </label>;
+            })}
+          </div>
+        </>}
+      </div> : null}
+      <ErrorNotice message={error} />
+      {canSend && <div className="sw-form-actions">
+        <button type="button" className="sw-button sw-soft" onClick={send}
+          disabled={locked || !!contacts.error || !selected.length || selected.length !== ids.length}>
+          <Send size={15} />发送计划卡片
+        </button>
+      </div>}
+    </Modal>
+  );
+}
+
 function PollWorkspace({
   poll,
   reload,
@@ -521,6 +720,7 @@ function PollWorkspace({
     router = useRouter();
   const search = useSearchParams();
   const isCollaboration = !!poll.collaboration;
+  const shareKey = [poll.invitationVersion, poll.shareRevision].join(":");
   const initialSlots = useRef(poll.slots);
   const draftKey = `sideseat:web:availability:${user.id}:${poll.token}`;
   const [timeEdit, setTimeEdit] = useState<{ ids: number[]; raw: string; pending: boolean } | null>(null);
@@ -530,11 +730,15 @@ function PollWorkspace({
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
   const [showFinal, setShowFinal] = useState(false),
-    [showShare, setShowShare] = useState(poll.isOwner && search.get("share") === "1"),
+    [shareVersion, setShareVersion] = useState<string | null>(poll.isOwner && search.get("share") === "1" ? shareKey : null),
     [confirm, setConfirm] = useState<{
       kind: "cancel" | "delete"; token: string; version: number; phase: string;
     } | null>(null),
     [edit, setEdit] = useState<{ title: string; location: string } | null>(null);
+  // Compare each remount to the last displayed plan, even if a title is changed back.
+  useEffect(() => {
+    if (shareVersion !== null && shareVersion !== shareKey) setShareVersion(shareKey);
+  }, [shareVersion, shareKey]);
   useEffect(() => {
     if (search.get("share") !== "1") return;
     const params = new URLSearchParams(search.toString()); params.delete("share");
@@ -577,19 +781,8 @@ function PollWorkspace({
   const [openInviteLink, setOpenInviteLink] = useState(true),
     [limitAttendees, setLimitAttendees] = useState(false);
   const [capacity, setCapacity] = useState<string | null>(null);
-  const contacts = useWebResource<{
-    contacts: {
-      connectionId: string;
-      displayName?: string;
-      nickname?: string;
-      username?: string;
-      peer?: {
-        nickname: string | null;
-        username: string;
-      };
-    }[];
-  }>(showShare ? "/api/v1/contacts" : null, 0);
-  const [contactIds, setContactIds] = useState<string[]>([]);
+  const [shareRetries] = useState(() => new FormRetries());
+  const [recentShares, setRecentShares] = useState<string[]>([]);
   const [invitees, setInvitees] = useState<string[]>([]);
   const [baseline, setBaseline] = useState<{ version: number; ids: string[] }>({ version: 0, ids: [] });
   const [publishVersion, setPublishVersion] = useState<number | null>(null);
@@ -693,7 +886,7 @@ function PollWorkspace({
       if (submittedTime) { replacePlanDraft(draftKey, submittedTime); setTimeEdit(null); }
       if (submittedChoices) { replacePlanDraft(choiceKey, submittedChoices); setChoiceEdit(null); }
       setNotice("");
-      if (!isCollaboration && poll.isOwner && !poll.didRespond) setShowShare(true);
+      if (!isCollaboration && poll.isOwner && !poll.didRespond) setShareVersion(shareKey);
       if (isCollaboration) setNotice("选择已提交。");
     }
   }
@@ -762,7 +955,7 @@ function PollWorkspace({
         {poll.isOwner && poll.phase === "CONFIRMED" && poll.invitations.some(person =>
           !person.isMe && person.selected && person.status === "ACCEPTED"
         ) && <WeeklyPlanEntry token={poll.token} />}
-        <button className="sw-button" onClick={() => setShowShare(true)}>
+        <button className="sw-button" onClick={() => setShareVersion(shareKey)}>
           <Copy size={15} />
           分享计划
         </button>
@@ -1026,114 +1219,19 @@ function PollWorkspace({
           {poll.isOwner && poll.supportReference ? <PlanSafety language="zh-CN" reference={poll.supportReference} owner /> : null}
         </aside>
       </div>
-      {showShare ? (
-        <Modal title="分享计划" onClose={() => setShowShare(false)}>
-          <Field label="计划链接">
-            <input
-              readOnly
-              value={poll.shareUrl}
-              onFocus={(event) => event.target.select()}
-            />
-          </Field>
-          <button
-            className="sw-button sw-primary"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(poll.shareUrl);
-                setNotice("计划链接已复制。");
-                setShowShare(false);
-              } catch {
-                setError("无法自动复制，请选中链接手动复制。");
-              }
-            }}
-          >
-            <Copy size={15} />
-            复制链接
-          </button>
-          <ErrorNotice
-            message={error}
-            retry={() => {
-              setError("");
-              setShowShare(false);
-              reload();
-            }}
-          />
-          {poll.isOwner && !closed ? <>
-          <div className="sw-line" />
-          <h3>分享给联系人</h3>
-          <ErrorNotice message={contacts.error} />
-          {contacts.loading ? (
-            <Loading />
-          ) : (
-            (contacts.data?.contacts ?? []).map((person) => (
-              <label className="sw-check" key={person.connectionId}>
-                <input
-                  type="checkbox"
-                  checked={contactIds.includes(person.connectionId)}
-                  onChange={(event) =>
-                    setContactIds((ids) =>
-                      event.target.checked
-                        ? [...ids, person.connectionId]
-                        : ids.filter((id) => id !== person.connectionId),
-                    )
-                  }
-                />
-                {person.displayName ||
-                  person.nickname ||
-                  person.peer?.nickname ||
-                  person.username ||
-                  person.peer?.username}
-              </label>
-            ))
-          )}
-          <div className="sw-form-actions">
-            <button
-              className="sw-button sw-soft"
-              disabled={busy || !contactIds.length}
-              onClick={async () => {
-                setBusy(true);
-                setError("");
-                let sent = 0;
-                let processed = 0;
-                try {
-                  // The API accepts up to 19 contacts per request, not per plan.
-                  for (let offset = 0; offset < contactIds.length; offset += 19) {
-                    const batch = contactIds.slice(offset, offset + 19);
-                    const result = await webRequest<{ deliveries: { connectionId: string }[] }>(
-                      `/api/v1/time-polls/${poll.token}/contacts`, "POST",
-                      { connectionIds: batch, version: poll.invitationVersion },
-                    );
-                    sent += result.deliveries.length;
-                    processed += batch.length;
-                  }
-                  refreshWebData();
-                  reload();
-                  setShowShare(false);
-                  setNotice(
-                    sent === 0
-                      ? "所选联系人已收到计划。"
-                      : sent < contactIds.length
-                        ? `已发送给 ${sent} 人，其余人已收到。`
-                        : `已发送给 ${sent} 位联系人。`,
-                  );
-                } catch (cause) {
-                  refreshWebData();
-                  reload();
-                  setError(processed
-                    ? `已处理 ${processed} 位联系人，其中 ${sent} 位新收到计划。其余发送失败，可重新尝试：${messageOf(cause)}`
-                    : messageOf(cause));
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              <Send size={15} />
-              发送计划卡片
-            </button>
-          </div>
-          </> : null}
-        </Modal>
-      ) : null}
+      {shareVersion !== null && <PlanShareDialog
+        key={`${poll.token}:${shareKey}:${poll.isOwner}:${closed}`}
+        poll={poll} busy={busy} updated={shareVersion !== shareKey}
+        canSend={poll.isOwner && !closed} retries={shareRetries} recentShares={recentShares}
+        reload={reload} onClose={(message, peerIds) => {
+          if (peerIds) setRecentShares(previous => [...new Set([...previous, ...peerIds])]);
+          if (message) {
+            setError("");
+            setNotice(message);
+          }
+          setShareVersion(null);
+        }}
+      />}
       {publishVersion !== null ? (
         <Modal title="发布前核对安排" onClose={() => { if (!busy) setPublishVersion(null); }}>
           {publishVersion === poll.invitationVersion && poll.phase === "INVITING" && !closed ? <>

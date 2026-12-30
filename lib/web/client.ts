@@ -74,7 +74,11 @@ export function refreshWebData() {
   window.dispatchEvent(new Event("sideseat:web-refresh"));
 }
 /** Refresh on focus and while visible, so native changes arrive without a reload. */
-export function useWebResource<T>(path: string | null, interval = 15000) {
+export function useWebResource<T>(
+  path: string | null,
+  interval = 15000,
+  { unavailableMessage }: { unavailableMessage?: string } = {},
+) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(!!path);
@@ -113,6 +117,13 @@ export function useWebResource<T>(path: string | null, interval = 15000) {
           closeStaleWorkspace();
           return;
         }
+        // Only opted-in detail views discard a previously authorized snapshot.
+        // A dropped request or a server outage leaves edits and dialogs intact.
+        if (unavailableMessage && cause instanceof WebApiError && (cause.status === 403 || cause.status === 404)) {
+          setData(null);
+          setError(unavailableMessage);
+          return;
+        }
         setError(cause instanceof Error ? cause.message : "加载失败，请重试。");
       } finally {
         if (!stale()) {
@@ -140,7 +151,7 @@ export function useWebResource<T>(path: string | null, interval = 15000) {
       window.removeEventListener("focus", visibleLoad);
       window.removeEventListener("sideseat:web-refresh", visibleLoad);
     };
-  }, [path, revision, interval]);
+  }, [path, revision, interval, unavailableMessage]);
   return { data, setData, error, loading, reload };
 }
 export const browserTimeZone = () =>

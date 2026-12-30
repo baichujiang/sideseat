@@ -24293,6 +24293,11 @@
             "type": "string",
             "description": "Revision of this viewer's reply within this invitation version. The value is none before the first invitation row, otherwise an ISO timestamp. Omitted for anonymous viewers."
           },
+          "shareRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Organizer-only revision of the plan details and phase reviewed before sharing a card. Unrelated deliveries and replies do not change it."
+          },
           "chosenStart": {
             "type": [
               "string",
@@ -25217,6 +25222,11 @@
           "version": {
             "type": "integer",
             "minimum": 0
+          },
+          "expectedShareRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Echo the organizer's shareRevision when available. A stale selection returns 409 before delivery. Replaying a committed request still returns the current plan."
           }
         }
       },

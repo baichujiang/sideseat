@@ -72,6 +72,7 @@ export const timePollDisplayNameSchema = z.object({ displayName: saveTimePollRes
 export const sharePollContactsSchema = z.object({
   connectionIds: z.array(z.string().cuid()).min(1).max(19),
   version: z.number().int().min(0),
+  expectedShareRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).strict();
 
 export type PollSlot = { id: number; date: string; row: string; label: string; start: string; end: string };

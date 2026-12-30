@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import test from "node:test";
 import ts from "typescript";
 import * as domain from "../../lib/time-polls/domain";
@@ -108,7 +108,7 @@ function fixture() {
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const loaded = { exports: {} as Service };
   const imports: Record<string, unknown> = {
-    "server-only": {}, "node:crypto": { randomBytes }, "@/lib/db/prisma": { prisma }, "@/lib/api/v1/http": {},
+    "server-only": {}, "node:crypto": { createHash, randomBytes }, "@/lib/db/prisma": { prisma }, "@/lib/api/v1/http": {},
     "@/lib/time-polls/domain": domain, "@/lib/time-polls/collaboration": collaboration,
     "@/lib/time-polls/planning": { lockPollPlan: async () => poll, hasPlanningBlock: async () => false },
     "@/lib/time-polls/lifecycle": { timePollPhase: (value: typeof poll) => value.phase, timePollExpiresAt: () => null },
