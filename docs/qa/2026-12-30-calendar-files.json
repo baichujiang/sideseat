@@ -1,0 +1,629 @@
+{
+  "date": "2026-12-30",
+  "focus": [
+    "UC07.1",
+    "UC07.7",
+    "UC07.2"
+  ],
+  "source": {
+    "baseline": "f662f1268963c3d48bd8bb671455ed8b35278e95",
+    "backendWeb": "195e9f3bc6e1f6a5a17644954fc1352d8012289a",
+    "native": "19ebdd6b592acfc0cac2ef699e2c03d5bc54e39f"
+  },
+  "iOS": {
+    "simulator": {
+      "unit": {
+        "totalTestCount": 204,
+        "passedTests": 204,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T06:16:12+00:00",
+        "finishTime": "2026-12-30T06:16:30+00:00",
+        "target": "SideSeatTests",
+        "suites": [
+          "CalendarTransferStoreTests",
+          "CalendarCategoryModelsTests",
+          "CalendarAllDayStyleTests",
+          "CalendarChromeFormattingTests",
+          "CalendarTimelineScrollAnchorTests",
+          "CalendarSmartAddStoreTests",
+          "CalendarDayTimelineTests",
+          "CalendarEventTimingTests",
+          "HomeScheduleTests",
+          "SessionStoreTests",
+          "TimePollTests"
+        ]
+      },
+      "calendarUI": {
+        "totalTestCount": 4,
+        "passedTests": 4,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T06:19:08+00:00",
+        "finishTime": "2026-12-30T06:20:17+00:00",
+        "uiTests": [
+          {
+            "test": "AccessibilityAuditUITests/testCalendarConnectionsAtLargestDynamicType",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testCalendarConnectionsExposeAppleSubscriptionAndFileTransfer",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testCalendarExportYearPickerDefaultsToCurrentYearAtAccessibilityTextSize",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testCalendarRendersImportedAllDayEventInWeekBand",
+            "result": "passed"
+          }
+        ]
+      },
+      "icLost2": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T06:16:43+00:00",
+        "finishTime": "2026-12-30T06:17:16+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalCalendarFileTransfer",
+            "result": "passed"
+          }
+        ],
+        "localAPI": {
+          "mode": "lost",
+          "rows": [
+            {
+              "route": "POST /api/v1/calendar/import",
+              "sameKey": true,
+              "lookup": false,
+              "server": 201,
+              "client": 503,
+              "replayed": false,
+              "imported": 2,
+              "skipped": 1,
+              "at": "2026-12-30T06:17:06+00:00"
+            },
+            {
+              "route": "POST /api/v1/calendar/import",
+              "sameKey": true,
+              "lookup": true,
+              "server": 201,
+              "client": 201,
+              "replayed": true,
+              "imported": 2,
+              "skipped": 1,
+              "at": "2026-12-30T06:17:13+00:00"
+            }
+          ],
+          "events": [
+            {
+              "title": "Morning Robotics",
+              "startAt": "2027-01-08T08:00:00.000Z",
+              "endAt": "2027-01-08T09:00:00.000Z"
+            },
+            {
+              "title": "Lab day 📅",
+              "startAt": "2027-03-27T23:00:00.000Z",
+              "endAt": "2027-03-28T22:00:00.000Z"
+            }
+          ],
+          "receipts": 1
+        },
+        "afterBatchChange": false
+      },
+      "icMissing2": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T06:17:19+00:00",
+        "finishTime": "2026-12-30T06:17:56+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalCalendarFileTransfer",
+            "result": "passed"
+          }
+        ],
+        "localAPI": {
+          "mode": "missing",
+          "rows": [
+            {
+              "route": "POST /api/v1/calendar/import",
+              "sameKey": true,
+              "lookup": false,
+              "withheld": true,
+              "client": 503,
+              "at": "2026-12-30T06:17:39+00:00"
+            },
+            {
+              "route": "POST /api/v1/calendar/import",
+              "sameKey": true,
+              "lookup": true,
+              "server": 404,
+              "client": 404,
+              "replayed": false,
+              "at": "2026-12-30T06:17:47+00:00"
+            },
+            {
+              "route": "POST /api/v1/calendar/import",
+              "sameKey": true,
+              "lookup": false,
+              "server": 201,
+              "client": 201,
+              "replayed": false,
+              "imported": 2,
+              "skipped": 1,
+              "at": "2026-12-30T06:17:52+00:00"
+            }
+          ],
+          "events": [
+            {
+              "title": "Morning Robotics",
+              "startAt": "2027-01-08T08:00:00.000Z",
+              "endAt": "2027-01-08T09:00:00.000Z"
+            },
+            {
+              "title": "Lab day 📅",
+              "startAt": "2027-03-27T23:00:00.000Z",
+              "endAt": "2027-03-28T22:00:00.000Z"
+            }
+          ],
+          "receipts": 1
+        },
+        "afterBatchChange": false
+      },
+      "icExport2": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T06:18:00+00:00",
+        "finishTime": "2026-12-30T06:18:20+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalCalendarFileTransfer",
+            "result": "passed"
+          }
+        ],
+        "localAPI": {
+          "mode": "export",
+          "rows": [
+            {
+              "route": "GET /api/v1/calendar/export?year=2027",
+              "server": 200,
+              "client": 200,
+              "at": "2026-12-30T06:18:13+00:00"
+            }
+          ],
+          "events": [
+            {
+              "title": "Morning Robotics",
+              "startAt": "2027-01-08T08:00:00.000Z",
+              "endAt": "2027-01-08T09:00:00.000Z"
+            },
+            {
+              "title": "Lab day 📅",
+              "startAt": "2027-03-27T23:00:00.000Z",
+              "endAt": "2027-03-28T22:00:00.000Z"
+            }
+          ],
+          "receipts": 1
+        },
+        "afterBatchChange": false
+      },
+      "icRestore2": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T06:18:35+00:00",
+        "finishTime": "2026-12-30T06:18:56+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalCalendarFileTransfer",
+            "result": "passed"
+          }
+        ],
+        "localAPI": {
+          "mode": "restore",
+          "rows": [
+            {
+              "route": "POST /api/v1/calendar/import",
+              "sameKey": true,
+              "lookup": false,
+              "server": 201,
+              "client": 201,
+              "replayed": false,
+              "imported": 2,
+              "skipped": 0,
+              "at": "2026-12-30T06:18:53+00:00"
+            }
+          ],
+          "events": [
+            {
+              "title": "Morning Robotics",
+              "startAt": "2027-01-08T08:00:00.000Z",
+              "endAt": "2027-01-08T09:00:00.000Z"
+            },
+            {
+              "title": "Lab day 📅",
+              "startAt": "2027-03-27T23:00:00.000Z",
+              "endAt": "2027-03-28T22:00:00.000Z"
+            }
+          ],
+          "receipts": 1
+        },
+        "afterBatchChange": false
+      },
+      "icRestore3": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T06:20:50+00:00",
+        "finishTime": "2026-12-30T06:21:11+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalCalendarFileTransfer",
+            "result": "passed"
+          }
+        ],
+        "localAPI": {
+          "mode": "restore",
+          "rows": [
+            {
+              "route": "POST /api/v1/calendar/import",
+              "sameKey": true,
+              "lookup": false,
+              "server": 201,
+              "client": 201,
+              "replayed": false,
+              "imported": 2,
+              "skipped": 0,
+              "at": "2026-12-30T06:21:09+00:00"
+            }
+          ],
+          "events": [
+            {
+              "title": "Morning Robotics",
+              "startAt": "2027-01-08T08:00:00.000Z",
+              "endAt": "2027-01-08T09:00:00.000Z"
+            },
+            {
+              "title": "Lab day 📅",
+              "startAt": "2027-03-27T23:00:00.000Z",
+              "endAt": "2027-03-28T22:00:00.000Z"
+            }
+          ],
+          "receipts": 1
+        },
+        "afterBatchChange": true
+      },
+      "icLost3": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T06:21:17+00:00",
+        "finishTime": "2026-12-30T06:21:51+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalCalendarFileTransfer",
+            "result": "passed"
+          }
+        ],
+        "localAPI": {
+          "mode": "lost",
+          "rows": [
+            {
+              "route": "POST /api/v1/calendar/import",
+              "sameKey": true,
+              "lookup": false,
+              "server": 201,
+              "client": 503,
+              "replayed": false,
+              "imported": 2,
+              "skipped": 1,
+              "at": "2026-12-30T06:21:38+00:00"
+            },
+            {
+              "route": "POST /api/v1/calendar/import",
+              "sameKey": true,
+              "lookup": true,
+              "server": 201,
+              "client": 201,
+              "replayed": true,
+              "imported": 2,
+              "skipped": 1,
+              "at": "2026-12-30T06:21:47+00:00"
+            }
+          ],
+          "events": [
+            {
+              "title": "Morning Robotics",
+              "startAt": "2027-01-08T08:00:00.000Z",
+              "endAt": "2027-01-08T09:00:00.000Z"
+            },
+            {
+              "title": "Lab day 📅",
+              "startAt": "2027-03-27T23:00:00.000Z",
+              "endAt": "2027-03-28T22:00:00.000Z"
+            }
+          ],
+          "receipts": 1
+        },
+        "afterBatchChange": true
+      }
+    },
+    "physical": {
+      "target": "iPhone 14 Plus",
+      "at": "2026-12-30T06:15:17Z",
+      "coreDevice": "unavailable",
+      "xctrace": "offline",
+      "usb": false,
+      "installed": false,
+      "launched": false,
+      "acceptedFlows": 0
+    }
+  },
+  "isolatedNode": {
+    "files": [
+      "tests/calendar/*.test.ts",
+      "tests/profile/*.test.ts",
+      "tests/membership/plus-postgres.test.ts",
+      "tests/v2/poll-contact-replay-postgres.test.ts",
+      "tests/courses/course-membership.test.ts",
+      "tests/v2/bl-adr001-plan-safety-postgres.test.ts"
+    ],
+    "tests": 202,
+    "pass": 202,
+    "fail": 0,
+    "skipped": 0,
+    "focus": [
+      "UC07.7 folded lines preserve emoji across the actual UTF-8 file boundary",
+      "UC07.1 multiline notes copied from Windows and older text files stay one property",
+      "UC07.7 an overnight final occurrence retains its identity in both years and when moved",
+      "UC07.7 all-day dates survive Berlin clock changes and New Year",
+      "UC07.7 the same Thursday class has the same UID and civil date in every server zone",
+      "UC07.1 floating classes keep Berlin wall time while UTC and named zones keep their instants",
+      "UC07.2 a floating subscription crosses Berlin DST and still honors EXDATE and moved instances",
+      "UC07.1 imported text never cuts a surrogate pair at a field limit",
+      "UC07.1 literal path segments survive next to real line breaks in imported and subscribed text",
+      "UC07.1 and UC07.2 cancellation notices are not new events even without a status",
+      "UC07.1 import skips explicit recurrence dates instead of claiming the first instance as a complete import",
+      "UC07.9 moved exceptions outside the series still load and claim only their new reminder",
+      "UC07.9 postponing one occurrence re-arms only its own previously claimed reminder",
+      "UC07.9 browser reminder skips a stale occurrence when the user edits before claim (postpone)",
+      "UC07.9 browser reminder skips a stale occurrence when the user edits before claim (cancel)",
+      "UC07.1 checking a missing or invalid import receipt never inserts a calendar event",
+      "UC07.1 expired receipts cannot turn a read-only retry into a second import",
+      "UC07.1 a failed receipt rolls back the full file and preserves the explicit retry",
+      "UC07.1 an entire 200-event file and receipt commit with 35 ms latency per calendar write",
+      "UC07.1 two overlapping imports share one receipt and enforce the 200-event limit",
+      "UC07.7 annual files retain the same overnight occurrence for a weekly master",
+      "UC07.7 annual files retain the same overnight occurrence for a stored weekly series"
+    ]
+  },
+  "web": {
+    "chromium": [
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 a lost import receipt and a renamed retry write the same file only once"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.7 the selected calendar year controls the downloaded file"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 pending A survives another file B and a reload, while confirmed A starts a new intent"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 invalid bytes, empty and oversized files never upload and the same picker can recover"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 a changed login cannot receive an old file or reuse its prior receipt"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 a purged receipt never silently imports an already committed file again"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 only a missing receipt allows a confirmed retry, retaining the key if the first write arrives late"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.7 failed exports do not download and the selected year remains available to retry"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 confirming file A never imports a different file B with the same name and size"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 rate limiting clears only an explicitly rejected first attempt"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 a rate-limited confirmed retry keeps the original key even when reopening the file picker"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 an impossible 201-event receipt requires a read-only check on the original key"
+      }
+    ],
+    "webkit": [
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 a lost import receipt and a renamed retry write the same file only once"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.7 the selected calendar year controls the downloaded file"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 pending A survives another file B and a reload, while confirmed A starts a new intent"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 invalid bytes, empty and oversized files never upload and the same picker can recover"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 a changed login cannot receive an old file or reuse its prior receipt"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 a purged receipt never silently imports an already committed file again"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 only a missing receipt allows a confirmed retry, retaining the key if the first write arrives late"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.7 failed exports do not download and the selected year remains available to retry"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 confirming file A never imports a different file B with the same name and size"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 rate limiting clears only an explicitly rejected first attempt"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 a rate-limited confirmed retry keeps the original key even when reopening the file picker"
+      },
+      {
+        "file": "e2e/web-calendar-transfer.spec.ts",
+        "name": "UC07.1 an impossible 201-event receipt requires a read-only check on the original key"
+      }
+    ]
+  },
+  "api": [
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar ICS transfer › requires authentication, valid ICS and an idempotency key"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar ICS transfer › imports once, replays retries and exports the imported event"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar subscription connections › creates a private hashed feed and never returns its URL from the list"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar subscription connections › serves a refreshable ICS feed and revocation invalidates it"
+    }
+  ],
+  "preFixFailures": {
+    "annualOverlap": 2,
+    "readOnly": 3,
+    "serverTimeAndUnicode": 3,
+    "pathAndNewlines": 1,
+    "cancelAndRecurrence": 2,
+    "writeLatency": 1,
+    "iOS": 2,
+    "browser": [
+      "duplicate after lost response",
+      "missing year selection",
+      "wrong file after confirmation"
+    ]
+  },
+  "icsTestsByHostZone": {
+    "UTC": 21,
+    "Europe/Berlin": 21,
+    "America/Los_Angeles": 21,
+    "Asia/Kathmandu": 21,
+    "Australia/Sydney": 21
+  },
+  "roundTrip": {
+    "name": "sideseat-schedule-2027.ics",
+    "bytes": 591,
+    "sha256": "96bcb5121ed8ee749be3e7792b45532ed2b50f5ea02764265b3951daddb08179",
+    "exactMatch": true,
+    "restoredWithFilesPicker": true,
+    "source": "isolated simulator, generated calendar only"
+  },
+  "evidence": [
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-files/calendar-export-destination.png",
+      "sha256": "3730763061de9e0bcc02aa9d29efd7c43989add1f8580a1b566f69f3f2a8033c"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-files/calendar-export-saved.png",
+      "sha256": "af65509f237d258a80878a1ac1df5a6950832ced9e674c9325e451d9991a3b41"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-files/calendar-export-selected.png",
+      "sha256": "6476582e6eed863a7aa8efee96cb330dc7b24e513f35b99ba8b70b1f5c368fc4"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-files/calendar-files-de-large.png",
+      "sha256": "b7711d08ee139d80b00e363be0fcddff186da06384e6fece276b3a1670a6089b"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-files/calendar-lost-confirmed.png",
+      "sha256": "7da88196b22f3eac2fd2c08b3bf6590f4c1a5cbf6624d0f4ec6fe79a8bef5923"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-files/calendar-lost-uncertain.png",
+      "sha256": "77afc468d99b9cf9c53792b0fc6ae9f81527d6ea9517341e1b60c984bc48f0bc"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-files/calendar-missing-review.png",
+      "sha256": "949ee0bd848c057ff675408b832224142935258e973a53bf658308a64a1e510d"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-files/calendar-restore-confirmed.png",
+      "sha256": "f1eeae777d7a0bf28517911922967e5829f5c6d1edc6f73abfefbe0e6a9690fb"
+    }
+  ],
+  "checks": {
+    "eslintFiles": 11,
+    "scopedTypeScript": true,
+    "localOptimizedBuild": true,
+    "staticPages": 132,
+    "openApiOperations": 209,
+    "localizations": [
+      "en",
+      "de",
+      "zh-Hans"
+    ]
+  },
+  "limits": [
+    "No live deployment or Apple account actions",
+    "No charge or live push",
+    "No live Apple Calendar subscription",
+    "No persistence guarantee across app restarts or new browser tabs",
+    "Backup retention below 7 days"
+  ]
+}
