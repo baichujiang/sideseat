@@ -115,61 +115,53 @@ struct ProfileUsernameSheet: View {
 
 struct ProfilePrivacySheet: View {
     @Environment(\.dismiss) private var dismiss
-    let profile: NativeCurrentProfile
-    let onSave: (NativeProfileUpdateRequest) async -> Bool
-
-    @State private var isDiscoverable: Bool
-    @State private var isVisibleToCourseMembers: Bool
-    @State private var allowsContactExchange: Bool
+    @Environment(SessionStore.self) private var session
+    let store: CurrentProfileStore
+    @State private var login: PlanLogin
+    @State private var original: ProfilePrivacyDraft
+    @State private var draft: ProfilePrivacyDraft
     @State private var isSubmitting = false
-    @State private var issue: String?
 
-    init(
-        profile: NativeCurrentProfile,
-        onSave: @escaping (NativeProfileUpdateRequest) async -> Bool
-    ) {
-        self.profile = profile
-        self.onSave = onSave
-        _isDiscoverable = State(initialValue: !profile.privacy.hideFromDiscovery)
-        _isVisibleToCourseMembers = State(initialValue: !profile.privacy.hideFromCourseMembers)
-        _allowsContactExchange = State(initialValue: profile.privacy.contactInfoOptIn)
+    init(profile: NativeCurrentProfile, store: CurrentProfileStore, login: PlanLogin) {
+        self.store = store
+        _login = State(initialValue: login)
+        let settings = ProfilePrivacyDraft(profile.privacy)
+        _original = State(initialValue: settings)
+        _draft = State(initialValue: settings)
     }
+
+    private var requiresRefresh: Bool { store.privacyIssue == .refreshRequired }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("Profile visibility") {
-                    ProfileEditToggleRow(
-                        title: AppLocalization.string("Include me in Together suggestions"),
-                        subtitle: AppLocalization.string("Matches can include students at other schools. Turning this off pauses new matches and browsing. Existing conversations remain available."),
-                        isOn: $isDiscoverable,
-                        accessibilityID: "profile-privacy-discover"
-                    )
-                    ProfileEditToggleRow(
-                        title: AppLocalization.string("Show my profile to course members"),
-                        subtitle: AppLocalization.string("Students enrolled in the same course can see your profile in the member list. This does not change matching."),
-                        isOn: $isVisibleToCourseMembers,
-                        accessibilityID: "profile-privacy-course-members"
-                    )
-                }
-
-                Section("Contact sharing") {
-                    ProfileEditToggleRow(
-                        title: AppLocalization.string("Allow contact exchange"),
-                        subtitle: AppLocalization.string("Handles stay private until you exchange them with a connection."),
-                        isOn: $allowsContactExchange,
-                        accessibilityID: "profile-privacy-contact-exchange"
-                    )
-                }
-
-                if let issue {
-                    Section {
-                        SSFieldMessage(text: issue, accessibilityID: "profile-privacy-error")
+            ScrollViewReader { reader in
+                Form {
+                    if let issue = store.privacyIssue {
+                        Section {
+                            Label(issue.message, systemImage: issue == .review
+                                  ? "info.circle.fill" : "exclamationmark.circle.fill")
+                                .font(.footnote)
+                                .foregroundStyle(issue == .review ? SideSeatTheme.statusWarningText : SideSeatTheme.statusDangerText)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("profile-privacy-error")
+                                .id("profile-privacy-error")
+                            if requiresRefresh {
+                                Button(action: submit) {
+                                    if isSubmitting { ProgressView() } else { Text("Try again") }
+                                }
+                                .accessibilityLabel("Try again")
+                                .accessibilityIdentifier("profile-privacy-refresh")
+                            }
+                        }
                     }
+                    if !requiresRefresh { settings }
+                }
+                .disabled(isSubmitting)
+                .accessibilityIdentifier("profile-privacy")
+                .onChange(of: store.privacyIssue) { _, issue in
+                    if issue != nil { reader.scrollTo("profile-privacy-error", anchor: .top) }
                 }
             }
-            .disabled(isSubmitting)
-            .accessibilityIdentifier("profile-privacy")
             .navigationTitle("Privacy")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -178,47 +170,85 @@ struct ProfilePrivacySheet: View {
                         .disabled(isSubmitting)
                         .accessibilityIdentifier("profile-sheet-close")
                 }.ssStandaloneAction()
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        Task { await save() }
-                    } label: {
-                        if isSubmitting {
-                            ProgressView()
-                        } else {
-                            Text("Save")
+                if !requiresRefresh {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(action: submit) {
+                            if isSubmitting { ProgressView() } else { Text("Save") }
                         }
-                    }
-                    .accessibilityLabel("Save")
-                    .disabled(!hasChanges || isSubmitting)
-                    .ssConfirmationActionStyle()
-                    .accessibilityIdentifier("profile-privacy-save")
+                        .accessibilityLabel("Save")
+                        .disabled(draft == original || isSubmitting)
+                        .ssConfirmationActionStyle()
+                        .accessibilityIdentifier("profile-privacy-save")
+                    }.ssStandaloneAction()
                 }
             }
         }
         .interactiveDismissDisabled(isSubmitting)
+        .onAppear { store.clearPrivacyIssue() }
+        .onChange(of: PlanLogin(session)) { _, current in
+            if current != login { dismiss() }
+        }
+        .onChange(of: draft) { _, updated in
+            if updated != original { store.clearPrivacyIssue() }
+        }
+        .onChange(of: requiresRefresh) { wasBlocked, blocked in
+            if wasBlocked && !blocked { showCurrentSettings() }
+        }
     }
 
-    private var hasChanges: Bool {
-        isDiscoverable != !profile.privacy.hideFromDiscovery ||
-            isVisibleToCourseMembers != !profile.privacy.hideFromCourseMembers ||
-            allowsContactExchange != profile.privacy.contactInfoOptIn
+    @ViewBuilder
+    private var settings: some View {
+        Section("Profile visibility") {
+            ProfileEditToggleRow(
+                title: AppLocalization.string("Include me in Together suggestions"),
+                subtitle: AppLocalization.string("Matches can include students at other schools. Turning this off pauses new matches and browsing. Existing conversations remain available."),
+                isOn: $draft.isDiscoverable,
+                accessibilityID: "profile-privacy-discover"
+            )
+            ProfileEditToggleRow(
+                title: AppLocalization.string("Show my profile to course members"),
+                subtitle: AppLocalization.string("This only changes the member list. Your course messages stay visible and matching stays the same."),
+                isOn: $draft.isVisibleToCourseMembers,
+                accessibilityID: "profile-privacy-course-members"
+            )
+        }
+
+        Section("Contact sharing") {
+            ProfileEditToggleRow(
+                title: AppLocalization.string("Allow contact exchange"),
+                subtitle: AppLocalization.string("Handles stay private until you exchange them with a connection."),
+                isOn: $draft.allowsContactExchange,
+                accessibilityID: "profile-privacy-contact-exchange"
+            )
+        }
     }
 
-    private func save() async {
-        guard hasChanges, !isSubmitting else { return }
+    private func showCurrentSettings() {
+        guard login == PlanLogin(session), let profile = store.profile else { return }
+        original = ProfilePrivacyDraft(profile.privacy)
+        draft = original
+    }
+
+    private func submit() {
+        let checking = requiresRefresh
+        let request = draft.changes(from: original)
+        guard !isSubmitting, login == PlanLogin(session), checking || request != nil else { return }
         isSubmitting = true
-        defer { isSubmitting = false }
-        issue = nil
-
-        let request = NativeProfileUpdateRequest(
-            contactInfoOptIn: allowsContactExchange == profile.privacy.contactInfoOptIn ? nil : allowsContactExchange,
-            hideFromDiscovery: !isDiscoverable == profile.privacy.hideFromDiscovery ? nil : !isDiscoverable,
-            hideFromCourseMembers: !isVisibleToCourseMembers == profile.privacy.hideFromCourseMembers ? nil : !isVisibleToCourseMembers
-        )
-        if await onSave(request) {
-            dismiss()
-        } else {
-            issue = AppLocalization.string( "Privacy settings could not be saved.")
+        Task {
+            defer { isSubmitting = false }
+            guard login == PlanLogin(session) else { return }
+            let saved: Bool
+            if checking {
+                saved = await store.retryPrivacyRead(using: session)
+            } else if let request {
+                saved = await store.save(request, using: session)
+            } else { return }
+            guard login == PlanLogin(session) else { return }
+            if saved {
+                dismiss()
+            } else if store.privacyIssue == .review {
+                showCurrentSettings()
+            }
         }
     }
 }

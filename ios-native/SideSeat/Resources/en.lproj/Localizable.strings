@@ -526,6 +526,8 @@
 "Students in your courses can find your profile." = "Students in your courses can find your profile.";
 "Contact sharing" = "Contact sharing";
 "Privacy settings could not be saved." = "Privacy settings could not be saved.";
+"Your current privacy settings are shown. Review them before making changes." = "Your current privacy settings are shown. Review them before making changes.";
+"We couldn't confirm your privacy changes. Refresh to check your current settings." = "We couldn't confirm your privacy changes. Refresh to check your current settings.";
 "%lld blocked users" = "%lld blocked users";
 "Loading profile" = "Loading profile";
 "Updating photo" = "Updating photo";
@@ -3390,7 +3392,7 @@
 "Matches at other schools may see your activity, time and course. Sharing notes at your school is optional." = "Matches at other schools may see your activity, time and course. Sharing notes at your school is optional.";
 "Turn this on to share your intention and notes with eligible students at your school. Even when off, verified matches at other schools may see your activity, time and course." = "Turn this on to share your intention and notes with eligible students at your school. Even when off, verified matches at other schools may see your activity, time and course.";
 "Show my profile to course members" = "Show my profile to course members";
-"Students enrolled in the same course can see your profile in the member list. This does not change matching." = "Students enrolled in the same course can see your profile in the member list. This does not change matching.";
+"This only changes the member list. Your course messages stay visible and matching stays the same." = "This only changes the member list. Your course messages stay visible and matching stays the same.";
 "Matches can include students at other schools. Turning this off pauses new matches and browsing. Existing conversations remain available." = "Matches can include students at other schools. Turning this off pauses new matches and browsing. Existing conversations remain available.";
 "Conversation languages" = "Conversation languages";
 "Choose at least one conversation language. Change the app language in Settings." = "Choose at least one conversation language. Change the app language in Settings.";

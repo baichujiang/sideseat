@@ -526,6 +526,8 @@
 "Students in your courses can find your profile." = "同一课程的学生可以找到你的资料。";
 "Contact sharing" = "联系方式交换";
 "Privacy settings could not be saved." = "隐私设置保存失败。";
+"Your current privacy settings are shown. Review them before making changes." = "下方是当前生效的隐私设置。请核对后再修改。";
+"We couldn't confirm your privacy changes. Refresh to check your current settings." = "暂时无法确认修改是否已保存。请重试，查看当前生效的隐私设置。";
 "%lld blocked users" = "%lld 位已屏蔽用户";
 "Loading profile" = "正在加载资料";
 "Updating photo" = "正在更新头像";
@@ -3390,7 +3392,7 @@
 "Matches at other schools may see your activity, time and course. Sharing notes at your school is optional." = "外校匹配对象可能看到活动、时间和课程。你可以选择是否向同校同学分享备注。";
 "Turn this on to share your intention and notes with eligible students at your school. Even when off, verified matches at other schools may see your activity, time and course." = "开启后，符合条件的同校同学可看到这条意愿和备注。关闭后仍可匹配，已认证的外校匹配对象也可能看到活动、时间和课程。";
 "Show my profile to course members" = "向同课成员显示我的资料";
-"Students enrolled in the same course can see your profile in the member list. This does not change matching." = "参加同一课程的同学可在成员名单中看到你的资料。这不会改变匹配规则。";
+"This only changes the member list. Your course messages stay visible and matching stays the same." = "仅影响课程成员名单。你在课程群里发的消息仍然可见，匹配规则不变。";
 "Matches can include students at other schools. Turning this off pauses new matches and browsing. Existing conversations remain available." = "匹配对象可能来自其他学校。关闭后会暂停新匹配和浏览推荐，已有对话仍可使用。";
 "Conversation languages" = "交流语言";
 "Choose at least one conversation language. Change the app language in Settings." = "至少选择一种交流语言。界面语言请在设置中修改。";

@@ -222,7 +222,7 @@ struct NativeProfileContacts: Decodable, Hashable, Sendable {
     }
 }
 
-struct NativeProfileUpdateRequest: Encodable, Sendable {
+struct NativeProfileUpdateRequest: Encodable, Equatable, Sendable {
     var appearance: NativeProfileAppearance? = nil
     var nickname: String?
     var bio: String?
@@ -240,6 +240,41 @@ struct NativeProfileUpdateRequest: Encodable, Sendable {
     var contactInfoOptIn: Bool?
     var hideFromDiscovery: Bool?
     var hideFromCourseMembers: Bool?
+
+    var isPrivacyOnly: Bool {
+        self != Self() && self == Self(
+            contactInfoOptIn: contactInfoOptIn,
+            hideFromDiscovery: hideFromDiscovery,
+            hideFromCourseMembers: hideFromCourseMembers
+        )
+    }
+
+    func matchesPrivacy(_ settings: NativeProfilePrivacy) -> Bool {
+        (contactInfoOptIn == nil || contactInfoOptIn == settings.contactInfoOptIn) &&
+            (hideFromDiscovery == nil || hideFromDiscovery == settings.hideFromDiscovery) &&
+            (hideFromCourseMembers == nil || hideFromCourseMembers == settings.hideFromCourseMembers)
+    }
+}
+
+struct ProfilePrivacyDraft: Equatable {
+    var isDiscoverable: Bool
+    var isVisibleToCourseMembers: Bool
+    var allowsContactExchange: Bool
+
+    init(_ settings: NativeProfilePrivacy) {
+        isDiscoverable = !settings.hideFromDiscovery
+        isVisibleToCourseMembers = !settings.hideFromCourseMembers
+        allowsContactExchange = settings.contactInfoOptIn
+    }
+
+    func changes(from original: Self) -> NativeProfileUpdateRequest? {
+        guard self != original else { return nil }
+        return NativeProfileUpdateRequest(
+            contactInfoOptIn: allowsContactExchange == original.allowsContactExchange ? nil : allowsContactExchange,
+            hideFromDiscovery: isDiscoverable == original.isDiscoverable ? nil : !isDiscoverable,
+            hideFromCourseMembers: isVisibleToCourseMembers == original.isVisibleToCourseMembers ? nil : !isVisibleToCourseMembers
+        )
+    }
 }
 
 struct NativeProfileUsernameUpdateRequest: Encodable, Sendable {

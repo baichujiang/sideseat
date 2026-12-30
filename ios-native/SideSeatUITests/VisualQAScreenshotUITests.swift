@@ -2916,6 +2916,101 @@ final class VisualQAScreenshotUITests: XCTestCase {
     #if targetEnvironment(simulator)
     /// Dedicated, freshly seeded simulator and isolated loopback API only.
     @MainActor
+    func testLocalPrivacyRecovery() throws {
+        let env = ProcessInfo.processInfo.environment
+        let mode = env["SIDESEAT_QA_PRIVACY_ACTION"]
+        let marker = env["SIDESEAT_QA_PRIVACY_TOKEN"]
+        try XCTSkipIf(mode == nil && marker == nil, "Requires a temporary local privacy fixture.")
+        guard let mode, ["confirmed", "refresh", "review"].contains(mode),
+              let marker, marker.hasPrefix("local-qa:") else {
+            return XCTFail("Provide the complete local privacy fixture.")
+        }
+        let token = String(marker.dropFirst("local-qa:".count))
+        guard !token.isEmpty, !token.contains(where: \.isWhitespace), token != "ui-test-access-token" else {
+            return XCTFail("Use a synthetic local login.")
+        }
+        let app = XCUIApplication()
+        let large = mode == "refresh"
+        app.launchArguments = [
+            "--ui-testing-authenticated", "--ui-testing-ephemeral-credentials", "--ui-testing-skip-tutorial",
+            "--ui-testing-local-api", "--ui-testing-time-poll-live", "--ui-testing-profile-live",
+            large ? "--ui-testing-language=de" : (mode == "review" ? "--ui-testing-language=zh-Hans" : "--ui-testing-language=en"),
+            large ? "--ui-testing-appearance=dark" : "--ui-testing-appearance=light"
+        ]
+        if large {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        }
+        app.launchEnvironment = [
+            "SIDESEAT_API_BASE_URL_OVERRIDE": "http://127.0.0.1:3942",
+            "SIDESEAT_QA_ACCESS_TOKEN": token
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let me = app.tabBars.buttons.element(boundBy: 4)
+        guard me.waitForExistence(timeout: 15) else { return XCTFail("Missing profile tab.") }
+        me.tap()
+        let entry = app.buttons["profile-privacy-settings"]
+        let sheet = app.descendants(matching: .any)["profile-privacy"].firstMatch
+        let course = app.switches["profile-privacy-course-members"]
+        let discover = app.switches["profile-privacy-discover"]
+        let save = app.buttons["profile-privacy-save"]
+        let close = app.buttons["profile-sheet-close"]
+        let retry = app.buttons["profile-privacy-refresh"]
+        let message = app.descendants(matching: .any)["profile-privacy-error"].firstMatch
+        @MainActor func open() {
+            for _ in 0..<8 where !entry.isHittable { app.swipeUp() }
+            guard entry.isHittable else { return XCTFail("Missing privacy entry.") }
+            entry.tap()
+            XCTAssertTrue(sheet.waitForExistence(timeout: 6))
+        }
+        @MainActor func hide() {
+            for _ in 0..<6 where !course.isHittable { app.swipeUp() }
+            guard course.isHittable else { return XCTFail("Cannot reach the course visibility switch.") }
+            XCTAssertEqual(course.value as? String, "1")
+            course.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+            XCTAssertEqual(course.value as? String, "0")
+            XCTAssertTrue(save.isEnabled)
+            save.tap()
+        }
+        guard app.buttons["profile-change-photo"].waitForExistence(timeout: 15) else { return XCTFail("Profile not loaded.") }
+        open()
+        XCTAssertTrue(discover.waitForExistence(timeout: 6))
+        XCTAssertEqual(discover.value as? String, "1")
+        XCTAssertFalse(save.isEnabled)
+        hide()
+        if mode == "refresh" {
+            guard retry.waitForExistence(timeout: 15) else { return XCTFail("A failed read must offer a retry.") }
+            XCTAssertTrue(retry.isHittable)
+            XCTAssertFalse(course.exists)
+            XCTAssertFalse(save.exists)
+            saveScreenshot(app: app, name: "privacy-refresh-locked")
+            close.tap()
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
+            open()
+            XCTAssertTrue(retry.waitForExistence(timeout: 6))
+            XCTAssertFalse(course.exists)
+            retry.tap()
+        } else if mode == "review" {
+            guard message.waitForExistence(timeout: 15) else { return XCTFail("Missing the new choices from the second device.") }
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(message.frame))
+            XCTAssertFalse(save.isEnabled)
+            XCTAssertEqual(discover.value as? String, "0")
+            XCTAssertEqual(course.value as? String, "1")
+            saveScreenshot(app: app, name: "privacy-review-current")
+            hide()
+        }
+        guard sheet.waitForNonExistence(timeout: 15) else { return XCTFail("Privacy was not confirmed.") }
+        open()
+        XCTAssertTrue(discover.waitForExistence(timeout: 6))
+        XCTAssertEqual(discover.value as? String, "0")
+        for _ in 0..<6 where !course.isHittable { app.swipeUp() }
+        XCTAssertEqual(course.value as? String, "0")
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertFalse(message.exists)
+        saveScreenshot(app: app, name: "privacy-\(mode)-saved")
+    }
+
+    @MainActor
     func testLocalProfileRecovery() throws {
         let env = ProcessInfo.processInfo.environment
         let action = env["SIDESEAT_QA_AVATAR_ACTION"]

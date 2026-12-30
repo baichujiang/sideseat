@@ -205,9 +205,7 @@ struct MeRootView: View {
             }
         }
         .sheet(item: $editingPrivacy) { profile in
-            ProfilePrivacySheet(profile: profile) { request in
-                await store.save(request, using: session)
-            }
+            ProfilePrivacySheet(profile: profile, store: store, login: PlanLogin(session))
         }
         .sheet(item: $editingLanguages) { profile in
             CoordinationLanguageSelectionSheet(

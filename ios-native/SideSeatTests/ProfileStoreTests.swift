@@ -325,6 +325,149 @@ struct ProfileStoreTests {
         #expect(!current.isLoading)
     }
 
+    @Test("A lost privacy receipt reads back the server's choices without overwriting the other device")
+    @MainActor
+    func privacyLostReceipt() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        await transport.setPrivacy(hideDiscovery: true)
+        await transport.loseNextPrivacyReceipt()
+        let change = NativeProfileUpdateRequest(hideFromCourseMembers: true)
+        #expect(await current.save(change, using: session))
+        #expect(current.profile?.privacy.hideFromDiscovery == true)
+        #expect(current.profile?.privacy.hideFromCourseMembers == true)
+        #expect(current.profile?.privacy.contactInfoOptIn == false)
+        #expect(current.issue == nil)
+        #expect(await transport.profileReads == 2)
+        #expect(await transport.privacyPatches == [["hideFromCourseMembers": true]])
+    }
+
+    @Test("A successful profile response with different privacy values cannot silently dismiss the editor")
+    @MainActor
+    func privacyUnexpectedConfirmation() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        await transport.setPrivacy(hideDiscovery: true)
+        await transport.ignoreNextPrivacyWrite()
+        #expect(await current.save(NativeProfileUpdateRequest(hideFromCourseMembers: true), using: session) == false)
+        #expect(current.profile?.privacy.hideFromDiscovery == true)
+        #expect(current.profile?.privacy.hideFromCourseMembers == false)
+        #expect(await transport.profileReads == 2)
+        #expect(await transport.writeKeys.count == 1)
+    }
+
+    @Test("A delayed privacy response cannot refill a reset profile")
+    @MainActor
+    func privacyResetDuringSave() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        await transport.setPrivacy(hideDiscovery: false)
+        await transport.pauseNextPrivacyPatch()
+        let change = NativeProfileUpdateRequest(hideFromCourseMembers: true)
+        let saving = Task { await current.save(change, using: session) }
+        await transport.waitForRead()
+        current.reset()
+        await transport.releaseRead()
+        #expect(await saving.value == false)
+        #expect(current.profile == nil)
+        #expect(!current.isSaving)
+        #expect(current.issue == nil)
+    }
+
+    @Test("A privacy draft omits untouched and reverted settings, including when a changed value is false")
+    @MainActor
+    func privacyDraftPatch() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        await transport.setPrivacy(hideDiscovery: false, hideMembers: true, allowExchange: true)
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        let original = ProfilePrivacyDraft(try #require(current.profile?.privacy))
+        var draft = original
+        draft.isDiscoverable.toggle()
+        draft.isDiscoverable.toggle()
+        #expect(draft.changes(from: original) == nil)
+        draft.isVisibleToCourseMembers = true
+        let request = try #require(draft.changes(from: original))
+        #expect(request.isPrivacyOnly)
+        #expect(!NativeProfileUpdateRequest(nickname: "Other", hideFromCourseMembers: false).isPrivacyOnly)
+        await transport.setPrivacy(hideDiscovery: true, hideMembers: true, allowExchange: false)
+        #expect(await current.save(request, using: session))
+        #expect(await transport.privacyPatches == [["hideFromCourseMembers": false]])
+        #expect(current.profile?.privacy.hideFromDiscovery == true)
+        #expect(current.profile?.privacy.hideFromCourseMembers == false)
+        #expect(current.profile?.privacy.contactInfoOptIn == false)
+    }
+
+    @Test("An offline privacy check stays read-only across reopen and cannot undo a later decision")
+    @MainActor
+    func privacyReadRetry() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        await transport.setPrivacy(hideDiscovery: false, hideMembers: true)
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        await transport.loseNextPrivacyReceipt()
+        await transport.failFutureProfileLoads()
+        let change = NativeProfileUpdateRequest(hideFromCourseMembers: false)
+        #expect(await current.save(change, using: session) == false)
+        current.clearPrivacyIssue()
+        #expect(current.privacyIssue == .refreshRequired)
+        #expect(current.issue == nil)
+        #expect(await current.save(change, using: session) == false)
+        #expect(await current.retryPrivacyRead(using: session) == false)
+        #expect(current.privacyIssue == .refreshRequired)
+        await transport.setPrivacy(hideDiscovery: true, hideMembers: true)
+        await transport.resumeProfileLoads()
+        #expect(await current.retryPrivacyRead(using: session) == false)
+        #expect(current.privacyIssue == .review)
+        #expect(await transport.privacyPatches == [["hideFromCourseMembers": false]])
+        let baseline = ProfilePrivacyDraft(try #require(current.profile?.privacy))
+        #expect(!baseline.isVisibleToCourseMembers && !baseline.isDiscoverable)
+        var next = baseline
+        next.allowsContactExchange = true
+        let second = try #require(next.changes(from: baseline))
+        #expect(await current.save(second, using: session))
+        #expect(current.privacyIssue == nil)
+        #expect(current.profile?.privacy.hideFromCourseMembers == true)
+        #expect(current.profile?.privacy.hideFromDiscovery == true)
+        #expect(await transport.privacyPatches == [["hideFromCourseMembers": false], ["contactInfoOptIn": true]])
+    }
+
+    @Test("A stale privacy reply cannot overwrite a new login and repeated taps produce one patch")
+    @MainActor
+    func privacyChangedLogin() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        await transport.setPrivacy(hideDiscovery: false)
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        let change = NativeProfileUpdateRequest(hideFromCourseMembers: true)
+        await transport.pauseNextPrivacyPatch()
+        let previous = Task { await current.save(change, using: session) }
+        await transport.waitForRead()
+        #expect(await current.save(change, using: session) == false)
+        await session.login(identifier: "test_001", password: "Password123")
+        await current.load(using: session)
+        await transport.releaseRead()
+        #expect(await previous.value == false)
+        #expect(current.privacyIssue == nil)
+        #expect(current.profile?.privacy.hideFromCourseMembers == false)
+        #expect(await transport.privacyPatches.count == 1)
+    }
+
     @Test("Photo replacements and cancellation invalidate older transfers including a reselected asset")
     @MainActor
     func avatarPhotoRace() throws {
@@ -1321,6 +1464,17 @@ private actor ProfileTestTransport: APITransport {
     private(set) var updatedUsername: String?
     private(set) var writeKeys: [String] = []
     private(set) var profileReads = 0
+    private(set) var privacyPatches: [[String: Bool]] = []
+    private var privacy: [String: Bool] = [:]
+    private var losePrivacyReceipt = false
+    private var ignorePrivacyWrite = false
+    private var pausePrivacy = false
+    func setPrivacy(hideDiscovery: Bool, hideMembers: Bool = false, allowExchange: Bool = false) {
+        privacy = ["hideFromDiscovery": hideDiscovery, "hideFromCourseMembers": hideMembers, "contactInfoOptIn": allowExchange]
+    }
+    func loseNextPrivacyReceipt() { losePrivacyReceipt = true }
+    func ignoreNextPrivacyWrite() { ignorePrivacyWrite = true }
+    func pauseNextPrivacyPatch() { pausePrivacy = true }
     static let missingReceipt = #"{"error":{"code":"NOT_FOUND","message":"Missing","field":"Idempotency-Key","retryable":false}}"#
     private(set) var avatarReplayHeaders: [String?] = []
     private var avatarReply: (Int, String)?
@@ -1378,9 +1532,11 @@ private actor ProfileTestTransport: APITransport {
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         let blockSnapshot = blockIDs
         let feedback = feedbackDetail
-        if (request.httpMethod == "GET" && pauseRead) || (request.url?.path == "/api/v1/me/avatar" && pauseAvatar) {
+        if (request.httpMethod == "GET" && pauseRead) || (request.url?.path == "/api/v1/me/avatar" && pauseAvatar)
+            || (request.url?.path == "/api/v1/me/profile" && pausePrivacy) {
             pauseRead = false
             pauseAvatar = false
+            pausePrivacy = false
             await withCheckedContinuation { continuation in
                 blockedRead = continuation
                 reading?.resume()
@@ -1476,7 +1632,7 @@ private actor ProfileTestTransport: APITransport {
             if shouldFailProfileLoads {
                 throw URLError(.timedOut)
             }
-            return response(
+            return try profileResponse(
                 request,
                 200,
                 #"{"data":{"id":"user-1","username":"test_001","nickname":"Test User","email":"test-001@tum.de","phone":null,"avatarUrl":null,"tagline":"Library regular","school":"TUM","degreeLevel":"BACHELOR","major":"Informatics","semester":3,"gender":"PRIVATE","onboardingComplete":true,"isGuest":false,"verifiedStudent":true,"studentVerificationStatus":"VERIFIED","usernameUpdatedAt":null,"locale":"en","displayName":"Test User","schoolSummary":{"schoolShort":"TUM","degreeLabel":"Bachelor","major":"Informatics","semester":3},"lifePhotos":[],"contacts":{"wechatHandle":null,"whatsappHandle":null,"telegramHandle":null,"instagramHandle":null},"privacy":{"discoverByCourse":true,"discoverByMajor":true,"discoverBySemester":true,"allowInvitationNotes":true,"contactInfoOptIn":false,"hideFromCourseMembers":false,"hideFromDiscovery":false},"counts":{"blocked":0}}}"#
@@ -1486,13 +1642,23 @@ private actor ProfileTestTransport: APITransport {
             let requestBody = try bodyJSON(request)
             updatedNickname = requestBody["nickname"] as? String
             recordKey(request)
+            if !privacy.isEmpty {
+                let patch = try JSONDecoder().decode([String: Bool].self, from: request.httpBody ?? Data())
+                privacyPatches.append(patch)
+                if !ignorePrivacyWrite { privacy.merge(patch) { _, value in value } }
+                ignorePrivacyWrite = false
+                if losePrivacyReceipt {
+                    losePrivacyReceipt = false
+                    throw URLError(.networkConnectionLost)
+                }
+            }
             let changedSchool = requestBody["school"] as? String == "LMU"
             let school = changedSchool ? "LMU" : "TUM"
             let schoolChange = changedSchool
                 ? #"{"archivedCourseCount":2,"removedCalendarEntryCount":2,"closedPostCount":1,"expiredInvitationCount":0}"#
                 : nil
             let schoolChangeField = schoolChange.map { ",\"schoolChange\":\($0)" } ?? ""
-            return response(
+            return try profileResponse(
                 request,
                 200,
                 """
@@ -1565,6 +1731,17 @@ private actor ProfileTestTransport: APITransport {
     private func bodyJSON(_ request: URLRequest) throws -> [String: Any] {
         let body = try #require(request.httpBody)
         return try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+    }
+
+    private func profileResponse(_ request: URLRequest, _ status: Int, _ body: String) throws -> (Data, URLResponse) {
+        if privacy.isEmpty { return response(request, status, body) }
+        let json = try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any]
+        var profile = try #require(json?["data"] as? [String: Any])
+        var settings = try #require(profile["privacy"] as? [String: Any])
+        for (key, value) in privacy { settings[key] = value }
+        profile["privacy"] = settings
+        let result = try JSONSerialization.data(withJSONObject: ["data": profile])
+        return response(request, status, String(decoding: result, as: UTF8.self))
     }
 
     private func recordKey(_ request: URLRequest) {

@@ -935,7 +935,7 @@ struct ProfileEditToggleRow: View {
             if let subtitle {
                 Text(subtitle)
                     .font(.footnote)
-                    .foregroundStyle(SideSeatTheme.textSecondary)
+                    .foregroundStyle(SideSeatTheme.textSecondaryStrong)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

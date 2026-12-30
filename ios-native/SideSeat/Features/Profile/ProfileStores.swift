@@ -47,6 +47,26 @@ final class CurrentProfileStore {
     private(set) var issue: String?
     @ObservationIgnored private var activeLoad: UUID?
     @ObservationIgnored private var loadedLogin: PlanLogin?
+    @ObservationIgnored private var activePrivacy: UUID?
+    @ObservationIgnored private var pendingPrivacy: NativeProfileUpdateRequest?
+    private(set) var privacyIssue: PrivacyIssue?
+
+    enum PrivacyIssue: Equatable {
+        case saveFailed, review, refreshRequired
+
+        var message: String {
+            switch self {
+            case .saveFailed: AppLocalization.string("Privacy settings could not be saved.")
+            case .review: AppLocalization.string("Your current privacy settings are shown. Review them before making changes.")
+            case .refreshRequired: AppLocalization.string("We couldn't confirm your privacy changes. Refresh to check your current settings.")
+            }
+        }
+    }
+
+    func clearPrivacyIssue() {
+        if pendingPrivacy == nil { privacyIssue = nil }
+    }
+
     @ObservationIgnored private var activeAvatar: UUID?
     // Store identifiers and a digest of the final JPEG, never the asset or upload bytes.
     private struct AvatarAttempt {
@@ -104,6 +124,9 @@ final class CurrentProfileStore {
     func reset() {
         activeLoad = nil
         loadedLogin = nil
+        activePrivacy = nil
+        pendingPrivacy = nil
+        privacyIssue = nil
         activeAvatar = nil
         avatarAttempts.removeAll()
         retiredAvatarDrafts.removeAll()
@@ -120,7 +143,7 @@ final class CurrentProfileStore {
     func load(using session: SessionStore) async {
         let login = PlanLogin(session)
         if let loadedLogin, loadedLogin != login { reset() }
-        guard activeAvatar == nil else { return }
+        guard activeAvatar == nil, activePrivacy == nil else { return }
         loadedLogin = login
         let request = UUID()
         activeLoad = request
@@ -158,6 +181,8 @@ final class CurrentProfileStore {
             guard activeLoad == request, login == PlanLogin(session) else { return }
             guard response.data.id == login.userID else { throw APIClientError.invalidResponse }
             install(response.data)
+            pendingPrivacy = nil
+            privacyIssue = nil
             avatarUnconfirmed = false
             avatarRefreshNotice = nil
             avatarIssue = nil
@@ -168,6 +193,10 @@ final class CurrentProfileStore {
     }
 
     func save(_ request: NativeProfileUpdateRequest, using session: SessionStore) async -> Bool {
+        if request.isPrivacyOnly {
+            guard pendingPrivacy == nil else { return false }
+            return await savePrivacy(request, checkingOnly: false, using: session)
+        }
         guard !isSaving else { return false }
         isSaving = true
         issue = nil
@@ -208,6 +237,79 @@ final class CurrentProfileStore {
             return true
         } catch {
             issue = error.localizedDescription
+            return false
+        }
+    }
+
+    func retryPrivacyRead(using session: SessionStore) async -> Bool {
+        guard let pendingPrivacy else { return false }
+        return await savePrivacy(pendingPrivacy, checkingOnly: true, using: session)
+    }
+
+    private func savePrivacy(
+        _ change: NativeProfileUpdateRequest, checkingOnly: Bool, using session: SessionStore
+    ) async -> Bool {
+        let login = PlanLogin(session)
+        guard !isSaving, loadedLogin == login, let current = profile, current.id == login.userID else { return false }
+        let operation = UUID()
+        activePrivacy = operation
+        activeLoad = nil
+        isLoading = false
+        isSaving = true
+        clearPrivacyIssue()
+        defer {
+            if activePrivacy == operation {
+                activePrivacy = nil
+                isSaving = false
+            }
+        }
+        @MainActor func isCurrent() -> Bool { activePrivacy == operation && login == PlanLogin(session) }
+
+        if !checkingOnly {
+            #if DEBUG
+            if usesProfileFixture(session) {
+                if ProcessInfo.processInfo.arguments.contains("--ui-testing-slow-profile-save") {
+                    try? await Task.sleep(for: .seconds(5))
+                }
+                guard isCurrent() else { return false }
+                install(current.applying(change))
+                return true
+            }
+            #endif
+            do {
+                let result: APIEnvelope<NativeProfileUpdateResult> = try await session.sendAuthorized(
+                    "api/v1/me/profile", method: .patch, body: change, idempotencyKey: UUID().uuidString
+                )
+                guard isCurrent() else { return false }
+                let saved = result.data.profile
+                if saved.id == current.id, change.matchesPrivacy(saved.privacy) {
+                    install(saved)
+                    return true
+                }
+            } catch {
+                guard isCurrent() else { return false }
+                if let error = error as? APIClientError, !error.shouldPreserveIdempotencyKey {
+                    privacyIssue = .saveFailed
+                    return false
+                }
+            }
+        }
+
+        // A missing or inconsistent receipt does not authorize another write. Read the
+        // current choices, including edits made elsewhere, even after reopening the sheet.
+        do {
+            let result: APIEnvelope<NativeCurrentProfile> = try await session.sendAuthorized("api/v1/me")
+            guard isCurrent() else { return false }
+            guard result.data.id == current.id else { throw APIClientError.invalidResponse }
+            install(result.data)
+            pendingPrivacy = nil
+            let confirmed = change.matchesPrivacy(result.data.privacy)
+            privacyIssue = confirmed ? nil : .review
+            return confirmed
+        } catch {
+            guard isCurrent() else { return false }
+            pendingPrivacy = change
+            privacyIssue = .refreshRequired
             return false
         }
     }

@@ -62,9 +62,7 @@ struct ExploreIntentListView: View {
         .sheet(item: $editingPrivacy, onDismiss: {
             Task { await store.load(using: session, limit: effectiveLimit) }
         }) { profile in
-            ProfilePrivacySheet(profile: profile) { request in
-                await privacyStore.save(request, using: session)
-            }
+            ProfilePrivacySheet(profile: profile, store: privacyStore, login: PlanLogin(session))
         }
         .sheet(item: $profileOpportunity) { opportunity in TogetherPeerPreview(opportunity: opportunity) }
         .sheet(item: $messageOpportunity) { opportunity in

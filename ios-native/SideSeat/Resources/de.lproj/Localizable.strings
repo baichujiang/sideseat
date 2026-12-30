@@ -532,6 +532,8 @@
 "Students in your courses can find your profile." = "Studierende in deinen Kursen können dein Profil finden.";
 "Contact sharing" = "Kontaktaustausch";
 "Privacy settings could not be saved." = "Die Privatsphäre-Einstellungen konnten nicht gespeichert werden.";
+"Your current privacy settings are shown. Review them before making changes." = "Hier siehst du deine aktuellen Privatsphäre-Einstellungen. Prüfe sie, bevor du sie änderst.";
+"We couldn't confirm your privacy changes. Refresh to check your current settings." = "Wir konnten deine Änderungen nicht bestätigen. Lade die Privatsphäre-Einstellungen erneut, um sie zu prüfen.";
 "%lld blocked users" = "%lld blockierte Nutzer";
 "Loading profile" = "Profil wird geladen";
 "Updating photo" = "Foto wird aktualisiert";
@@ -3388,8 +3390,8 @@
 "Leave out passwords, verification codes, payment details and private links." = "Sende keine Passwörter, Bestätigungscodes, Zahlungsdaten oder privaten Links.";
 "Matches at other schools may see your activity, time and course. Sharing notes at your school is optional." = "Auch Matches anderer Hochschulen sehen ggf. Aktivität, Zeit und Kurs. Notizen teilst du freiwillig an deiner Hochschule.";
 "Turn this on to share your intention and notes with eligible students at your school. Even when off, verified matches at other schools may see your activity, time and course." = "Aktiviere dies, um dein Vorhaben und deine Notizen mit berechtigten Studierenden deiner Hochschule zu teilen. Auch ohne Freigabe können verifizierte Matches anderer Hochschulen Aktivität, Zeit und Kurs sehen.";
-"Show my profile to course members" = "Mein Profil für Kursteilnehmende anzeigen";
-"Students enrolled in the same course can see your profile in the member list. This does not change matching." = "Andere im selben Kurs sehen dein Profil in der Mitgliederliste. Das Matching ändert sich dadurch nicht.";
+"Show my profile to course members" = "Mein Profil in der Kursliste zeigen";
+"This only changes the member list. Your course messages stay visible and matching stays the same." = "Das gilt nur für die Liste im Kurs. Deine Beiträge im Chat bleiben sichtbar. Das Matching bleibt gleich.";
 "Matches can include students at other schools. Turning this off pauses new matches and browsing. Existing conversations remain available." = "Matches können auch von anderen Hochschulen kommen. Deaktivierst du dies, pausieren neue Matches und das Durchsuchen der Empfehlungen. Bisherige Chats bleiben verfügbar.";
 "Conversation languages" = "Sprachen für Gespräche";
 "Choose at least one conversation language. Change the app language in Settings." = "Wähle mindestens eine Sprache für Gespräche. Die App-Sprache änderst du in den Einstellungen.";
