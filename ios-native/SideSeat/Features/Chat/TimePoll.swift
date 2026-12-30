@@ -258,7 +258,11 @@ struct CreateTimePollRequest: Encodable, Sendable {
 }
 
 struct SuggestPlanActivityRequest: Encodable, Sendable { let title: String; let location: String }
-struct UpdateTimePollDetailsRequest: Encodable, Sendable { let title: String; let location: String }
+struct UpdateTimePollDetailsRequest: Encodable, Sendable {
+    let title: String?
+    // Omit an untouched location. An empty string explicitly removes it.
+    let location: String?
+}
 struct PlanActivityInterestRequest: Encodable, Sendable { let ideaId: String; let interested: Bool }
 struct ChoosePlanActivityRequest: Encodable, Sendable { let ideaId: String }
 
@@ -278,6 +282,7 @@ struct TimePollDisplayNameRequest: Encodable, Sendable { let displayName: String
 struct SaveTimePollRequest: Codable, Sendable, Equatable {
     let displayName: String
     let slotIds: [Int]
+    var preserveDisplayName: Bool? = nil
 }
 
 enum TimePollLink {

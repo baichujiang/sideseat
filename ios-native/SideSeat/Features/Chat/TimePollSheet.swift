@@ -323,6 +323,21 @@ struct TimePollCreateView: View {
     }
 }
 
+struct TimePollEditorAccess: Equatable {
+    let information: Bool
+    let activity: Bool
+
+    init(_ poll: NativeTimePoll?) {
+        guard let poll, !poll.needsWebEditor, poll.planningPhase == "COLLECTING" else {
+            information = false
+            activity = false
+            return
+        }
+        information = poll.isOwner && poll.activitySelection?.selectedIdeaId == nil
+        activity = poll.activitySelection?.isOpen == true
+    }
+}
+
 struct TimePollDetailView: View {
     @Environment(SessionStore.self) private var session
     @Environment(RouterPath.self) private var router: RouterPath?
@@ -366,15 +381,18 @@ struct TimePollDetailView: View {
                     ExpiredTimePollView(poll: poll, store: store) { dismiss() }
                 } else if poll.planningPhase == "COLLECTING" || choosingAgain {
                 collectionSurface(poll)
-                if let error = store.error {
+                if let failure = store.failure {
                     HStack {
-                        Text(error).font(.caption).foregroundStyle(SideSeatTheme.danger)
-                        if !poll.isOwner || (!pickingFinalTime && !poll.hasFixedTime) {
+                        Text(failure.message).font(.caption).foregroundStyle(SideSeatTheme.danger)
+                        if failure.action != .edit, !poll.isOwner || (!pickingFinalTime && !poll.hasFixedTime) {
                             Button("Retry") {
-                                if deleting { Task { await delete() } }
-                                else if store.submissionFailed { Task { await submitAvailability() } }
-                                else { Task { await store.retry(session: session) } }
-                            }.disabled(sendingInvitations || !store.canMutate)
+                                switch failure.action {
+                                case .deletion: showsDelete = true
+                                case .availability: Task { await submitAvailability() }
+                                case .refresh: Task { await store.load(session: session) }
+                                case .edit: break
+                                }
+                            }.disabled(deleting || sendingInvitations || !store.canMutate)
                         }
                     }.padding(.horizontal, SideSeatTheme.spaceMD)
                 }
@@ -475,6 +493,11 @@ struct TimePollDetailView: View {
         }
         .sheet(isPresented: $showsSharing) {
             if let poll = store.poll { PlanShareSheet(poll: poll, store: store).dynamicTypeSize(typeSize) }
+        }
+        .onChange(of: TimePollEditorAccess(store.poll)) { _, access in
+            // A refresh can remove the editor and its Cancel button together.
+            if !access.information { editingInformation = false }
+            if !access.activity { editingActivity = false }
         }
         .onChange(of: finalSelected) { _, _ in persistFinalDraft() }
         .onChange(of: pickingFinalTime) { _, _ in persistFinalDraft() }
@@ -609,9 +632,10 @@ struct TimePollDetailView: View {
     }
 
     private func collectionHeader(_ poll: NativeTimePoll) -> some View {
-        VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
+        let access = TimePollEditorAccess(poll)
+        return VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
             PlanInlineInformation(poll: poll, store: store,
-                editable: !poll.needsWebEditor && poll.planningPhase == "COLLECTING" && poll.isOwner && poll.activitySelection?.selectedIdeaId == nil,
+                editable: access.information,
                 showsSharing: !editingActivity, editing: $editingInformation)
                 .disabled(!store.canMutate)
             if pickingFinalTime {
@@ -623,7 +647,7 @@ struct TimePollDetailView: View {
             if let activity = poll.collaboration?.activityType, !activity.isEmpty, activity != poll.title {
                 Label(activity, systemImage: "figure.socialdance").font(.subheadline)
             }
-            if !poll.needsWebEditor && poll.activitySelection?.isOpen == true {
+            if access.activity {
                 PlanActivityIdeasView(poll: poll, store: store, draftTitle: $activityDraftTitle,
                     showsSuggestion: $editingActivity, selectedActivityID: $invitationActivityID,
                     selectingFinalTime: pickingFinalTime)
@@ -889,11 +913,16 @@ struct TimePollDetailView: View {
 
     private func delete() async {
         struct Result: Decodable, Sendable { let deleted: Bool }
+        guard !deleting else { return }
         deleting = true
+        defer { deleting = false }
+        let epoch = session.authorizationGeneration
         do {
             let _: APIEnvelope<Result> = try await session.sendAuthorized("/api/v1/time-polls/\(store.token)", method: .delete)
-            dismiss()
-        } catch { store.showError(error) }
+            if epoch == session.authorizationGeneration { dismiss() }
+        } catch {
+            if epoch == session.authorizationGeneration { store.showDeletionError(error) }
+        }
     }
 }
 

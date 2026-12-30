@@ -483,6 +483,209 @@ struct TimePollTests {
         #expect(try collectingPoll().submittedTimetableSelections.isEmpty)
     }
 
+    @Test("An organizer loses both inline editors after another device selects the activity")
+    func inlineEditorAccessFollowsRefresh() throws {
+        var poll = try collectingPoll()
+        poll.activitySelection = .init(topic: "Lunch", isOpen: true, selectedIdeaId: nil,
+                                       ideaCount: 1, hasParticipated: true)
+        let initial = TimePollEditorAccess(poll)
+        #expect(initial.information && initial.activity)
+        poll.activitySelection = .init(topic: "Lunch", isOpen: false, selectedIdeaId: "selected",
+                                       ideaCount: 1, hasParticipated: true)
+        let chosen = TimePollEditorAccess(poll)
+        #expect(!chosen.information && !chosen.activity)
+        poll.activitySelection = nil
+        poll.collaboration = .init(finalized: false, activityType: "Workshop")
+        #expect(!TimePollEditorAccess(poll).information)
+    }
+
+    @Test("Retrying a failed detail edit never publishes an unrelated availability draft")
+    @MainActor
+    func detailFailureOwnsRetry() async throws {
+        let transport = PollSaveTransport(firstStatus: 503)
+        let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: transport),
+                                   credentialStore: EphemeralCredentialStore(), device: .current)
+        session.installUITestingSession()
+        let store = TimePollStore(token: "poll", poll: try collectingPoll(), draftDefaults: nil)
+        store.selected = [1]
+        let submission = Task { await store.submit(session: session) }
+        await transport.waitUntilFirstStarted()
+        await transport.finishFirst()
+        await submission.value
+        #expect(store.failure?.action == .availability)
+        let patch = UpdateTimePollDetailsRequest(title: "Coffee", location: nil)
+        await store.mutate("details", method: .patch, body: patch, session: session)
+        #expect(store.failure?.action == .edit && store.submissionFailed)
+        await store.retry(session: session)
+        #expect(await transport.writes == [[1]])
+        #expect(await transport.detailWrites == 1)
+        #expect(store.hasChanges && store.canMutate && store.error != nil)
+        await store.mutate("details", method: .patch, body: patch, session: session)
+        #expect(await transport.detailWrites == 2)
+        #expect(await transport.writes == [[1]])
+        #expect(store.selected == [1] && store.hasChanges && store.error == nil)
+    }
+
+    @Test("A failed read retries only the read and a failed deletion must be confirmed again")
+    @MainActor
+    func refreshAndDeletionRetryDoNotPublish() async throws {
+        let transport = PollSaveTransport(firstStatus: 503, readStatus: 503)
+        let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: transport),
+                                   credentialStore: EphemeralCredentialStore(), device: .current)
+        session.installUITestingSession()
+        let store = TimePollStore(token: "poll", poll: try collectingPoll(), draftDefaults: nil)
+        store.selected = [2]
+        let submission = Task { await store.submit(session: session) }
+        await transport.waitUntilFirstStarted()
+        await transport.finishFirst()
+        await submission.value
+        store.showDeletionError(URLError(.timedOut))
+        #expect(store.failure?.action == .deletion)
+        await store.retry(session: session)
+        #expect(await transport.pollReads == 0)
+        await store.load(session: session)
+        #expect(store.failure?.action == .refresh)
+        await store.retry(session: session)
+        #expect(await transport.pollReads == 2)
+        #expect(await transport.writes == [[2]])
+        #expect(store.hasChanges && store.selected == [2])
+    }
+
+    @Test("An organizer sends only edited details, including an explicit location removal")
+    func partialDetailsPatch() throws {
+        func payload(_ draft: PlanDetailsDraft) throws -> [String: String] {
+            let request = try #require(draft.request)
+            return try JSONDecoder().decode([String: String].self, from: JSONEncoder().encode(request))
+        }
+        var title = PlanDetailsDraft(title: "Coffee", location: "Library")
+        title.title = "  Study "
+        title.refresh(title: "Coffee", location: "Café")
+        #expect(title.location == "Café")
+        #expect(try payload(title) == ["title": "Study"])
+        title.refresh(title: "Study", location: "Café")
+        #expect(title.request == nil)
+
+        var place = PlanDetailsDraft(title: "Coffee", location: "Library")
+        place.location = "  "
+        place.refresh(title: "New name", location: "Library")
+        #expect(place.title == "New name")
+        #expect(try payload(place) == ["location": ""])
+        place.title = "Dinner"
+        #expect(try payload(place) == ["title": "Dinner", "location": ""])
+    }
+
+    @Test("A refresh or reopen confirms a committed availability after a lost reply without resending")
+    @MainActor
+    func reconcileLostAvailabilityReceipt() async throws {
+        for reopen in [false, true] {
+            let suite = "lost-availability-" + UUID().uuidString
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let transport = PollSaveTransport(loseFirstReceipt: true)
+            let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: transport),
+                                       credentialStore: EphemeralCredentialStore(), device: .current)
+            session.installUITestingSession()
+            let store = TimePollStore(token: "poll", draftDefaults: defaults)
+            await store.load(session: session)
+            if reopen { store.chooseNoFreeTime() } else { store.selected = [0, 1] }
+            let submit = Task { await store.submit(session: session) }
+            await transport.waitUntilFirstStarted()
+            await transport.finishFirst()
+            await submit.value
+            #expect(store.submissionFailed && store.error != nil)
+            let current = reopen ? TimePollStore(token: "poll", draftDefaults: defaults) : store
+            await current.load(session: session)
+            #expect(current.saved && !current.submissionFailed && current.error == nil)
+            #expect(!current.restoredDraft && !current.hasChanges)
+            await current.retry(session: session)
+            let after = TimePollStore(token: "poll", draftDefaults: defaults)
+            await after.load(session: session)
+            #expect(after.saved && !after.restoredDraft)
+            #expect(await transport.writes.count == 1)
+        }
+    }
+
+    @Test("A previous detail screen's late success cannot erase a newly reopened screen's draft")
+    @MainActor
+    func newerDraftSurvivesOlderViewReceipt() async throws {
+        let suite = "two-plan-screens-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let transport = PollSaveTransport()
+        let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: transport),
+                                   credentialStore: EphemeralCredentialStore(), device: .current)
+        session.installUITestingSession()
+        let first = TimePollStore(token: "poll", draftDefaults: defaults)
+        await first.load(session: session)
+        first.selected = [0]
+        let submit = Task { await first.submit(session: session) }
+        await transport.waitUntilFirstStarted()
+        let second = TimePollStore(token: "poll", draftDefaults: defaults)
+        await second.load(session: session)
+        second.selected = [2, 3]
+        await transport.finishFirst()
+        await submit.value
+        let after = TimePollStore(token: "poll", draftDefaults: defaults)
+        await after.load(session: session)
+        #expect(after.poll?.mySlotIds == [0] && after.selected == [2, 3])
+        #expect(after.restoredDraft && after.hasChanges)
+        #expect(await transport.writes == [[0]])
+    }
+
+    @Test("Changing back to the old selection during a lost save remains a private draft")
+    @MainActor
+    func revertedSelectionSurvivesLostReceipt() async throws {
+        let transport = PollSaveTransport(initialSlots: [0], loseFirstReceipt: true)
+        let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: transport),
+                                   credentialStore: EphemeralCredentialStore(), device: .current)
+        session.installUITestingSession()
+        let store = TimePollStore(token: "poll", draftDefaults: nil)
+        await store.load(session: session)
+        store.selected = [1]
+        let submit = Task { await store.submit(session: session) }
+        await transport.waitUntilFirstStarted()
+        store.selected = [0]
+        await transport.finishFirst()
+        await submit.value
+        await store.load(session: session)
+        #expect(store.selected == [0] && store.poll?.mySlotIds == [1])
+        #expect(store.hasChanges && !store.saved)
+        await store.retry(session: session)
+        #expect(await transport.writes == [[1], [0]])
+        #expect(store.saved && store.error == nil)
+    }
+
+    @Test("A time-only draft keeps a participant rename from another device on refresh and restore")
+    @MainActor
+    func availabilityPreservesRemoteName() async throws {
+        let suite = "rename-plan-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let transport = PollSaveTransport(initialSlots: [0])
+        let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: transport),
+                                   credentialStore: EphemeralCredentialStore(), device: .current)
+        session.installUITestingSession()
+        let store = TimePollStore(token: "poll", draftDefaults: defaults)
+        await store.load(session: session)
+        store.selected = [1]
+        await transport.rename("Alex")
+        await store.load(session: session)
+        #expect(store.selected == [1] && store.displayName == "Alex")
+        await transport.rename("Robin")
+        let reopened = TimePollStore(token: "poll", draftDefaults: defaults)
+        await reopened.load(session: session)
+        #expect(reopened.selected == [1] && reopened.displayName == "Robin")
+        let submit = Task { await reopened.submit(session: session) }
+        await transport.waitUntilFirstStarted()
+        await transport.rename("Robin on the web")
+        await transport.finishFirst()
+        await submit.value
+        #expect(reopened.saved && reopened.poll?.myDisplayName == "Robin on the web")
+        reopened.displayName = "Edited here"
+        await reopened.submit(session: session)
+        #expect(reopened.saved && reopened.poll?.myDisplayName == "Edited here")
+    }
+
     @Test("Selections stay local until one explicit submission")
     @MainActor
     func manualSubmission() async throws {
@@ -930,6 +1133,8 @@ private actor PollInvitationTransport: APITransport {
 }
 
 private actor PollSaveTransport: APITransport {
+    private(set) var detailWrites = 0
+    private(set) var pollReads = 0
     private(set) var writes: [[Int]] = []
     private var firstStarted: CheckedContinuation<Void, Never>?
     private var firstPending: CheckedContinuation<Void, Never>?
@@ -938,7 +1143,14 @@ private actor PollSaveTransport: APITransport {
     private let readStatus: Int
     private var acknowledged: [Int]?
     private var acknowledgedName = "Ming"
-    init(firstStatus: Int = 200, initialSlots: [Int]? = nil, readStatus: Int = 200) { self.firstStatus = firstStatus; acknowledged = initialSlots; self.readStatus = readStatus }
+    private let loseFirstReceipt: Bool
+    init(firstStatus: Int = 200, initialSlots: [Int]? = nil, readStatus: Int = 200, loseFirstReceipt: Bool = false) {
+        self.firstStatus = firstStatus
+        acknowledged = initialSlots
+        self.readStatus = readStatus
+        self.loseFirstReceipt = loseFirstReceipt
+    }
+    func rename(_ name: String) { acknowledgedName = name }
     private func response(_ request: URLRequest) throws -> (Data, URLResponse) {
         var object = try JSONSerialization.jsonObject(with: collectingPollData()) as! [String: Any]
         object["mySlotIds"] = acknowledged ?? []; object["myDisplayName"] = acknowledgedName; object["didRespond"] = acknowledged != nil
@@ -954,7 +1166,13 @@ private actor PollSaveTransport: APITransport {
             let body = #"{"data":{"user":{"id":"other-user","username":"other","nickname":"Other","gender":"PRIVATE","onboardingComplete":true,"isGuest":false,"verifiedStudent":true,"studentVerificationStatus":"VERIFIED","locale":"en"},"tokens":{"accessToken":"other-access","accessExpiresIn":900,"refreshToken":"other-refresh","refreshExpiresAt":"2026-10-17T00:00:00Z"}}}"#
             return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
+        if request.httpMethod == "PATCH", request.url?.lastPathComponent == "details" {
+            detailWrites += 1
+            if detailWrites == 1 { throw URLError(.timedOut) }
+            return try response(request)
+        }
         if request.httpMethod == "GET" {
+            pollReads += 1
             if readStatus != 200 {
                 return (Data(#"{"error":{"code":"UNAVAILABLE","message":"Refresh failed","retryable":false}}"#.utf8), HTTPURLResponse(url: request.url!, statusCode: readStatus, httpVersion: nil, headerFields: nil)!)
             }
@@ -971,7 +1189,9 @@ private actor PollSaveTransport: APITransport {
                 return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: firstStatus, httpVersion: nil, headerFields: nil)!)
             }
         }
-        acknowledged = input.slotIds; acknowledgedName = input.displayName
+        if input.preserveDisplayName != true || acknowledged == nil { acknowledgedName = input.displayName }
+        acknowledged = input.slotIds
+        if loseFirstReceipt && writes.count == 1 { throw URLError(.networkConnectionLost) }
         return try response(request)
     }
 }

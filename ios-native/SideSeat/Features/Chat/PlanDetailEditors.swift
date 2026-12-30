@@ -35,6 +35,39 @@ struct PlanAdaptiveRow<Leading: View, Trailing: View>: View {
     }
 }
 
+struct PlanDetailsDraft {
+    private var originalTitle: String
+    private var originalLocation: String
+    var title: String
+    var location: String
+
+    init(title: String, location: String?) {
+        self.title = title
+        self.location = location ?? ""
+        originalTitle = title
+        originalLocation = location ?? ""
+    }
+
+    private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedLocation: String { location.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    mutating func refresh(title: String, location: String?) {
+        if trimmedTitle == originalTitle { self.title = title }
+        if trimmedLocation == originalLocation { self.location = location ?? "" }
+        originalTitle = title
+        originalLocation = location ?? ""
+    }
+
+    var request: UpdateTimePollDetailsRequest? {
+        let changedTitle = trimmedTitle != originalTitle
+        let changedLocation = trimmedLocation != originalLocation
+        guard changedTitle || changedLocation, !trimmedTitle.isEmpty,
+              title.count <= 120, location.count <= 200 else { return nil }
+        return UpdateTimePollDetailsRequest(title: changedTitle ? trimmedTitle : nil,
+                                            location: changedLocation ? trimmedLocation : nil)
+    }
+}
+
 /// Edit the visible values in place; no separate information sheet or edit entry.
 struct PlanInlineInformation: View {
     @Environment(SessionStore.self) private var session
@@ -43,14 +76,9 @@ struct PlanInlineInformation: View {
     let editable: Bool
     var showsSharing = true
     @Binding var editing: Bool
-    @State private var title = ""
-    @State private var location = ""
+    @State private var draft = PlanDetailsDraft(title: "", location: nil)
     @FocusState private var focus: Field?
     private enum Field: Hashable { case title, location }
-
-    private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var trimmedLocation: String { location.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var hasChanges: Bool { trimmedTitle != poll.title || trimmedLocation != (poll.location ?? "") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
@@ -60,7 +88,7 @@ struct PlanInlineInformation: View {
                         Text("Activity name")
                             .font(.caption.weight(.semibold)).foregroundStyle(SideSeatTheme.textSecondaryStrong)
                             .accessibilityIdentifier("plan-edit-title-label")
-                        TextField("Activity name", text: $title, axis: .vertical)
+                        TextField("Activity name", text: $draft.title, axis: .vertical)
                             .font(.title2.weight(.semibold)).foregroundStyle(SideSeatTheme.textPrimary).lineLimit(1...3)
                             .focused($focus, equals: .title).submitLabel(.next)
                             .accessibilityIdentifier("plan-edit-title")
@@ -73,7 +101,7 @@ struct PlanInlineInformation: View {
                         Text("Location (optional)")
                             .font(.caption.weight(.semibold)).foregroundStyle(SideSeatTheme.textSecondaryStrong)
                             .accessibilityIdentifier("plan-edit-location-label")
-                        TextField("Location (optional)", text: $location, axis: .vertical)
+                        TextField("Location (optional)", text: $draft.location, axis: .vertical)
                             .font(.subheadline).foregroundStyle(SideSeatTheme.textPrimary).lineLimit(1...3)
                             .focused($focus, equals: .location).submitLabel(.done)
                             .accessibilityIdentifier("plan-edit-location")
@@ -100,6 +128,9 @@ struct PlanInlineInformation: View {
             }
             Divider()
         }
+        .onChange(of: [poll.title, poll.location ?? ""]) { _, _ in
+            if editing { draft.refresh(title: poll.title, location: poll.location) }
+        }
     }
 
     private var cancelAction: some View {
@@ -111,21 +142,20 @@ struct PlanInlineInformation: View {
     private var saveAction: some View {
         Button("Save", systemImage: "checkmark") { save() }
             .buttonStyle(SSActionButtonStyle(prominent: true, size: .compact))
-            .disabled(!hasChanges || trimmedTitle.isEmpty || title.count > 120 || location.count > 200 || !store.canMutate)
+            .disabled(draft.request == nil || !store.canMutate)
             .accessibilityIdentifier("plan-edit-save")
     }
 
     private func begin(_ field: Field) {
-        title = poll.title; location = poll.location ?? ""
+        draft = PlanDetailsDraft(title: poll.title, location: poll.location)
         editing = true; focus = field
     }
 
     private func save() {
-        guard hasChanges, !trimmedTitle.isEmpty, title.count <= 120, location.count <= 200, store.canMutate else { return }
+        guard let request = draft.request, store.canMutate else { return }
         focus = nil
         Task {
-            await store.mutate("details", method: .patch,
-                body: UpdateTimePollDetailsRequest(title: trimmedTitle, location: trimmedLocation), session: session)
+            await store.mutate("details", method: .patch, body: request, session: session)
             if store.error == nil { editing = false }
         }
     }

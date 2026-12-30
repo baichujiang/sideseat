@@ -152,9 +152,26 @@ import XCTest
     }
 
     private func replace(_ input: XCUIElement, with value: String) {
-        reveal(input); input.tap(); input.typeKey("a", modifierFlags: .command)
-        input.typeText(value.isEmpty ? XCUIKeyboardKey.delete.rawValue : value)
-        if !value.isEmpty { XCTAssertEqual(input.value as? String, value) }
+        reveal(input)
+        input.tap()
+        func contents() -> String {
+            let current = input.value as? String ?? ""
+            return current == input.placeholderValue ? "" : current
+        }
+        // While the keyboard is sliding in, Select All can leave just the
+        // caret at the end of a multi-line name. Verify the actual field
+        // before testing validation or typing the replacement.
+        for _ in 0..<3 {
+            if contents().isEmpty { break }
+            input.typeKey("a", modifierFlags: .command)
+            input.typeText(XCUIKeyboardKey.delete.rawValue)
+        }
+        guard contents().isEmpty else {
+            capture("information-editor-incomplete-clear")
+            return XCTFail("Could not clear the focused plan field")
+        }
+        if !value.isEmpty { input.typeText(value) }
+        XCTAssertEqual(contents(), value)
     }
 
     private func assertPrivateDraft(language: String) {
