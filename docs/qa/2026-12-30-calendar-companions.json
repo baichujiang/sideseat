@@ -1,0 +1,583 @@
+{
+  "date": "2026-12-30",
+  "focus": [
+    "UC07.4",
+    "UC07.9"
+  ],
+  "source": {
+    "baseline": "bb60c13e265260a1af29198cb35b3cf884b347b0",
+    "service": "7dae4073091b3568102e28f347ff13e14f1a806e",
+    "native": "1831f3578bfba75e2a341450008e94dbe051a67a"
+  },
+  "iOS": {
+    "simulator": {
+      "unit": {
+        "totalTestCount": 164,
+        "passedTests": 164,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T07:35:29+00:00",
+        "finishTime": "2026-12-30T07:35:42+00:00",
+        "target": "SideSeatTests"
+      },
+      "create": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T07:39:58+00:00",
+        "finishTime": "2026-12-30T07:40:36+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalCalendarCompanionRecovery",
+            "result": "passed"
+          }
+        ]
+      },
+      "remove": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T07:40:41+00:00",
+        "finishTime": "2026-12-30T07:41:29+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalCalendarCompanionRecovery",
+            "result": "passed"
+          }
+        ]
+      },
+      "fixture": {
+        "totalTestCount": 5,
+        "passedTests": 5,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T07:41:37+00:00",
+        "finishTime": "2026-12-30T07:43:12+00:00",
+        "uiTests": [
+          {
+            "test": "AuthenticationUITests/testEventContextDeletesOneOffEvent",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testNewEventDistinguishesTheTwoBerlinTimes",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testNewEventExplainsMissingTitleAndKeepsCorrectionVisible",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testRecurringEventContextDeleteOffersEveryScope",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testRecurringEventSaveOffersThreeUpdateScopes",
+            "result": "passed"
+          }
+        ]
+      }
+    },
+    "physical": {
+      "target": "iPhone 14 Plus",
+      "at": "2026-12-30T07:41:03Z",
+      "coreDevice": "unavailable",
+      "xctrace": "offline",
+      "usb": false,
+      "installed": false,
+      "launched": false,
+      "acceptedFlows": 0
+    }
+  },
+  "isolatedNode": {
+    "files": [
+      "tests/calendar/*.test.ts",
+      "tests/profile/*.test.ts",
+      "tests/membership/plus-postgres.test.ts",
+      "tests/v2/poll-contact-replay-postgres.test.ts",
+      "tests/courses/*.test.ts",
+      "tests/v2/bl-adr001-plan-safety-postgres.test.ts",
+      "tests/schedule-share/*.test.ts",
+      "tests/time-polls/availability-cells.test.ts",
+      "tests/openapi/*.test.ts"
+    ],
+    "tests": 315,
+    "pass": 315,
+    "fail": 0,
+    "skipped": 0
+  },
+  "web": {
+    "chromium": [
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.4 renaming preserves a deleted contact's private display note"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.4 same-name contacts are distinguishable and the selected name stays private"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 changing the rule needs an explicit series scope"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 moving one date beyond the end preserves the series and private contacts"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 stale delete cannot erase a newer edit"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 lost POST receipt is checked without another write"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 lost PATCH receipt is checked without another write"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 lost DELETE receipt is checked without another write"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.4 removing one unavailable contact keeps the other note and selected active contact"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 only an explicit missing receipt permits a confirmed retry of the original draft"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 closing then reloading after a lost response still recovers by session and exact content"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 a future split from a moved date preserves private notes and cancellations during slow save"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.4 add controls become interactive only after the schedule is available"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a lost batch receipt cannot duplicate the corrected preview"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a slow save locks the preview and source without losing corrections"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 dates use Berlin time and invalid second rows are identified before saving"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a missing receipt needs explicit confirmation and a late first write still wins once"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 inconsistent batch counts are uncertain even on a successful HTTP response"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 Berlin gaps are blocked and the selected repeated minute survives a rename"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a reloaded tab recovers the key for an identical batch without retaining private text"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a changed login cannot receive an old schedule or reuse another person's recovery key"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a rejected first save leaves a recurring preview editable and the next submission starts fresh"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a reopened dialog recovers the original batch when tab storage is unavailable"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 relative previews in one minute share exact timestamps and the same receipt"
+      }
+    ],
+    "webkit": [
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.4 renaming preserves a deleted contact's private display note"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.4 same-name contacts are distinguishable and the selected name stays private"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 changing the rule needs an explicit series scope"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 moving one date beyond the end preserves the series and private contacts"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 stale delete cannot erase a newer edit"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 lost POST receipt is checked without another write"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 lost PATCH receipt is checked without another write"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 lost DELETE receipt is checked without another write"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.4 removing one unavailable contact keeps the other note and selected active contact"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 only an explicit missing receipt permits a confirmed retry of the original draft"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 closing then reloading after a lost response still recovers by session and exact content"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.9 a future split from a moved date preserves private notes and cancellations during slow save"
+      },
+      {
+        "file": "e2e/web-calendar-companions.spec.ts",
+        "name": "UC07.4 add controls become interactive only after the schedule is available"
+      }
+    ]
+  },
+  "api": [
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › requires authentication, validation and an idempotency key"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › creates once, replays retries and rejects key reuse"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › UC07.4 checking an earlier login's event receipt cannot create a copy or disclose the write"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › rejects categories that do not belong to the user"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › updates once and exposes the change through Home"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › shares a filtered snapshot and imports one independent copy"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › deletes safely and replays a lost response"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › stores one never-ending master and expands its DST-safe occurrences by window"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › extends an old materialized never-ending series beyond its stored rows"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › stores a moved instance as an exception and a deleted instance as a tombstone"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › splits this-and-future without pre-generating the new series"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › keeps the legacy Web create, scoped update and delete contracts working"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar smart batch creation › requires authentication and produces editable drafts without provider availability"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar smart batch creation › creates a validated batch exactly once"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar smart batch creation › a receipt check from a different login never creates or exposes another student's events"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar ICS transfer › requires authentication, valid ICS and an idempotency key"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar ICS transfer › imports once, replays retries and exports the imported event"
+    }
+  ],
+  "preFixFailures": {
+    "web": 8,
+    "slowSchedule": 1,
+    "eventReceiptsAndIdentity": 4,
+    "series": 9,
+    "clockAndContacts": 3,
+    "exceptionAndAnchor": 6,
+    "overlap": 1,
+    "wrongPrivacyIdentifier": {
+      "totalTestCount": 1,
+      "passedTests": 0,
+      "failedTests": 1,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T07:32:28+00:00",
+      "finishTime": "2026-12-30T07:33:38+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testLocalCalendarCompanionRecovery",
+          "result": "failed"
+        }
+      ]
+    },
+    "obsoleteFixture": {
+      "totalTestCount": 5,
+      "passedTests": 4,
+      "failedTests": 1,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T07:37:27+00:00",
+      "finishTime": "2026-12-30T07:38:52+00:00",
+      "uiTests": [
+        {
+          "test": "AuthenticationUITests/testEventContextDeletesOneOffEvent",
+          "result": "failed"
+        },
+        {
+          "test": "AuthenticationUITests/testNewEventDistinguishesTheTwoBerlinTimes",
+          "result": "passed"
+        },
+        {
+          "test": "AuthenticationUITests/testNewEventExplainsMissingTitleAndKeepsCorrectionVisible",
+          "result": "passed"
+        },
+        {
+          "test": "AuthenticationUITests/testRecurringEventContextDeleteOffersEveryScope",
+          "result": "passed"
+        },
+        {
+          "test": "AuthenticationUITests/testRecurringEventSaveOffersThreeUpdateScopes",
+          "result": "passed"
+        }
+      ]
+    }
+  },
+  "monthEndObservation": {
+    "before": [
+      "2027-01-31",
+      "2027-02-28",
+      "2027-03-31",
+      "2027-04-30",
+      "2027-05-31"
+    ],
+    "after": [
+      "2027-01-31",
+      "2027-02-28",
+      "2027-03-28",
+      "2027-04-28",
+      "2027-05-28"
+    ]
+  },
+  "localRequests": [
+    {
+      "mode": "add",
+      "events": [
+        {
+          "route": "home",
+          "server": 200,
+          "client": 200,
+          "events": 0,
+          "options": 2,
+          "distinct": true
+        },
+        {
+          "route": "POST",
+          "sameKey": true,
+          "sameBody": true,
+          "companions": [
+            1
+          ],
+          "revision": false,
+          "check": false,
+          "server": 201,
+          "client": 503,
+          "replayed": false
+        },
+        {
+          "route": "POST",
+          "sameKey": true,
+          "sameBody": true,
+          "companions": [
+            1
+          ],
+          "revision": false,
+          "check": true,
+          "server": 201,
+          "client": 201,
+          "replayed": true
+        },
+        {
+          "route": "home",
+          "server": 200,
+          "client": 200,
+          "events": 1,
+          "options": 2,
+          "distinct": true
+        }
+      ],
+      "receipts": [
+        {
+          "responseStatus": 201
+        }
+      ],
+      "counts": {
+        "notifications": 0,
+        "messages": 0,
+        "plans": 0,
+        "pollInvites": 0,
+        "invitations": 0
+      },
+      "ownerRows": 1,
+      "companionCount": 1
+    },
+    {
+      "mode": "remove",
+      "events": [
+        {
+          "route": "home",
+          "server": 200,
+          "client": 200,
+          "events": 1,
+          "options": 2,
+          "distinct": true
+        },
+        {
+          "route": "PATCH",
+          "sameKey": true,
+          "sameBody": true,
+          "companions": [],
+          "revision": true,
+          "check": false,
+          "withheld": true,
+          "client": 503
+        },
+        {
+          "route": "PATCH",
+          "sameKey": true,
+          "sameBody": true,
+          "companions": [],
+          "revision": true,
+          "check": true,
+          "server": 404,
+          "client": 404,
+          "replayed": false
+        },
+        {
+          "route": "PATCH",
+          "sameKey": true,
+          "sameBody": true,
+          "companions": [],
+          "revision": true,
+          "check": false,
+          "server": 200,
+          "client": 200,
+          "replayed": false
+        },
+        {
+          "route": "home",
+          "server": 200,
+          "client": 200,
+          "events": 1,
+          "options": 2,
+          "distinct": true
+        }
+      ],
+      "receipts": [
+        {
+          "responseStatus": 200
+        }
+      ],
+      "counts": {
+        "notifications": 0,
+        "messages": 0,
+        "plans": 0,
+        "pollInvites": 0,
+        "invitations": 0
+      },
+      "ownerRows": 1,
+      "companionCount": 0
+    }
+  ],
+  "evidence": [
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-companions/contact-add-selection.png",
+      "sha256": "77427573bb48e6ed29e6c54177022848001b24bc8837f5ec5653ee5fb50eb72b"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-companions/contact-add-uncertain.png",
+      "sha256": "a68efc0354f692353035061b6472e459c63237b1ac0cfd38c7e09700b1833490"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-companions/contact-remove-confirm.png",
+      "sha256": "14b5f2d1f8dda577d8f7ede0438523c32079c5314e7329d9f1bdffb8acb9ff96"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-calendar-companions/contact-remove-detail.png",
+      "sha256": "784babaef75e90de51fe908c8445663bd37bac3fca22eb8166a3c26239c9cee7"
+    }
+  ],
+  "checks": {
+    "eslintFiles": 10,
+    "scopedTypeScript": true,
+    "localOptimizedBuild": true,
+    "staticPages": 132,
+    "openApiOperations": 209,
+    "localizations": [
+      "en",
+      "de",
+      "zh-Hans"
+    ]
+  },
+  "limits": [
+    "No live deployment or Apple account actions",
+    "No charge, real contacts or live push",
+    "Recovery after reopening requires identical submitted content and an accessible original receipt key",
+    "Legacy deletes without editRevision cannot assert a snapshot",
+    "User decision needed for month-end anchors after splitting a series",
+    "Backup retention below 7 days"
+  ]
+}
