@@ -47,6 +47,7 @@ import {
 import { useWebUser } from "./web-shell";
 import { GreetingModal, type Opportunity } from "./together";
 import { blockNotice, SafetyActions } from "./safety-actions";
+import { useDirectPlanWrite } from "./use-direct-plan-write";
 import { DirectPlanModal, type DirectPlan } from "./plans";
 type Conversation = {
   id: string;
@@ -104,8 +105,7 @@ function CreateDirectPlan({
   close: () => void;
   done: () => void;
 }) {
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+  const { busy, error, setError, submit: sendInvitation } = useDirectPlanWrite();
   const [zone] = useState(browserTimeZone);
   const [defaults] = useState(() => {
     const start = new Date(Date.now() + 86400000);
@@ -116,12 +116,12 @@ function CreateDirectPlan({
     event.preventDefault();
     setError("");
     if (focusClockGap(event.currentTarget)) return;
-    setBusy(true);
     const form = new FormData(event.currentTarget);
     try {
       const range = resolveZonedRange(form, zone);
       if (Date.parse(range.endAt) - Date.parse(range.startAt) < 30 * 60_000) throw new Error("邀约时长至少为 30 分钟，请核对时差。");
-      await webRequest(`/api/v1/connections/${connectionId}/plans`, "POST", {
+      if (Date.parse(range.startAt) <= Date.now()) throw new Error("请把计划开始时间设在将来。");
+      const result = await sendInvitation(`/api/v1/connections/${connectionId}/plans`, {
         title: form.get("title"),
         location: form.get("location"),
         message: form.get("message"),
@@ -129,34 +129,35 @@ function CreateDirectPlan({
         endTime: range.endAt,
         planType: "CUSTOM",
       });
+      if (result !== "saved") return;
       done();
       refreshWebData();
       close();
     } catch (cause) {
       setError(messageOf(cause));
-    } finally {
-      setBusy(false);
     }
   }
   return (
     <Modal title="从聊天，到见面。" onClose={close}>
       <form onSubmit={(event) => void submit(event)} onChange={() => setError("")}>
-        <Field label="一起做什么？">
-          <input
-            name="title"
-            maxLength={120}
-            required
-            autoFocus
-            placeholder="例如：一起复习，下课去吃饭"
-          />
-        </Field>
-        <Field label="在哪里？">
-          <input name="location" maxLength={120} />
-        </Field>
-        <ZonedTimeRange zone={zone} defaults={defaults} />
-        <Field label="想说的话">
-          <textarea name="message" maxLength={500} />
-        </Field>
+        <fieldset disabled={busy} style={{ display: "contents" }}>
+          <Field label="一起做什么？">
+            <input
+              name="title"
+              maxLength={120}
+              required
+              autoFocus
+              placeholder="例如：一起复习，下课去吃饭"
+            />
+          </Field>
+          <Field label="在哪里？">
+            <input name="location" maxLength={120} />
+          </Field>
+          <ZonedTimeRange zone={zone} defaults={defaults} />
+          <Field label="想说的话">
+            <textarea name="message" maxLength={500} />
+          </Field>
+        </fieldset>
         <p className="sw-muted">
           对方明确接受后，安排才会出现在双方的 SideSeat 日历里。
         </p>
@@ -834,6 +835,7 @@ function ChatThread({
       ) : null}
       {direct ? (
         <DirectPlanModal
+          key={direct.id}
           plan={direct}
           close={() => setDirect(null)}
           changed={() => void load()}

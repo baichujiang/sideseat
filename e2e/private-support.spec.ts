@@ -179,6 +179,32 @@ test("in-app language wins over browser language for private recovery help", asy
   }
 });
 
+test("the newest visible comments stay in both support windows when a long conversation reopens", async ({ page }) => {
+  const author = await account(page.request);
+  const post = await page.request.post("/api/v1/feedback", {
+    headers: author.headers(), data: { topic: "other", title: "Long thread", message: "Long local test report." },
+  });
+  expect(post.status()).toBe(201);
+  const feedbackId = (await post.json()).data.id;
+  const stamp = Date.now();
+  await db.productFeedbackComment.createMany({ data: Array.from({ length: 53 }, (_, i) => ({
+    userId: author.userId, feedbackId, body: "reply " + i, createdAt: new Date(stamp + i * 1000),
+  })) });
+  const legacy = await page.request.get("/api/feedback");
+  expect(legacy.status()).toBe(200);
+  const list = await legacy.json();
+  const latest = (list.data ?? list).posts.find((item: { id: string }) => item.id === feedbackId);
+  expect(latest.activeAt).toBe(new Date(stamp + 52_000).toISOString());
+  const response = await page.request.get("/api/v1/feedback/" + feedbackId, { headers: author.headers() });
+  expect(response.status()).toBe(200);
+  const detail = (await response.json()).data.post;
+  for (const [thread, size] of [[latest, 8], [detail, 50]] as const) {
+    expect(thread.commentCount).toBe(53);
+    expect(thread.comments.map((reply: { body: string }) => reply.body)).toEqual(
+      Array.from({ length: size }, (_, i) => "reply " + (53 - size + i)));
+  }
+});
+
 test("A stale feedback draft cannot cross accounts and a lost acknowledgement cannot duplicate it", async ({ page }) => {
   const password = "Local-" + randomUUID() + "!";
   const hashedPassword = await hashPassword(password);
@@ -195,7 +221,7 @@ test("A stale feedback draft cannot cross accounts and a lost acknowledgement ca
     expect(response.status()).toBe(200);
     expect((await response.json()).data.userId).toBe(id);
   };
-  const draft = "Synthetic private message " + randomUUID();
+  const draft = "Synthetic private message Café " + randomUUID();
   const openDraft = async () => {
     await page.goto("/web/me");
     await page.getByRole("button", { name: "帮助与反馈" }).click();
@@ -224,6 +250,26 @@ test("A stale feedback draft cannot cross accounts and a lost acknowledgement ca
   await send.click();
   await expect(page.getByRole("alert").filter({ hasText: "未收到提交确认" })).toBeVisible();
   await expect(page.locator('textarea[name="message"]')).toHaveValue(draft);
+  const nickname = page.locator('input[name="nickname"]');
+  await expect(nickname).toHaveCount(0);
+  await page.getByRole("button", { name: "个人资料", exact: true }).click();
+  await expect(nickname).toHaveCount(1);
+  await page.getByRole("button", { name: "帮助与反馈" }).click();
+  await expect(nickname).toHaveCount(0);
+  await expect(page.locator('textarea[name="message"]')).toHaveValue(draft);
+  // An undelivered edit in between must not replace the first receipt key.
+  await page.locator('input[name="title"]').fill("Another draft");
+  let editedKey: string | null = null;
+  await page.route("**/api/v1/feedback", async route => {
+    editedKey = await route.request().headerValue("Idempotency-Key");
+    await route.abort();
+  }, { times: 1 });
+  await send.click();
+  await expect.poll(() => editedKey).toBeTruthy();
+  await expect(send).toBeEnabled();
+  expect(editedKey).not.toBe(firstKey);
+  await page.locator('textarea[name="message"]').fill(draft.normalize("NFD") + "\n");
+  await page.locator('input[name="title"]').fill(" Local test ");
   const replay = page.waitForResponse(response => response.url().endsWith("/api/v1/feedback"));
   await send.click();
   const acknowledgement = await replay;

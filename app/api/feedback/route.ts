@@ -45,7 +45,7 @@ export async function GET() {
           include: {
             user: { select: { id: true, username: true, nickname: true, avatarUrl: true } },
           },
-          orderBy: { createdAt: "asc" },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: 8,
         },
         _count: { select: { comments: { where: scope.comments } } },
@@ -58,7 +58,7 @@ export async function GET() {
       .map((row) => {
         const up = row.votes.filter((v) => v.value === "UP").length;
         const down = row.votes.filter((v) => v.value === "DOWN").length;
-        const lastCommentAt = row.comments.at(-1)?.createdAt ?? null;
+        const lastCommentAt = row.comments[0]?.createdAt ?? null;
         const activeAt = lastCommentAt && lastCommentAt > row.updatedAt ? lastCommentAt : row.updatedAt;
         const score = up - down;
         return {
@@ -78,7 +78,7 @@ export async function GET() {
           down,
           commentCount: row._count.comments,
           myVote: row.votes.find((v) => v.userId === user.id)?.value ?? null,
-          comments: row.comments.map((comment) => ({
+          comments: row.comments.reverse().map((comment) => ({
             id: comment.id,
             body: comment.body,
             isOfficial: comment.isOfficial,

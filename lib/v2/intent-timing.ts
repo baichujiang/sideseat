@@ -50,13 +50,15 @@ export function intentionDeadline(windows: unknown, preference: unknown, timeZon
 
 export function flexiblePreferenceFitsLifecycle(
   preference: IntentTimePreference, timeZone: string, now: Date, expiry: Date | null,
+  previous?: IntentTimePreference,
 ): boolean {
   if (preference.kind !== "FLEXIBLE") return true;
   if (preference.startDate > preference.endDate) return false;
   const start = fromZonedTime(`${preference.startDate}T00:00:00`, timeZone);
   const end = fromZonedTime(`${preference.endDate}T23:59:59.999`, timeZone);
   return end > now && (expiry === null || (start <= expiry && end <= expiry)) &&
-    preference.startDate >= formatInTimeZone(now, timeZone, "yyyy-MM-dd");
+    (preference.startDate >= formatInTimeZone(now, timeZone, "yyyy-MM-dd") ||
+      (previous?.kind === "FLEXIBLE" && previous.startDate === preference.startDate));
 }
 
 function exactWindows(value: unknown): Window[] {

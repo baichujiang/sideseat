@@ -47,6 +47,7 @@ import {
   Modal,
   PageHeading,
 } from "./ui";
+import { useDirectPlanWrite } from "./use-direct-plan-write";
 import { useWebUser } from "./web-shell";
 type PollSummary = {
   token: string;
@@ -117,6 +118,8 @@ const phaseNames: Record<string, string> = {
   DECLINED: "已婉拒",
   CANCELED: "已取消",
   COUNTERED: "已提议调整",
+  COUNTER_PROPOSED: "已提议调整",
+  INVALIDATED: "已失效",
 };
 function InvitationEditor({ inline, title, onClose, children }: { inline: boolean; title: string; onClose: () => void; children: ReactNode }) {
   if (!inline) return <Modal title={title} onClose={onClose}>{children}</Modal>;
@@ -148,7 +151,7 @@ export function PlansPage() {
       plans: DirectPlan[];
     }>("/api/v1/plans");
   const history = (phase: string, end: string | null) =>
-    ["CANCELLED", "CANCELED", "EXPIRED", "DECLINED"].includes(phase) ||
+    ["CANCELLED", "CANCELED", "EXPIRED", "DECLINED", "COUNTER_PROPOSED", "INVALIDATED"].includes(phase) ||
     (!!end && Date.parse(end) < Date.now());
   const visible = (phase: string, end: string | null) =>
     tab === "history"
@@ -324,6 +327,7 @@ export function PlansPage() {
       )}
       {direct ? (
         <DirectPlanModal
+          key={direct.id}
           plan={direct}
           close={() => setDirect(null)}
           changed={() => {
@@ -336,7 +340,7 @@ export function PlansPage() {
   );
 }
 export function DirectPlanModal({
-  plan,
+  plan: initial,
   close,
   changed,
 }: {
@@ -345,20 +349,28 @@ export function DirectPlanModal({
   changed: () => void;
 }) {
   const user = useWebUser();
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+  const { busy, error, setError, submit } = useDirectPlanWrite();
   const [cancelling, setCancelling] = useState(false);
-  async function respond(action: string, body: unknown = {}) {
-    setBusy(true);
-    setError("");
-    try {
-      await webRequest(`/api/v1/plans/${plan.id}/${action}`, "POST", body);
+  const resource = useWebResource<{ plan: DirectPlan }>(`/api/v1/plans/${initial.id}`, 5000);
+  const plan = resource.data?.plan ?? initial;
+  // A withdrawal must never turn into cancellation of a confirmed meeting.
+  const stale = plan.status !== initial.status;
+  const disabled = busy || resource.loading || !!resource.error || stale;
+  async function respond(action: "accept" | "decline" | "cancel", body: unknown = {}) {
+    if (disabled) return;
+    if (plan.status === "PENDING" && Date.parse(plan.startTime) <= Date.now()) {
+      setError("邀请已过期，请重新约时间。");
+      resource.reload();
+      return;
+    }
+    const result = await submit(`/api/v1/plans/${initial.id}/${action}`, body);
+    if (result === "saved") {
       changed();
       close();
-    } catch (cause) {
-      setError(messageOf(cause));
-    } finally {
-      setBusy(false);
+    } else if (result === "changed") {
+      setCancelling(false);
+      resource.reload();
+      changed();
     }
   }
   return (
@@ -376,12 +388,13 @@ export function DirectPlanModal({
         </p>
       ) : null}
       {plan.message ? <p className="sw-quote">{plan.message}</p> : null}
-      {cancelling ? (
+      {cancelling && !stale ? (
         <form
           onSubmit={(event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
             void respond("cancel", {
+              expectedStatus: initial.status,
               reasonCode: form.get("reason"),
               note: form.get("note") || null,
             });
@@ -389,10 +402,10 @@ export function DirectPlanModal({
         >
           <div className="sw-line" />
           <p className="sw-muted">
-            取消后会通知对方，并更新双方的相关日历安排。
+            {plan.status === "PENDING" ? "仅撤回这次邀请，不影响已确定的安排。" : "取消后会通知对方，并更新双方的相关日历安排。"}
           </p>
           <Field label="取消原因">
-            <select name="reason" required>
+            <select name="reason" required disabled={disabled}>
               <option value="SCHEDULE_CHANGED">时间安排有变</option>
               <option value="UNWELL">身体不适</option>
               <option value="SAFETY">安全原因</option>
@@ -400,23 +413,28 @@ export function DirectPlanModal({
             </select>
           </Field>
           <Field label="补充说明（选填）">
-            <textarea name="note" maxLength={240} />
+            <textarea name="note" maxLength={240} disabled={disabled} />
           </Field>
           <div className="sw-form-actions">
             <button
               className="sw-button"
               type="button"
-              onClick={() => setCancelling(false)}
+              disabled={disabled}
+              onClick={() => { setCancelling(false); setError(""); }}
             >
               保留计划
             </button>
-            <button className="sw-button sw-danger" disabled={busy}>
+            <button className="sw-button sw-danger" disabled={disabled}>
               确认取消计划
             </button>
           </div>
         </form>
       ) : null}
-      <ErrorNotice message={error} />
+      {stale ? (
+        <p className="sw-muted" role="status">计划状态已变化，请核对最新安排。</p>
+      ) : resource.error ? (
+        <ErrorNotice message="暂时无法核对计划状态，请重试。" retry={resource.reload} />
+      ) : <ErrorNotice message={error} />}
       <div className="sw-form-actions">
         <Link
           className="sw-button"
@@ -424,30 +442,30 @@ export function DirectPlanModal({
         >
           打开聊天
         </Link>
-        {!cancelling &&
+        {!cancelling && !stale &&
         Date.parse(plan.startTime) > Date.now() &&
         (plan.status === "ACCEPTED" ||
           (plan.status === "PENDING" && plan.proposer.id === user.id)) ? (
           <button
             className="sw-button sw-danger"
-            disabled={busy}
+            disabled={disabled}
             onClick={() => setCancelling(true)}
           >
             {plan.status === "PENDING" ? "撤回邀请" : "取消计划"}
           </button>
         ) : null}
-        {plan.status === "PENDING" && plan.receiver.id === user.id ? (
+        {!stale && plan.status === "PENDING" && plan.receiver.id === user.id ? (
           <>
             <button
               className="sw-button"
-              disabled={busy}
+              disabled={disabled}
               onClick={() => void respond("decline")}
             >
               婉拒
             </button>
             <button
               className="sw-button sw-primary"
-              disabled={busy}
+              disabled={disabled}
               onClick={() => void respond("accept")}
             >
               确认参加

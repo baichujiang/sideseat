@@ -23772,6 +23772,14 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "expectedStatus": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "ACCEPTED"
+            ],
+            "description": "Status shown in the withdrawal or cancellation prompt. A changed status returns 409 and requires a fresh decision."
+          },
           "reasonCode": {
             "type": [
               "string",

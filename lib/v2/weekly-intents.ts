@@ -189,23 +189,23 @@ async function autoMatchAfterMutation(userId: string) {
   }
 }
 
-function assertWindowsWithinLifecycle(
-  windows: WeeklyIntentCreateInput["timeWindows"],
-  now: Date,
-  expiresAt: Date | null,
-) {
-  if (!weeklyIntentWindowsFitLifecycle(windows, now, expiresAt)) {
-    throw new WeeklyIntentError("WEEKLY_INTENT_WINDOW_INVALID");
-  }
-}
-
 function assertTiming(windows: WeeklyIntentCreateInput["timeWindows"], preference: unknown,
-  timeZone: string, now: Date, expiresAt: Date | null) {
+  timeZone: string, now: Date, expiresAt: Date | null,
+  current?: { timeZone: string; timePreference: unknown; timeWindows: Prisma.JsonValue }) {
   const timing = readTimePreference(preference);
+  // Only an edit of this locked version in the original zone can carry a
+  // started slot forward. New or modified availability must still be future.
+  const prior = current?.timeZone === timeZone ? current : undefined;
+  const previous = prior && readTimePreference(prior.timePreference);
   if (timing.kind === "EXACT") {
-    if (!windows.length) throw new WeeklyIntentError("WEEKLY_INTENT_WINDOW_INVALID");
-    assertWindowsWithinLifecycle(windows, now, expiresAt);
-  } else if (windows.length || !flexiblePreferenceFitsLifecycle(timing, timeZone, now, expiresAt)) {
+    const saved = previous?.kind === "EXACT" && Array.isArray(prior?.timeWindows)
+      ? prior.timeWindows as WeeklyIntentCreateInput["timeWindows"] : [];
+    const changed = windows.filter(slot => !saved.some(existing =>
+      Date.parse(existing.startAt) === Date.parse(slot.startAt) && Date.parse(existing.endAt) === Date.parse(slot.endAt)));
+    if (!windows.some(slot => new Date(slot.endAt) > now) || !weeklyIntentWindowsFitLifecycle(changed, now, expiresAt)) {
+      throw new WeeklyIntentError("WEEKLY_INTENT_WINDOW_INVALID");
+    }
+  } else if (windows.length || !flexiblePreferenceFitsLifecycle(timing, timeZone, now, expiresAt, previous)) {
     throw new WeeklyIntentError("WEEKLY_INTENT_WINDOW_INVALID");
   }
 }
@@ -427,7 +427,7 @@ export async function patchWeeklyIntent(
         (current.timeWindows as WeeklyIntentCreateInput["timeWindows"]);
       const nextPreference = input.timePreference ?? current.timePreference;
       if (input.timeWindows !== undefined || input.timePreference !== undefined || input.timeZone !== undefined) {
-        assertTiming(nextWindows, nextPreference, input.timeZone ?? current.timeZone, now, null);
+        assertTiming(nextWindows, nextPreference, input.timeZone ?? current.timeZone, now, null, current);
       }
       const nextCourseId = input.courseId === undefined
         ? current.courseId

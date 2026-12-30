@@ -5,8 +5,9 @@ import {
   FeedbackServiceError,
   createFeedbackPost,
   listFeedbackPosts,
+  notifyFeedbackCreated,
 } from "@/lib/api/v1/feedback-service";
-import { runIdempotentV1Mutation } from "@/lib/api/v1/idempotent-mutation";
+import { runFeedbackMutation } from "@/lib/api/v1/feedback-mutation";
 import { parseV1Json, v1Error, v1Success } from "@/lib/api/v1/http";
 
 export const dynamic = "force-dynamic";
@@ -54,22 +55,19 @@ export async function POST(request: Request) {
   if (!parsed.ok) return parsed.response;
 
   try {
-    return await runIdempotentV1Mutation({
+    const input = {
+      userId: auth.user.id,
+      email: auth.user.email,
+      nickname: auth.user.nickname,
+      ...parsed.data,
+    };
+    return await runFeedbackMutation({
       request,
       actorId: auth.user.id,
       scope: "native-feedback-create",
       requestBody: parsed.data,
-      execute: async () => ({
-        status: 201,
-        body: await createFeedbackPost({
-          userId: auth.user.id,
-          email: auth.user.email,
-          nickname: auth.user.nickname,
-          topic: parsed.data.topic,
-          title: parsed.data.title,
-          message: parsed.data.message,
-        }),
-      }),
+      execute: tx => createFeedbackPost(input, tx),
+      afterCommit: body => notifyFeedbackCreated(input, body.id),
     });
   } catch (cause) {
     if (cause instanceof FeedbackServiceError) {

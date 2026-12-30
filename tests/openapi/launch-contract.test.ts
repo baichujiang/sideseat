@@ -11,6 +11,13 @@ const { schemas } = spec.components;
 const signedIn = [{ bearerAuth: [] }];
 const poll = "/api/v1/time-polls/{token}/";
 
+test("direct cancellation can bind the displayed status without breaking older clients", () => {
+  const cancel = spec.paths["/api/v1/plans/{planId}/cancel"].post;
+  assert.equal(cancel.requestBody.content["application/json"].schema.$ref, "#/components/schemas/PlanCancellationInput");
+  assert.deepEqual(schemas.PlanCancellationInput.properties.expectedStatus.enum, ["PENDING", "ACCEPTED"]);
+  assert.deepEqual(schemas.PlanCancellationInput.required ?? [], []);
+});
+
 test("cancellation can bind the original phase while publication still accepts only the version", () => {
   for (const [action, schema] of [["publish", "PublishPollPlanRequest"], ["cancel", "CancelPollPlanRequest"]]) {
     assert.equal(spec.paths[poll + action].post.requestBody.content["application/json"].schema.$ref, "#/components/schemas/" + schema);

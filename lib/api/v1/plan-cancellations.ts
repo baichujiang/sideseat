@@ -9,6 +9,7 @@ import { lockLegacyPlanConnectionSafety } from "@/lib/plans/legacy-plan-commitme
 import type { UserPushPayload } from "@/lib/push/apns-payload";
 
 export const planCancellationSchema = z.object({
+  expectedStatus: z.enum(["PENDING", "ACCEPTED"]).optional(),
   reasonCode: z.enum(["SCHEDULE_CHANGED", "UNWELL", "SAFETY", "OTHER"]).nullable().optional(),
   note: z.string().trim().max(240).superRefine(checkPublishedText).nullable().optional(),
 }).strict();
@@ -48,6 +49,11 @@ export async function cancelPlan(userId: string, planId: string, rawInput: PlanC
     if (plan.cancellationNotice) {
       if (plan.cancellationNotice.actorId !== userId) throw new PlansServiceError("CONFLICT", "This plan was already canceled.");
       return { notice: await tx.planCancellationNotice.findUniqueOrThrow({ where: { planId }, include: noticeInclude }), created: false };
+    }
+    // Accepting a proposal keeps its id. A delayed withdrawal must not
+    // become consent to remove the now confirmed event from both calendars.
+    if (input.expectedStatus !== undefined && input.expectedStatus !== plan.status) {
+      throw new PlansServiceError("CONFLICT", "This plan changed. Review it before cancelling.");
     }
     const confirmed = plan.status === "ACCEPTED";
     if ((!confirmed && plan.status !== "PENDING") || plan.endTime <= now ||

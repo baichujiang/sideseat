@@ -25,8 +25,6 @@ import {
 import {
   browserTimeZone,
   clock,
-  dateKey,
-  localInput,
   messageOf,
   prettyDate,
   refreshWebData,
@@ -42,6 +40,8 @@ import {
   Modal,
   PageHeading,
 } from "./ui";
+import { localMinute } from "@/lib/time-polls/local-time";
+import { clockWithOffset, focusClockGap, resolveZonedRange, ZonedTimeRange } from "./poll-local-time";
 import { useWebUser } from "./web-shell";
 import { SafetyActions } from "./safety-actions";
 export const topics: Record<
@@ -80,12 +80,21 @@ export type Intention = {
     startAt: string;
     endAt: string;
   }[];
-  timePreference: Timing;
+  timePreference: Timing | null;
   exploreVisible: boolean;
   automaticMatching: boolean;
   courseId?: string | null;
   togetherMode?: string;
 };
+const sports: Record<string, string> = {
+  BASKETBALL: "篮球", BADMINTON: "羽毛球", TABLE_TENNIS: "乒乓球", FOOTBALL: "足球",
+  VOLLEYBALL: "排球", TENNIS: "网球", GYM: "健身", RUNNING: "跑步", HIKING: "徒步",
+  CYCLING: "骑行", SWIMMING: "游泳", SKIING: "滑雪", CLIMBING: "攀岩", YOGA: "瑜伽",
+};
+type IntentDetails = Pick<Intention, "activityText" | "studyGoal" | "sportTag" | "sportOtherNote">;
+function intentDetail(intent: IntentDetails) {
+  return intent.activityText || intent.studyGoal || intent.sportOtherNote || sports[intent.sportTag ?? ""] || "";
+}
 export type Opportunity = {
   id: string;
   topic: string;
@@ -118,32 +127,66 @@ export type Opportunity = {
     connectionId: string;
   } | null;
 };
-type Explore = {
+type Explore = IntentDetails & {
   id: string;
   topic: string;
-  activityText: string | null;
-  studyGoal: string | null;
   descriptionPreview: string | null;
   campus: string | null;
   verifiedStudent: boolean;
   isExample: boolean;
   time: Timing;
 };
-export function timingLabel(
-  value: Timing | null | undefined,
-  windows?: {
-    startAt: string;
-    endAt: string;
-  }[],
-  zone?: string,
-) {
+export function timingLabel(value: Timing | null | undefined) {
   if (value?.kind === "UNDECIDED") return "时间一起商量";
-  if (value?.kind === "FLEXIBLE")
-    return `${value.startDate?.slice(5)} – ${value.endDate?.slice(5)} · ${{ ANY: "时间灵活", MORNING: "上午", AFTERNOON: "下午", EVENING: "晚上" }[value.period ?? "ANY"] ?? "时间灵活"}`;
-  if (windows?.length)
-    return `${prettyDate(windows[0].startAt, zone)} ${clock(windows[0].startAt, zone)}–${clock(windows[0].endAt, zone)}${windows.length > 1 ? ` 等 ${windows.length} 个时段` : ""}`;
+  // Explore lists only the author's published dates and broad period. An
+  // EXACT summary with mixed periods does not imply flexible availability.
+  if ((value?.kind === "FLEXIBLE" || value?.kind === "EXACT") && value.startDate && value.endDate) {
+    const dates = value.startDate === value.endDate
+      ? value.startDate.slice(5)
+      : `${value.startDate.slice(5)} – ${value.endDate.slice(5)}`;
+    const period = { MORNING: "上午", AFTERNOON: "下午", EVENING: "晚上" }[value.period ?? ""]
+      ?? (value.kind === "FLEXIBLE" ? "时间灵活" : "");
+    return period ? `${dates} · ${period}` : dates;
+  }
   return "时间一起商量";
 }
+
+type IntentWindow = Intention["timeWindows"][number];
+
+function WindowRange({ slot, zone }: { slot: IntentWindow; zone: string }) {
+  const start = localMinute(slot.startAt, zone).slice(0, 10);
+  const end = localMinute(slot.endAt, zone).slice(0, 10);
+  return <>
+    <time dateTime={slot.startAt}>{start} {clockWithOffset(slot.startAt, zone)}</time>
+    {" – "}<time dateTime={slot.endAt}>{start === end ? "" : end + " "}{clockWithOffset(slot.endAt, zone)}</time>
+  </>;
+}
+
+function OwnerTiming({ intent }: { intent: Intention }) {
+  const now = new Date();
+  const preference = intent.timePreference;
+  if (preference?.kind === "FLEXIBLE") {
+    const today = localMinute(now, intent.timeZone).slice(0, 10);
+    const started = preference.startDate && preference.startDate < today;
+    const ended = preference.endDate && preference.endDate < today;
+    return <p>{ended ? "已结束 · " : started ? "已开始 · " : ""}{timingLabel(preference)} · {intent.timeZone}</p>;
+  }
+  if (!intent.timeWindows.length) return <p>{timingLabel(preference)}</p>;
+  // Exact instants use the same local clock as the editor. Keep the saved
+  // order intact: elapsed windows are still part of the author's selection.
+  const zone = browserTimeZone();
+  const live = intent.timeWindows.filter(slot => Date.parse(slot.endAt) > now.getTime());
+  const elapsed = intent.timeWindows.length - live.length;
+  const ongoing = live[0] && Date.parse(live[0].startAt) <= now.getTime();
+  const next = live[ongoing ? 1 : 0];
+  const later = live.length - (ongoing ? 1 : 0) - (next ? 1 : 0);
+  return <>
+    {ongoing && <p>进行中 · <WindowRange slot={live[0]} zone={zone} /></p>}
+    {next && <p>下一时段 · <WindowRange slot={next} zone={zone} /></p>}
+    <p>时区 · {zone}{later > 0 && ` · 另有 ${later} 个时段`}{elapsed > 0 && ` · ${elapsed} 个时段已结束`}</p>
+  </>;
+}
+
 function IntentForm({
   intent,
   close,
@@ -153,51 +196,73 @@ function IntentForm({
   close: () => void;
   saved: () => void;
 }) {
-  const [topic, setTopic] = useState(intent?.topic ?? "COFFEE"),
-    [kind, setKind] = useState(intent?.timePreference?.kind ?? "UNDECIDED");
+  const initialTopic = intent?.topic ?? "COFFEE";
+  const initialDetail = intent ? intentDetail(intent) : "";
+  const preference = intent?.timePreference;
+  const windows = intent?.timeWindows ?? [];
+  const now = Date.now();
+  // Pin the slot and the editor clock for the lifetime of this draft. If a
+  // slot starts while the dialog is open, never apply its edits to the next.
+  const [editIndex] = useState(() => windows.findIndex(slot => Date.parse(slot.startAt) > now));
+  const [zone] = useState(browserTimeZone);
+  const editable = windows[editIndex];
+  const initialKind = preference?.kind ?? (windows.length ? "EXACT" : "UNDECIDED");
+  const intentZone = intent?.timeZone ?? zone;
+  const today = localMinute(now, intentZone).slice(0, 10);
+  const original = editable && { startISO: editable.startAt, endISO: editable.endAt };
+  const [topic, setTopic] = useState(initialTopic),
+    [details, setDetails] = useState<Record<string, string>>({ [initialTopic]: initialDetail }),
+    [kind, setKind] = useState(initialKind);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || (kind === "EXACT" && focusClockGap(event.currentTarget))) return;
+    const data = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
-    const data = new FormData(event.currentTarget);
     try {
       const detail = String(data.get("detail") ?? "").trim();
-      const timing =
-        kind === "EXACT"
-          ? { kind: "EXACT" }
-          : kind === "FLEXIBLE"
-            ? {
-                kind,
-                startDate: data.get("from"),
-                endDate: data.get("to"),
-                period: data.get("period"),
-              }
-            : { kind: "UNDECIDED" };
-      const body = {
-        topic,
-        studyGoal: topic === "STUDY" ? detail || null : null,
-        activityText: !["STUDY", "SPORTS"].includes(topic)
-          ? detail || null
-          : null,
-        sportTag: topic === "SPORTS" && detail ? "OTHER" : null,
-        sportOtherNote: topic === "SPORTS" ? detail || null : null,
-        note: String(data.get("note") ?? "") || null,
-        timeZone: browserTimeZone(),
-        timePreference: timing,
-        timeWindows:
-          kind === "EXACT"
-            ? [
-                {
-                  startAt: new Date(String(data.get("start"))).toISOString(),
-                  endAt: new Date(String(data.get("end"))).toISOString(),
-                },
-              ]
-            : [],
-        exploreVisible: data.get("visible") === "on",
-        automaticMatching: true,
-      };
+      const note = String(data.get("note") ?? "").trim() || null;
+      const visible = data.has("visible");
+      // Editing a note must not opt in to matching, change a structured
+      // sport, or replace a schedule created on another device.
+      const body: Record<string, unknown> = {};
+      if (!intent || topic !== initialTopic) body.topic = topic;
+      if (!intent || topic !== initialTopic || detail !== initialDetail) {
+        if (topic === "STUDY") body.studyGoal = detail || null;
+        else if (topic === "SPORTS") {
+          body.sportTag = detail ? "OTHER" : null;
+          body.sportOtherNote = detail || null;
+        } else body.activityText = detail || null;
+      }
+      if (!intent || note !== intent.note) body.note = note;
+      if (!intent || visible !== intent.exploreVisible) body.exploreVisible = visible;
+      if (!intent) { body.timeZone = zone; body.automaticMatching = true; }
+      if (!intent || kind !== initialKind) body.timePreference = { kind };
+      if (kind === "FLEXIBLE") {
+        const startDate = data.get("from"), endDate = data.get("to"), period = data.get("period");
+        if (startDate !== preference?.startDate || endDate !== preference?.endDate || period !== preference?.period) {
+          if (typeof startDate === "string" && startDate !== preference?.startDate &&
+              startDate < localMinute(new Date(), intentZone).slice(0, 10)) {
+            throw new Error("可保留原开始日期，或选择今天及以后的日期。");
+          }
+          body.timePreference = { kind, startDate, endDate, period };
+        }
+      }
+      if (kind === "EXACT") {
+        if (editable || !windows.length) {
+          const range = resolveZonedRange(data, zone, original);
+          if (range.startAt !== editable?.startAt || range.endAt !== editable?.endAt) {
+            if (editable && Date.parse(editable.startAt) <= Date.now()) {
+              throw new Error("所选时段已经开始，请重新打开意愿核对下一时段。");
+            }
+            if (Date.parse(range.startAt) <= Date.now()) throw new Error("请选择未来的开始时间。");
+            body.timeWindows = editable ? windows.map((slot, index) => index === editIndex ? range : slot) : [range];
+          }
+        }
+      } else if (!intent || windows.length) body.timeWindows = [];
+      if (!Object.keys(body).length) { close(); return; }
       await webRequest(
         `/api/v1/me/weekly-intents${intent ? `/${intent.id}` : ""}`,
         intent ? "PATCH" : "POST",
@@ -216,7 +281,7 @@ function IntentForm({
   return (
     <Modal
       title={intent ? "编辑我的意愿" : "最近，想找个人一起…"}
-      onClose={close}
+      onClose={() => { if (!busy) close(); }}
     >
       <form onSubmit={(event) => void submit(event)}>
         <div className="sw-topic-filters">
@@ -224,6 +289,7 @@ function IntentForm({
             <button
               key={key}
               type="button"
+              disabled={busy}
               onClick={() => setTopic(key)}
               className={topic === key ? "is-active" : ""}
             >
@@ -243,13 +309,10 @@ function IntentForm({
         >
           <input
             name="detail"
-            maxLength={60}
-            defaultValue={
-              intent?.activityText ||
-              intent?.studyGoal ||
-              intent?.sportOtherNote ||
-              ""
-            }
+            disabled={busy}
+            maxLength={topic === "SPORTS" ? 60 : 80}
+            value={details[topic] ?? ""}
+            onChange={event => setDetails({ ...details, [topic]: event.currentTarget.value })}
             placeholder={
               topic === "STUDY"
                 ? "例如：一起复习线性代数"
@@ -259,6 +322,7 @@ function IntentForm({
         </Field>
         <Field label="什么时候？">
           <select
+            disabled={busy}
             value={kind}
             onChange={(event) => setKind(event.target.value)}
           >
@@ -267,45 +331,39 @@ function IntentForm({
             <option value="EXACT">有明确的空闲时段</option>
           </select>
         </Field>
-        {kind === "EXACT" ? (
-          <div className="sw-form-row">
-            <Field label="开始">
-              <input
-                name="start"
-                type="datetime-local"
-                required
-                defaultValue={
-                  intent?.timeWindows[0]
-                    ? localInput(intent.timeWindows[0].startAt)
-                    : ""
-                }
-              />
-            </Field>
-            <Field label="结束">
-              <input
-                name="end"
-                type="datetime-local"
-                required
-                defaultValue={
-                  intent?.timeWindows[0]
-                    ? localInput(intent.timeWindows[0].endAt)
-                    : ""
-                }
-              />
-            </Field>
-          </div>
-        ) : null}
-        {kind === "FLEXIBLE" ? (
-          <>
+        <fieldset hidden={kind !== "EXACT"} disabled={busy || kind !== "EXACT"}>
+          {intentZone !== zone && <p className="sw-muted">按本地时间编辑，保留意愿时区 {intentZone}。</p>}
+          {!windows.length && <ZonedTimeRange zone={zone} defaults={{ start: "", end: "" }} />}
+          {windows.length > 0 && !editable && (
+            <p className="sw-muted">所有时段均已开始，时间保持不变。仍可修改备注。</p>
+          )}
+          {windows.map((slot, index) => index === editIndex ? (
+            <div key={slot.startAt}>
+              {windows.length > 1 && <p>时段 {index + 1} · 下一时段，可修改。其余时段保持不变。</p>}
+              <ZonedTimeRange zone={zone} original={original} defaults={{
+                start: localMinute(slot.startAt, zone), end: localMinute(slot.endAt, zone),
+              }} />
+            </div>
+          ) : (
+            <p key={slot.startAt} className="sw-muted">
+              时段 {index + 1} · {Date.parse(slot.endAt) <= now ? "已结束 · " : Date.parse(slot.startAt) <= now ? "进行中 · " : ""}
+              <WindowRange slot={slot} zone={zone} />
+            </p>
+          ))}
+        </fieldset>
+        {kind !== "EXACT" && windows.length > 0 && <p role="status">保存后将移除原来的 {windows.length} 个明确时段。</p>}
+        <fieldset hidden={kind !== "FLEXIBLE"} disabled={busy || kind !== "FLEXIBLE"}>
+            <p className="sw-muted">时区 · {intentZone}</p>
+            {preference?.startDate && preference.startDate < today && (
+              <p className="sw-muted">原开始日期 {preference.startDate} 已过。</p>
+            )}
             <div className="sw-form-row">
               <Field label="从">
                 <input
                   type="date"
                   name="from"
-                  min={dateKey(new Date())}
-                  defaultValue={
-                    intent?.timePreference.startDate ?? dateKey(new Date())
-                  }
+                  min={preference?.startDate && preference.startDate < today ? preference.startDate : today}
+                  defaultValue={preference?.startDate ?? today}
                   required
                 />
               </Field>
@@ -313,8 +371,8 @@ function IntentForm({
                 <input
                   type="date"
                   name="to"
-                  min={dateKey(new Date())}
-                  defaultValue={intent?.timePreference.endDate ?? ""}
+                  min={today}
+                  defaultValue={preference?.endDate ?? ""}
                   required
                 />
               </Field>
@@ -322,7 +380,7 @@ function IntentForm({
             <Field label="偏好的时段">
               <select
                 name="period"
-                defaultValue={intent?.timePreference.period ?? "ANY"}
+                defaultValue={preference?.period ?? "ANY"}
               >
                 <option value="ANY">都可以</option>
                 <option value="MORNING">上午</option>
@@ -330,11 +388,11 @@ function IntentForm({
                 <option value="EVENING">晚上</option>
               </select>
             </Field>
-          </>
-        ) : null}
+        </fieldset>
         <Field label="再说一点（选填）">
           <textarea
             name="note"
+            disabled={busy}
             maxLength={160}
             defaultValue={intent?.note ?? ""}
             placeholder="你想让同行的人知道什么？"
@@ -344,6 +402,7 @@ function IntentForm({
           <input
             type="checkbox"
             name="visible"
+            disabled={busy}
             defaultChecked={intent?.exploreVisible ?? false}
           />
           允许符合条件的同校同学在「主动寻找」里看到活动、时间和说明
@@ -353,7 +412,7 @@ function IntentForm({
         </p>
         <ErrorNotice message={error} />
         <div className="sw-form-actions">
-          <button className="sw-button" type="button" onClick={close}>
+          <button className="sw-button" type="button" disabled={busy} onClick={close}>
             取消
           </button>
           <button className="sw-button sw-primary" disabled={busy}>
@@ -635,11 +694,7 @@ export function TogetherPage() {
                           <Icon size={23} strokeWidth={1.5} />
                         </span>
                         <div className="sw-grow">
-                          <h3>
-                            {row.activityText ||
-                              row.studyGoal ||
-                              topics[row.topic]?.name}
-                          </h3>
+                          <h3>{intentDetail(row) || topics[row.topic]?.name}</h3>
                           <p className="sw-muted">
                             {row.campus} ·{" "}
                             {row.isExample
@@ -862,10 +917,7 @@ export function TogetherPage() {
                       </span>
                       <div>
                         <h3>
-                          {intent.activityText ||
-                            intent.studyGoal ||
-                            intent.sportOtherNote ||
-                            topics[intent.topic]?.name}
+                          {intentDetail(intent) || topics[intent.topic]?.name}
                         </h3>
                         <span
                           className={`sw-label ${intent.status === "PAUSED" ? "gray" : ""}`}
@@ -874,13 +926,7 @@ export function TogetherPage() {
                         </span>
                       </div>
                     </div>
-                    <p>
-                      {timingLabel(
-                        intent.timePreference,
-                        intent.timeWindows,
-                        intent.timeZone,
-                      )}
-                    </p>
+                    <OwnerTiming intent={intent} />
                     {intent.note ? <p>{intent.note}</p> : null}
                     <div className="sw-intent-actions">
                       <button

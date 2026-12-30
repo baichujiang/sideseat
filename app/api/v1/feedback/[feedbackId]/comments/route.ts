@@ -6,7 +6,7 @@ import {
   commentOnFeedbackPost,
 } from "@/lib/api/v1/feedback-service";
 import { requireV1Cuid } from "@/lib/api/v1/ids";
-import { runIdempotentV1Mutation } from "@/lib/api/v1/idempotent-mutation";
+import { runFeedbackMutation } from "@/lib/api/v1/feedback-mutation";
 import { parseV1Json, v1Error } from "@/lib/api/v1/http";
 
 export const dynamic = "force-dynamic";
@@ -30,21 +30,18 @@ export async function POST(
   if (!parsed.ok) return parsed.response;
 
   try {
-    return await runIdempotentV1Mutation({
+    return await runFeedbackMutation({
       request,
       actorId: auth.user.id,
       scope: `private-support-comment:${feedbackId}`,
       requestBody: parsed.data,
-      execute: async () => ({
-        status: 201,
-        body: await commentOnFeedbackPost({
-          userId: auth.user.id,
-          email: auth.user.email,
-          username: auth.user.username,
-          feedbackId,
-          body: parsed.data.body,
-        }),
-      }),
+      execute: tx => commentOnFeedbackPost({
+        userId: auth.user.id,
+        email: auth.user.email,
+        username: auth.user.username,
+        feedbackId,
+        body: parsed.data.body,
+      }, tx),
     });
   } catch (cause) {
     if (cause instanceof FeedbackServiceError) {

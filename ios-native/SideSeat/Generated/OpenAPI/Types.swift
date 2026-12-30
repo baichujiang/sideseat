@@ -21823,6 +21823,17 @@ internal enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/PlanCancellationInput`.
         internal struct PlanCancellationInput: Codable, Hashable, Sendable {
+            /// Status shown in the withdrawal or cancellation prompt. A changed status returns 409 and requires a fresh decision.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PlanCancellationInput/expectedStatus`.
+            internal enum ExpectedStatusPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case pending = "PENDING"
+                case accepted = "ACCEPTED"
+            }
+            /// Status shown in the withdrawal or cancellation prompt. A changed status returns 409 and requires a fresh decision.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PlanCancellationInput/expectedStatus`.
+            internal var expectedStatus: Components.Schemas.PlanCancellationInput.ExpectedStatusPayload?
             /// - Remark: Generated from `#/components/schemas/PlanCancellationInput/reasonCode`.
             internal enum ReasonCodePayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case scheduleChanged = "SCHEDULE_CHANGED"
@@ -21838,21 +21849,29 @@ internal enum Components {
             /// Creates a new `PlanCancellationInput`.
             ///
             /// - Parameters:
+            ///   - expectedStatus: Status shown in the withdrawal or cancellation prompt. A changed status returns 409 and requires a fresh decision.
             ///   - reasonCode:
             ///   - note:
             internal init(
+                expectedStatus: Components.Schemas.PlanCancellationInput.ExpectedStatusPayload? = nil,
                 reasonCode: Components.Schemas.PlanCancellationInput.ReasonCodePayload? = nil,
                 note: Swift.String? = nil
             ) {
+                self.expectedStatus = expectedStatus
                 self.reasonCode = reasonCode
                 self.note = note
             }
             internal enum CodingKeys: String, CodingKey {
+                case expectedStatus
                 case reasonCode
                 case note
             }
             internal init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.expectedStatus = try container.decodeIfPresent(
+                    Components.Schemas.PlanCancellationInput.ExpectedStatusPayload.self,
+                    forKey: .expectedStatus
+                )
                 self.reasonCode = try container.decodeIfPresent(
                     Components.Schemas.PlanCancellationInput.ReasonCodePayload.self,
                     forKey: .reasonCode
@@ -21862,6 +21881,7 @@ internal enum Components {
                     forKey: .note
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "expectedStatus",
                     "reasonCode",
                     "note"
                 ])

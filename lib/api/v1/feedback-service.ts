@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { ProductFeedbackTopic } from "@prisma/client";
+import type { Prisma, ProductFeedbackTopic } from "@prisma/client";
 
 import { getFeedbackInboxEmail } from "@/lib/constants/support";
 import { prisma } from "@/lib/db/prisma";
@@ -107,16 +107,18 @@ export async function listFeedbackPosts(options: {
   };
 }
 
-export async function createFeedbackPost(options: {
+type FeedbackInput = {
   userId: string;
   email: string | null;
   nickname: string | null;
   topic?: string;
   title?: string | null;
   message: string;
-}) {
+};
+
+export async function createFeedbackPost(options: FeedbackInput, tx?: Prisma.TransactionClient) {
   const topic = topicFromInput(options.topic);
-  const row = await prisma.productFeedback.create({
+  const row = await (tx ?? prisma).productFeedback.create({
     data: {
       userId: options.userId,
       topic,
@@ -126,8 +128,15 @@ export async function createFeedbackPost(options: {
     select: { id: true },
   });
 
-  const inbox = getFeedbackInboxEmail();
-  if (emailDeliveryConfigured() && inbox) {
+  // A transactional caller schedules notification after the receipt commits.
+  if (!tx) await notifyFeedbackCreated(options, row.id);
+  return { id: row.id };
+}
+
+export async function notifyFeedbackCreated(options: FeedbackInput, feedbackId: string) {
+  try {
+    const inbox = getFeedbackInboxEmail();
+    if (!emailDeliveryConfigured() || !inbox) return;
     const result = await sendProductFeedback({
       to: inbox,
       userId: options.userId,
@@ -138,16 +147,17 @@ export async function createFeedbackPost(options: {
     });
     if (result.sent) {
       await prisma.productFeedback.update({
-        where: { id: row.id },
+        where: { id: feedbackId },
         data: {
           emailSentAt: new Date(),
           emailProviderId: result.id ?? null,
         },
       });
     }
+  } catch {
+    // Delivery or recording the provider ID cannot invalidate a committed post.
+    console.warn("feedback.notification.failed");
   }
-
-  return { id: row.id };
 }
 
 export async function getFeedbackPost(options: {
@@ -165,7 +175,7 @@ export async function getFeedbackPost(options: {
         include: {
           user: { select: { id: true, username: true, nickname: true, avatarUrl: true } },
         },
-        orderBy: { createdAt: "asc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: 50,
       },
       _count: { select: { comments: { where: scope.comments } } },
@@ -196,7 +206,7 @@ export async function getFeedbackPost(options: {
       down,
       commentCount: row._count.comments,
       myVote: row.votes.find((vote) => vote.userId === options.viewer.id)?.value ?? null,
-      comments: row.comments.map((comment) => ({
+      comments: row.comments.reverse().map((comment) => ({
         id: comment.id,
         body: comment.body,
         isOfficial: comment.isOfficial,
@@ -258,9 +268,9 @@ export async function commentOnFeedbackPost(options: {
   username: string;
   feedbackId: string;
   body: string;
-}) {
+}, tx: Prisma.TransactionClient = prisma) {
   const scope = supportScope({ id: options.userId, email: options.email, username: options.username });
-  const exists = await prisma.productFeedback.findFirst({
+  const exists = await tx.productFeedback.findFirst({
     where: { ...scope.where, id: options.feedbackId },
     select: { id: true },
   });
@@ -268,7 +278,7 @@ export async function commentOnFeedbackPost(options: {
     throw new FeedbackServiceError("NOT_FOUND", "Feedback not found.");
   }
 
-  const comment = await prisma.productFeedbackComment.create({
+  const comment = await tx.productFeedbackComment.create({
     data: {
       feedbackId: options.feedbackId,
       userId: options.userId,
@@ -280,7 +290,7 @@ export async function commentOnFeedbackPost(options: {
     },
   });
 
-  await prisma.productFeedback.update({
+  await tx.productFeedback.update({
     where: { id: options.feedbackId },
     data: { updatedAt: new Date() },
     select: { id: true },

@@ -39,6 +39,7 @@ import {
   webRequest,
   WebApiError,
 } from "@/lib/web/client";
+import { FormRetries } from "@/lib/web/form-retries";
 import {
   Avatar,
   Empty,
@@ -641,7 +642,7 @@ function Account({ language }: { language: Language }) {
   );
 }
 function Feedback() {
-  const lastSubmission = useRef<{ body: string; key: string } | null>(null);
+  const [retries] = useState(() => new FormRetries());
   const sending = useRef(false);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -656,6 +657,9 @@ function Feedback() {
         <div className="sw-banner">
           <Check size={20} />
           反馈已提交，感谢你帮助 SideSeat 变得更好。
+          <button type="button" className="sw-text-button" onClick={() => {
+            setDone(false);
+          }}>再写一条</button>
         </div>
       ) : (
         <form
@@ -665,18 +669,20 @@ function Feedback() {
             const form = new FormData(event.currentTarget);
             const payload = {
               topic: form.get("topic"),
-              title: form.get("title"),
-              message: form.get("message"),
+              title: String(form.get("title") ?? "").trim().normalize("NFC"),
+              message: String(form.get("message") ?? "").trim().normalize("NFC"),
             };
-            const body = JSON.stringify(payload);
-            if (lastSubmission.current?.body !== body) {
-              lastSubmission.current = { body, key: crypto.randomUUID() };
+            const key = retries.key(JSON.stringify(payload));
+            if (!key) {
+              setError("重试期限已过，请先在手机中查看这条反馈是否已提交。");
+              return;
             }
             sending.current = true;
             setBusy(true);
             setError("");
             try {
-              await webRequest("/api/v1/feedback", "POST", payload, undefined, lastSubmission.current.key);
+              await webRequest("/api/v1/feedback", "POST", payload, undefined, key);
+              retries.clear();
               setDone(true);
             } catch (cause) {
               setError(cause instanceof WebApiError
@@ -1019,9 +1025,12 @@ export function MePage({ language }: { language: Language }) {
               <Privacy profile={profile.data} saved={profile.reload} />
             ) : tab === "account" ? (
               <Account language={language} />
-            ) : (
+            ) : null}
+            {/* Changing settings sections must not lose an uncertain submission
+                or its retry key. Never persist support text across workspaces. */}
+            <div hidden={tab !== "feedback"} key={`feedback:${profile.data.id}`}>
               <Feedback />
-            )}
+            </div>
           </section>
         </div>
       ) : null}
