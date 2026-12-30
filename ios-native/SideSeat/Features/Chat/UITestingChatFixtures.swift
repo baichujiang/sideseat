@@ -3,6 +3,8 @@ import Foundation
 #if DEBUG
 /// Hermetic multi-peer chat fixtures for `--ui-testing-authenticated`.
 enum UITestingChatFixtures {
+    @MainActor static var canceledPlan: NativePlanRequest?
+
     static let me = NativeChatAuthor(
         id: "ui-test-user",
         username: "test_001",
@@ -493,6 +495,10 @@ enum UITestingChatFixtures {
                     createdAt: "2026-07-17T12:04:00.000Z",
                     planRequestId: "ui-plan-1",
                     planRequest: NativePlanRequest(
+                        cancellation: ProcessInfo.processInfo.arguments.contains("--ui-testing-cancellation-notice")
+                            ? NativePlanCancellation(actorId: mina.id, reasonCode: nil, note: nil,
+                                                     canceledAt: Date().formatted(.iso8601), wasConfirmed: true)
+                            : nil,
                         id: "ui-plan-1",
                         connectionId: mina.connectionID,
                         status: ProcessInfo.processInfo.arguments.contains("--ui-testing-cancellation-notice") ? "CANCELED" : ProcessInfo.processInfo.arguments.contains("--ui-testing-plan-cancel") ? "ACCEPTED" : "PENDING",

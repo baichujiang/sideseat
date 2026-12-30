@@ -197,7 +197,9 @@ struct PlanPresentation: Sendable {
             detail = "This activity has ended."
         case .cancelled:
             step = .viewPlan
-            detail = "This proposal was withdrawn or canceled."
+            detail = plan.cancellation?.wasConfirmed == true
+                ? "This plan is cancelled. Its calendar entries have been removed."
+                : "This proposal was withdrawn or canceled."
         case .declined:
             step = .viewPlan
             detail = "This proposal was declined."

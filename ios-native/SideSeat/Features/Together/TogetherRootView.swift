@@ -120,7 +120,7 @@ struct TogetherRootView: View {
                     }
                 }
             } else {
-                TogetherHomeView().id(session.currentUser?.id)
+                TogetherHomeView().id(session.currentUser?.id).id(session.authorizationGeneration)
             }
         }
         .task(
@@ -260,8 +260,7 @@ private struct TogetherHomeView: View {
         clientConfiguration.configuration?.isFeatureEnabled("v2ExploreIntents") == true
     }
     private func consumeRebooking() {
-        guard let plan = PlanRebookingLaunch.shared.plan else { return }
-        PlanRebookingLaunch.shared.plan = nil
+        guard let plan = PlanRebookingLaunch.shared.consume(in: .current(session)) else { return }
         selectedSection = .recommendations
         presentedEditor = .init(id: "rebook-" + plan.id, intent: nil, rebookingPlan: plan)
     }
@@ -367,8 +366,13 @@ private struct TogetherHomeView: View {
         .onDisappear { Task { await commitPendingDismissal() } }
         .background(SideSeatTheme.bgGrouped)
         .ssRootNavigationTitle("Together")
-        .task { await loadContent(); consumeRebooking(); await consumePublication() }
-        .onChange(of: PlanRebookingLaunch.shared.plan?.id) { consumeRebooking() }
+        .task { await loadContent(); await consumePublication() }
+        .onChange(of: PlanRebookingLaunch.shared.pendingID, initial: true) { consumeRebooking() }
+        .onChange(of: v2Store.isWeeklyIntentEnabled) { _, enabled in
+            guard !enabled else { return }
+            consumeRebooking()
+            if presentedEditor?.rebookingPlan != nil { presentedEditor = nil }
+        }
         .onChange(of: IntentionPublicationLaunch.shared.intentID) { _, id in
             if id != nil { Task { await consumePublication() } }
         }

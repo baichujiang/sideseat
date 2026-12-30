@@ -4,7 +4,40 @@ import Observation
 @MainActor @Observable
 final class PlanRebookingLaunch {
     static let shared = PlanRebookingLaunch()
-    var plan: NativePlanRequest?
+
+    struct Scope: Equatable {
+        let userID: String?
+        let generation: UInt64
+        let weeklyIntentEnabled: Bool
+
+        @MainActor static func current(_ session: SessionStore) -> Self {
+            Self(userID: session.currentUser?.id, generation: session.authorizationGeneration,
+                 weeklyIntentEnabled: ActionToPlanV2Store.shared.isWeeklyIntentEnabled)
+        }
+
+        func allows(_ plan: NativePlanRequest, viewerID: String) -> Bool {
+            weeklyIntentEnabled && userID == viewerID && !viewerID.isEmpty &&
+                (plan.proposer.id == viewerID || plan.receiver.id == viewerID) &&
+                (plan.status == "CANCELED" || plan.cancellation != nil)
+        }
+    }
+
+    private var pending: (plan: NativePlanRequest, scope: Scope)?
+    var pendingID: String? { pending?.plan.id }
+
+    func prepare(_ plan: NativePlanRequest, viewerID: String, in scope: Scope) -> Bool {
+        guard scope.allows(plan, viewerID: viewerID) else { return false }
+        pending = (plan, scope)
+        return true
+    }
+
+    func consume(in scope: Scope) -> NativePlanRequest? {
+        guard let pending else { return nil }
+        // A tab switch may finish after logout or a feature change. Never revive that draft.
+        self.pending = nil
+        guard pending.scope == scope else { return nil }
+        return pending.plan
+    }
 }
 
 /// Withdrawing a proposal and cancelling a confirmed plan use the same path
@@ -15,9 +48,10 @@ struct DirectPlanCancellationInput: Encodable, Sendable {
     let note: String
 
     init?(shown: NativePlanRequest, latest: NativePlanRequest?, reasonCode: String?, note: String) {
-        guard ["PENDING", "ACCEPTED"].contains(shown.status) else { return nil }
+        guard shown.cancellation == nil, ["PENDING", "ACCEPTED"].contains(shown.status) else { return nil }
         if let latest {
-            guard latest.id == shown.id, latest.connectionId == shown.connectionId, latest.status == shown.status else { return nil }
+            guard latest.cancellation == nil, latest.id == shown.id, latest.connectionId == shown.connectionId,
+                  latest.status == shown.status else { return nil }
         }
         expectedStatus = shown.status
         self.reasonCode = reasonCode
@@ -87,7 +121,12 @@ struct PlanCancellationSheet: View {
             }
             .navigationTitle(confirmed ? "Cancel plan" : "Withdraw proposal")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Keep plan") { dismiss() }.disabled(submitting) } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Label("Keep plan", systemImage: "xmark").labelStyle(.iconOnly) }
+                        .disabled(submitting)
+                }
+            }
             .interactiveDismissDisabled(submitting)
         }
     }
@@ -107,49 +146,74 @@ struct NativeCancellationNotice: Decodable, Identifiable {
 
 @MainActor @Observable
 final class PlanCancellationNoticeStore {
-    var current: NativeCancellationNotice?
-    private var loading = false
-    private var owner: String?
+    private(set) var current: NativeCancellationNotice?
+    private var owner: PlanLogin?
+    private var loadID: UUID?
+    private let defaults: UserDefaults
     private var pendingAcknowledgments: Set<String> = []
-    private var storageKey: String { "plan-cancellation-acks.\(owner ?? "")" }
-    func reset() { current = nil; owner = nil; pendingAcknowledgments = [] }
+
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    func reset() {
+        current = nil
+        owner = nil
+        loadID = nil
+        pendingAcknowledgments.removeAll()
+    }
+
+    func visibleNotice(using session: SessionStore) -> NativeCancellationNotice? {
+        owner == PlanLogin(session) ? current : nil
+    }
+
     func refresh(using session: SessionStore) async {
-        guard session.canMakeAuthenticatedRequests, !loading, let userID = session.currentUser?.id else { return }
+        guard !Task.isCancelled else { return }
+        let login = PlanLogin(session)
+        if owner != login { reset() }
+        guard session.canMakeAuthenticatedRequests, let userID = login.userID, loadID == nil else { return }
+        let storageKey = "plan-cancellation-acks.\(userID)"
+        if owner == nil {
+            owner = login
+            pendingAcknowledgments = Set(defaults.stringArray(forKey: storageKey) ?? [])
+        }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
             if ProcessInfo.processInfo.arguments.contains("--ui-testing-cancellation-notice"),
-               !UserDefaults.standard.bool(forKey: "ui-cancel-notice-ack"), current == nil,
+               !defaults.bool(forKey: "ui-cancel-notice-ack"), current == nil,
                let plan = UITestingChatFixtures.directPage(connectionID: "ui-connection").messages.compactMap(\.planRequest).first {
                 current = NativeCancellationNotice(id: "ui-cancel-notice", actorName: "米娜", wasConfirmed: true, plan: plan)
             }
             return
         }
         #endif
-        loading = true
-        defer { loading = false }
-        if owner != userID {
-            current = nil; owner = userID
-            pendingAcknowledgments = Set(UserDefaults.standard.stringArray(forKey: storageKey) ?? [])
+        let requestID = UUID()
+        loadID = requestID
+        defer { if loadID == requestID { loadID = nil } }
+        func isCurrent() -> Bool {
+            !Task.isCancelled && loadID == requestID && owner == login && PlanLogin(session) == login
         }
         do {
             for id in pendingAcknowledgments {
                 struct Ack: Decodable { let acknowledged: Bool }
+                guard isCurrent() else { return }
                 do {
-                    let _: APIEnvelope<Ack> = try await session.sendAuthorized("api/v1/me/plan-cancellations/\(id)", method: .patch)
-                    guard owner == userID, session.currentUser?.id == userID else { return }
-                    pendingAcknowledgments.remove(id)
+                    let result: APIEnvelope<Ack> = try await session.sendAuthorized("api/v1/me/plan-cancellations/\(id)", method: .patch)
+                    guard isCurrent() else { return }
+                    if result.data.acknowledged { pendingAcknowledgments.remove(id) }
                 } catch let APIClientError.server(status, _) where status == 404 {
+                    guard isCurrent() else { return }
                     pendingAcknowledgments.remove(id)
                 } catch { /* Retry on resume; keep locally acknowledged notices hidden. */ }
             }
-            UserDefaults.standard.set(Array(pendingAcknowledgments), forKey: storageKey)
+            guard isCurrent() else { return }
+            defaults.set(Array(pendingAcknowledgments), forKey: storageKey)
             struct Payload: Decodable { let notices: [NativeCancellationNotice] }
             let response: APIEnvelope<Payload> = try await session.sendAuthorized("api/v1/me/plan-cancellations")
-            guard owner == userID, session.currentUser?.id == userID else { return }
+            guard isCurrent() else { return }
             if current == nil {
                 current = response.data.notices.first { !pendingAcknowledgments.contains($0.id) }
                 if current != nil {
                     await HomeScheduleCache.shared.clear()
+                    guard isCurrent() else { return }
                     NotificationCenter.default.post(name: .sideSeatCalendarNeedsRefresh, object: nil)
                     NotificationCenter.default.post(name: .sideSeatPlansNeedsRefresh, object: nil)
                     NotificationCenter.default.post(name: .sideSeatInboxNeedsRefresh, object: nil)
@@ -157,14 +221,20 @@ final class PlanCancellationNoticeStore {
             }
         } catch { /* Persistent server notices will be fetched on the next foreground refresh. */ }
     }
-    func acknowledge(using session: SessionStore) {
-        guard let current else { return }
+    @discardableResult
+    func acknowledge(using session: SessionStore, noticeID: String? = nil) -> Bool {
+        guard let current = visibleNotice(using: session), let userID = owner?.userID,
+              noticeID == nil || noticeID == current.id else { return false }
+        self.current = nil
         #if DEBUG
-        if current.id == "ui-cancel-notice" { UserDefaults.standard.set(true, forKey: "ui-cancel-notice-ack") }
+        if current.id == "ui-cancel-notice" {
+            defaults.set(true, forKey: "ui-cancel-notice-ack")
+            return true
+        }
         #endif
         pendingAcknowledgments.insert(current.id)
-        UserDefaults.standard.set(Array(pendingAcknowledgments), forKey: storageKey)
-        self.current = nil
+        defaults.set(Array(pendingAcknowledgments), forKey: "plan-cancellation-acks.\(userID)")
         Task { await refresh(using: session) }
+        return true
     }
 }

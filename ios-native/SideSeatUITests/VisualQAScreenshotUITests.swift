@@ -13,6 +13,17 @@ final class VisualQAScreenshotUITests: XCTestCase {
     }
 
     @MainActor
+    private func launchFixture(_ app: XCUIApplication) {
+        // Keep the local Together and Plans fixtures offline, including secondary reads on relaunch.
+        for flag in ["--ui-testing-ephemeral-credentials", "--ui-testing-local-api", "--ui-testing-plans-no-polls"]
+            where !app.launchArguments.contains(flag) {
+            app.launchArguments.append(flag)
+        }
+        app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
+        app.launch()
+    }
+
+    @MainActor
     private func openIntentionHistory(in app: XCUIApplication) {
         let me = tabButton(in: app, labels: ["我"])
         XCTAssertTrue(me.waitForExistence(timeout: 5)); me.tap()
@@ -131,12 +142,47 @@ final class VisualQAScreenshotUITests: XCTestCase {
         start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
     }
 
+    private enum PlanPage: String {
+        case waitingResponse, upcoming
+    }
+
     @MainActor
-    private func selectPlanSection(_ index: Int, in app: XCUIApplication) {
-        let names = ["waitingResponse", "upcoming", "ended"]
-        let button = app.buttons["plans-tab-\(names[index])"].firstMatch
-        if button.waitForExistence(timeout: 1) { button.tap() }
-        else { app.descendants(matching: .any)["plans-segmented-control"].firstMatch.buttons.element(boundBy: index).tap() }
+    private func selectPlanSection(_ page: PlanPage, in app: XCUIApplication) {
+        let button = app.buttons["plans-tab-\(page.rawValue)"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        XCTAssertTrue(button.isHittable)
+        button.tap()
+        XCTAssertTrue(button.isSelected)
+        XCTAssertTrue(app.scrollViews["plans-scroll-\(page.rawValue)"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    @discardableResult
+    private func openPlanHistory(in app: XCUIApplication) -> XCUIElement {
+        let history = app.buttons["plans-history"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        XCTAssertTrue(history.isHittable)
+        XCTAssertGreaterThanOrEqual(history.frame.height.nextUp, 44)
+        history.tap()
+        let root = app.descendants(matching: .any)["plans-history-root"].firstMatch
+        XCTAssertTrue(root.waitForExistence(timeout: 8))
+        let scroll = app.scrollViews["plans-scroll-ended"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        return scroll
+    }
+
+    @MainActor
+    private func returnFromPlanHistory(in app: XCUIApplication, to page: PlanPage) {
+        let root = app.descendants(matching: .any)["plans-history-root"].firstMatch
+        XCTAssertTrue(root.waitForExistence(timeout: 5))
+        let back = app.navigationBars.firstMatch.buttons.firstMatch
+        XCTAssertTrue(back.isHittable)
+        back.tap()
+        XCTAssertTrue(root.waitForNonExistence(timeout: 5))
+        let tab = app.buttons["plans-tab-\(page.rawValue)"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        XCTAssertTrue(tab.isSelected, "Going back must preserve the original page without another tap")
+        XCTAssertTrue(app.scrollViews["plans-scroll-\(page.rawValue)"].firstMatch.waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -250,9 +296,11 @@ final class VisualQAScreenshotUITests: XCTestCase {
     @MainActor
     func testTaskPagerPlansPinnedAndIndependentPositions() {
         let app = togetherApp(["--ui-testing-chats", "--ui-testing-plans-long-list", "--ui-testing-language=en", "--ui-testing-appearance=dark"])
+        defer { app.terminate() }
         tabButton(in: app, labels: ["Plans"]).tap()
         let picker = app.descendants(matching: .any)["plans-segmented-control"].firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertEqual(picker.buttons.count, 2)
         let fixedY = picker.frame.minY
         swipeTaskPage(app.scrollViews["plans-scroll-waitingResponse"].firstMatch, left: true)
         let upcoming = app.scrollViews["plans-scroll-upcoming"].firstMatch
@@ -261,33 +309,42 @@ final class VisualQAScreenshotUITests: XCTestCase {
         upcoming.swipeUp(velocity: .slow)
         // A partially clipped card is auto-scrolled into view by XCTest before tapping.
         // Use a fully visible card so the saved position describes the actual tap viewport.
-        let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "plans-row-ui-plan-accepted")).allElementsBoundByIndex.first {
-            $0.isHittable && $0.frame.minY >= upcoming.frame.minY && $0.frame.maxY <= upcoming.frame.maxY
+        let top = max(upcoming.frame.minY, picker.frame.maxY)
+        let bottom = min(upcoming.frame.maxY, app.tabBars.firstMatch.frame.minY)
+        let card = upcoming.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "plans-row-ui-plan-accepted")).allElementsBoundByIndex.first {
+            $0.isHittable && $0.frame.minY >= top && $0.frame.maxY <= bottom
         }
-        XCTAssertNotNil(card)
-        let identifier = card!.identifier
-        let savedY = card!.frame.minY
+        guard let card else { XCTFail("No fully visible plan after scrolling"); return }
+        let identifier = card.identifier
+        let savedY = card.frame.minY
+        func assertRestored() {
+            let row = app.buttons[identifier]
+            let restored = NSPredicate { _, _ in row.exists && abs(row.frame.minY - savedY) <= 5 }
+            expectation(for: restored, evaluatedWith: row)
+            waitForExpectations(timeout: 4)
+            XCTAssertTrue(row.isHittable)
+            XCTAssertEqual(row.frame.minY, savedY, accuracy: 5)
+        }
         XCTAssertEqual(picker.frame.minY, fixedY, accuracy: 2)
-        selectPlanSection(2, in: app)
-        XCTAssertTrue(app.scrollViews["plans-scroll-ended"].waitForExistence(timeout: 5))
-        selectPlanSection(1, in: app)
-        XCTAssertEqual(app.buttons[identifier].frame.minY, savedY, accuracy: 5)
+        let history = openPlanHistory(in: app)
+        XCTAssertTrue(history.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "plans-row-ui-plan-completed")).firstMatch.waitForExistence(timeout: 5))
+        returnFromPlanHistory(in: app, to: .upcoming)
+        assertRestored()
+        selectPlanSection(.waitingResponse, in: app)
+        selectPlanSection(.upcoming, in: app)
+        assertRestored()
         tabButton(in: app, labels: ["Together"]).tap()
         tabButton(in: app, labels: ["Plans"]).tap()
         XCTAssertTrue(picker.buttons.element(boundBy: 1).isSelected)
-        XCTAssertEqual(app.buttons[identifier].frame.minY, savedY, accuracy: 5)
+        assertRestored()
         saveScreenshot(app: app, name: "pager-plans-restored-dark")
         app.buttons[identifier].tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 8))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(picker.waitForExistence(timeout: 5))
         XCTAssertTrue(picker.buttons.element(boundBy: 1).isSelected)
-        let restoredPosition = NSPredicate { _, _ in abs(app.buttons[identifier].frame.minY - savedY) <= 5 }
-        expectation(for: restoredPosition, evaluatedWith: app)
-        waitForExpectations(timeout: 4)
+        assertRestored()
         saveScreenshot(app: app, name: "pager-plans-after-chat-dark")
-        XCTAssertEqual(app.buttons[identifier].frame.minY, savedY, accuracy: 5, "Returning from chat preserves the plan viewport")
-        app.terminate()
     }
 
     @MainActor
@@ -344,41 +401,64 @@ final class VisualQAScreenshotUITests: XCTestCase {
             XCTAssertTrue(app.scrollViews["together-section-\(section.rawValue)"].waitForExistence(timeout: 5))
         }
         tabButton(in: app, labels: ["Pläne"]).tap()
-        for (index, raw) in ["waitingResponse", "upcoming"].enumerated() {
-            selectPlanSection(index, in: app)
-            let button = app.buttons["plans-tab-\(raw)"].firstMatch
+        for page in [PlanPage.waitingResponse, .upcoming] {
+            selectPlanSection(page, in: app)
+            let button = app.buttons["plans-tab-\(page.rawValue)"].firstMatch
             XCTAssertTrue(button.isHittable)
             XCTAssertTrue(button.isSelected)
             XCTAssertGreaterThanOrEqual(button.frame.height.nextUp, 44)
         }
         saveScreenshot(app: app, name: "pager-plans-accessibility-de-dark")
-        let history = app.buttons["plans-history"].firstMatch
-        XCTAssertTrue(history.isHittable)
-        XCTAssertGreaterThanOrEqual(history.frame.height.nextUp, 44)
-        history.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["plans-history-root"].firstMatch.waitForExistence(timeout: 5))
+        openPlanHistory(in: app)
         app.terminate()
     }
 
     @MainActor
     func testTaskPagerPlansNavigationInEmptyLoadingAndErrorStates() {
         for state in ["empty", "error", "loading"] {
-            let app = togetherApp(["--ui-testing-plans-\(state)", "--ui-testing-language=en"])
-            tabButton(in: app, labels: ["Plans"]).tap()
+            let app = XCUIApplication()
+            app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-skip-tutorial",
+                "--ui-testing-chats", "--ui-testing-plans-\(state)", "--ui-testing-language=en"]
+            launchFixture(app)
+            let plans = tabButton(in: app, labels: ["Plans"])
+            XCTAssertTrue(plans.waitForExistence(timeout: 8))
+            plans.tap()
             let picker = app.descendants(matching: .any)["plans-segmented-control"].firstMatch
             XCTAssertTrue(picker.waitForExistence(timeout: 5))
-            selectPlanSection(1, in: app)
+            let loading = app.descendants(matching: .any)["plans-loading"].firstMatch
+            if state == "loading" { XCTAssertTrue(loading.waitForExistence(timeout: 3)) }
+            selectPlanSection(.upcoming, in: app)
             XCTAssertTrue(picker.buttons.element(boundBy: 1).isSelected)
-            if state == "empty" { XCTAssertTrue(app.descendants(matching: .any)["plans-empty-upcoming"].waitForExistence(timeout: 5)) }
-            if state == "error" { XCTAssertTrue(app.descendants(matching: .any)["plans-load-error"].waitForExistence(timeout: 5)) }
-            if state == "loading" { XCTAssertTrue(app.buttons["plans-row-ui-plan-accepted"].waitForExistence(timeout: 8)) }
+            let empty = app.descendants(matching: .any)["plans-empty-upcoming"].firstMatch
+            let failure = app.descendants(matching: .any)["plans-load-error"].firstMatch
+            let issue = app.descendants(matching: .any)["plans-issue-banner"].firstMatch
+            if state == "empty" {
+                XCTAssertTrue(empty.waitForExistence(timeout: 5))
+                XCTAssertFalse(failure.exists || issue.exists)
+                XCTAssertFalse(app.buttons["plans-retry"].exists)
+            } else if state == "error" {
+                XCTAssertTrue(failure.waitForExistence(timeout: 5))
+                XCTAssertTrue(app.buttons["plans-retry"].isHittable)
+                XCTAssertFalse(empty.exists)
+            } else {
+                XCTAssertTrue(app.buttons["plans-row-ui-plan-accepted"].waitForExistence(timeout: 10))
+                XCTAssertFalse(loading.exists || failure.exists || issue.exists || empty.exists)
+                XCTAssertTrue(app.buttons["plans-tab-upcoming"].isSelected)
+            }
             saveScreenshot(app: app, name: "pager-plans-\(state)")
             if state == "empty" {
-                let create = app.buttons["plans-create-unified"]
+                openPlanHistory(in: app)
+                XCTAssertTrue(app.descendants(matching: .any)["plans-empty-ended"].firstMatch.waitForExistence(timeout: 5))
+                XCTAssertFalse(failure.exists)
+                returnFromPlanHistory(in: app, to: .upcoming)
+                let create = app.buttons["plans-create-primary"]
+                XCTAssertTrue(create.waitForExistence(timeout: 5))
                 XCTAssertTrue(create.isHittable)
                 create.tap()
-                XCTAssertTrue(app.textFields["time-poll-title"].waitForExistence(timeout: 5),
+                let title = app.descendants(matching: .any)["time-poll-title"].firstMatch
+                XCTAssertTrue(title.waitForExistence(timeout: 5),
                     "Empty Plans should offer direct plan creation.")
+                XCTAssertTrue(title.isHittable)
             }
             app.terminate()
         }
@@ -476,7 +556,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
                 "--ui-testing-discovery-matching", "--ui-testing-automatic-matching", "--ui-testing-together-matching",
                 "--ui-testing-language=zh-Hans"]
             if published { app.launchArguments.append("--ui-testing-discovery-published") }
-            app.launch()
+            launchFixture(app)
             selectTogetherSection(.recommendations, in: app)
             let action = app.buttons["together-discovery-empty-action"]
             XCTAssertTrue(action.waitForExistence(timeout: 8))
@@ -676,7 +756,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--ui-testing-authenticated", "--ui-testing-skip-tutorial", "--ui-testing-chats",
             "--ui-testing-flexible-timing", "--ui-testing-language=zh-Hans"]
-        app.launch()
+        launchFixture(app)
         let row = app.descendants(matching: .any)["inbox-row-ui-connection-leo"]
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.tap()
@@ -2097,7 +2177,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
                 "--ui-testing-opportunity-topic=\(topic)", "--ui-testing-opportunity-state=\(state)",
                 "--ui-testing-language=zh-Hans", "--ui-testing-appearance=\(appearance)",
             ]
-            app.launch()
+            launchFixture(app)
             let activity = app.descendants(matching: .any)["mutual-opportunity-activity-\(id)"]
             XCTAssertTrue(activity.waitForExistence(timeout: 8))
             let peer = app.descendants(matching: .any)["mutual-opportunity-peer-\(id)"]
@@ -2253,7 +2333,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
                 "--ui-testing-chats", "--ui-testing-cached-chat-refresh",
                 "--ui-testing-language=zh-Hans", "--ui-testing-appearance=\(appearance)",
             ]
-            app.launch()
+            launchFixture(app)
             XCTAssertFalse(app.buttons["inbox-pending-plans"].exists)
             let plansTab = tabButton(in: app, labels: ["Plans", "计划", "Pläne"])
             XCTAssertTrue(plansTab.waitForExistence(timeout: 8))
@@ -2283,34 +2363,36 @@ final class VisualQAScreenshotUITests: XCTestCase {
             XCTAssertTrue(submit.waitForNonExistence(timeout: 5))
             app.terminate()
 
-            app.launch()
+            launchFixture(app)
             XCTAssertFalse(app.buttons["inbox-pending-plans"].exists)
             let outcomePlansTab = tabButton(in: app, labels: ["Plans", "计划", "Pläne"])
             XCTAssertTrue(outcomePlansTab.waitForExistence(timeout: 8))
             outcomePlansTab.tap()
-            let endedTab = app.buttons.matching(
-                NSPredicate(format: "label IN %@", ["Ended", "已结束", "Beendet"])
-            ).firstMatch
-            XCTAssertTrue(endedTab.waitForExistence(timeout: 5))
-            endedTab.tap()
+            openPlanHistory(in: app)
             let happened = app.buttons["plan-outcome-occurred-ui-plan-completed"]
             revealFlowElement(happened, in: app)
             let didNotHappenInitial = app.buttons["plan-outcome-did_not_occur-ui-plan-completed"]
             XCTAssertTrue(didNotHappenInitial.waitForExistence(timeout: 3))
             XCTAssertFalse(app.buttons["plan-outcome-prefer_not_to_say-ui-plan-completed"].exists)
             XCTAssertEqual(happened.frame.midY, didNotHappenInitial.frame.midY, accuracy: 3)
-            XCTAssertGreaterThanOrEqual(happened.frame.height, 44)
-            XCTAssertGreaterThanOrEqual(didNotHappenInitial.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(happened.frame.height.nextUp, 44)
+            XCTAssertGreaterThanOrEqual(didNotHappenInitial.frame.height.nextUp, 44)
             saveScreenshot(app: app, name: "flow-outcome-\(appearance)")
             happened.tap()
             let edit = app.buttons["plan-outcome-edit-ui-plan-completed"]
             XCTAssertTrue(edit.waitForExistence(timeout: 4))
-            XCTAssertTrue(app.descendants(matching: .any)["plan-outcome-saved-ui-plan-completed"].exists)
+            let saved = app.descendants(matching: .any)["plan-outcome-saved-ui-plan-completed"].firstMatch
+            XCTAssertTrue(saved.waitForExistence(timeout: 4))
+            XCTAssertEqual(saved.label, "你的回答已私密保存，只有你能看到。")
+            XCTAssertEqual(saved.value as? String, "发生了")
             edit.tap()
             let didNotHappen = app.buttons["plan-outcome-did_not_occur-ui-plan-completed"]
             revealFlowElement(didNotHappen, in: app)
             didNotHappen.tap()
             XCTAssertTrue(edit.waitForExistence(timeout: 4))
+            XCTAssertEqual(saved.value as? String, "没发生")
+            XCTAssertEqual(app.buttons["plan-repeat-ui-plan-completed"].label, "重新约时间")
+            returnFromPlanHistory(in: app, to: .waitingResponse)
             app.terminate()
         }
     }
@@ -2335,21 +2417,33 @@ final class VisualQAScreenshotUITests: XCTestCase {
             if large { arguments += ["--ui-testing-dynamic-type-accessibility", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
             let app = togetherApp(arguments)
             tabButton(in: app, labels: ["Plans", "计划", "Pläne"]).tap()
-            selectPlanSection(2, in: app)
+            let history = openPlanHistory(in: app)
             let repeatButton = app.buttons["plan-repeat-ui-plan-completed"]
-            reveal(repeatButton, scroll: app.scrollViews["plans-scroll-ended"], in: app)
+            reveal(repeatButton, scroll: history, in: app)
             XCTAssertTrue(repeatButton.isHittable)
-            XCTAssertGreaterThanOrEqual(repeatButton.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(repeatButton.frame.height.nextUp, 44)
+            XCTAssertEqual(repeatButton.label, language == "de" ? "Erneut mit Mina verabreden" : "再约 Mina")
+            if large {
+                let yes = app.buttons["plan-outcome-occurred-ui-plan-completed"]
+                let no = app.buttons["plan-outcome-did_not_occur-ui-plan-completed"]
+                XCTAssertEqual(yes.label, "Hat stattgefunden")
+                XCTAssertEqual(no.label, "Hat nicht stattgefunden")
+                XCTAssertEqual(yes.frame.height, no.frame.height, accuracy: 1)
+                XCTAssertGreaterThanOrEqual(yes.frame.height, 44)
+                XCTAssertLessThanOrEqual(yes.frame.height, repeatButton.frame.height + 24)
+            }
+            XCTAssertTrue(app.buttons["plan-new-intention-ui-plan-completed"].waitForExistence(timeout: 5))
             saveScreenshot(app: app, name: "repeat-plan-entry-\(language)-\(appearance)")
             repeatButton.tap()
             let submit = app.buttons["plan-create-submit"]
             XCTAssertTrue(submit.waitForExistence(timeout: 6))
             XCTAssertFalse(submit.isEnabled)
             XCTAssertEqual(app.textFields["plan-create-title"].value as? String, "Coffee after class")
+            XCTAssertEqual(app.textFields["plan-create-location"].value as? String, "Campus café")
             let choose = app.buttons["plan-repeat-choose-time"]
             reveal(choose, scroll: app.scrollViews["plan-create-sheet"], in: app)
             XCTAssertTrue(choose.isHittable)
-            XCTAssertGreaterThanOrEqual(choose.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(choose.frame.height.nextUp, 44)
             XCTAssertFalse(app.switches["plan-confirm-timing"].exists)
             saveScreenshot(app: app, name: "repeat-plan-draft-\(language)-\(appearance)")
             choose.tap()
@@ -2360,10 +2454,15 @@ final class VisualQAScreenshotUITests: XCTestCase {
             done.tap()
             XCTAssertTrue(submit.waitForExistence(timeout: 5))
             XCTAssertTrue(submit.isEnabled)
-            app.navigationBars.buttons.firstMatch.tap()
-            selectPlanSection(0, in: app)
+            app.navigationBars.buttons[language == "de" ? "Abbrechen" : "取消"].firstMatch.tap()
+            XCTAssertTrue(submit.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(repeatButton.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.descendants(matching: .any)["plan-outcome-saved-ui-plan-completed"].exists,
+                "Closing an invitation draft must leave the past plan unanswered")
+            returnFromPlanHistory(in: app, to: .waitingResponse)
             let invitation = app.buttons["plans-row-ui-plan-1"]
             XCTAssertTrue(invitation.waitForExistence(timeout: 5))
+            revealFlowElement(invitation, in: app)
             invitation.tap()
             XCTAssertTrue(app.buttons["conversation-current-plan"].waitForExistence(timeout: 6))
             saveScreenshot(app: app, name: "repeat-plan-header-\(language)-\(appearance)")
@@ -2380,15 +2479,11 @@ final class VisualQAScreenshotUITests: XCTestCase {
                 "--ui-testing-chats", "--ui-testing-cached-chat-refresh",
                 "--ui-testing-language=zh-Hans", "--ui-testing-appearance=\(appearance)",
             ]
-            app.launch()
+            launchFixture(app)
             let plansTab = tabButton(in: app, labels: ["Plans", "计划", "Pläne"])
             XCTAssertTrue(plansTab.waitForExistence(timeout: 8))
             plansTab.tap()
-            let endedTab = app.buttons.matching(
-                NSPredicate(format: "label IN %@", ["Ended", "已结束", "Beendet"])
-            ).firstMatch
-            XCTAssertTrue(endedTab.waitForExistence(timeout: 5))
-            endedTab.tap()
+            openPlanHistory(in: app)
             let happened = app.buttons["plan-outcome-occurred-ui-plan-completed"]
             revealFlowElement(happened, in: app)
             happened.tap()
@@ -2396,6 +2491,11 @@ final class VisualQAScreenshotUITests: XCTestCase {
             XCTAssertFalse(app.descendants(matching: .any).matching(
                 NSPredicate(format: "identifier BEGINSWITH %@", "plan-meet-again-")
             ).firstMatch.exists)
+            XCTAssertTrue(app.buttons["plan-repeat-ui-plan-completed"].exists,
+                "A repeat invitation must stay available without an automatic prompt")
+            XCTAssertFalse(app.buttons["plan-new-intention-ui-plan-completed"].exists,
+                "Weekly intentions are disabled in this fixture")
+            XCTAssertFalse(app.buttons["plan-create-submit"].exists)
             app.terminate()
         }
     }
@@ -2633,7 +2733,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
             "--ui-testing-together-matching",
             "--ui-testing-appearance=\(appearance)",
         ]
-        app.launch()
+        launchFixture(app)
 
         XCTAssertTrue(app.descendants(matching: .any)["together-home"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.descendants(matching: .any)["mutual-opportunity-cmutualui0000000000000001"].waitForExistence(timeout: 5))
@@ -2655,7 +2755,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
             "--ui-testing-together-matching-active",
             "--ui-testing-appearance=\(appearance)",
         ]
-        app.launch()
+        launchFixture(app)
 
         XCTAssertTrue(app.descendants(matching: .any)["together-home"].waitForExistence(timeout: 8))
         let stopMatching = app.buttons.matching(
@@ -2672,18 +2772,28 @@ final class VisualQAScreenshotUITests: XCTestCase {
         let app = togetherApp(["--ui-testing-chats", "--ui-testing-plans-no-incoming",
             "--ui-testing-plans-mixed-waiting", "--ui-testing-language=zh-Hans", "--ui-testing-appearance=dark"])
         tabButton(in: app, labels: ["计划"]).tap()
+        let heading = app.descendants(matching: .any)["plans-waiting-incoming-heading"].firstMatch
+        let outgoing = app.buttons["plans-row-ui-plan-outgoing"].firstMatch
+        XCTAssertTrue(outgoing.waitForExistence(timeout: 5))
+        XCTAssertEqual(heading.value as? String, "0")
+        XCTAssertFalse(app.descendants(matching: .any)["plans-needs-you"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["plans-empty-waitingResponse"].exists)
+        XCTAssertTrue(app.buttons["plans-toggle-outgoing"].exists)
+        XCTAssertTrue(outgoing.label.contains("等 Mina 确认"))
+        saveScreenshot(app: app, name: "plans-overview-no-incoming-dark")
+
+        selectPlanSection(.upcoming, in: app)
         let next = app.buttons["plans-row-ui-plan-accepted"]
         XCTAssertTrue(next.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(next.isHittable)
         XCTAssertTrue(next.label.contains("已确认"))
-        XCTAssertFalse(app.descendants(matching: .any)["plans-empty-waitingResponse"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)["plans-waiting-incoming-heading"].exists)
-        XCTAssertTrue(app.buttons["plans-toggle-outgoing"].exists)
-        saveScreenshot(app: app, name: "plans-overview-no-incoming-dark")
+        XCTAssertTrue(next.label.contains("Dinner in town"))
+        saveScreenshot(app: app, name: "plans-confirmed-no-incoming-dark")
         next.tap()
         XCTAssertTrue(app.descendants(matching: .any)["direct-chat"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["plans-tab-upcoming"].isSelected)
         app.terminate()
     }
 
@@ -2703,7 +2813,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
             "--ui-testing-language=zh-Hans",
             "--ui-testing-appearance=\(appearance)",
         ]
-        app.launch()
+        launchFixture(app)
 
         XCTAssertFalse(app.buttons["inbox-pending-plans"].exists)
         let plansTab = tabButton(in: app, labels: ["Plans", "计划", "Pläne"])
@@ -2711,65 +2821,83 @@ final class VisualQAScreenshotUITests: XCTestCase {
         plansTab.tap()
 
         XCTAssertTrue(app.descendants(matching: .any)["plans-root"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["plans-segmented-control"].exists)
-        XCTAssertTrue(app.buttons["总览"].exists)
-        XCTAssertTrue(app.buttons["即将开始"].exists)
-        XCTAssertTrue(app.buttons["已结束"].exists)
+        let picker = app.descendants(matching: .any)["plans-segmented-control"].firstMatch
+        XCTAssertEqual(picker.buttons.count, 2)
+        XCTAssertEqual(app.buttons["plans-tab-waitingResponse"].label, "筹划中")
+        XCTAssertEqual(app.buttons["plans-tab-upcoming"].label, "已确定")
+        XCTAssertEqual(app.buttons["plans-history"].label, "历史计划")
+
+        // The overview shows the local calendar date, including the year at New Year.
+        let today = Date()
+        let calendar = Calendar.autoupdatingCurrent
+        let tomorrow = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: today))
+        let twoDays = try XCTUnwrap(calendar.date(byAdding: .day, value: 2, to: today))
+        let locale = Locale(identifier: "zh-Hans")
+        func dateLabel(_ day: Date) -> String {
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            let includeYear = !calendar.isDate(day, equalTo: today, toGranularity: .year)
+            formatter.setLocalizedDateFormatFromTemplate(includeYear ? "yMMMdEEE" : "MMMdEEE")
+            return formatter.string(from: day)
+        }
 
         let planRow = app.buttons["plans-row-ui-plan-1"]
         XCTAssertTrue(planRow.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(planRow.label.contains("明天"))
-        XCTAssertTrue(planRow.label.contains("查看并回应"))
+        XCTAssertTrue(planRow.label.contains(dateLabel(tomorrow)))
+        XCTAssertTrue(planRow.label.contains("查看邀请"))
+        XCTAssertEqual(planRow.value as? String, "待你确认")
         XCTAssertTrue(planRow.label.contains("Mina 邀请你"))
         let incoming = app.descendants(matching: .any)["plans-waiting-incoming-heading"].firstMatch
         XCTAssertTrue(incoming.waitForExistence(timeout: 5))
         XCTAssertEqual(incoming.value as? String, "1")
-        let nextPlan = app.buttons["plans-row-ui-plan-tomorrow-10"]
-        XCTAssertTrue(nextPlan.waitForExistence(timeout: 5))
-        XCTAssertTrue(nextPlan.label.contains("明天"))
-        XCTAssertLessThan(planRow.frame.minY, nextPlan.frame.minY)
-        XCTAssertFalse(app.buttons["plans-row-ui-plan-outgoing"].exists)
+        let waiting = app.scrollViews["plans-waiting-rail"].firstMatch
+        let outgoing = waiting.buttons["plans-row-ui-plan-outgoing"]
+        XCTAssertTrue(outgoing.waitForExistence(timeout: 5))
+        XCTAssertLessThan(planRow.frame.minY, outgoing.frame.minY)
+        XCTAssertTrue(outgoing.label.contains("等 Mina 确认"))
+        XCTAssertFalse(app.buttons["plans-row-ui-plan-tomorrow-10"].exists)
         saveScreenshot(app: app, name: "plans-overview-\(appearance)")
 
-        let overviewScroll = app.scrollViews["plans-scroll-waitingResponse"].firstMatch
         let outgoingToggle = app.buttons["plans-toggle-outgoing"]
-        if !outgoingToggle.isHittable { overviewScroll.swipeUp() }
+        revealFlowElement(outgoingToggle, in: app)
         XCTAssertTrue(outgoingToggle.isHittable)
         outgoingToggle.tap()
-        XCTAssertTrue(app.buttons["plans-row-ui-plan-outgoing"].waitForExistence(timeout: 5))
+        let expanded = app.descendants(matching: .any)["plans-waiting-expanded"].firstMatch
+        XCTAssertTrue(expanded.buttons["plans-row-ui-plan-outgoing"].waitForExistence(timeout: 5))
+        XCTAssertFalse(waiting.exists)
         outgoingToggle.tap()
-        XCTAssertFalse(app.buttons["plans-row-ui-plan-outgoing"].exists)
-        overviewScroll.swipeDown()
-        app.buttons["plans-view-upcoming"].tap()
-        let picker = app.descendants(matching: .any)["plans-segmented-control"].firstMatch
-        picker.buttons.element(boundBy: 1).tap()
+        XCTAssertTrue(outgoing.waitForExistence(timeout: 5))
+        XCTAssertFalse(expanded.exists)
+        selectPlanSection(.upcoming, in: app)
         let nextMorning = app.buttons["plans-row-ui-plan-tomorrow-10"]
         let nextAfternoon = app.buttons["plans-row-ui-plan-tomorrow-14"]
         XCTAssertTrue(nextMorning.waitForExistence(timeout: 5))
         XCTAssertLessThan(nextMorning.frame.minY, nextAfternoon.frame.minY)
         let dates = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH %@", "plans-date-heading-"))
         XCTAssertEqual(dates.count, 2)
-        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
-        let expectedDate = tomorrow.formatted(.dateTime.month(.abbreviated).day().weekday(.abbreviated).locale(Locale(identifier: "zh-Hans")))
-        XCTAssertEqual(dates.element(boundBy: 0).label, expectedDate)
-        XCTAssertTrue(nextMorning.label.contains("明天"))
-        XCTAssertTrue(app.buttons["plans-row-ui-plan-accepted"].label.contains("2 天后"))
+        XCTAssertEqual(dates.element(boundBy: 0).label, dateLabel(tomorrow))
+        XCTAssertEqual(dates.element(boundBy: 1).label, dateLabel(twoDays))
+        XCTAssertTrue(nextMorning.label.contains(dateLabel(tomorrow)))
+        XCTAssertTrue(app.buttons["plans-row-ui-plan-accepted"].label.contains(dateLabel(twoDays)))
         XCTAssertTrue(nextMorning.label.contains("已确认"))
         saveScreenshot(app: app, name: "plans-date-groups-\(appearance)")
-        picker.buttons.element(boundBy: 2).tap()
+        openPlanHistory(in: app)
         XCTAssertTrue(app.buttons["plan-outcome-occurred-ui-plan-completed"].waitForExistence(timeout: 5))
         saveScreenshot(app: app, name: "plans-ended-hierarchy-\(appearance)")
-        picker.buttons.element(boundBy: 0).tap()
+        returnFromPlanHistory(in: app, to: .upcoming)
+        selectPlanSection(.waitingResponse, in: app)
+        revealFlowElement(planRow, in: app, towardTop: true)
         planRow.tap()
 
         let actions = app.descendants(matching: .any)["plan-card-actions-ui-plan-1"]
         XCTAssertTrue(actions.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["plan-card-time-ui-plan-1"].label.contains("明天"))
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "已提议")).firstMatch.exists)
+        let schedule = app.descendants(matching: .any)["plan-card-time-ui-plan-1"].firstMatch
+        XCTAssertTrue(schedule.staticTexts["明天"].exists)
+        XCTAssertEqual(app.staticTexts["plan-display-status"].firstMatch.label, "等待大家确认")
         XCTAssertTrue(app.staticTexts["接受后会确认此计划，并添加到双方日历。"].exists)
         XCTAssertFalse(app.staticTexts["Proposed"].exists)
+        XCTAssertFalse(app.staticTexts["Awaiting confirmations"].exists)
         XCTAssertGreaterThan(actions.frame.height, 48)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         saveScreenshot(app: app, name: "chat-plan-invite-\(appearance)")
         app.terminate()
     }

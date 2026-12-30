@@ -4,6 +4,40 @@ import Testing
 
 struct PlanGuidanceTests {
     @MainActor
+    @Test("A canceled Plan seeds one intention only in the originating login with weekly intentions enabled")
+    func rebookingIsBoundToLoginAndFeature() {
+        let plan = NativePlanRequest(
+            id: "canceled", connectionId: "chat", status: "CANCELED", planType: "STUDY",
+            title: "Study", location: nil, message: nil,
+            startTime: "2030-01-02T10:00:00Z", endTime: "2030-01-02T11:00:00Z",
+            proposer: .init(id: "a", username: "a", nickname: nil, avatarUrl: nil),
+            receiver: .init(id: "b", username: "b", nickname: nil, avatarUrl: nil),
+            counterOfId: nil, availabilityShareId: nil, scheduleShareLinkId: nil,
+            createdAt: "2030-01-01T10:00:00Z", updatedAt: "2030-01-01T11:00:00Z"
+        )
+        let launch = PlanRebookingLaunch()
+        let original = PlanRebookingLaunch.Scope(userID: "a", generation: 1, weeklyIntentEnabled: true)
+        let disabled = PlanRebookingLaunch.Scope(userID: "a", generation: 1, weeklyIntentEnabled: false)
+        let peer = PlanRebookingLaunch.Scope(userID: "b", generation: 1, weeklyIntentEnabled: true)
+        let signedOut = PlanRebookingLaunch.Scope(userID: nil, generation: 2, weeklyIntentEnabled: true)
+        let signedInAgain = PlanRebookingLaunch.Scope(userID: "a", generation: 3, weeklyIntentEnabled: true)
+
+        #expect(!launch.prepare(plan, viewerID: "a", in: disabled))
+        #expect(!launch.prepare(plan, viewerID: "a", in: peer))
+        #expect(!launch.prepare(plan, viewerID: "a", in: signedOut))
+        #expect(launch.pendingID == nil)
+        for changed in [disabled, peer, signedOut, signedInAgain] {
+            #expect(launch.prepare(plan, viewerID: "a", in: original))
+            #expect(launch.pendingID == plan.id)
+            #expect(launch.consume(in: changed) == nil)
+            #expect(launch.consume(in: original) == nil)
+        }
+        #expect(launch.prepare(plan, viewerID: "b", in: peer))
+        #expect(launch.consume(in: peer) == plan)
+        #expect(launch.consume(in: peer) == nil)
+    }
+
+    @MainActor
     @Test("List changes during a read coalesce into one fresh read before weekly previews")
     func refreshWhileReading() async {
         let refresh = PlanListRefresh()

@@ -2605,6 +2605,203 @@ struct DirectChatStoreTests {
         }
     }
 
+    @Test("A private plan reply stays on its older chat page and only retries the latest choice",
+          arguments: ["outcome", "meet-again"])
+    @MainActor
+    func privateAnswerKeepsHistory(_ kind: String) async throws {
+        let transport = ChatTestTransport(paginatePlanHistory: true)
+        await transport.showPrivateAnswerCard()
+        let session = try await chatSession(transport: transport)
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        await store.load(connectionID: "connection-1", using: session,
+                         apiBaseURL: URL(string: "https://api.sideseat.test")!, enableRealtime: false)
+        #expect(store.messages.map(\.id) == ["latest-message"])
+        await store.loadOlder(using: session)
+        let rows = ["feedback-card", "latest-message"]
+        #expect(store.messages.map(\.id) == rows)
+        let initialReads = await transport.directHistoryRequestCount
+        let outcome = kind == "outcome"
+        let choiceA = outcome ? "DID_NOT_OCCUR" : "YES"
+        let choiceB = outcome ? "PREFER_NOT_TO_SAY" : "NO"
+        func send(_ value: String) async throws -> Bool {
+            let card = try #require(store.messages.first?.planRequest)
+            if outcome { return await store.recordOutcome(value, for: card, using: session) }
+            return await store.recordMeetAgain(value, for: card, using: session)
+        }
+        func answer() -> String? {
+            let card = store.messages.first?.planRequest
+            return outcome ? card?.viewerOutcome : card?.viewerMeetAgain
+        }
+
+        #expect(try await !send(choiceA))
+        let cardID = try #require(store.messages.first?.planRequest?.id)
+        let firstError = store.outcomeFeedback[cardID]
+        #expect((firstError?.issue != nil) == outcome)
+        #expect(try await !send(choiceA))
+        if outcome { #expect(store.outcomeFeedback[cardID]?.id != firstError?.id) }
+        #expect(answer() == (outcome ? "OCCURRED" : nil))
+        #expect(try await send(choiceB))
+        #expect(answer() == choiceB)
+        #expect(try await send(choiceA))
+        #expect(answer() == choiceA)
+        // A replay can reflect a more recent answer from another device.
+        #expect(try await send(choiceB))
+        #expect(answer() == (outcome ? "OCCURRED" : "WITHDRAWN"))
+        if outcome {
+            let confirmation = try #require(store.outcomeFeedback[cardID])
+            #expect(confirmation.issue == nil)
+        }
+        #expect(store.messages.map(\.id) == rows)
+        #expect(await transport.directHistoryRequestCount == initialReads)
+        let keys = await transport.planMutationIdempotencyKeys
+        try #require(keys.count == 5)
+        #expect(keys[0] == keys[1])
+        #expect(Set(keys).count == 4)
+        #expect(store.planIssue == nil)
+    }
+
+    @Test("An earlier chat refresh preserves a confirmed private answer and still delivers other messages",
+          arguments: ["outcome", "meet-again"])
+    @MainActor
+    func privateAnswerSurvivesEarlierRefresh(_ kind: String) async throws {
+        let transport = ChatTestTransport()
+        await transport.showPrivateAnswerCard()
+        let session = try await chatSession(transport: transport)
+        let cache = DirectChatCache(inMemoryOnly: true)
+        let store = DirectChatStore(cache: cache)
+        let baseURL = URL(string: "https://api.sideseat.test")!
+        let outcome = kind == "outcome"
+        let choice = outcome ? "DID_NOT_OCCUR" : "YES"
+        func answer(_ rows: [NativeDirectMessage]) -> String? {
+            let plan = rows.first?.planRequest
+            return outcome ? plan?.viewerOutcome : plan?.viewerMeetAgain
+        }
+
+        await store.load(connectionID: "connection-1", using: session, apiBaseURL: baseURL, enableRealtime: false)
+        let original = answer(store.messages)
+        #expect(store.messages.map(\.id) == ["feedback-card"])
+        await transport.holdPrivateHistory()
+        let refresh = Task {
+            await store.load(connectionID: "connection-1", using: session, apiBaseURL: baseURL, enableRealtime: false)
+        }
+        defer { Task { await transport.releasePrivateHistory() } }
+        for _ in 0..<400 where await transport.directHistoryRequestCount < 2 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await transport.directHistoryRequestCount == 2)
+        #expect(store.hasCachedSnapshot && !store.isLoading)
+        if let plan = store.messages.first?.planRequest {
+            if outcome {
+                #expect(await store.recordOutcome(choice, for: plan, using: session))
+            } else {
+                #expect(await store.recordMeetAgain(choice, for: plan, using: session))
+            }
+        } else {
+            Issue.record("The cached Plan was missing during the refresh")
+        }
+        #expect(answer(store.messages) == choice)
+        await transport.releasePrivateHistory()
+        await refresh.value
+        let ids = ["feedback-card", "arriving-message"]
+        #expect(store.messages.map(\.id) == ids)
+        #expect(answer(store.messages) == choice)
+        // Include any deferred cache write scheduled by the earlier receipt.
+        try await Task.sleep(for: .milliseconds(180))
+        let cached = await cache.load(accountID: "user-1", connectionID: "connection-1")
+        #expect(cached?.messages.map(\.id) == ids)
+        #expect(answer(cached?.messages ?? []) == choice)
+
+        // A read started after this save can reflect a subsequent change on another device.
+        await store.load(connectionID: "connection-1", using: session, apiBaseURL: baseURL, enableRealtime: false)
+        #expect(store.messages.map(\.id) == ids)
+        #expect(answer(store.messages) == original)
+    }
+
+    @Test("A cancellation updates all cards without discarding the older page or reloading chat")
+    @MainActor
+    func cancellationPreservesPagedHistory() async throws {
+        let transport = ChatTestTransport(paginatePlanHistory: true)
+        await transport.showOutgoingProposal(accepted: true)
+        let session = try await chatSession(transport: transport)
+        let cache = DirectChatCache(inMemoryOnly: true)
+        let store = DirectChatStore(cache: cache)
+        await store.load(connectionID: "connection-1", using: session,
+                         apiBaseURL: URL(string: "https://api.sideseat.test")!, enableRealtime: false)
+        #expect(store.hasMoreOlder)
+        await store.loadOlder(using: session)
+        let ids = ["older-text", "outgoing-card", "confirmed-card"]
+        #expect(store.messages.map(\.id) == ids)
+        #expect(store.messages.compactMap { $0.planRequest?.status } == ["ACCEPTED", "ACCEPTED"])
+        let plan = try #require(store.messages.last?.planRequest)
+        #expect(await store.cancelPlan(plan, reasonCode: nil, note: "Later", using: session))
+        #expect(await transport.directHistoryRequestCount == 2)
+        #expect(store.messages.map(\.id) == ids)
+        #expect(!store.hasMoreOlder)
+        #expect(store.messages.compactMap { $0.planRequest?.status } == ["CANCELED", "CANCELED"])
+        #expect(store.planIssue == nil)
+        for _ in 0..<200 {
+            let saved = await cache.load(accountID: "user-1", connectionID: "connection-1")
+            if saved?.messages.last?.planRequest?.status == "CANCELED" { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let cached = try #require(await cache.load(accountID: "user-1", connectionID: "connection-1"))
+        #expect(cached.messages == store.messages)
+        #expect(!cached.hasMoreOlder)
+    }
+
+    @Test("A chat refresh started before cancellation keeps the receipt and delivers arriving text")
+    @MainActor
+    func cancellationSurvivesEarlierRefresh() async throws {
+        let transport = ChatTestTransport()
+        await transport.showOutgoingProposal(accepted: true)
+        let session = try await chatSession(transport: transport)
+        let cache = DirectChatCache(inMemoryOnly: true)
+        let store = DirectChatStore(cache: cache)
+        await store.load(connectionID: "connection-1", using: session,
+                         apiBaseURL: URL(string: "https://api.sideseat.test")!, enableRealtime: false)
+        let plan = try #require(store.messages.last?.planRequest)
+        #expect(plan.status == "ACCEPTED")
+        await transport.holdPrivateHistory()
+        let refresh = Task { await store.refreshMessages(using: session) }
+        defer { Task { await transport.releasePrivateHistory() } }
+        for _ in 0..<400 where await transport.directHistoryRequestCount < 2 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await transport.directHistoryRequestCount == 2)
+        #expect(await store.cancelPlan(plan, reasonCode: nil, note: "Later", using: session))
+        #expect(await transport.directHistoryRequestCount == 2)
+        #expect(store.messages.first?.planRequest?.status == "CANCELED")
+        await transport.releasePrivateHistory()
+        await refresh.value
+        #expect(store.messages.map(\.id) == ["outgoing-card", "arriving-message"])
+        #expect(store.messages.first?.planRequest?.status == "CANCELED")
+        for _ in 0..<200 {
+            let saved = await cache.load(accountID: "user-1", connectionID: "connection-1")
+            if saved?.messages.last?.id == "arriving-message" { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let cached = try #require(await cache.load(accountID: "user-1", connectionID: "connection-1"))
+        #expect(cached.messages == store.messages)
+    }
+
+    @Test("A cancellation receipt for a different plan cannot change the visible chat card")
+    @MainActor
+    func cancellationRejectsMismatchedReceipt() async throws {
+        let transport = ChatTestTransport()
+        await transport.showOutgoingProposal(accepted: true, mismatchedReceipt: true)
+        let session = try await chatSession(transport: transport)
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        await store.load(connectionID: "connection-1", using: session,
+                         apiBaseURL: URL(string: "https://api.sideseat.test")!, enableRealtime: false)
+        let original = store.messages
+        let plan = try #require(original.last?.planRequest)
+        #expect(await store.cancelPlan(plan, reasonCode: nil, note: "Later", using: session) == false)
+        #expect(await transport.cancellationInputs == [["expectedStatus": "ACCEPTED", "note": "Later"]])
+        #expect(store.messages == original)
+        #expect(store.planIssue != nil)
+        #expect(!store.isActingOnPlan)
+    }
+
     @Test("A pending withdrawal cannot silently cancel a plan accepted by the peer")
     @MainActor
     func staleWithdrawalRequiresConfirmedCancellation() async throws {
@@ -3043,11 +3240,25 @@ private actor ChatTestTransport: APITransport {
     private(set) var cancellationInputs: [[String: String]] = []
     private var cancellationStatus: String?
 
-    func showOutgoingProposal() { cancellationStatus = "PENDING" }
+    private var mismatchedCancellationReceipt = false
+    func showOutgoingProposal(accepted: Bool = false, mismatchedReceipt: Bool = false) {
+        cancellationStatus = accepted ? "ACCEPTED" : "PENDING"
+        mismatchedCancellationReceipt = mismatchedReceipt
+    }
+    private var hasPrivateAnswerCard = false
+    func showPrivateAnswerCard() { hasPrivateAnswerCard = true }
+    private var delayPrivateHistory = false
+    private var waitingHistory: CheckedContinuation<Void, Never>?
+    func holdPrivateHistory() { delayPrivateHistory = true }
+    func releasePrivateHistory() {
+        delayPrivateHistory = false
+        waitingHistory?.resume()
+        waitingHistory = nil
+    }
 
-    private func cancellationPlan(_ status: String) -> String {
+    private func cancellationPlan(_ status: String, id: String = "outgoing-plan") -> String {
         #"""
-        {"id":"outgoing-plan","connectionId":"connection-1","status":"\#(status)",
+        {"id":"\#(id)","connectionId":"connection-1","status":"\#(status)",
         "planType":"STUDY","title":"Review","startTime":"2099-09-01T10:00:00Z","endTime":"2099-09-01T11:00:00Z",
         "proposer":{"id":"user-1","username":"viewer"},"receiver":{"id":"peer-1","username":"peer"},
         "createdAt":"2026-08-31T10:00:00Z","updatedAt":"2026-08-31T10:00:00Z"}
@@ -3096,6 +3307,20 @@ private actor ChatTestTransport: APITransport {
         let isLegacyMutation = path == "/api/v1/plans/revision-legacy/accept"
             || path == "/api/v1/plans/revision-legacy/decline"
         let isCancellation = path == "/api/v1/plans/outgoing-plan/cancel" && cancellationStatus != nil
+        if hasPrivateAnswerCard, path == "/api/v1/plans/previous/outcome" || path == "/api/v1/plans/previous/meet-again" {
+            let body = try JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data())
+            guard let key = request.value(forHTTPHeaderField: "Idempotency-Key"), let value = body["value"] else {
+                throw APIClientError.invalidResponse
+            }
+            planMutationIdempotencyKeys.append(key)
+            if paginatePlanHistory && planMutationIdempotencyKeys.count <= 2 { throw URLError(.networkConnectionLost) }
+            let isOutcome = path.hasSuffix("/outcome")
+            let field = isOutcome ? "outcome" : "meetAgain"
+            let answer = planMutationIdempotencyKeys.count == 5 ? (isOutcome ? "OCCURRED" : "WITHDRAWN") : value
+            return response(request, 200, #"""
+            {"data":{"\#(field)":{"planId":"previous","value":"\#(answer)","updatedAt":"2026-07-17T14:00:00Z"}}}
+            """#)
+        }
         if path.hasPrefix("/api/v1/action-coordination/v2/plans/") || isLegacyMutation || isCancellation
         {
             planMutationRequests.append("\(request.httpMethod ?? "") \(path)")
@@ -3108,6 +3333,10 @@ private actor ChatTestTransport: APITransport {
                 if cancellationStatus == "PENDING" { cancellationStatus = "ACCEPTED" }
                 guard input["expectedStatus"] == cancellationStatus else {
                     return response(request, 409, #"{"error":{"code":"INVALID_REQUEST","message":"This plan changed. Review it before cancelling.","retryable":false}}"#)
+                }
+                if mismatchedCancellationReceipt {
+                    let other = cancellationPlan("CANCELED", id: "different-plan")
+                    return response(request, 200, #"{"data":{"plan":\#(other)}}"#)
                 }
                 cancellationStatus = "CANCELED"
                 return response(request, 200, #"{"data":{"plan":\#(cancellationPlan("CANCELED"))}}"#)
@@ -3235,24 +3464,64 @@ private actor ChatTestTransport: APITransport {
             }
             directHistoryRequestCount += 1
             if let cancellationStatus {
+                let cursor = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
+                    .queryItems?.first(where: { $0.name == "cursor" })?.value
+                if paginatePlanHistory && cursor == nil {
+                    return response(request, 200, #"""
+                    {"data":{"connection":{"id":"connection-1","isSelfNotes":false,"displayName":"Peer","peer":{"id":"peer-1","username":"peer"}},
+                    "messages":[{"id":"confirmed-card","connectionId":"connection-1","sender":{"id":"peer-1","username":"peer"},
+                    "type":"PLAN_CONFIRMED_CARD","planRequestId":"outgoing-plan","planRequest":\#(cancellationPlan(cancellationStatus)),
+                    "createdAt":"2026-08-31T10:01:00Z"}]},"meta":{"hasMore":true,"nextCursor":"older-cursor-1","realtimeCursor":"cursor-1"}}
+                    """#)
+                }
+                let older = paginatePlanHistory
+                    ? #"{"id":"older-text","connectionId":"connection-1","sender":{"id":"peer-1","username":"peer"},"type":"TEXT","body":"Hi","createdAt":"2026-08-31T09:59:00Z"},"#
+                    : ""
+                // Snapshot the server state before suspending the GET, not when it returns.
+                let arriving = delayPrivateHistory
+                    ? #",{"id":"arriving-message","connectionId":"connection-1","sender":{"id":"peer-1","username":"peer"},"type":"TEXT","body":"Hi","createdAt":"2026-08-31T10:02:00Z"}"#
+                    : ""
+                if delayPrivateHistory {
+                    delayPrivateHistory = false
+                    await withCheckedContinuation { waitingHistory = $0 }
+                }
                 return response(request, 200, #"""
                 {"data":{"connection":{"id":"connection-1","isSelfNotes":false,"displayName":"Peer","peer":{"id":"peer-1","username":"peer"}},
-                "messages":[{"id":"outgoing-card","connectionId":"connection-1","sender":{"id":"user-1","username":"viewer"},
+                "messages":[\#(older){"id":"outgoing-card","connectionId":"connection-1","sender":{"id":"user-1","username":"viewer"},
                 "type":"PLAN_REQUEST_CARD","planRequestId":"outgoing-plan","planRequest":\#(cancellationPlan(cancellationStatus)),
-                "createdAt":"2026-08-31T10:00:00Z"}]},"meta":{"hasMore":false,"realtimeCursor":"cursor-1"}}
+                "createdAt":"2026-08-31T10:00:00Z"}\#(arriving)]},"meta":{"hasMore":false,"realtimeCursor":"cursor-1"}}
                 """#)
             }
-            if paginatePlanHistory {
+            if paginatePlanHistory || hasPrivateAnswerCard {
                 let cursor = URLComponents(
                     url: request.url!,
                     resolvingAgainstBaseURL: false
                 )?.queryItems?.first(where: { $0.name == "cursor" })?.value
-                if cursor == nil {
+                if cursor == nil && paginatePlanHistory {
                     return response(
                         request,
                         200,
                         #"{"data":{"connection":{"id":"connection-1","isSelfNotes":false,"displayName":"Mina","peer":{"id":"peer-1","username":"test_002","nickname":"Mina","avatarUrl":null}},"messages":[{"id":"latest-message","connectionId":"connection-1","sender":{"id":"peer-1","username":"test_002","nickname":"Mina","avatarUrl":null},"type":"TEXT","body":"Latest","imageUrl":null,"location":null,"availabilityShareId":null,"planRequestId":null,"planRequest":null,"replyTo":null,"deletedAt":null,"createdAt":"2026-07-17T12:10:00.000Z"}]},"meta":{"hasMore":true,"nextCursor":"older-cursor-1","realtimeCursor":"cursor-1"}}"#
                     )
+                }
+                if hasPrivateAnswerCard {
+                    let arriving = !paginatePlanHistory && directHistoryRequestCount > 1
+                        ? #",{"id":"arriving-message","connectionId":"connection-1","sender":{"id":"peer-1","username":"peer"},"type":"TEXT","body":"Hi","createdAt":"2020-07-17T12:00:00Z"}"#
+                        : ""
+                    if delayPrivateHistory {
+                        delayPrivateHistory = false
+                        await withCheckedContinuation { waitingHistory = $0 }
+                    }
+                    return response(request, 200, #"""
+                    {"data":{"connection":{"id":"connection-1","isSelfNotes":false,"displayName":"Peer","peer":{"id":"peer-1","username":"peer"}},
+                    "messages":[{"id":"feedback-card","connectionId":"connection-1","sender":{"id":"user-1","username":"viewer"},
+                    "type":"PLAN_CONFIRMED_CARD","planRequestId":"previous","planRequest":{"id":"previous","connectionId":"connection-1",
+                    "status":"ACCEPTED","planType":"STUDY","title":"Review","viewerOutcome":"OCCURRED","meetAgainAvailable":true,
+                    "startTime":"2020-07-17T10:00:00Z","endTime":"2020-07-17T11:00:00Z",
+                    "proposer":{"id":"user-1","username":"viewer"},"receiver":{"id":"peer-1","username":"peer"},
+                    "createdAt":"2020-07-16T10:00:00Z","updatedAt":"2020-07-16T10:00:00Z"},
+                    "createdAt":"2020-07-16T10:00:00Z"}\#(arriving)]},"meta":{"hasMore":false,"realtimeCursor":"cursor-1"}}
+                    """#)
                 }
                 return response(
                     request,
@@ -3418,5 +3687,150 @@ struct PlanRelativeTimeTests {
         for status in ["CANCELED", "DECLINED", "EXPIRED", "COUNTER_PROPOSED", "INVALIDATED"] {
             #expect(value(start, end, now: "2026-10-01T12:00:00+02:00", status: status) == nil)
         }
+    }
+}
+
+@Suite("Cancellation notice account changes", .serialized)
+struct PlanCancellationNoticeStoreTests {
+    @MainActor
+    private func session(_ transport: CancellationNoticeTransport) async throws -> SessionStore {
+        let session = SessionStore(
+            apiClient: APIClient(environment: AppEnvironment(
+                deployment: .development, apiBaseURL: URL(string: "https://api.sideseat.test")!,
+                bundleIdentifier: "app.sideseat.mobile.tests", appVersion: "1.0", buildNumber: "1"
+            ), transport: transport),
+            credentialStore: ChatMemoryCredentialStore(),
+            device: NativeDevice(id: "fixture", name: "Fixture", appVersion: "1.0", platformVersion: "26.5")
+        )
+        await session.login(identifier: "fixture", password: "fixture")
+        try #require(session.canMakeAuthenticatedRequests)
+        return session
+    }
+
+    @MainActor
+    @Test("Switching logins starts a new cancellation read without waiting for the old response")
+    func staleNoticeCannotReplaceNewLogin() async throws {
+        let suite = "notice-tests-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PlanCancellationNoticeStore(defaults: defaults)
+        let first = CancellationNoticeTransport(user: "a", hold: "GET")
+        let second = CancellationNoticeTransport(user: "b")
+        let a = try await session(first)
+        let b = try await session(second)
+        let stale = Task { await store.refresh(using: a) }
+        defer { Task { await first.release() } }
+        try await first.waitForHold()
+        store.reset()
+        await store.refresh(using: b)
+        #expect(store.current?.id == "notice-b")
+        await first.release()
+        await stale.value
+        #expect(store.visibleNotice(using: a) == nil)
+        #expect(store.visibleNotice(using: b)?.plan.id == "plan-b")
+        #expect(!store.acknowledge(using: a))
+        #expect(!store.acknowledge(using: b, noticeID: "notice-a"))
+        #expect(store.current?.id == "notice-b")
+        #expect(await second.requests == ["GET"])
+    }
+
+    @MainActor
+    @Test("A previous login's delayed acknowledgment cannot alter the next login's pending queue",
+          arguments: [200, 404])
+    func staleAcknowledgmentCannotDrainNewQueue(_ status: Int) async throws {
+        let suite = "notice-tests-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // A foreground retry of a locally acknowledged notice is still pending when A signs out.
+        defaults.set(["notice-a"], forKey: "plan-cancellation-acks.a")
+        let store = PlanCancellationNoticeStore(defaults: defaults)
+        let first = CancellationNoticeTransport(user: "a", hold: "PATCH", patchStatus: status)
+        let second = CancellationNoticeTransport(user: "b", hold: "PATCH")
+        let a = try await session(first)
+        let b = try await session(second)
+        let stale = Task { await store.refresh(using: a) }
+        defer { Task { await first.release(); await second.release() } }
+        try await first.waitForHold()
+        await store.refresh(using: b)
+        try #require(store.current?.id == "notice-b")
+        try #require(store.acknowledge(using: b))
+        try await second.waitForHold()
+        let key = "plan-cancellation-acks.b"
+        #expect(defaults.stringArray(forKey: key) == ["notice-b"])
+        await first.release()
+        await stale.value
+        #expect(store.current == nil)
+        #expect(defaults.stringArray(forKey: key) == ["notice-b"])
+        #expect(await first.requests == ["PATCH notice-a"])
+        #expect(await second.requests == ["GET", "PATCH notice-b"])
+        await second.release()
+        for _ in 0..<400 where await second.requests.count < 3 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await second.requests == ["GET", "PATCH notice-b", "GET"])
+        #expect(defaults.stringArray(forKey: key)?.isEmpty != false)
+    }
+}
+
+private actor CancellationNoticeTransport: APITransport {
+    private let user: String
+    private let login: ChatTestTransport
+    private let patchStatus: Int
+    private var hold: String?
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var acknowledged = false
+    private(set) var requests: [String] = []
+
+    init(user: String, hold: String? = nil, patchStatus: Int = 200) {
+        self.user = user
+        self.hold = hold
+        self.patchStatus = patchStatus
+        login = ChatTestTransport(loginUserID: user)
+    }
+
+    func waitForHold() async throws {
+        for _ in 0..<400 {
+            if waiter != nil { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        throw URLError(.timedOut)
+    }
+
+    func release() {
+        hold = nil
+        waiter?.resume()
+        waiter = nil
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        guard let url = request.url else { throw URLError(.badURL) }
+        let path = "/api/v1/me/plan-cancellations"
+        guard url.path == path || url.path.hasPrefix(path + "/") else { return try await login.data(for: request) }
+        let method = request.httpMethod ?? "GET"
+        requests.append(method == "GET" ? "GET" : method + " " + url.lastPathComponent)
+        if method == hold {
+            hold = nil
+            await withCheckedContinuation { waiter = $0 }
+        }
+        let status = method == "PATCH" ? patchStatus : 200
+        let body: String
+        if method == "PATCH" {
+            acknowledged = true
+            body = status == 404
+                ? #"{"error":{"code":"NOT_FOUND","message":"Unavailable","retryable":false}}"#
+                : #"{"data":{"acknowledged":true}}"#
+        } else if acknowledged {
+            body = #"{"data":{"notices":[]}}"#
+        } else {
+            body = #"""
+            {"data":{"notices":[{"id":"notice-\#(user)","actorName":"Peer","wasConfirmed":true,
+            "plan":{"id":"plan-\#(user)","connectionId":"thread-\#(user)","status":"CANCELED",
+            "planType":"STUDY","title":"Review","startTime":"2030-01-01T10:00:00Z","endTime":"2030-01-01T11:00:00Z",
+            "proposer":{"id":"peer","username":"peer"},"receiver":{"id":"\#(user)","username":"viewer"},
+            "createdAt":"2029-12-01T10:00:00Z","updatedAt":"2029-12-02T10:00:00Z"}}]}}
+            """#
+        }
+        return (Data(body.utf8), HTTPURLResponse(url: url, statusCode: status,
+            httpVersion: nil, headerFields: ["Content-Type": "application/json"])!)
     }
 }

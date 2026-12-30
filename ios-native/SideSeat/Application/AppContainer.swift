@@ -85,6 +85,10 @@ final class AppContainer {
     #if DEBUG
     private func applyUITestingLaunchState() {
         let arguments = ProcessInfo.processInfo.arguments
+        // Reset once at launch. SwiftUI can reconstruct the shell after an alert is dismissed.
+        if arguments.contains("--ui-testing-reset-cancellation-ack") {
+            UserDefaults.standard.removeObject(forKey: "ui-cancel-notice-ack")
+        }
         if arguments.contains("--ui-testing-slow-cached-launch") {
             session.installUITestingSlowCachedLaunchState()
             clientConfiguration.installUITestingAvailability()

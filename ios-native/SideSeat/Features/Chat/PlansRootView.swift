@@ -98,9 +98,13 @@ struct PlansRootView: View {
     }
 
     var body: some View {
+        // Read both list sources in the screen that owns their loading tasks.
+        // The pager hosts each scroll view separately. An empty result changes
+        // readiness without inserting a row to invalidate a hosted section.
+        let loading = initiallyLoading
         Group {
             if isHistory {
-                sectionScroll(.ended)
+                sectionScroll(.ended, loading: loading)
                     .navigationTitle("Plan history")
                     .navigationBarTitleDisplayMode(.inline)
             } else {
@@ -108,7 +112,7 @@ struct PlansRootView: View {
                     sectionPicker
                         .padding(.horizontal, SideSeatTheme.screenHorizontal)
                     SSSectionPager(sections: MVPPlanSection.ordered, selection: $selectedSection) { section in
-                        sectionScroll(section)
+                        sectionScroll(section, loading: loading)
                     }
                 }
                 .background(SideSeatTheme.bgGrouped)
@@ -174,7 +178,7 @@ struct PlansRootView: View {
             }.tint(SideSeatTheme.utilityAction)
         }
         .background(PlanListReturnObserver(positions: scrollPositions))
-        .task { if !store.hasLoaded { await store.load(using: session) } }
+        .task(id: session.authorizationGeneration) { await store.loadIfNeeded(using: session) }
         .onAppear { now = Date() }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { date in
             if date.timeIntervalSince(now) >= 60 || coordinatedPlans.contains(where: {
@@ -203,7 +207,7 @@ struct PlansRootView: View {
         .accessibilityIdentifier(isHistory ? "plans-history-root" : "plans-root")
     }
 
-    private var createPlanButton: some View {
+    private func createPlanButton(loading: Bool) -> some View {
         Button { showsPlanCreation = true } label: {
             HStack(spacing: SideSeatTheme.spaceSM) {
                 Image(systemName: "plus")
@@ -222,7 +226,7 @@ struct PlansRootView: View {
         }
         .buttonStyle(SSPressButtonStyle())
         .accessibilityLabel(AppLocalization.string("Start a plan"))
-        .accessibilityIdentifier(hasPlans || initiallyLoading ? "plans-create-unified" : "plans-create-primary")
+        .accessibilityIdentifier(hasPlans || loading ? "plans-create-unified" : "plans-create-primary")
     }
 
     private var sectionPicker: some View {
@@ -235,10 +239,10 @@ struct PlansRootView: View {
         .accessibilityIdentifier("plans-segmented-control")
     }
 
-    private func sectionScroll(_ section: MVPPlanSection) -> some View {
+    private func sectionScroll(_ section: MVPPlanSection, loading: Bool) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: SideSeatTheme.spaceMD) {
-                if section != .ended { sectionHeading(section) }
+                if section != .ended { sectionHeading(section, loading: loading) }
                 if section == .waitingResponse {
                     ForEach(weeklyDrafts) { draft in
                         WeeklyPlanRow(draft: draft) {
@@ -246,7 +250,7 @@ struct PlansRootView: View {
                         }
                     }
                 }
-                sectionContent(section)
+                sectionContent(section, loading: loading)
             }
             .padding(.horizontal, SideSeatTheme.screenHorizontal)
             .padding(.top, SideSeatTheme.spaceMD)
@@ -257,7 +261,7 @@ struct PlansRootView: View {
         .refreshable { await store.load(using: session); await loadCoordinatedPlans() }
     }
 
-    private func sectionHeading(_ section: MVPPlanSection) -> some View {
+    private func sectionHeading(_ section: MVPPlanSection, loading: Bool) -> some View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: SideSeatTheme.spaceMD))
             : AnyLayout(HStackLayout(alignment: .center, spacing: SideSeatTheme.spaceMD))
@@ -274,7 +278,7 @@ struct PlansRootView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
             }
-            createPlanButton
+            createPlanButton(loading: loading)
         }
     }
 
@@ -293,8 +297,8 @@ struct PlansRootView: View {
     }
 
     @ViewBuilder
-    private func sectionContent(_ section: MVPPlanSection) -> some View {
-        if initiallyLoading {
+    private func sectionContent(_ section: MVPPlanSection, loading: Bool) -> some View {
+        if loading {
             SSLoadingState("Loading plans")
                 .frame(maxWidth: .infinity, minHeight: 200)
                 .accessibilityIdentifier("plans-loading")
@@ -539,8 +543,26 @@ struct PlansRootView: View {
         if weeklyLink != nil { Task { await loadWeeklyDrafts() } }
     }
 
+    #if DEBUG
+    // These fixtures exercise one explicit list state without a time-poll server.
+    private var usesLocalPlanListFixture: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains("--ui-testing-authenticated")
+            && !arguments.contains("--ui-testing-time-poll-live")
+            && ["--ui-testing-plans-empty", "--ui-testing-plans-error", "--ui-testing-plans-loading", "--ui-testing-plans-no-polls"]
+                .contains(where: arguments.contains)
+    }
+    #endif
+
     private func loadWeeklyDrafts() async {
         guard !isHistory, session.canMakeAuthenticatedRequests, canShowWeeklyPlan else { return }
+        #if DEBUG
+        if usesLocalPlanListFixture && weeklyLink == nil {
+            weeklyDrafts = []
+            weeklyIssue = nil
+            return
+        }
+        #endif
         weeklyReadEpoch &+= 1
         let readEpoch = weeklyReadEpoch
         let epoch = session.authorizationGeneration
@@ -574,6 +596,14 @@ struct PlansRootView: View {
     }
 
     private func readCoordinatedPlans() async {
+        #if DEBUG
+        if usesLocalPlanListFixture {
+            coordinatedPlans = []
+            coordinationError = nil
+            coordinationLoaded = true
+            return
+        }
+        #endif
         let generation = session.authorizationGeneration
         do {
             let result: APIEnvelope<NativeTimePollList> = try await session.sendAuthorized("/api/v1/time-polls")
@@ -721,13 +751,14 @@ struct PlansRootView: View {
                 Divider()
                 PlanOutcomePromptView(
                     plan: plan,
-                    isSubmitting: store.mutatingOutcomeID == plan.id,
+                    isSubmitting: store.mutatingOutcomeIDs.contains(plan.id),
+                    feedback: store.feedback(for: plan.id),
                     showsSavedQuestion: false
                 ) { value in
                     Task { await store.recordOutcome(value, for: plan.id, using: session) }
                 }
                 PlanContinuationActions(plan: plan, currentUserID: currentUserID,
-                                        isDisabled: store.mutatingOutcomeID == plan.id) {
+                                        isDisabled: store.mutatingOutcomeIDs.contains(plan.id)) {
                     scrollPositions.capture(selectedSection)
                     repeatPlan = plan
                 }
@@ -741,7 +772,7 @@ struct PlansRootView: View {
         if calendar.component(.year, from: date) == calendar.component(.year, from: now) {
             return date.formatted(.dateTime.month(.abbreviated).day().weekday(.abbreviated).locale(locale))
         }
-        return date.formatted(.dateTime.year().month(.abbreviated).day().locale(locale))
+        return date.formatted(.dateTime.year().month(.abbreviated).day().weekday(.abbreviated).locale(locale))
     }
 
     private func statusLabel(

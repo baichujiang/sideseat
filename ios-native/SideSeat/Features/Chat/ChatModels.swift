@@ -808,6 +808,7 @@ struct NativePlanRequest: Codable, Identifiable, Hashable, Sendable {
     let updatedAt: String
 
     init(
+        cancellation: NativePlanCancellation? = nil,
         id: String,
         connectionId: String,
         commitmentId: String? = nil,
@@ -832,6 +833,7 @@ struct NativePlanRequest: Codable, Identifiable, Hashable, Sendable {
         createdAt: String,
         updatedAt: String
     ) {
+        self.cancellation = cancellation
         self.id = id
         self.connectionId = connectionId
         self.commitmentId = commitmentId
@@ -857,8 +859,8 @@ struct NativePlanRequest: Codable, Identifiable, Hashable, Sendable {
         self.updatedAt = updatedAt
     }
 
-    var isPending: Bool { status == "PENDING" }
-    var isAccepted: Bool { status == "ACCEPTED" }
+    var isPending: Bool { cancellation == nil && status == "PENDING" }
+    var isAccepted: Bool { cancellation == nil && status == "ACCEPTED" }
 
     var usesActionCoordinationV2: Bool {
         coordinationPolicy == "CREATOR_GATED_V2"
@@ -870,7 +872,7 @@ struct NativePlanRequest: Codable, Identifiable, Hashable, Sendable {
     var endDate: Date? { Date.sideSeatChatISO8601(endTime) }
 
     func isOutcomeEligible(at date: Date = Date()) -> Bool {
-        status == "ACCEPTED" && (endDate ?? .distantFuture) <= date
+        isAccepted && (endDate ?? .distantFuture) <= date
     }
 
     func replacingViewerOutcome(with value: String) -> NativePlanRequest {
@@ -891,6 +893,7 @@ struct NativePlanRequest: Codable, Identifiable, Hashable, Sendable {
 
     private func replacingPrivateResponses(outcome: String?, meetAgain: String?) -> NativePlanRequest {
         NativePlanRequest(
+            cancellation: cancellation,
             id: id,
             connectionId: connectionId,
             commitmentId: commitmentId,

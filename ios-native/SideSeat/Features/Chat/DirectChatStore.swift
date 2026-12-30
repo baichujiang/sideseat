@@ -27,6 +27,9 @@ final class DirectChatStore {
     private(set) var planIssue: String?
     private(set) var planRecoveryRoute: AppRoute?
     private var planMutationKeys: [String: String] = [:]
+    @ObservationIgnored private var responseAttempts = PlanResponseAttempts()
+    @ObservationIgnored private var confirmedAnswers: [String: [PlanResponseAttempts.Kind: UUID]] = [:]
+    private(set) var outcomeFeedback: [String: PlansStore.ResponseFeedback] = [:]
     private(set) var hasCachedSnapshot = false
 
     private var nextCursor: String?
@@ -173,6 +176,14 @@ final class DirectChatStore {
         stop()
         if self.connectionID != connectionID || currentUserID != (session.currentUser?.id ?? "") {
             conversationEpoch = UUID()
+            responseAttempts = PlanResponseAttempts()
+            confirmedAnswers.removeAll()
+            outcomeFeedback.removeAll()
+            planMutationKeys.removeAll()
+            isActingOnPlan = false
+            planIssue = nil
+            isLoadingOlder = false
+            olderIssue = nil
             rejectedReceiptID = nil
             readUpgradeRequired = false
             isSending = false
@@ -235,6 +246,9 @@ final class DirectChatStore {
                 try? await Task.sleep(for: .milliseconds(1_200))
                 guard !Task.isCancelled else { return }
                 messages = fixture.messages
+            }
+            if let canceled = UITestingChatFixtures.canceledPlan, canceled.connectionId == connectionID {
+                messages = messages.map { $0.planRequest?.id == canceled.id ? $0.replacingPlanRequest(canceled) : $0 }
             }
             isLoading = false
             return
@@ -350,11 +364,14 @@ final class DirectChatStore {
 
     func loadOlder(using session: SessionStore) async {
         guard hasMoreOlder, let nextCursor, !isLoadingOlder else { return }
+        let epoch = conversationEpoch
+        let generation = session.authorizationGeneration
         isLoadingOlder = true
         olderIssue = nil
-        defer { isLoadingOlder = false }
+        defer { if epoch == conversationEpoch { isLoadingOlder = false } }
         do {
             let page = try await fetchPage(cursor: nextCursor, using: session)
+            guard epoch == conversationEpoch, generation == session.authorizationGeneration else { return }
             let existing = Set(messages.map(\.id))
             let older = page.data.messages.filter { !existing.contains($0.id) }
             guard !older.isEmpty else {
@@ -368,6 +385,7 @@ final class DirectChatStore {
             self.nextCursor = page.meta.nextCursor
             scheduleCachePersist()
         } catch {
+            guard epoch == conversationEpoch, generation == session.authorizationGeneration else { return }
             olderIssue = error.localizedDescription
             issue = error.localizedDescription
             if Self.shouldDiscardCachedConversation(after: error) {
@@ -1369,7 +1387,13 @@ final class DirectChatStore {
 
     @discardableResult
     func cancelPlan(_ plan: NativePlanRequest, reasonCode: String?, note: String, using session: SessionStore) async -> Bool {
-        guard !isActingOnPlan else { return false }
+        guard !isActingOnPlan, currentUserID == session.currentUser?.id, plan.connectionId == connectionID else { return false }
+        let context = conversationEpoch
+        let generation = session.authorizationGeneration
+        func isCurrent() -> Bool {
+            context == conversationEpoch && generation == session.authorizationGeneration &&
+                currentUserID == session.currentUser?.id
+        }
         let latest = messages.last(where: { $0.planRequest?.id == plan.id })?.planRequest
         guard let input = DirectPlanCancellationInput(shown: plan, latest: latest, reasonCode: reasonCode, note: note) else {
             invalidateCancellation()
@@ -1377,32 +1401,44 @@ final class DirectChatStore {
         }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
-            return await mutatePlan(plan, action: "withdraw", method: .delete, using: session)
+            let cancellation = NativePlanCancellation(actorId: currentUserID, reasonCode: input.reasonCode,
+                note: input.note.isEmpty ? nil : input.note, canceledAt: Date().formatted(.iso8601),
+                wasConfirmed: input.expectedStatus == "ACCEPTED")
+            return await mutatePlan(plan, action: "withdraw", method: .delete, using: session, fixtureCancellation: cancellation)
         }
         #endif
         isActingOnPlan = true
         planIssue = nil
-        defer { isActingOnPlan = false }
-        let epoch = session.authorizationGeneration
+        defer { if context == conversationEpoch { isActingOnPlan = false } }
         let key = input.retryKey(for: plan.id)
         let token = planMutationKeys[key] ?? UUID().uuidString
         planMutationKeys[key] = token
         do {
-            let _: APIEnvelope<NativePlanEnvelopePayload> = try await session.sendAuthorized(
+            let response: APIEnvelope<NativePlanEnvelopePayload> = try await session.sendAuthorized(
                 "api/v1/plans/\(plan.id)/cancel", method: .post,
                 body: input, idempotencyKey: token)
-            guard epoch == session.authorizationGeneration else { return false }
-            await reloadHistory(using: session)
-            guard epoch == session.authorizationGeneration else { return false }
-            await publishPlanMutationEffects(didAccept: true)
+            guard isCurrent() else { return false }
+            let canceled = response.data.plan
+            guard canceled.id == plan.id, canceled.connectionId == connectionID, canceled.status == "CANCELED" else {
+                throw APIClientError.invalidResponse
+            }
+            // A cancellation edits this exact revision. Page one may be offline
+            // or omit the card the user reached by scrolling back through chat.
+            messages = messages.map { message in
+                guard message.planRequest?.id == canceled.id else { return message }
+                return message.replacingPlanRequest(canceled)
+            }
+            outcomeFeedback[canceled.id] = nil
+            scheduleCachePersist()
             planMutationKeys[key] = nil
-            return true
+            await publishPlanMutationEffects(didAccept: true)
+            return isCurrent()
         } catch {
-            guard epoch == session.authorizationGeneration else { return false }
+            guard isCurrent() else { return false }
             if let error = error as? APIClientError, !error.shouldPreserveIdempotencyKey { planMutationKeys[key] = nil }
             if case APIClientError.server(409, _) = error {
                 await reloadHistory(using: session)
-                if epoch == session.authorizationGeneration { invalidateCancellation() }
+                if isCurrent() { invalidateCancellation() }
                 return false
             }
             planIssue = error.localizedDescription
@@ -1416,94 +1452,83 @@ final class DirectChatStore {
     }
 
     @discardableResult
-    func recordOutcome(
-        _ value: String,
-        for plan: NativePlanRequest,
-        using session: SessionStore
-    ) async -> Bool {
-        guard !isActingOnPlan, plan.isOutcomeEligible() else { return false }
-        isActingOnPlan = true
-        planIssue = nil
-        defer { isActingOnPlan = false }
-
-        let mutationKey = "\(plan.id):outcome:\(value)"
-        let idempotencyKey = planMutationKeys[mutationKey] ?? UUID().uuidString
-        planMutationKeys[mutationKey] = idempotencyKey
-
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
-            messages = messages.map { message in
-                guard message.planRequest?.id == plan.id else { return message }
-                return message.replacingPlanRequest(
-                    plan.replacingViewerOutcome(with: value)
-                )
-            }
-            planMutationKeys[mutationKey] = nil
-            return true
-        }
-        #endif
-
-        do {
-            let body = NativePlanOutcomeRequest(value: value)
-            let _: APIEnvelope<NativePlanOutcomeEnvelope> = try await session.sendAuthorized(
-                "api/v1/plans/\(plan.id)/outcome",
-                method: .post,
-                body: body,
-                idempotencyKey: idempotencyKey
-            )
-            planMutationKeys[mutationKey] = nil
-            await reloadHistory(using: session)
-            NotificationCenter.default.post(name: .sideSeatPlansNeedsRefresh, object: nil)
-            NotificationCenter.default.post(name: .sideSeatInboxNeedsRefresh, object: nil)
-            NotificationCenter.default.post(name: .sideSeatTogetherNeedsRefresh, object: nil)
-            return true
-        } catch let error as APIClientError {
-            if !error.shouldPreserveIdempotencyKey {
-                planMutationKeys[mutationKey] = nil
-            }
-            planIssue = error.localizedDescription
-            return false
-        } catch {
-            planIssue = error.localizedDescription
-            return false
-        }
+    func recordOutcome(_ value: String, for plan: NativePlanRequest, using session: SessionStore) async -> Bool {
+        await recordPrivateResponse(value, kind: .outcome, for: plan, using: session)
     }
 
     @discardableResult
     func recordMeetAgain(_ value: String, for plan: NativePlanRequest, using session: SessionStore) async -> Bool {
-        guard !isActingOnPlan, plan.showsMeetAgain else { return false }
+        await recordPrivateResponse(value, kind: .meetAgain, for: plan, using: session)
+    }
+
+    private func recordPrivateResponse(
+        _ value: String, kind: PlanResponseAttempts.Kind, for plan: NativePlanRequest, using session: SessionStore
+    ) async -> Bool {
+        guard !isActingOnPlan, currentUserID == session.currentUser?.id,
+              plan.connectionId == connectionID, plan.cancellation == nil,
+              kind == .outcome ? plan.isOutcomeEligible() : plan.showsMeetAgain else { return false }
+        let epoch = conversationEpoch
+        let generation = session.authorizationGeneration
+        func isCurrent() -> Bool {
+            epoch == conversationEpoch && generation == session.authorizationGeneration &&
+                currentUserID == session.currentUser?.id
+        }
         isActingOnPlan = true
         planIssue = nil
-        defer { isActingOnPlan = false }
-        let mutationKey = "\(plan.id):meet-again:\(value)"
-        let key = planMutationKeys[mutationKey] ?? UUID().uuidString
-        planMutationKeys[mutationKey] = key
+        defer { if epoch == conversationEpoch { isActingOnPlan = false } }
+
+        if kind == .outcome { outcomeFeedback[plan.id] = nil }
+        // A private answer doesn't append a message. Replacing the whole history
+        // with page one would remove the very card being edited in an older page.
+        func merge(_ savedValue: String) {
+            var applied = false
+            messages = messages.map { message in
+                guard let card = message.planRequest, card.id == plan.id, card.isOutcomeEligible(),
+                      card.cancellation == nil, card.viewerOutcome == plan.viewerOutcome else { return message }
+                switch kind {
+                case .outcome:
+                    applied = true
+                    return message.replacingPlanRequest(card.replacingViewerOutcome(with: savedValue))
+                case .meetAgain:
+                    guard card.viewerMeetAgain == plan.viewerMeetAgain else { return message }
+                    applied = true
+                    return message.replacingPlanRequest(card.replacingViewerMeetAgain(with: savedValue))
+                }
+            }
+            if applied { confirmedAnswers[plan.id, default: [:]][kind] = UUID() }
+            if kind == .outcome { outcomeFeedback[plan.id] = .init(issue: nil) }
+        }
+
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
-            messages = messages.map { message in
-                guard message.planRequest?.id == plan.id else { return message }
-                return message.replacingPlanRequest(plan.replacingViewerMeetAgain(with: value))
-            }
-            planMutationKeys[mutationKey] = nil
+            merge(value)
             return true
         }
         #endif
+
+        let key = responseAttempts.key(for: plan.id, kind: kind, value: value, session: session)
         do {
-            let _: APIEnvelope<NativePlanMeetAgainEnvelope> = try await session.sendAuthorized(
-                "api/v1/plans/\(plan.id)/meet-again", method: .post,
-                body: NativePlanMeetAgainRequest(value: value), idempotencyKey: key
-            )
-            planMutationKeys[mutationKey] = nil
-            await reloadHistory(using: session)
+            let receipt = try await PlanResponseAttempts.submit(value, kind: kind, for: plan.id, key: key, using: session)
+            guard isCurrent() else { return false }
+            responseAttempts.finish(key, for: plan.id, kind: kind)
+            merge(receipt.value)
+            scheduleCachePersist()
             NotificationCenter.default.post(name: .sideSeatPlansNeedsRefresh, object: nil)
+            if kind == .outcome {
+                NotificationCenter.default.post(name: .sideSeatInboxNeedsRefresh, object: nil)
+            }
             NotificationCenter.default.post(name: .sideSeatTogetherNeedsRefresh, object: nil)
             return true
-        } catch let error as APIClientError {
-            if !error.shouldPreserveIdempotencyKey { planMutationKeys[mutationKey] = nil }
-            planIssue = error.localizedDescription
-            return false
         } catch {
-            planIssue = error.localizedDescription
+            guard isCurrent() else { return false }
+            responseAttempts.failed(key, for: plan.id, kind: kind, error: error)
+            if !(error is CancellationError) && !Task.isCancelled {
+                if kind == .outcome {
+                    outcomeFeedback[plan.id] = .init(issue: error.localizedDescription)
+                } else {
+                    planIssue = error.localizedDescription
+                }
+            }
             return false
         }
     }
@@ -1512,7 +1537,8 @@ final class DirectChatStore {
         _ plan: NativePlanRequest,
         action: String,
         method: HTTPMethod,
-        using session: SessionStore
+        using session: SessionStore,
+        fixtureCancellation: NativePlanCancellation? = nil
     ) async -> Bool {
         guard !isActingOnPlan else { return false }
         isActingOnPlan = true
@@ -1539,6 +1565,7 @@ final class DirectChatStore {
                 guard message.planRequestId == plan.id, var updatedPlan = message.planRequest else { return message }
                 let status = action == "accept" ? "ACCEPTED" : (action == "withdraw" ? "CANCELED" : "DECLINED")
                 updatedPlan = NativePlanRequest(
+                    cancellation: fixtureCancellation,
                     id: updatedPlan.id,
                     connectionId: updatedPlan.connectionId,
                     commitmentId: updatedPlan.commitmentId,
@@ -1563,6 +1590,7 @@ final class DirectChatStore {
                     createdAt: updatedPlan.createdAt,
                     updatedAt: updatedPlan.updatedAt
                 )
+                if fixtureCancellation != nil { UITestingChatFixtures.canceledPlan = updatedPlan }
                 return NativeDirectMessage(
                     id: message.id,
                     connectionId: message.connectionId,
@@ -1579,7 +1607,7 @@ final class DirectChatStore {
                     deletedAt: message.deletedAt
                 )
             }
-            await publishPlanMutationEffects(didAccept: action == "accept")
+            await publishPlanMutationEffects(didAccept: action == "accept" || fixtureCancellation?.wasConfirmed == true)
             planMutationKeys[mutationKey] = nil
             return true
         }
@@ -1770,6 +1798,8 @@ final class DirectChatStore {
 
     private func persistCache() async {
         guard let snapshot = cacheSnapshot() else { return }
+        cacheWriteTask?.cancel()
+        cacheWriteTask = nil
         await cache.save(
             accountID: currentUserID,
             connectionID: connectionID,
@@ -1795,6 +1825,11 @@ final class DirectChatStore {
     }
 
     private func fetchPage(cursor: String?, using session: SessionStore) async throws -> NativeDirectMessagePageResponse {
+        let epoch = conversationEpoch
+        let generation = session.authorizationGeneration
+        let unresolved = responseAttempts.unresolved
+        let beforeRead = confirmedAnswers
+        let feedbackAtRead = outcomeFeedback
         var queryItems: [URLQueryItem] = [
             URLQueryItem(name: "limit", value: cursor == nil ? "30" : "50"),
             URLQueryItem(name: "readCursor", value: "message")
@@ -1802,10 +1837,56 @@ final class DirectChatStore {
         if let cursor {
             queryItems.append(URLQueryItem(name: "cursor", value: cursor))
         }
-        return try await session.sendAuthorized(
+        let page: NativeDirectMessagePageResponse = try await session.sendAuthorized(
             "api/v1/connections/\(connectionID)/messages",
             queryItems: queryItems
         )
+        guard epoch == conversationEpoch, generation == session.authorizationGeneration else { throw CancellationError() }
+        guard page.data.connection.id == connectionID else { throw APIClientError.invalidResponse }
+        let cards = page.data.messages.compactMap(\.planRequest)
+        responseAttempts.confirm(cards, since: unresolved, using: session)
+        for card in cards {
+            guard let previous = feedbackAtRead[card.id], previous.issue != nil,
+                  previous == outcomeFeedback[card.id],
+                  let current = messages.first(where: { $0.planRequest?.id == card.id })?.planRequest else { continue }
+            if card.viewerOutcome != current.viewerOutcome || !card.isOutcomeEligible() || card.cancellation != nil {
+                outcomeFeedback[card.id] = nil
+            }
+        }
+        // A canceled revision is terminal. A page already in flight may still
+        // contain its former time and status. Never recreate omitted cards.
+        var terminal: [String: NativePlanRequest] = [:]
+        if !cards.isEmpty {
+            for message in messages {
+                if let plan = message.planRequest, plan.connectionId == connectionID,
+                   plan.status == "CANCELED" || plan.cancellation != nil { terminal[plan.id] = plan }
+            }
+        }
+        guard beforeRead != confirmedAnswers || !terminal.isEmpty else { return page }
+
+        // A cached card can be edited while this page is in flight. Preserve only
+        // the fields confirmed since the read started. The incoming page still
+        // owns cancellations, other messages, and all later cross-device edits.
+        let refreshed = page.data.messages.map { incoming in
+            if let plan = incoming.planRequest, plan.connectionId == connectionID,
+               plan.cancellation == nil, ["PENDING", "ACCEPTED"].contains(plan.status),
+               let canceled = terminal[plan.id] {
+                return incoming.replacingPlanRequest(canceled)
+            }
+            guard var card = incoming.planRequest, card.isOutcomeEligible(), card.cancellation == nil,
+                  let latest = confirmedAnswers[card.id], latest != beforeRead[card.id],
+                  let current = messages.first(where: { $0.planRequest?.id == card.id })?.planRequest,
+                  current.isOutcomeEligible(), current.cancellation == nil else { return incoming }
+            if latest[.outcome] != beforeRead[card.id]?[.outcome], let value = current.viewerOutcome {
+                card = card.replacingViewerOutcome(with: value)
+            }
+            if latest[.meetAgain] != beforeRead[card.id]?[.meetAgain],
+               current.viewerOutcome == card.viewerOutcome, let value = current.viewerMeetAgain {
+                card = card.replacingViewerMeetAgain(with: value)
+            }
+            return incoming.replacingPlanRequest(card)
+        }
+        return .init(data: .init(connection: page.data.connection, messages: refreshed), meta: page.meta)
     }
 
     /// Only the visible timeline supplies a cursor. Its SwiftUI task owns
@@ -2067,8 +2148,11 @@ final class DirectChatStore {
     }
 
     private func reloadHistory(using session: SessionStore) async {
+        let epoch = conversationEpoch
+        let generation = session.authorizationGeneration
         do {
             let page = try await fetchPage(cursor: nil, using: session)
+            guard epoch == conversationEpoch, generation == session.authorizationGeneration else { return }
             conversation = page.data.connection
             let locals = messages.filter { message in
                 message.id.hasPrefix("local-") &&
@@ -2105,6 +2189,7 @@ final class DirectChatStore {
             }
             scheduleCachePersist()
         } catch {
+            guard epoch == conversationEpoch, generation == session.authorizationGeneration else { return }
             issue = error.localizedDescription
             if Self.shouldDiscardCachedConversation(after: error) {
                 await discardCachedConversation()

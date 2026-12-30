@@ -3,10 +3,12 @@ import SwiftUI
 struct PlanCardView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(DeepLinkRouter.self) private var deepLinkRouter
+    @Environment(SessionStore.self) private var session
 
     let plan: NativePlanRequest
     let currentUserID: String
     let isActing: Bool
+    let outcomeFeedback: PlansStore.ResponseFeedback?
     let onAccept: () -> Void
     let onDecline: () -> Void
     let onWithdraw: () -> Void
@@ -107,6 +109,7 @@ struct PlanCardView: View {
                 PlanOutcomePromptView(
                     plan: plan,
                     isSubmitting: isActing,
+                    feedback: outcomeFeedback,
                     showsSavedQuestion: false,
                     onAnswer: onRecordOutcome
                 )
@@ -141,9 +144,12 @@ struct PlanCardView: View {
                     }
                     if let note = cancellation.note, !note.isEmpty { Text(note).font(.footnote) }
                 }
-                if status == "CANCELED" {
+                let scope = PlanRebookingLaunch.Scope.current(session)
+                if scope.allows(plan, viewerID: currentUserID) {
                     Button {
-                        PlanRebookingLaunch.shared.plan = plan
+                        guard scope == .current(session),
+                              PlanRebookingLaunch.shared.prepare(plan, viewerID: currentUserID, in: scope)
+                        else { return }
                         deepLinkRouter.handleAppPath("/together")
                     } label: { Label("Find other company", systemImage: "person.2") }
                     .buttonStyle(.bordered)
@@ -301,6 +307,7 @@ struct PlanOutcomePromptView: View {
     private enum OutcomeFocus: Hashable { case saved, edit, question, issue }
     let plan: NativePlanRequest
     let isSubmitting: Bool
+    var feedback: PlansStore.ResponseFeedback?
     var showsSavedQuestion = true
     let onAnswer: (String) -> Void
 
@@ -322,8 +329,8 @@ struct PlanOutcomePromptView: View {
                 .font(.subheadline).accessibilityElement(children: .combine)
                 .accessibilityIdentifier("plan-outcome-saving-\(plan.id)")
             }
-            if let saveIssue {
-                Text(saveIssue).font(.subheadline).foregroundStyle(SideSeatTheme.danger)
+            if let displayedIssue = feedback?.issue ?? saveIssue {
+                Text(displayedIssue).font(.subheadline).foregroundStyle(SideSeatTheme.danger)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityFocused($outcomeFocus, equals: .issue)
                     .accessibilityIdentifier("plan-outcome-error-\(plan.id)")
@@ -336,8 +343,17 @@ struct PlanOutcomePromptView: View {
             guard let attemptedAnswer, answer == attemptedAnswer else { return }
             finishSave()
         }
+        .onChange(of: feedback) { previous, current in
+            if current?.issue != nil {
+                attemptedAnswer = nil
+                outcomeFocus = .issue
+            } else if !isSubmitting, plan.viewerOutcome != nil,
+                      attemptedAnswer != nil || previous?.issue != nil {
+                finishSave()
+            }
+        }
         .onChange(of: isSubmitting) { wasSubmitting, nowSubmitting in
-            guard wasSubmitting, !nowSubmitting, let attemptedAnswer else { return }
+            guard feedback == nil, wasSubmitting, !nowSubmitting, let attemptedAnswer else { return }
             if plan.viewerOutcome == attemptedAnswer {
                 finishSave()
             } else {
@@ -355,7 +371,20 @@ struct PlanOutcomePromptView: View {
         outcomeFocus = .saved
     }
 
-    private var shouldShowQuestion: Bool { showsSavedQuestion || plan.viewerOutcome == nil || isEditing }
+    private var shouldShowQuestion: Bool {
+        showsSavedQuestion || plan.viewerOutcome == nil || isEditing || dynamicTypeSize.isAccessibilitySize
+    }
+
+    // At accessibility sizes keep the question with short answers so a long
+    // word such as "stattgefunden" doesn't wrap one letter onto a new line.
+    // VoiceOver and the saved value still use the full, standalone wording.
+    private func answerTitle(_ value: String) -> String {
+        if dynamicTypeSize.isAccessibilitySize {
+            if value == "OCCURRED" { return AppLocalization.string("Yes") }
+            if value == "DID_NOT_OCCUR" { return AppLocalization.string("No") }
+        }
+        return outcomeAccessibilityLabel(for: value)
+    }
 
     private var compactOutcomeRow: some View {
         HStack(spacing: SideSeatTheme.spaceSM) {
@@ -409,13 +438,13 @@ struct PlanOutcomePromptView: View {
     @ViewBuilder private func answerChoices(horizontal: Bool) -> some View {
         if horizontal {
             HStack(spacing: 6) {
-                outcomeButton(title: AppLocalization.string("Happened"), systemImage: "checkmark", value: "OCCURRED", tone: .success, stacked: false)
-                outcomeButton(title: AppLocalization.string("Didn't happen"), systemImage: "xmark", value: "DID_NOT_OCCUR", tone: .danger, stacked: false)
+                outcomeButton(systemImage: "checkmark", value: "OCCURRED", tone: .success, stacked: false)
+                outcomeButton(systemImage: "xmark", value: "DID_NOT_OCCUR", tone: .danger, stacked: false)
             }
         } else {
             VStack(spacing: 6) {
-                outcomeButton(title: AppLocalization.string("Happened"), systemImage: "checkmark", value: "OCCURRED", tone: .success, stacked: true)
-                outcomeButton(title: AppLocalization.string("Didn't happen"), systemImage: "xmark", value: "DID_NOT_OCCUR", tone: .danger, stacked: true)
+                outcomeButton(systemImage: "checkmark", value: "OCCURRED", tone: .success, stacked: true)
+                outcomeButton(systemImage: "xmark", value: "DID_NOT_OCCUR", tone: .danger, stacked: true)
             }
         }
     }
@@ -446,7 +475,7 @@ struct PlanOutcomePromptView: View {
     private func savedOutcomeChip(stacked: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: savedAnswerIcon).font(.system(size: 18, weight: .semibold)).accessibilityHidden(true)
-            Text(savedAnswerTitle).fixedSize(horizontal: false, vertical: true)
+            Text(answerTitle(plan.viewerOutcome ?? "")).fixedSize(horizontal: false, vertical: true)
         }
         .font(.subheadline.weight(.semibold)).foregroundStyle(savedAnswerTone.foreground)
         .padding(.horizontal, 10).padding(.vertical, stacked ? 8 : 0)
@@ -461,11 +490,7 @@ struct PlanOutcomePromptView: View {
     }
 
     private var savedAnswerTitle: String {
-        switch plan.viewerOutcome {
-        case "OCCURRED": AppLocalization.string("Happened")
-        case "DID_NOT_OCCUR": AppLocalization.string("Didn't happen")
-        default: AppLocalization.string("No response")
-        }
+        outcomeAccessibilityLabel(for: plan.viewerOutcome ?? "")
     }
 
     private var savedAnswerIcon: String {
@@ -485,7 +510,7 @@ struct PlanOutcomePromptView: View {
     }
 
     private func outcomeButton(
-        title: String, systemImage: String, value: String, tone: OutcomeTone, stacked: Bool
+        systemImage: String, value: String, tone: OutcomeTone, stacked: Bool
     ) -> some View {
         let isSelected = plan.viewerOutcome == value
         return Button {
@@ -495,7 +520,7 @@ struct PlanOutcomePromptView: View {
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: systemImage).font(.system(size: 18, weight: .semibold)).accessibilityHidden(true)
-                Text(title).fixedSize(horizontal: false, vertical: true)
+                Text(answerTitle(value)).fixedSize(horizontal: false, vertical: true)
             }
             .font(stacked ? .subheadline.weight(.semibold) : .caption.weight(.semibold))
             .foregroundStyle(tone.foreground)

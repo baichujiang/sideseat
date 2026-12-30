@@ -33,6 +33,38 @@ enum ConversationPlanSelection {
             .sorted { ordered($0.primary, $1.primary) }
     }
 
+    /// The scoped list contains active plans only. A cancellation card can
+    /// arrive while that list or a manually selected snapshot is still stale.
+    static func header(
+        plans: [NativePlanRequest], messages: [NativeDirectMessage], connectionID: String,
+        selected: NativePlanRequest?, focusedPlanID: String?, viewerID: String, now: Date
+    ) -> (groups: [ConversationPlanGroup], focused: NativePlanRequest?) {
+        let selection = selected?.connectionId == connectionID ? selected : nil
+        let focusID = selection?.id ?? focusedPlanID
+        let listed = plans.filter { $0.connectionId == connectionID }
+        var canceled: [String: NativePlanRequest] = [:]
+        func rememberCancellation(_ plan: NativePlanRequest) {
+            guard plan.status == "CANCELED" || plan.cancellation != nil else { return }
+            if plan.cancellation != nil || canceled[plan.id] == nil { canceled[plan.id] = plan }
+        }
+        if let selection { rememberCancellation(selection) }
+        for plan in listed { rememberCancellation(plan) }
+        var card: NativePlanRequest?
+        for message in messages where message.connectionId == connectionID {
+            guard let plan = message.planRequest, plan.connectionId == connectionID,
+                  message.planRequestId == nil || message.planRequestId == plan.id else { continue }
+            rememberCancellation(plan)
+            if plan.id == focusID { card = plan }
+        }
+        // A withdrawn revision doesn't cancel the accepted time in the same commitment.
+        let current = groups(listed.filter { canceled[$0.id] == nil }, viewerID: viewerID, now: now)
+        guard let focusID else { return (current, nil) }
+        if let terminal = canceled[focusID] { return (current, terminal) }
+        let listedFocus = listed.first { $0.id == focusID }
+        if let selection { return (current, listedFocus ?? card ?? selection) }
+        return (current, card ?? listedFocus)
+    }
+
     static func title(_ plan: NativePlanRequest, viewerID: String, now: Date) -> String {
         let presentation = PlanPresentation.conversation(plan, viewerID: viewerID, now: now)
         if !isCurrent(plan, at: now) { return AppLocalization.string("Viewing") + " · " + presentation.status.title }

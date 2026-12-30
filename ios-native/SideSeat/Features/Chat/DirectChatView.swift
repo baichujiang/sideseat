@@ -67,7 +67,9 @@ struct DirectChatView: View {
     @State private var actionPlanDraft: ActionPlanPresentation?
     @State private var scrollToMessageID: String?
     @State private var initialFocusMessageID: String?
-    @State private var focusedPlanMessageID: String?
+    // A replacement page can contain the cancellation under a new message ID.
+    @State private var focusedPlan: (messageID: String, planID: String)?
+    private var focusedPlanMessageID: String? { focusedPlan?.messageID }
     @State private var hasResolvedInitialFocus: Bool
     @State private var hasPositionedInitialTarget: Bool
     @State private var composerFocus = ChatComposerFocusController()
@@ -214,7 +216,7 @@ struct DirectChatView: View {
                 isInitialViewportVisible = false
                 knownMessageIDs = []
                 initialFocusMessageID = nil
-                focusedPlanMessageID = nil
+                focusedPlan = nil
                 hasResolvedInitialFocus = initialFocus == nil
                 hasPositionedInitialTarget = initialFocus == nil
                 hasLeftInitialFocus = false
@@ -227,8 +229,9 @@ struct DirectChatView: View {
                 if let initialFocus {
                     let resolvedMessageID = await resolveMessageID(for: initialFocus)
                     initialFocusMessageID = resolvedMessageID
-                    if store.messages.contains(where: { $0.id == resolvedMessageID && $0.planRequest != nil }) {
-                        focusedPlanMessageID = resolvedMessageID
+                    if let message = store.messages.first(where: { $0.id == resolvedMessageID && $0.connectionId == connectionID }),
+                       let plan = message.planRequest, plan.connectionId == connectionID {
+                        focusedPlan = (message.id, plan.id)
                     }
                     hasResolvedInitialFocus = true
                 }
@@ -605,6 +608,7 @@ struct DirectChatView: View {
                                     currentUserID: session.currentUser?.id ?? "ui-test-user",
                                     status: store.sendStatuses[message.id],
                                     isActingOnPlan: store.isActingOnPlan,
+                                    outcomeFeedback: message.planRequest.flatMap { store.outcomeFeedback[$0.id] },
                                     canProposeFromAction: canProposePlan(from: message),
                                     mutualOpportunityPlanState: mutualOpportunityPlanState(for: message),
                                     onOpenProfile: {
@@ -1172,30 +1176,27 @@ struct DirectChatView: View {
 
     private var viewerID: String { session.currentUser?.id ?? "ui-test-user" }
 
-    private var arrangementGroups: [ConversationPlanGroup] {
-        ConversationPlanSelection.groups(conversationPlans.plans, viewerID: viewerID, now: arrangementNow)
+    private var arrangementSelection: (groups: [ConversationPlanGroup], focused: NativePlanRequest?) {
+        ConversationPlanSelection.header(
+            plans: conversationPlans.plans, messages: store.messages, connectionID: connectionID,
+            selected: selectedHeaderPlan, focusedPlanID: hasLeftInitialFocus ? nil : focusedPlan?.planID,
+            viewerID: viewerID, now: arrangementNow
+        )
     }
 
-    private var focusPlan: NativePlanRequest? {
-        if let selectedHeaderPlan {
-            return conversationPlans.plans.first { $0.id == selectedHeaderPlan.id }
-                ?? store.messages.compactMap(\.planRequest).last { $0.id == selectedHeaderPlan.id }
-                ?? selectedHeaderPlan
-        }
-        guard !hasLeftInitialFocus, let focusedPlanMessageID else { return nil }
-        return store.messages.first { $0.id == focusedPlanMessageID }?.planRequest
-    }
+    private var arrangementGroups: [ConversationPlanGroup] { arrangementSelection.groups }
 
     @ViewBuilder private func arrangementHeader(maximumHeight: CGFloat) -> some View {
         if store.conversation != nil {
-            let current = arrangementGroups.first?.primary
-            let focused = focusPlan
+            let selection = arrangementSelection
+            let current = selection.groups.first?.primary
+            let focused = selection.focused
             let isSourceFocus = !hasLeftInitialFocus && focused == nil && store.messages.contains {
                 $0.id == initialFocusMessageID && ($0.actionInterest != nil || $0.mutualOpportunity != nil)
             }
             if let plan = focused ?? (isSourceFocus ? nil : current) {
                 ConversationPlanBar(plan: plan, viewerID: viewerID, now: arrangementNow,
-                                    showsAll: arrangementGroups.reduce(0) { $0 + $1.plans.count } > 1,
+                                    showsAll: selection.groups.reduce(0) { $0 + $1.plans.count } > 1,
                                     isFocused: focused != nil && (focused?.id != current?.id || !ConversationPlanSelection.isCurrent(plan, at: arrangementNow)),
                                     hasCurrent: current != nil,
                                     maximumHeight: maximumHeight,
@@ -1242,7 +1243,7 @@ struct DirectChatView: View {
             if select { selectedHeaderPlan = plan; hasLeftInitialFocus = true }
             planNavigationIssue = nil
             retryHeaderPlan = nil
-            focusedPlanMessageID = id
+            focusedPlan = (id, plan.id)
             if wasEditing && keyboardBottomAnchor.isKeyboardVisible {
                 planMessageAfterKeyboardDismissal = id
             } else {
@@ -1272,7 +1273,7 @@ struct DirectChatView: View {
         planMessageAfterKeyboardDismissal = nil
         hasLeftInitialFocus = true
         selectedHeaderPlan = nil
-        focusedPlanMessageID = nil
+        focusedPlan = nil
         planNavigationIssue = nil
         retryHeaderPlan = nil
         focusedMessageForAccessibility = store.messages.last?.id
@@ -1972,6 +1973,7 @@ private struct DirectMessageBubble: View {
     let currentUserID: String
     let status: NativeMessageSendStatus?
     let isActingOnPlan: Bool
+    let outcomeFeedback: PlansStore.ResponseFeedback?
     let canProposeFromAction: Bool
     let mutualOpportunityPlanState: MutualOpportunityPlanState?
     let onOpenProfile: () -> Void
@@ -2197,6 +2199,7 @@ private struct DirectMessageBubble: View {
                 plan: plan,
                 currentUserID: currentUserID,
                 isActing: isActingOnPlan,
+                outcomeFeedback: outcomeFeedback,
                 onAccept: { onAcceptPlan(plan) },
                 onDecline: { onDeclinePlan(plan) },
                 onWithdraw: { onWithdrawPlan(plan) },

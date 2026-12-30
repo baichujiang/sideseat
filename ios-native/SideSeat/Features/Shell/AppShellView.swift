@@ -72,7 +72,6 @@ struct AppShellView: View {
         self.readinessProfile = readinessProfile
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("--ui-testing-reset-cancellation-ack") { UserDefaults.standard.removeObject(forKey: "ui-cancel-notice-ack") }
         let initialTab: AppTab =
             if arguments.contains("--ui-testing-chats")
                 || arguments.contains("--ui-testing-unread-jump")
@@ -94,19 +93,20 @@ struct AppShellView: View {
 
     private var cancellationAwareSurface: some View {
         shellSurface
-        .task(id: "\(session.currentUser?.id ?? ""):\(scenePhase == .active):\(session.canMakeAuthenticatedRequests)") {
+        .task(id: "\(session.authorizationGeneration):\(session.currentUser?.id ?? ""):\(scenePhase == .active):\(session.canMakeAuthenticatedRequests)") {
             guard scenePhase == .active else { return }
             while !Task.isCancelled {
                 await cancellationNotices.refresh(using: session)
                 do { try await Task.sleep(for: .seconds(15)) } catch { break }
             }
         }
-        .alert("Plan update", isPresented: Binding(get: { cancellationNotices.current != nil }, set: { _ in }), presenting: cancellationNotices.current) { notice in
+        .alert("Plan update", isPresented: Binding(get: { cancellationNotices.visibleNotice(using: session) != nil }, set: { _ in }),
+               presenting: cancellationNotices.visibleNotice(using: session)) { notice in
             Button("View details") {
+                guard cancellationNotices.acknowledge(using: session, noticeID: notice.id) else { return }
                 deepLinkRouter.handleAppRoute(.directChat(connectionID: notice.plan.connectionId, focus: .plan(commitmentID: notice.plan.commitmentId ?? notice.plan.id, revisionID: notice.plan.id)))
-                cancellationNotices.acknowledge(using: session)
             }
-            Button("Got it", role: .cancel) { cancellationNotices.acknowledge(using: session) }
+            Button("Got it", role: .cancel) { cancellationNotices.acknowledge(using: session, noticeID: notice.id) }
         } message: { notice in Text(notice.summary) }
     }
 
