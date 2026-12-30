@@ -1,9 +1,10 @@
 import { requireV1User } from "@/lib/api/v1/auth";
 import { requireV1Cuid } from "@/lib/api/v1/ids";
-import { runIdempotentV1Mutation } from "@/lib/api/v1/idempotent-mutation";
+import { runDirectPlanMutation } from "@/lib/api/v1/direct-plan-mutation";
 import {
   PlansServiceError,
   acceptPlanRequest,
+  finalizeExpiredProposal,
   mapPlansError,
 } from "@/lib/api/v1/plans-service";
 import { v1Error } from "@/lib/api/v1/http";
@@ -22,16 +23,15 @@ export async function POST(
   if (!idCheck.ok) return idCheck.response;
 
   try {
-    return await runIdempotentV1Mutation({
+    return await runDirectPlanMutation({
       request,
       actorId: auth.user.id,
       scope: `native-plan-accept:${planId}`,
       requestBody: {},
-      execute: async () => ({
-        status: 200,
-        body: {
-          plan: await acceptPlanRequest({ userId: auth.user.id, planId }),
-        },
+      status: 200,
+      finalizeExpired: () => finalizeExpiredProposal(planId, auth.user.id),
+      execute: async write => ({
+        plan: await acceptPlanRequest({ userId: auth.user.id, planId }, write),
       }),
     });
   } catch (cause) {

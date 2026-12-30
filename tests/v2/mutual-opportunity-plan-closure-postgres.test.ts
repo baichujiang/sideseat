@@ -274,6 +274,39 @@ test(
 );
 
 test(
+  "an invitation or acceptance delayed until after cancellation cannot announce an obsolete stable plan",
+  { skip: localDatabaseUrl ? false : "requires localhost PostgreSQL" },
+  async () => {
+    const plans = await import("../../lib/api/v1/plans-service");
+    const { cancelPlan } = await import("../../lib/api/v1/plan-cancellations");
+    const { isDirectChatNotificationDeliverable } = await import("../../lib/push/notify-user");
+    await withFixture(async ({ db, ids }) => {
+      const graph = await seedMutualGraph(db, ids);
+      const start = Date.now() + 3 * 3_600_000;
+      const { plan } = await plans.createDirectPlanRequest({
+        userId: ids.userA, connectionId: ids.connection, receiverUserId: ids.userB,
+        title: "Study together", startTime: new Date(start).toISOString(),
+        endTime: new Date(start + 3_600_000).toISOString(),
+        origin: { kind: "MUTUAL_OPPORTUNITY", id: graph.sourceOpportunity },
+      });
+      assert.ok(plan.commitmentId);
+      const target = { planId: plan.id, connectionId: ids.connection };
+      const invite = { ...target, senderId: ids.userA, kind: "plan_invite" as const };
+      const agreement = { ...target, senderId: ids.userB, kind: "plan_accepted" as const };
+      assert.equal(await isDirectChatNotificationDeliverable(invite), true);
+      await plans.acceptPlanRequest({ userId: ids.userB, planId: plan.id });
+      assert.equal(await isDirectChatNotificationDeliverable(invite), false);
+      assert.equal(await isDirectChatNotificationDeliverable(agreement), true);
+      await cancelPlan(ids.userA, plan.id, { expectedStatus: "ACCEPTED" });
+      assert.equal((await db.planRequest.findUniqueOrThrow({ where: { id: plan.id } })).status, "ACCEPTED");
+      assert.equal(await isDirectChatNotificationDeliverable(agreement), false);
+      assert.equal(await isDirectChatNotificationDeliverable({ ...target, senderId: ids.userA }), true);
+      assert.equal((await plans.getPlanRequest({ userId: ids.userB, planId: plan.id })).status, "CANCELED");
+    });
+  },
+);
+
+test(
   "an elapsed Mutual proposal is lazily finalized before the same source is proposed again",
   { skip: localDatabaseUrl ? false : "requires localhost PostgreSQL" },
   async () => {

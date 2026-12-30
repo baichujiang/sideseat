@@ -1,6 +1,6 @@
 import { requireV1User } from "@/lib/api/v1/auth";
 import { requireV1Cuid } from "@/lib/api/v1/ids";
-import { runIdempotentV1Mutation } from "@/lib/api/v1/idempotent-mutation";
+import { runDirectPlanMutation } from "@/lib/api/v1/direct-plan-mutation";
 import { parseV1Json, v1Error } from "@/lib/api/v1/http";
 import {
   PlansServiceError,
@@ -26,25 +26,23 @@ export async function POST(
   if (!parsed.ok) return parsed.response;
 
   try {
-    return await runIdempotentV1Mutation({
+    return await runDirectPlanMutation({
       request,
       actorId: auth.user.id,
       scope: `native-plan-counter:${planId}`,
       requestBody: parsed.data,
-      execute: async () => ({
-        status: 201,
-        body: {
-          plan: await counterProposePlanRequest({
-            userId: auth.user.id,
-            planId,
-            title: parsed.data.title,
-            location: parsed.data.location,
-            message: parsed.data.message,
-            startTime: parsed.data.startTime,
-            endTime: parsed.data.endTime,
-            planType: parsed.data.planType,
-          }),
-        },
+      status: 201,
+      execute: async write => ({
+        plan: await counterProposePlanRequest({
+          userId: auth.user.id,
+          planId,
+          title: parsed.data.title,
+          location: parsed.data.location,
+          message: parsed.data.message,
+          startTime: parsed.data.startTime,
+          endTime: parsed.data.endTime,
+          planType: parsed.data.planType,
+        }, write),
       }),
     });
   } catch (cause) {

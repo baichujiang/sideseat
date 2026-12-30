@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { after } from "next/server";
 import { WebPushError } from "web-push";
 
@@ -266,8 +267,29 @@ type DeliverableDirectNotificationConnection = Readonly<{
   userBId: string;
 }>;
 
+type DirectDelivery = Pick<DirectChatNotificationParams, "connectionId" | "senderId" | "planId" | "kind">;
+
+// A queued invite can outlive the proposal. Stable accepted revisions also
+// retain ACCEPTED after cancellation or replacement by another revision.
+function currentPlanNotice({ kind, planId }: DirectDelivery): Prisma.PlanRequestWhereInput {
+  if (kind === "plan_invite" || kind === "plan_counter") {
+    return {
+      status: "PENDING", startTime: { gt: new Date() }, cancellationNotice: null,
+      OR: [{ commitmentId: null }, { commitment: { currentPendingRevisionId: planId } }],
+    };
+  }
+  if (kind === "plan_accepted") {
+    return {
+      status: "ACCEPTED", cancellationNotice: null,
+      OR: [{ commitmentId: null }, { commitment: { status: "CONFIRMED", currentAcceptedRevisionId: planId } }],
+    };
+  }
+  if (kind === "plan_declined") return { status: "DECLINED" };
+  return {};
+}
+
 async function deliverableDirectNotificationConnection(
-  params: Pick<DirectChatNotificationParams, "connectionId" | "senderId" | "planId">,
+  params: DirectDelivery,
 ): Promise<DeliverableDirectNotificationConnection | null> {
   const connection = await prisma.connection.findFirst({
     where: {
@@ -306,6 +328,7 @@ async function deliverableDirectNotificationConnection(
           where: {
             id: params.planId,
             connectionId: params.connectionId,
+            AND: [currentPlanNotice(params)],
             OR: [
               { commitmentId: null },
               { commitment: { is: { safetyRestrictedAt: null } } },
@@ -320,7 +343,7 @@ async function deliverableDirectNotificationConnection(
 
 /** Participant message/Plan pushes never bypass a current pair safety barrier. */
 export async function isDirectChatNotificationDeliverable(
-  params: Pick<DirectChatNotificationParams, "connectionId" | "senderId" | "planId">,
+  params: DirectDelivery,
 ): Promise<boolean> {
   return Boolean(await deliverableDirectNotificationConnection(params));
 }

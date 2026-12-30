@@ -41,6 +41,10 @@ export function hashIdempotencyRequest(value: unknown) {
   return sha256(stableJson(value));
 }
 
+export function idempotencyRecordId(scope: string, actorId: string, key: string) {
+  return sha256(`${scope}\0${actorId}\0${key}`);
+}
+
 export async function claimIdempotency(
   db: IdempotencyDb,
   options: {
@@ -54,7 +58,7 @@ export async function claimIdempotency(
 ): Promise<IdempotencyClaim> {
   const now = options.now ?? new Date();
   const expiresAt = new Date(now.getTime() + (options.ttlMs ?? 24 * 60 * 60_000));
-  const recordId = sha256(`${options.scope}\0${options.actorId}\0${options.key}`);
+  const recordId = idempotencyRecordId(options.scope, options.actorId, options.key);
   // The account-delete acknowledgement contains only {deleted:true} and
   // completes after the account has been removed. Keep it independent.
   const ownerKey = options.scope === "native-account-delete" ? null : sha256("receipt-owner\0" + options.actorId);

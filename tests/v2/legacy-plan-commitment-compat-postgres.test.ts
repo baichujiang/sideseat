@@ -443,6 +443,57 @@ test(
 );
 
 test(
+  "UC12.5 accepting a future RESCHEDULE expires it when the original plan already ended",
+  { skip: localDatabaseUrl ? false : "requires a localhost PostgreSQL DATABASE_URL" },
+  async () => {
+    const plans = await import("../../lib/api/v1/plans-service");
+    await withFixture(async ({ db, ids }) => {
+      const commitmentId = ids.prefix + "-completed";
+      const acceptedId = ids.prefix + "-original";
+      const pendingId = ids.prefix + "-future";
+      await seedStableReschedule(db, ids, {
+        commitmentId, acceptedId, pendingId,
+        acceptedEndTime: new Date(Date.now() - 60_000),
+        calendarNotes: ["Private A", "Private B"],
+      });
+      const calendars = () => db.calendarEntry.findMany({
+        where: { planCommitmentId: commitmentId },
+        orderBy: { userId: "asc" },
+      });
+      const before = await calendars();
+      assert.equal(before.length, 2);
+      const pending = await db.planRequest.findUniqueOrThrow({ where: { id: pendingId } });
+      assert.ok(pending.startTime > new Date());
+
+      // The service finalizes independently of the rejected acceptance. A
+      // second attempt must not repeat the expiry event or its notifications.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await assert.rejects(
+          plans.acceptPlanRequest({ userId: ids.userA, planId: pendingId }),
+          (cause: unknown) => cause instanceof plans.PlansServiceError && cause.code === "CONFLICT",
+        );
+        assert.deepEqual(await db.planRequest.findUniqueOrThrow({
+          where: { id: pendingId }, select: { status: true, resolutionReason: true },
+        }), { status: "EXPIRED", resolutionReason: "COMMITMENT_COMPLETED" });
+        assert.deepEqual(await db.planCommitment.findUniqueOrThrow({
+          where: { id: commitmentId },
+          select: { status: true, currentAcceptedRevisionId: true, currentPendingRevisionId: true },
+        }), { status: "CONFIRMED", currentAcceptedRevisionId: acceptedId, currentPendingRevisionId: null });
+        assert.deepEqual(await calendars(), before);
+        assert.equal(await db.message.count({ where: { connectionId: ids.connection } }), 0);
+        assert.equal(await db.productFunnelEvent.count({
+          where: { planRevisionId: pendingId, name: "PLAN_EXPIRED" },
+        }), 1);
+        assert.deepEqual(await db.notificationOutbox.findMany({
+          where: { recipientId: { in: [ids.userA, ids.userB] }, kind: "PLAN_EXPIRED" },
+          select: { recipientId: true }, orderBy: { recipientId: "asc" },
+        }), [{ recipientId: ids.userA }, { recipientId: ids.userB }]);
+      }
+    });
+  },
+);
+
+test(
   "valid RESCHEDULE moves the stable projection while preserving each participant's private note",
   { skip: localDatabaseUrl ? false : "requires a localhost PostgreSQL DATABASE_URL" },
   async () => {

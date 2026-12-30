@@ -146,6 +146,10 @@ export async function getPlanRequest(options: {
   userId: string;
   planId: string;
 }) {
+  const peer = {
+    blocksInitiated: { none: { blockedId: options.userId } },
+    blocksReceived: { none: { blockerId: options.userId } },
+  };
   const plan = await prisma.planRequest.findFirst({
     where: {
       id: options.planId,
@@ -153,7 +157,7 @@ export async function getPlanRequest(options: {
         status: ConnectionStatus.ACTIVE,
         userA: { moderationBlocks: { none: { isActive: true } } },
         userB: { moderationBlocks: { none: { isActive: true } } },
-        OR: [{ userAId: options.userId }, { userBId: options.userId }],
+        OR: [{ userAId: options.userId, userB: peer }, { userBId: options.userId, userA: peer }],
       },
       AND: [legacyParticipantVisibleWhere],
     },
@@ -261,6 +265,81 @@ async function recordPlanEvent(
   );
 }
 
+// The API owns the outer transaction when it also writes a receipt. Internal
+// callers still get the same service-level transaction and notification.
+export type DirectPlanWrite = {
+  tx: Prisma.TransactionClient;
+  afterCommit: (job: () => void) => void;
+};
+
+function planTransaction<T>(
+  write: DirectPlanWrite | undefined,
+  execute: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  return write ? execute(write.tx) : prisma.$transaction(execute);
+}
+
+function schedulePlanMessage(
+  write: DirectPlanWrite | undefined,
+  message: Parameters<typeof scheduleNewDirectChatMessageNotification>[0],
+) {
+  if (write) write.afterCommit(() => scheduleNewDirectChatMessageNotification(message));
+  else scheduleNewDirectChatMessageNotification(message);
+}
+
+// Check on the first write, after waiting for the pair lock. A replay is a
+// read of an existing plan and is still valid after its start time.
+function requireFutureProposal(start: Date) {
+  if (start <= new Date()) {
+    throw new PlansServiceError("INVALID_REQUEST", "Choose a future start time.");
+  }
+}
+
+function requireUnexpiredInvitation(start: Date) {
+  if (start <= new Date()) {
+    throw new PlansServiceError("CONFLICT", "This invitation expired before it was confirmed. Propose a new time.");
+  }
+}
+
+// A reschedule can become obsolete when the original plan ends, even if
+// the proposed replacement is still in the future. The worker checks both.
+function expirableRevision(): Prisma.PlanRequestWhereInput {
+  return {
+    status: "PENDING",
+    commitmentId: { not: null },
+    OR: [{ startTime: { lte: new Date() } }, { revisionKind: "RESCHEDULE" }],
+  };
+}
+
+export async function finalizeExpiredSource(origin: Parameters<typeof createDirectPlanRequest>[0]["origin"]) {
+  // A Mutual opportunity may be retried after an earlier proposal's start
+  // time elapsed. Lazily finalize that stable revision before the serialized
+  // creation transaction checks whether the source already has an actionable
+  // Plan. Legacy plans are intentionally outside this path.
+  if (origin?.kind === "MUTUAL_OPPORTUNITY") {
+    const pendingSourcePlan = await prisma.planRequest.findFirst({
+      where: {
+        originKind: "MUTUAL_OPPORTUNITY",
+        originId: origin.id,
+        ...expirableRevision(),
+      },
+      select: { id: true },
+      orderBy: { createdAt: "desc" },
+    });
+    if (pendingSourcePlan) {
+      await finalizeStablePlanRevision(pendingSourcePlan.id);
+    }
+  }
+}
+
+export async function finalizeExpiredProposal(planId: string, receiverUserId: string) {
+  const expired = await prisma.planRequest.findFirst({
+    where: { id: planId, receiverUserId, ...expirableRevision() },
+    select: { id: true },
+  });
+  if (expired) await finalizeStablePlanRevision(planId);
+}
+
 export async function createDirectPlanRequest(options: {
   userId: string;
   connectionId: string;
@@ -274,33 +353,15 @@ export async function createDirectPlanRequest(options: {
   origin?:
     | { kind: "ACTION_INTEREST"; id: string }
     | { kind: "MUTUAL_OPPORTUNITY"; id: string };
-}) {
+}, write?: DirectPlanWrite) {
   const startTime = new Date(options.startTime);
   const endTime = new Date(options.endTime);
 
-  // A Mutual opportunity may be retried after an earlier proposal's start
-  // time elapsed. Lazily finalize that stable revision before the serialized
-  // creation transaction checks whether the source already has an actionable
-  // Plan. Legacy plans are intentionally outside this path.
-  if (options.origin?.kind === "MUTUAL_OPPORTUNITY") {
-    const pendingSourcePlan = await prisma.planRequest.findFirst({
-      where: {
-        originKind: "MUTUAL_OPPORTUNITY",
-        originId: options.origin.id,
-        status: "PENDING",
-        commitmentId: { not: null },
-      },
-      select: { id: true },
-      orderBy: { createdAt: "desc" },
-    });
-    if (pendingSourcePlan) {
-      await finalizeStablePlanRevision(pendingSourcePlan.id);
-    }
-  }
+  if (!write) await finalizeExpiredSource(options.origin);
 
   let result;
   try {
-    result = await prisma.$transaction(async (tx) => {
+    result = await planTransaction(write, async (tx) => {
       const connection = await lockLegacyPlanConnectionSafety(tx, {
         connectionId: options.connectionId,
         actorId: options.userId,
@@ -411,6 +472,7 @@ export async function createDirectPlanRequest(options: {
         connectionId: options.connectionId,
         senderId: options.userId,
       });
+      requireFutureProposal(startTime);
       const mutualCommitment = trustedMutualOrigin
         ? await tx.planCommitment.create({
             data: {
@@ -494,7 +556,7 @@ export async function createDirectPlanRequest(options: {
     throw cause;
   }
 
-  scheduleNewDirectChatMessageNotification({
+  schedulePlanMessage(write, {
     connectionId: options.connectionId,
     senderId: options.userId,
     bodyPreview: `Plan invite: ${result.planRequest.title}`,
@@ -512,12 +574,12 @@ export async function createDirectPlanRequest(options: {
 export async function acceptPlanRequest(options: {
   userId: string;
   planId: string;
-}) {
+}, write?: DirectPlanWrite) {
   // Ensure a stable Mutual proposal whose start already elapsed becomes
   // EXPIRED/CLOSED before we evaluate whether it can still be accepted.
-  await finalizeStablePlanRevision(options.planId);
+  if (!write) await finalizeExpiredProposal(options.planId, options.userId);
 
-  const planRequest = await prisma.planRequest.findFirst({
+  const planRequest = await (write?.tx ?? prisma).planRequest.findFirst({
     where: {
       id: options.planId,
       connection: {
@@ -547,14 +609,12 @@ export async function acceptPlanRequest(options: {
   if (planRequest.status !== "PENDING") {
     throw new PlansServiceError("CONFLICT", "This request is no longer pending.");
   }
-  if (planRequest.startTime <= new Date()) {
-    throw new PlansServiceError("CONFLICT", "This invitation expired before it was confirmed. Propose a new time.");
-  }
+  requireUnexpiredInvitation(planRequest.startTime);
 
   if (planRequest.scheduleShareLinkId && planRequest.scheduleShareLink) {
     const link = planRequest.scheduleShareLink;
     const reveal = parseRevealConfigJson(link.revealConfig);
-    const fits = await rangeFitsScheduleShareSnapshot(prisma, {
+    const fits = await rangeFitsScheduleShareSnapshot(write?.tx ?? prisma, {
       ownerUserId: link.ownerUserId,
       rangeStart: link.rangeStart,
       rangeEnd: link.rangeEnd,
@@ -577,7 +637,7 @@ export async function acceptPlanRequest(options: {
     const included = normalizeAvailabilityIncludedDates(
       planRequest.availabilityShare.includedDates,
     );
-    const days = await prisma.$transaction((tx) =>
+    const days = await planTransaction(write, (tx) =>
       getAvailabilityDaysForUser(
         tx,
         planRequest.receiverUserId,
@@ -598,7 +658,7 @@ export async function acceptPlanRequest(options: {
 
   let accepted;
   try {
-    accepted = await prisma.$transaction(async (tx) => {
+    accepted = await planTransaction(write, async (tx) => {
       let gate: Awaited<
         ReturnType<typeof assertDirectUnrepliedSendAllowed>
       > | null = null;
@@ -611,9 +671,7 @@ export async function acceptPlanRequest(options: {
         },
       });
       if (!gate) throw new LegacyPlanTransitionConflictError();
-      if (transition.revision.startTime <= new Date()) {
-        throw new PlansServiceError("CONFLICT", "This invitation expired before it was confirmed. Propose a new time.");
-      }
+      requireUnexpiredInvitation(transition.revision.startTime);
       const updated = await tx.planRequest.findUniqueOrThrow({
         where: { id: transition.revision.id },
         include: planRequestV1Include,
@@ -688,7 +746,7 @@ export async function acceptPlanRequest(options: {
     throw cause;
   }
 
-  scheduleNewDirectChatMessageNotification({
+  schedulePlanMessage(write, {
     connectionId: planRequest.connectionId,
     senderId: options.userId,
     bodyPreview: `Plan confirmed: ${planRequest.title}`,
@@ -703,8 +761,8 @@ export async function acceptPlanRequest(options: {
 export async function declinePlanRequest(options: {
   userId: string;
   planId: string;
-}) {
-  const planRequest = await prisma.planRequest.findFirst({
+}, write?: DirectPlanWrite) {
+  const planRequest = await (write?.tx ?? prisma).planRequest.findFirst({
     where: {
       id: options.planId,
       connection: {
@@ -732,8 +790,9 @@ export async function declinePlanRequest(options: {
 
   let declined;
   try {
-    declined = await prisma.$transaction(async (tx) => {
+    declined = await planTransaction(write, async (tx) => {
       const transition = await declineLegacyPlanRevision(tx, planRequest.id);
+      requireUnexpiredInvitation(transition.revision.startTime);
       const updated = await tx.planRequest.findUniqueOrThrow({
         where: { id: transition.revision.id },
         include: planRequestV1Include,
@@ -779,7 +838,7 @@ export async function declinePlanRequest(options: {
     throw cause;
   }
 
-  scheduleNewDirectChatMessageNotification({
+  schedulePlanMessage(write, {
     connectionId: planRequest.connectionId,
     senderId: options.userId,
     bodyPreview: `Plan declined: ${planRequest.title}`,
@@ -800,8 +859,8 @@ export async function counterProposePlanRequest(options: {
   startTime: string;
   endTime: string;
   planType?: PlanType;
-}) {
-  const planRequest = await prisma.planRequest.findFirst({
+}, write?: DirectPlanWrite) {
+  const planRequest = await (write?.tx ?? prisma).planRequest.findFirst({
     where: {
       id: options.planId,
       connection: {
@@ -831,7 +890,7 @@ export async function counterProposePlanRequest(options: {
 
   let counter;
   try {
-    counter = await prisma.$transaction(async (tx) => {
+    counter = await planTransaction(write, async (tx) => {
       let gate: Awaited<
         ReturnType<typeof assertDirectUnrepliedSendAllowed>
       > | null = null;
@@ -843,8 +902,12 @@ export async function counterProposePlanRequest(options: {
             senderId: options.userId,
           });
         },
-        createCounter: (inheritance) =>
-          tx.planRequest.create({
+        createCounter: (inheritance) => {
+          // Revision times are immutable. Recheck the original invitation
+          // after the pair and revision locks, not just the new time.
+          requireUnexpiredInvitation(planRequest.startTime);
+          requireFutureProposal(startTime);
+          return tx.planRequest.create({
             data: {
               connectionId: planRequest.connectionId,
               availabilityShareId: null,
@@ -864,7 +927,8 @@ export async function counterProposePlanRequest(options: {
               ...(inheritance ?? {}),
             },
             include: planRequestV1Include,
-          }),
+          });
+        },
       });
       if (!gate) throw new LegacyPlanTransitionConflictError();
 
@@ -909,7 +973,7 @@ export async function counterProposePlanRequest(options: {
     throw cause;
   }
 
-  scheduleNewDirectChatMessageNotification({
+  schedulePlanMessage(write, {
     connectionId: planRequest.connectionId,
     senderId: options.userId,
     bodyPreview: `New plan time: ${counter.title}`,

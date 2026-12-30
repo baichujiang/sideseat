@@ -15,15 +15,18 @@ test("Mutual-origin proposals use a stable commitment and reject a second action
     createStart,
   );
   const create = service.slice(createStart, acceptStart);
+  const filter = service.slice(service.indexOf("function expirableRevision("), service.indexOf("export async function finalizeExpiredSource"));
+  const expiry = service.slice(service.indexOf("export async function finalizeExpiredSource"), createStart);
+  const route = source("app/api/v1/connections/[connectionId]/plans/route.ts");
+  const transaction = source("lib/api/v1/transactional-mutation.ts");
 
-  assert.match(
-    create,
-    /originKind:\s*"MUTUAL_OPPORTUNITY"[\s\S]*status:\s*"PENDING"[\s\S]*commitmentId:\s*\{ not:\s*null \}/,
-  );
-  assert.ok(
-    create.indexOf("await finalizeStablePlanRevision") <
-      create.indexOf("prisma.$transaction"),
-  );
+  assert.match(filter, /status:\s*"PENDING"[\s\S]*commitmentId:\s*\{ not:\s*null \}/);
+  assert.match(filter, /startTime: \{ lte: new Date\(\) \}[\s\S]*revisionKind: "RESCHEDULE"/);
+  assert.match(expiry, /originKind:\s*"MUTUAL_OPPORTUNITY"[\s\S]*originId: origin\.id,[\s\S]*\.\.\.expirableRevision\(\)/);
+  assert.match(expiry, /await finalizeStablePlanRevision\(pendingSourcePlan\.id\)/);
+  assert.match(create, /if \(!write\) await finalizeExpiredSource\(options\.origin\)[\s\S]*await planTransaction\(write,/);
+  assert.match(route, /finalizeExpired:[\s\S]*finalizeExpiredSource\(parsed\.data\.origin\)/);
+  assert.match(transaction, /await options\.finalizeExpired\(\)[\s\S]*await runV1Mutation\(/);
   assert.match(
     create,
     /originKind:\s*"MUTUAL_OPPORTUNITY"[\s\S]*status:\s*\{ in:\s*\["PENDING", "ACCEPTED"\] \}/,
