@@ -399,10 +399,8 @@ private struct TogetherHomeView: View {
             WeeklyIntentEditorView(intent: presentation.intent, template: presentation.template,
                                    rebookingPlan: presentation.rebookingPlan, saveIssue: store.issue, onSaved: {
                 selectedSection = .recommendations
-                if presentation.intent == nil {
-                    publishedIntentID = store.lastSavedIntentID
-                    intentionFocusRevision += 1
-                }
+                publishedIntentID = presentation.intent == nil ? store.lastSavedIntentID : nil
+                if publishedIntentID != nil { intentionFocusRevision += 1 }
                 presentedEditor = nil
                 await refreshOpportunitiesAfterIntentChange()
             }) {
@@ -566,9 +564,13 @@ private struct TogetherHomeView: View {
                 }
             }
 
-            if let publishedIntentID, store.intents.contains(where: { $0.id == publishedIntentID }) {
+            if let publishedIntentID,
+               let created = current.first(where: { $0.id == publishedIntentID && $0.status == "ACTIVE" }) {
+                let published = (automaticMatchingEnabled && created.automaticMatching == true)
+                    || (exploreEnabled && created.exploreVisible == true)
                 VStack(alignment: .leading, spacing: SideSeatTheme.spaceXS) {
-                    Label("Intention published", systemImage: "checkmark.circle")
+                    Label(AppLocalization.string(published ? "Intention published" : "Intention saved"),
+                          systemImage: "checkmark.circle")
                         .font(.subheadline.weight(.medium))
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -624,7 +626,7 @@ private struct TogetherHomeView: View {
                                         Task {
                                             if await store.setPaused(!intent.isPaused, intent: intent,
                                                 automaticMatching: automaticMatchingEnabled, using: session) {
-                                                if publishedIntentID == intent.id { publishedIntentID = nil }
+                                                publishedIntentID = nil
                                                 await refreshOpportunitiesAfterIntentChange()
                                             }
                                         }
@@ -632,7 +634,10 @@ private struct TogetherHomeView: View {
                                     onDelete: {
                                         Task {
                                             let changed = await store.end(intent, using: session)
-                                            if changed { await refreshOpportunitiesAfterIntentChange() }
+                                            if changed {
+                                                publishedIntentID = nil
+                                                await refreshOpportunitiesAfterIntentChange()
+                                            }
                                         }
                                     }, compact: true
                                 )
@@ -2299,10 +2304,10 @@ private struct WeeklyIntentEditorView: View {
         if completedPlanDraft != nil {
             return AppLocalization.string(useShortTitle ? "Publish intention (short)" : "Publish new intention")
         }
-        if automaticMatchingEnabled, intent?.isPaused != true {
-            if intent?.automaticMatching == true {
-                return AppLocalization.string(useShortTitle ? "Save" : "Save changes")
-            }
+        if intent != nil {
+            return AppLocalization.string(useShortTitle ? "Save" : "Save changes")
+        }
+        if automaticMatchingEnabled {
             return AppLocalization.string(useShortTitle ? "Publish intention (short)" : "Publish intention")
         }
         return AppLocalization.string(useShortTitle ? "Save" : "Save intention")

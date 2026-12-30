@@ -13,20 +13,22 @@ final class VisualQAScreenshotUITests: XCTestCase {
     }
 
     @MainActor
+    private func openIntentionHistory(in app: XCUIApplication) {
+        let me = tabButton(in: app, labels: ["我"])
+        XCTAssertTrue(me.waitForExistence(timeout: 5)); me.tap()
+        let entry = app.buttons["me-intention-history"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 8))
+        revealFlowElement(entry, in: app); entry.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["intention-history"].firstMatch.waitForExistence(timeout: 8))
+    }
+
+    @MainActor
     func testExpiredIntentionRepublishesWithNewTime() {
         let app = togetherApp(["--ui-testing-expired-intention", "--ui-testing-language=zh-Hans"])
         defer { app.terminate() }
-        func openHistory() {
-            let me = tabButton(in: app, labels: ["我"])
-            XCTAssertTrue(me.waitForExistence(timeout: 5)); me.tap()
-            let entry = app.buttons["me-intention-history"]
-            XCTAssertTrue(entry.waitForExistence(timeout: 8))
-            revealFlowElement(entry, in: app); entry.tap()
-            XCTAssertTrue(app.descendants(matching: .any)["intention-history"].firstMatch.waitForExistence(timeout: 8))
-        }
         let repeatButton = app.buttons["weekly-intent-repeat-ui-intent-expired"].firstMatch
         XCTAssertFalse(repeatButton.exists)
-        openHistory()
+        openIntentionHistory(in: app)
         let oldTime = app.descendants(matching: .any)["weekly-intent-time-ui-intent-expired-0"].firstMatch
         XCTAssertTrue(oldTime.waitForExistence(timeout: 5))
         let originalTime = oldTime.label
@@ -79,7 +81,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
         save.tap()
         XCTAssertTrue(app.buttons["weekly-intent-edit-ui-intent-created"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.tabBars.buttons["同行"].isSelected)
-        openHistory()
+        openIntentionHistory(in: app)
         XCTAssertTrue(repeatButton.waitForExistence(timeout: 5), "The original stays in history")
         XCTAssertTrue(oldTime.waitForExistence(timeout: 5))
         XCTAssertEqual(oldTime.label, originalTime)
@@ -89,16 +91,19 @@ final class VisualQAScreenshotUITests: XCTestCase {
     @MainActor
     func testRepeatedIntentionCanPublishWithUndecidedTime() {
         let app = togetherApp(["--ui-testing-expired-intention", "--ui-testing-language=zh-Hans"])
-        selectTogetherSection(1, in: app)
-        let history = app.buttons["weekly-intent-expired-history"].firstMatch
-        XCTAssertTrue(history.waitForExistence(timeout: 5))
-        history.tap()
-        app.buttons["weekly-intent-repeat-ui-intent-expired"].tap()
+        defer { app.terminate() }
+        openIntentionHistory(in: app)
+        let repeatButton = app.buttons["weekly-intent-repeat-ui-intent-expired"].firstMatch
+        XCTAssertTrue(repeatButton.waitForExistence(timeout: 5))
+        revealFlowElement(repeatButton, in: app)
+        repeatButton.tap()
         let choose = app.buttons["intent-timing-choose"].firstMatch
         XCTAssertTrue(choose.waitForExistence(timeout: 5))
+        revealFlowElement(choose, in: app)
         choose.tap()
         let clear = app.buttons["intent-time-clear"].firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 3))
+        revealFlowElement(clear, in: app)
         clear.tap()
         XCTAssertTrue(choose.waitForExistence(timeout: 3))
         XCTAssertTrue(choose.label.contains("待定"))
@@ -107,12 +112,15 @@ final class VisualQAScreenshotUITests: XCTestCase {
         app.buttons["intent-editor-save"].tap()
         let edit = app.buttons["weekly-intent-edit-ui-intent-created"].firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
-        XCTAssertTrue(history.exists)
+        XCTAssertTrue(app.tabBars.buttons["同行"].isSelected)
         edit.tap()
         XCTAssertTrue(choose.waitForExistence(timeout: 5))
         XCTAssertTrue(choose.label.contains("待定"), "Publishing must omit the cleared exact-time draft")
         XCTAssertFalse(app.datePickers.matching(NSPredicate(format: "identifier BEGINSWITH %@", "intent-time-start-")).firstMatch.exists)
-        app.terminate()
+        app.navigationBars.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(choose.waitForNonExistence(timeout: 5))
+        openIntentionHistory(in: app)
+        XCTAssertTrue(repeatButton.waitForExistence(timeout: 5), "The original stays in history")
     }
 
     @MainActor
@@ -134,41 +142,55 @@ final class VisualQAScreenshotUITests: XCTestCase {
     @MainActor
     func testTaskPagerSwipesAndRetainsTogetherPosition() {
         let app = togetherApp(["--ui-testing-opportunity-list", "--ui-testing-intent-card-states",
-            "--ui-testing-explore-intents", "--ui-testing-language=zh-Hans"])
+            "--ui-testing-explore-intents", "--ui-testing-language=zh-Hans"], findMore: false)
+        defer { app.terminate() }
         let recommendation = app.scrollViews["together-section-recommendations"].firstMatch
         let picker = app.descendants(matching: .any)["together-segmented-control"].firstMatch
+        let feedTab = app.buttons["together-tab-recommendations"]
+        let savedTab = app.buttons["together-tab-bookmarks"]
+        XCTAssertTrue(recommendation.waitForExistence(timeout: 5))
+        XCTAssertTrue(feedTab.isSelected)
         let pinnedY = picker.frame.minY
-        XCTAssertLessThan(app.buttons["together-tab-intentions"].frame.midX, app.buttons["together-tab-recommendations"].frame.midX)
-        XCTAssertLessThan(app.buttons["together-tab-recommendations"].frame.midX, app.buttons["together-tab-bookmarks"].frame.midX)
-        // Swiping from activity content navigates; it must not choose interest.
-        swipeTaskPage(recommendation, left: false)
-        let intentions = app.scrollViews["together-section-intentions"].firstMatch
-        XCTAssertTrue(intentions.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(picker.buttons.element(boundBy: 0).isSelected)
-        intentions.swipeUp(velocity: .slow)
-        let study = app.descendants(matching: .any)["weekly-intent-ui-intent-study"].firstMatch
-        XCTAssertTrue(study.waitForExistence(timeout: 3))
-        let savedY = study.frame.minY
+        XCTAssertEqual(picker.buttons.count, 2)
+        XCTAssertLessThan(feedTab.frame.midX, savedTab.frame.midX)
+        // A swipe on the horizontal rail changes cards, not the surrounding page.
+        let rail = app.scrollViews["together-intention-rail"].firstMatch
+        XCTAssertTrue(rail.waitForExistence(timeout: 5))
+        let study = app.buttons["weekly-intent-edit-ui-intent-study"]
+        XCTAssertFalse(study.isHittable)
+        swipeTaskPage(rail, left: true, y: 0.5)
+        XCTAssertTrue(study.isHittable)
+        XCTAssertTrue(feedTab.isSelected)
+        XCTAssertFalse(app.descendants(matching: .any)["intent-editor"].exists)
+        let savedX = study.frame.minX
+        selectTogetherSection(.bookmarks, in: app)
+        selectTogetherSection(.recommendations, in: app)
+        XCTAssertTrue(study.isHittable)
+        XCTAssertEqual(study.frame.minX, savedX, accuracy: 5)
+
+        // A swipe outside the rail changes pages and must not bookmark the recommendation.
+        let bookmark = recommendation.buttons["mutual-opportunity-bookmark-cmutualui0000000000000002"]
+        revealFlowElement(bookmark, in: app)
+        XCTAssertTrue(bookmark.isHittable)
+        let savedY = bookmark.frame.minY
+        let originalLabel = bookmark.label
         XCTAssertEqual(picker.frame.minY, pinnedY, accuracy: 2)
-        selectTogetherSection(0, in: app)
-        XCTAssertTrue(app.descendants(matching: .any)["mutual-opportunity-cmutualui0000000000000001"].waitForExistence(timeout: 5))
-        selectTogetherSection(1, in: app)
-        XCTAssertTrue(study.waitForExistence(timeout: 5))
-        XCTAssertEqual(study.frame.minY, savedY, accuracy: 5, "Each task retains its independent scroll offset")
-        selectTogetherSection(2, in: app)
-        let explore = app.scrollViews["together-section-bookmarks"].firstMatch
-        XCTAssertTrue(explore.waitForExistence(timeout: 5))
-        // The last page does not wrap around to Recommendations.
-        swipeTaskPage(explore, left: true)
-        XCTAssertTrue(picker.buttons.element(boundBy: 2).isSelected)
-        swipeTaskPage(explore, left: false)
-        XCTAssertTrue(app.buttons["together-tab-recommendations"].isSelected)
-        swipeTaskPage(recommendation, left: false)
-        XCTAssertTrue(intentions.waitForExistence(timeout: 5))
-        XCTAssertTrue(picker.buttons.element(boundBy: 0).isSelected)
-        XCTAssertEqual(study.frame.minY, savedY, accuracy: 5)
+        let y = (bookmark.frame.midY - recommendation.frame.minY) / recommendation.frame.height
+        swipeTaskPage(recommendation, left: true, y: y)
+        let saved = app.scrollViews["together-section-bookmarks"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(savedTab.isSelected)
+        swipeTaskPage(saved, left: true)
+        XCTAssertTrue(savedTab.isSelected, "The last page must not wrap")
+        swipeTaskPage(saved, left: false)
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 5))
+        XCTAssertTrue(feedTab.isSelected)
+        XCTAssertEqual(bookmark.frame.minY, savedY, accuracy: 5, "Each page retains its independent scroll offset")
+        swipeTaskPage(recommendation, left: false, y: y)
+        XCTAssertTrue(feedTab.isSelected, "The first page must not wrap")
+        XCTAssertEqual(bookmark.label, originalLabel)
+        XCTAssertEqual(bookmark.frame.minY, savedY, accuracy: 5)
         saveScreenshot(app: app, name: "pager-together-restored-zh")
-        app.terminate()
     }
 
     @MainActor
@@ -199,7 +221,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
             revealFlowElement(heart, in: app)
             let unsavedLabel = heart.label
             heart.tap()
-            selectTogetherSection(2, in: app)
+            selectTogetherSection(.bookmarks, in: app)
             if language == "zh-Hans" { XCTAssertEqual(app.buttons["together-tab-bookmarks"].label, "我的收藏") }
             XCTAssertTrue(heart.waitForExistence(timeout: 5))
             XCTAssertFalse(app.buttons["explore-bookmark-ui-explore-0"].exists)
@@ -217,7 +239,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
             heart.tap()
             XCTAssertTrue(heart.waitForNonExistence(timeout: 5))
             XCTAssertTrue(app.buttons["together-saved-empty-recommendations"].waitForExistence(timeout: 5))
-            selectTogetherSection(0, in: app)
+            selectTogetherSection(.recommendations, in: app)
             revealFlowElement(heart, in: app)
             XCTAssertEqual(heart.label, unsavedLabel)
             app.terminate()
@@ -303,24 +325,38 @@ final class VisualQAScreenshotUITests: XCTestCase {
     func testTaskPagerAccessibleSelectorsAndReducedMotion() {
         let app = togetherApp(["--ui-testing-intent-card-states", "--ui-testing-explore-intents",
             "--ui-testing-dynamic-type-accessibility", "--ui-testing-reduce-motion",
-            "--ui-testing-language=de", "--ui-testing-appearance=dark"])
-        for (index, raw) in ["recommendations", "intentions", "explore"].enumerated() {
-            let button = app.buttons["together-tab-\(raw)"].firstMatch
-            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            "--ui-testing-language=de", "--ui-testing-appearance=dark"], findMore: false)
+        let menu = app.buttons["together-section-menu"]
+        for (section, title) in [(TogetherPage.bookmarks, "Gespeicherte Vorhaben"), (.recommendations, "Für dich")] {
+            XCTAssertTrue(menu.waitForExistence(timeout: 5))
+            XCTAssertTrue(menu.isHittable)
+            XCTAssertGreaterThanOrEqual(menu.frame.height.nextUp, 44)
+            menu.tap()
+            let sheet = app.descendants(matching: .any)["together-section-picker"].firstMatch
+            XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+            let button = sheet.buttons["together-tab-\(section.rawValue)"]
             XCTAssertTrue(button.isHittable)
-            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
-            selectTogetherSection(index, in: app)
-            XCTAssertTrue(button.isSelected)
+            XCTAssertGreaterThanOrEqual(button.frame.height.nextUp, 44)
+            XCTAssertEqual(button.label, title)
+            button.tap()
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(menu.value as? String, title)
+            XCTAssertTrue(app.scrollViews["together-section-\(section.rawValue)"].waitForExistence(timeout: 5))
         }
         tabButton(in: app, labels: ["Pläne"]).tap()
-        for (index, raw) in ["waitingResponse", "upcoming", "ended"].enumerated() {
+        for (index, raw) in ["waitingResponse", "upcoming"].enumerated() {
             selectPlanSection(index, in: app)
             let button = app.buttons["plans-tab-\(raw)"].firstMatch
             XCTAssertTrue(button.isHittable)
             XCTAssertTrue(button.isSelected)
-            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(button.frame.height.nextUp, 44)
         }
         saveScreenshot(app: app, name: "pager-plans-accessibility-de-dark")
+        let history = app.buttons["plans-history"].firstMatch
+        XCTAssertTrue(history.isHittable)
+        XCTAssertGreaterThanOrEqual(history.frame.height.nextUp, 44)
+        history.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["plans-history-root"].firstMatch.waitForExistence(timeout: 5))
         app.terminate()
     }
 
@@ -441,7 +477,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
                 "--ui-testing-language=zh-Hans"]
             if published { app.launchArguments.append("--ui-testing-discovery-published") }
             app.launch()
-            selectTogetherSection(0, in: app)
+            selectTogetherSection(.recommendations, in: app)
             let action = app.buttons["together-discovery-empty-action"]
             XCTAssertTrue(action.waitForExistence(timeout: 8))
             XCTAssertEqual(action.label, "查看我的意愿")
@@ -474,25 +510,22 @@ final class VisualQAScreenshotUITests: XCTestCase {
                 "--ui-testing-automatic-matching",
                 "--ui-testing-together-matching",
                 "--ui-testing-ephemeral-credentials", "--ui-testing-local-api",
+                "--ui-testing-drafts=\(UUID().uuidString)",
                 "--ui-testing-language=\(language)", "--ui-testing-appearance=\(appearance)",
             ]
             if large { app.launchArguments.append("--ui-testing-dynamic-type-accessibility") }
             app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
             app.launch()
-            selectTogetherSection(1, in: app)
             let add = addIntentionButton(in: app)
             XCTAssertTrue(app.descendants(matching: .any)["together-home"].waitForExistence(timeout: 8))
+            XCTAssertTrue(app.scrollViews["together-section-recommendations"].waitForExistence(timeout: 5))
             XCTAssertFalse(app.buttons["together-start-matching"].exists)
             XCTAssertFalse(app.buttons["together-restart-matching"].exists)
             XCTAssertFalse(app.descendants(matching: .any)["together-matching-section-title"].exists)
             saveScreenshot(app: app, name: "flexible-opportunity-\(language)-\(appearance)")
-            if large {
-                for _ in 0..<8 where !add.exists || !add.isHittable {
-                    app.scrollViews["together-section-intentions"].swipeUp(velocity: .slow)
-                }
-            }
+            XCTAssertTrue(add.waitForExistence(timeout: 5))
             if !add.isHittable { revealFlowElement(add, in: app) }
-            XCTAssertTrue(add.exists)
+            XCTAssertTrue(add.isHittable)
             add.tap()
             XCTAssertTrue(app.descendants(matching: .any)["intent-editor"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["intent-editor-save"].isEnabled)
@@ -540,7 +573,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
             XCTAssertFalse(startPicker.exists)
             saveScreenshot(app: app, name: "time-summary-exact-\(language)-\(appearance)")
 
-            // All selected slots are visible in the form; published cards expand in place.
+            // All selected slots are visible in the form and announced on the compact card.
             let selectedTimes = app.descendants(matching: .any).matching(
                 NSPredicate(format: "identifier BEGINSWITH %@", "intent-selected-time-"))
             XCTAssertEqual(selectedTimes.count, 1)
@@ -568,29 +601,30 @@ final class VisualQAScreenshotUITests: XCTestCase {
             saveScreenshot(app: app, name: "time-overview-three-\(language)-\(appearance)")
             app.buttons["intent-editor-save"].tap()
             XCTAssertTrue(app.descendants(matching: .any)["intent-editor"].waitForNonExistence(timeout: 5))
-            let expand = app.buttons["weekly-intent-times-toggle-ui-intent-created"]
-            revealFlowElement(expand, in: app)
-            XCTAssertTrue(expand.isHittable)
-            let thirdTime = app.descendants(matching: .any)["weekly-intent-time-ui-intent-created-2"].firstMatch
-            XCTAssertFalse(thirdTime.exists)
-            saveScreenshot(app: app, name: "time-card-collapsed-\(language)-\(appearance)")
-            expand.tap()
-            XCTAssertTrue(thirdTime.waitForExistence(timeout: 3))
-            XCTAssertFalse(choose.exists, "Expanding times must not open the editor")
-            revealFlowElement(expand, in: app)
-            saveScreenshot(app: app, name: "time-card-expanded-\(language)-\(appearance)")
-            expand.tap()
-            XCTAssertFalse(thirdTime.exists)
+            let summary = app.staticTexts["weekly-intent-compact-time-ui-intent-created"].firstMatch
+            XCTAssertTrue(summary.waitForExistence(timeout: 5))
+            revealFlowElement(summary, in: app)
+            XCTAssertTrue(summary.isHittable)
+            let announced = summary.label.components(separatedBy: "; ")
+            XCTAssertEqual(announced.count, 3)
+            XCTAssertEqual(Set(announced).count, 3)
+            XCTAssertFalse(app.buttons["weekly-intent-times-toggle-ui-intent-created"].exists)
+            saveScreenshot(app: app, name: "time-card-compact-\(language)-\(appearance)")
             let publishedEdit = app.buttons["weekly-intent-edit-ui-intent-created"]
             revealFlowElement(publishedEdit, in: app, towardTop: true)
             publishedEdit.tap()
             XCTAssertTrue(app.descendants(matching: .any)["intent-editor"].waitForExistence(timeout: 5))
             revealFlowElement(choose, in: app)
             XCTAssertEqual(selectedTimes.allElementsBoundByIndex.map(\.label), savedTimeLabels)
+            saveScreenshot(app: app, name: "time-overview-reopened-\(language)-\(appearance)")
             choose.tap()
             if !large { XCTAssertEqual(starts.count, 3) }
             for _ in 0..<2 {
-                let removeID = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "intent-time-remove-")).allElementsBoundByIndex.last!.identifier
+                guard let removeID = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "intent-time-remove-")).allElementsBoundByIndex.last?.identifier else {
+                    XCTFail("The saved extra time slot must be removable")
+                    app.terminate()
+                    return
+                }
                 let remove = app.buttons[removeID]
                 revealFlowElement(remove, in: app)
                 remove.tap()
@@ -615,12 +649,9 @@ final class VisualQAScreenshotUITests: XCTestCase {
             app.buttons["intent-editor-save"].tap()
             XCTAssertTrue(app.descendants(matching: .any)["intent-editor"].waitForNonExistence(timeout: 5))
             let edit = app.buttons["weekly-intent-edit-ui-intent-created"]
-            if large {
-                for _ in 0..<8 where !edit.exists || !edit.isHittable {
-                    app.scrollViews["together-section-intentions"].swipeUp(velocity: .slow)
-                }
-            }
-            revealFlowElement(edit, in: app)
+            XCTAssertTrue(summary.waitForExistence(timeout: 5))
+            XCTAssertEqual(summary.label, announced.first)
+            revealFlowElement(edit, in: app, towardTop: true)
             edit.tap()
             revealFlowElement(choose, in: app)
             XCTAssertEqual(choose.label, exactSummary, "Publishing and reopening retains the summary")
@@ -824,10 +855,10 @@ final class VisualQAScreenshotUITests: XCTestCase {
         XCTAssertEqual(viewChat.label, "查看聊天")
         XCTAssertFalse(message.exists)
         saveScreenshot(app: app, name: "opportunity-view-chat-zh")
-        selectTogetherSection(0, in: app)
+        selectTogetherSection(.recommendations, in: app)
         XCTAssertFalse(app.descendants(matching: .any)["mutual-opportunity-\(id)"].exists)
         XCTAssertTrue(app.buttons["mutual-opportunity-message-cmutualui0000000000000002"].exists)
-        selectTogetherSection(2, in: app)
+        selectTogetherSection(.bookmarks, in: app)
         XCTAssertTrue(viewChat.waitForExistence(timeout: 5))
         viewChat.tap()
         XCTAssertTrue(app.staticTexts["intention-chat-first-message"].waitForExistence(timeout: 5))
@@ -863,7 +894,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
             let greet = app.buttons["mutual-opportunity-message-\(id)"]; revealFlowElement(greet, in: app)
             XCTAssertTrue(greet.isHittable); XCTAssertGreaterThanOrEqual(greet.frame.height, 44)
             let save = app.buttons["mutual-opportunity-bookmark-\(id)"]; revealFlowElement(save, in: app); save.tap()
-            selectTogetherSection(2, in: app); XCTAssertTrue(save.waitForExistence(timeout: 5))
+            selectTogetherSection(.bookmarks, in: app); XCTAssertTrue(save.waitForExistence(timeout: 5))
             XCTAssertFalse(toggle.exists); app.terminate()
         }
         let shared = togetherApp(["--ui-testing-language=zh-Hans", "--ui-testing-explore-intents"])
@@ -881,14 +912,14 @@ final class VisualQAScreenshotUITests: XCTestCase {
     @MainActor
     func testEmptySavedRecommendationsRoundTrip() {
         let app = togetherApp(["--ui-testing-language=zh-Hans"])
-        selectTogetherSection(2, in: app)
+        selectTogetherSection(.bookmarks, in: app)
         let action = app.buttons["together-saved-empty-recommendations"]
         XCTAssertTrue(action.waitForExistence(timeout: 5)); XCTAssertTrue(action.isHittable)
         saveScreenshot(app: app, name: "saved-empty-action-zh"); action.tap()
         let save = app.buttons["mutual-opportunity-bookmark-cmutualui0000000000000001"]
         revealFlowElement(save, in: app); save.tap()
         XCTAssertTrue(save.staticTexts["已收藏"].exists)
-        selectTogetherSection(2, in: app)
+        selectTogetherSection(.bookmarks, in: app)
         XCTAssertFalse(action.exists); XCTAssertTrue(save.waitForExistence(timeout: 5))
         revealFlowElement(save, in: app); save.tap()
         XCTAssertTrue(action.waitForExistence(timeout: 5)); action.tap()
@@ -1087,7 +1118,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
         // A real refresh moves only the saved card out of recommendations.
         XCTAssertTrue(bookmark.waitForNonExistence(timeout: 5))
         XCTAssertTrue(feed.buttons[second].exists)
-        selectTogetherSection(2, in: app)
+        selectTogetherSection(.bookmarks, in: app)
         let saved = app.scrollViews["together-section-bookmarks"]
         XCTAssertTrue(saved.buttons[first].waitForExistence(timeout: 5))
         XCTAssertEqual(saved.buttons[first].label, "取消收藏")
@@ -1200,6 +1231,9 @@ final class VisualQAScreenshotUITests: XCTestCase {
             "--ui-testing-automatic-matching", "--ui-testing-together-matching",
             "--ui-testing-flexible-timing", "--ui-testing-discovery-matching",
             "--ui-testing-ephemeral-credentials", "--ui-testing-local-api"] + extra
+        if !extra.contains(where: { $0.hasPrefix("--ui-testing-drafts=") }) {
+            app.launchArguments.append("--ui-testing-drafts=\(UUID().uuidString)")
+        }
         app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
         if extra.contains("--ui-testing-chats") {
@@ -1219,9 +1253,13 @@ final class VisualQAScreenshotUITests: XCTestCase {
         return app
     }
 
+    private enum TogetherPage: String {
+        case recommendations, bookmarks
+    }
+
     @MainActor
-    private func selectTogetherSection(_ index: Int, in app: XCUIApplication) {
-        let raw = ["recommendations", "intentions", "bookmarks"][index]
+    private func selectTogetherSection(_ page: TogetherPage, in app: XCUIApplication) {
+        let raw = page.rawValue
         let button = app.buttons["together-tab-\(raw)"].firstMatch
         if button.waitForExistence(timeout: 2) { button.tap() }
         else {
@@ -1230,7 +1268,9 @@ final class VisualQAScreenshotUITests: XCTestCase {
             menu.tap()
             XCTAssertTrue(button.waitForExistence(timeout: 5), app.debugDescription)
             button.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["together-section-picker"].firstMatch.waitForNonExistence(timeout: 5))
         }
+        XCTAssertTrue(app.scrollViews["together-section-\(raw)"].firstMatch.waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -1243,15 +1283,23 @@ final class VisualQAScreenshotUITests: XCTestCase {
         for appearance in ["light", "dark"] {
             let app = togetherApp(["--ui-testing-intent-card-states", "--ui-testing-explore-intents",
                 "--ui-testing-language=zh-Hans", "--ui-testing-appearance=\(appearance)"])
-            for (index, (section, cardID, headerID)) in cards.enumerated() {
-                selectTogetherSection(index == 2 ? 0 : index, in: app)
+            for (section, cardID, headerID) in cards {
                 let card = app.descendants(matching: .any)[cardID].firstMatch
                 let header = app.descendants(matching: .any)[headerID].firstMatch
-                revealFlowElement(header, in: app)
+                revealFlowElement(header, in: app, towardTop: section != "explore")
                 XCTAssertTrue(header.waitForExistence(timeout: 5))
-                XCTAssertEqual(header.frame.minX, card.frame.minX, accuracy: 1)
-                XCTAssertEqual(header.frame.minY, card.frame.minY, accuracy: 1)
-                XCTAssertEqual(header.frame.width, card.frame.width, accuracy: 1)
+                if section == "intentions" {
+                    // A compact tile reserves space next to its header for its own actions.
+                    let menu = app.buttons["weekly-intent-menu-ui-intent-coffee"]
+                    XCTAssertTrue(menu.isHittable)
+                    XCTAssertTrue(card.frame.insetBy(dx: -1, dy: -1).contains(header.frame))
+                    XCTAssertLessThanOrEqual(header.frame.maxX, menu.frame.minX + 1)
+                    XCTAssertEqual(header.frame.minY, menu.frame.minY, accuracy: 1)
+                } else {
+                    XCTAssertEqual(header.frame.minX, card.frame.minX, accuracy: 1)
+                    XCTAssertEqual(header.frame.minY, card.frame.minY, accuracy: 1)
+                    XCTAssertEqual(header.frame.width, card.frame.width, accuracy: 1)
+                }
                 XCTAssertLessThan(header.frame.height, card.frame.height / 2, "Category color belongs to the top row, not the entire card")
                 saveScreenshot(app: app, name: "category-header-\(section)-\(appearance)")
             }
@@ -1365,13 +1413,13 @@ final class VisualQAScreenshotUITests: XCTestCase {
         let next = app.buttons["explore-bookmark-ui-explore-1"]
         revealFlowElement(next, in: app)
         XCTAssertTrue(next.isHittable)
-        selectTogetherSection(2, in: app)
+        selectTogetherSection(.bookmarks, in: app)
         XCTAssertTrue(heart.waitForExistence(timeout: 5))
         XCTAssertEqual(heart.label, "Remove bookmark")
         saveScreenshot(app: app, name: "interest-saved-manual-entry-en")
         heart.tap()
         XCTAssertTrue(heart.waitForNonExistence(timeout: 5))
-        selectTogetherSection(0, in: app)
+        selectTogetherSection(.recommendations, in: app)
         revealFlowElement(heart, in: app)
         XCTAssertEqual(heart.label, "Bookmark intention")
         app.terminate()
@@ -1411,7 +1459,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
         XCTAssertTrue(replacement.waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "explore-message-ui-explore-")).count, 5)
         saveScreenshot(app: app, name: "recommendations-after-greeting-zh")
-        selectTogetherSection(2, in: app)
+        selectTogetherSection(.bookmarks, in: app)
         XCTAssertTrue(app.staticTexts["还没有收藏"].waitForExistence(timeout: 5))
         tabButton(in: app, labels: ["消息"]).tap()
         app.buttons["inbox-message-requests"].tap()
@@ -1432,16 +1480,21 @@ final class VisualQAScreenshotUITests: XCTestCase {
             "--ui-testing-discover", "--ui-testing-weekly-intent",
             "--ui-testing-mutual-opportunity", "--ui-testing-together-matching",
             "--ui-testing-ephemeral-credentials", "--ui-testing-local-api",
+            "--ui-testing-drafts=\(UUID().uuidString)",
             "--ui-testing-language=en", "--ui-testing-appearance=light",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
         ]
         // A preview mutation must succeed locally without a backend or saved login.
         app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
-        selectTogetherSection(1, in: app)
+        let list = app.scrollViews["together-section-recommendations"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 8))
 
         for (index, goal) in ["Review calculus", "Prepare physics exam"].enumerated() {
-            addIntentionButton(in: app).tap()
+            let add = addIntentionButton(in: app)
+            XCTAssertTrue(add.waitForExistence(timeout: 5))
+            revealFlowElement(add, in: app, towardTop: true)
+            add.tap()
             XCTAssertFalse(app.buttons["intent-editor-next"].exists)
             XCTAssertFalse(app.buttons["intent-editor-back"].exists)
             XCTAssertTrue(app.buttons["intent-editor-save"].isEnabled)
@@ -1456,7 +1509,8 @@ final class VisualQAScreenshotUITests: XCTestCase {
             let suffix = index == 0 ? "" : "-2"
             let edit = app.buttons["weekly-intent-edit-ui-intent-created\(suffix)"]
             XCTAssertTrue(edit.waitForExistence(timeout: 5), "Saving must add the new study intention to the list")
-            let list = app.scrollViews["together-section-intentions"]
+            XCTAssertTrue(app.staticTexts["Intention saved"].waitForExistence(timeout: 3))
+            XCTAssertFalse(app.staticTexts["Intention published"].exists)
             list.swipeDown()
             XCTAssertTrue(edit.waitForExistence(timeout: 5), "Refreshing must not reset the preview to its empty seed")
             edit.tap()
@@ -1465,6 +1519,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
             XCTAssertEqual(input.value as? String, goal)
             app.buttons["intent-editor-save"].tap()
             XCTAssertTrue(app.descendants(matching: .any)["intent-editor"].waitForNonExistence(timeout: 5))
+            XCTAssertFalse(app.descendants(matching: .any)["together-publication-success"].firstMatch.exists)
         }
 
         for id in ["ui-intent-created", "ui-intent-created-2"] {
@@ -1481,8 +1536,9 @@ final class VisualQAScreenshotUITests: XCTestCase {
         for topic in ["Coffee", "Study", "Sports", "Explore", "Food", "Events"] {
             let app = togetherApp(["--ui-testing-language=en", "--ui-testing-appearance=light",
                 "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"])
-            selectTogetherSection(1, in: app)
-            addIntentionButton(in: app).tap()
+            let add = app.scrollViews["together-section-recommendations"].buttons["together-add-first-intent"]
+            XCTAssertTrue(add.waitForExistence(timeout: 5))
+            add.tap()
             selectIntentionTopic(topic, in: app)
             let input = app.descendants(matching: .any)["intent-editor-activity"].firstMatch
             let save = app.buttons["intent-editor-save"]
@@ -1496,9 +1552,9 @@ final class VisualQAScreenshotUITests: XCTestCase {
             save.tap()
             XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
             XCTAssertTrue(edit.waitForExistence(timeout: 5))
-            app.scrollViews["together-section-intentions"].swipeDown()
+            app.scrollViews["together-section-recommendations"].swipeDown()
             edit.tap()
-            XCTAssertTrue(app.descendants(matching: .any)["intent-editor-topic"].firstMatch.buttons[topic].isSelected)
+            XCTAssertTrue(app.buttons["intent-topic-\(topic.lowercased())"].isSelected)
             XCTAssertEqual(input.value as? String, "")
             if ["Coffee", "Study", "Sports"].contains(topic) {
                 input.tap()
@@ -1682,9 +1738,11 @@ final class VisualQAScreenshotUITests: XCTestCase {
     func testIntentionExplainsTextLimitsAndPreservesInputWhileScrolling() {
         let app = togetherApp(["--ui-testing-intent-card-states", "--ui-testing-language=en",
             "--ui-testing-appearance=light", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"])
-        selectTogetherSection(1, in: app)
+        defer { app.terminate() }
+        XCTAssertTrue(app.scrollViews["together-section-recommendations"].waitForExistence(timeout: 5))
         let add = addIntentionButton(in: app)
         XCTAssertTrue(add.waitForExistence(timeout: 3))
+        revealFlowElement(add, in: app)
         add.tap()
         let save = app.buttons["intent-editor-save"]
         let activity = app.descendants(matching: .any)["intent-editor-activity"].firstMatch
@@ -1741,37 +1799,47 @@ final class VisualQAScreenshotUITests: XCTestCase {
     @MainActor
     func testIntentionsSaveOnceWithoutSeparateFindingConfirmation() {
         let app = togetherApp(["--ui-testing-intent-card-states", "--ui-testing-explore-intents",
-            "--ui-testing-language=en", "--ui-testing-appearance=light"])
-        selectTogetherSection(1, in: app)
+            "--ui-testing-language=en", "--ui-testing-appearance=light",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"], findMore: false)
+        let rail = app.scrollViews["together-intention-rail"].firstMatch
+        XCTAssertTrue(rail.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["weekly-intent-edit-ui-intent-coffee"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["weekly-intent-status-ui-intent-coffee"].label, "Finding company")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "weekly-intent-publish-")).firstMatch.exists)
         XCTAssertFalse(app.buttons["Review and start"].exists)
         let legacyStatus = app.staticTexts["weekly-intent-status-ui-intent-study"].firstMatch
-        revealFlowElement(legacyStatus, in: app)
+        swipeTaskPage(rail, left: true, y: 0.5)
+        XCTAssertTrue(legacyStatus.isHittable)
         XCTAssertEqual(legacyStatus.label, "Not finding yet", "Do not silently publish an old saved intention")
         saveScreenshot(app: app, name: "intentions-no-extra-confirmation")
         let edit = app.buttons["weekly-intent-edit-ui-intent-study"]
-        revealFlowElement(edit, in: app)
+        XCTAssertTrue(edit.isHittable)
         edit.tap()
         let save = app.buttons["intent-editor-save"]
         XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertEqual(save.label, "Save changes")
         save.tap()
         XCTAssertTrue(app.descendants(matching: .any)["intent-editor"].waitForNonExistence(timeout: 5))
-        revealFlowElement(legacyStatus, in: app)
-        XCTAssertEqual(legacyStatus.label, "Finding company", "The single save must already enable finding")
+        XCTAssertTrue(legacyStatus.waitForExistence(timeout: 5))
+        XCTAssertEqual(legacyStatus.label, "Not finding yet", "Editing existing details must not opt in to matching")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "weekly-intent-publish-")).firstMatch.exists)
         let pausedEdit = app.buttons["weekly-intent-edit-ui-intent-sports"]
         revealFlowElement(pausedEdit, in: app)
         pausedEdit.tap()
-        XCTAssertTrue(app.buttons["intent-editor-save"].waitForExistence(timeout: 5))
-        app.buttons["intent-editor-save"].tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertEqual(save.label, "Save changes")
+        save.tap()
         XCTAssertTrue(app.descendants(matching: .any)["intent-editor"].waitForNonExistence(timeout: 5))
         let pausedStatus = app.staticTexts["weekly-intent-status-ui-intent-sports"].firstMatch
         revealFlowElement(pausedStatus, in: app)
         XCTAssertEqual(pausedStatus.label, "Paused", "Saving edits must not undo a deliberate pause")
-        XCTAssertFalse(app.buttons["weekly-intent-pause-ui-intent-sports"].exists)
-        XCTAssertTrue(app.buttons["weekly-intent-delete-ui-intent-sports"].exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Active until")).firstMatch.exists)
+        app.buttons["weekly-intent-menu-ui-intent-sports"].tap()
+        let resume = app.buttons["weekly-intent-toggle-pause-ui-intent-sports"].firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        XCTAssertEqual(resume.label, "Resume intention")
+        XCTAssertFalse(app.buttons["weekly-intent-share-ui-intent-sports"].exists)
+        XCTAssertTrue(app.buttons["weekly-intent-delete-ui-intent-sports"].exists)
         app.terminate()
     }
 
@@ -1779,18 +1847,18 @@ final class VisualQAScreenshotUITests: XCTestCase {
     func testTogetherCreatesPublicIntentionFromSectionHeading() {
         let app = togetherApp(["--ui-testing-intent-card-states", "--ui-testing-explore-intents",
             "--ui-testing-language=zh-Hans", "--ui-testing-appearance=light",
-            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"])
-        let add = addIntentionButton(in: app)
-        selectTogetherSection(0, in: app)
-        XCTAssertFalse(add.exists, "Recommendations have no intention-creation action")
-        selectTogetherSection(2, in: app)
-        XCTAssertFalse(add.exists, "Saved intentions have no creation action")
-        selectTogetherSection(1, in: app)
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"], findMore: false)
+        let feed = app.scrollViews["together-section-recommendations"]
+        let add = feed.buttons["together-add-intent"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        selectTogetherSection(.bookmarks, in: app)
+        let hiddenAdd = addIntentionButton(in: app)
+        XCTAssertFalse(hiddenAdd.exists && hiddenAdd.isHittable, "Saved intentions have no creation action")
+        selectTogetherSection(.recommendations, in: app)
         XCTAssertTrue(add.waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons.matching(identifier: "together-add-intent").count, 1)
         XCTAssertEqual(add.label, "添加意愿")
         XCTAssertFalse(app.navigationBars.buttons["together-add-intent"].exists)
-        XCTAssertTrue(app.scrollViews["together-section-intentions"].buttons["together-add-intent"].exists)
         let heading = app.staticTexts["together-intentions-heading"]
         XCTAssertGreaterThan(add.frame.minX, heading.frame.maxX)
         XCTAssertEqual(add.frame.midY, heading.frame.midY, accuracy: 2)
@@ -1799,17 +1867,25 @@ final class VisualQAScreenshotUITests: XCTestCase {
         saveScreenshot(app: app, name: "together-add-heading-zh")
         add.tap()
         selectIntentionTopic("咖啡", in: app)
-        XCTAssertTrue(app.textFields["intent-editor-activity"].waitForExistence(timeout: 5))
-        app.textFields["intent-editor-activity"].tap()
-        app.textFields["intent-editor-activity"].typeText("Coffee after class")
+        let activity = app.descendants(matching: .any)["intent-editor-activity"].firstMatch
+        XCTAssertTrue(activity.waitForExistence(timeout: 5))
+        activity.tap()
+        activity.typeText("Coffee after class")
         XCTAssertTrue(app.buttons["intent-editor-save"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.switches["intent-explore-visible"].exists, "The form no longer exposes a visibility option")
+        let visibility = app.switches["intent-editor-visibility"].firstMatch
+        revealFlowElement(visibility, in: app)
+        XCTAssertEqual(visibility.value as? String, "0", "School-wide visibility must start off")
+        // SwiftUI exposes the whole form row as a switch. Touch the thumb.
+        visibility.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertEqual(visibility.value as? String, "1")
         app.buttons["intent-editor-save"].tap()
         let created = app.descendants(matching: .any)["weekly-intent-ui-intent-created"].firstMatch
         XCTAssertTrue(created.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["意愿已发布"].waitForExistence(timeout: 3))
         XCTAssertGreaterThan(created.frame.minY, app.descendants(matching: .any)["together-segmented-control"].firstMatch.frame.maxY)
         XCTAssertLessThan(created.frame.minY, app.frame.height * 0.55, "A new intention is intentionally revealed at the top")
-        revealFlowElement(created, in: app)
+        let edit = feed.buttons["weekly-intent-edit-ui-intent-created"]
+        XCTAssertTrue(edit.isHittable, "Publishing must bring the new card into view without a rail swipe")
         let exploreViewport = app.descendants(matching: .any)["explore-intents-list"].firstMatch
         XCTAssertFalse(exploreViewport.exists && exploreViewport.frame.intersects(app.frame), "Explore must not be presented over My intentions")
         let status = app.staticTexts["weekly-intent-status-ui-intent-created"].firstMatch
@@ -1818,6 +1894,11 @@ final class VisualQAScreenshotUITests: XCTestCase {
         XCTAssertFalse(app.buttons["weekly-intent-publish-ui-intent-created"].exists)
         XCTAssertFalse(app.buttons["together-start-matching"].exists)
         saveScreenshot(app: app, name: "together-created-intention-zh")
+        edit.tap()
+        XCTAssertTrue(activity.waitForExistence(timeout: 5))
+        XCTAssertEqual(activity.value as? String, "Coffee after class")
+        revealFlowElement(visibility, in: app)
+        XCTAssertEqual(visibility.value as? String, "1", "Editing must show the saved visibility choice")
         app.terminate()
     }
 
@@ -1826,26 +1907,34 @@ final class VisualQAScreenshotUITests: XCTestCase {
         let app = togetherApp(["--ui-testing-mutual-opportunity-empty", "--ui-testing-explore-empty",
             "--ui-testing-language=zh-Hans"])
         XCTAssertTrue(app.descendants(matching: .any)["together-set-intent"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.descendants(matching: .any)["together-opportunities-empty"].exists)
+        let empty = app.descendants(matching: .any)["together-opportunities-empty"].firstMatch
+        XCTAssertTrue(empty.waitForExistence(timeout: 5))
         let add = app.buttons["together-add-first-intent"]
         XCTAssertFalse(app.buttons["together-add-intent"].exists, "The empty state has only one creation entry")
         XCTAssertFalse(app.navigationBars.buttons["together-add-intent"].exists)
         XCTAssertEqual(app.buttons.matching(identifier: "together-add-first-intent").count, 1)
-        XCTAssertEqual(add.label, "添加第一个意愿")
+        XCTAssertEqual(add.label, "添加意愿")
+        XCTAssertLessThan(add.frame.maxY, empty.frame.minY)
         XCTAssertTrue(add.isHittable)
         saveScreenshot(app: app, name: "together-add-empty-zh")
         add.tap()
         XCTAssertTrue(app.descendants(matching: .any)["intent-editor"].waitForExistence(timeout: 5))
         app.buttons["取消"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["intent-editor"].waitForNonExistence(timeout: 5))
-        selectTogetherSection(2, in: app)
+        selectTogetherSection(.bookmarks, in: app)
         XCTAssertFalse(add.exists)
         XCTAssertTrue(app.staticTexts["还没有收藏"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["together-set-intent"].exists)
-        selectTogetherSection(0, in: app)
-        XCTAssertFalse(add.exists)
-        selectTogetherSection(1, in: app)
+        selectTogetherSection(.recommendations, in: app)
         XCTAssertTrue(app.descendants(matching: .any)["together-set-intent"].waitForExistence(timeout: 5))
+        XCTAssertTrue(add.isHittable)
+        let more = app.buttons["together-find-more"]
+        revealFlowElement(more, in: app)
+        more.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["explore-intents-empty"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(empty.exists, "Only the completed search's empty state should be shown")
+        revealFlowElement(add, in: app, towardTop: true)
+        XCTAssertTrue(add.isHittable, "An empty search must not hide the first-intention action")
         saveScreenshot(app: app, name: "together-tabs-first-use-zh")
         app.terminate()
     }
@@ -1854,9 +1943,9 @@ final class VisualQAScreenshotUITests: XCTestCase {
     func testTogetherExploreUnavailableKeepsNavigation() {
         let app = togetherApp(["--ui-testing-discovery-published", "--ui-testing-language=en"])
         XCTAssertFalse(app.descendants(matching: .any)["explore-intents-list"].exists)
-        selectTogetherSection(2, in: app)
+        selectTogetherSection(.bookmarks, in: app)
         XCTAssertTrue(app.staticTexts["No saved intentions"].waitForExistence(timeout: 5))
-        selectTogetherSection(1, in: app)
+        selectTogetherSection(.recommendations, in: app)
         XCTAssertTrue(app.descendants(matching: .any)["weekly-intent-ui-published-intent"].waitForExistence(timeout: 5))
         app.terminate()
     }
@@ -1869,9 +1958,14 @@ final class VisualQAScreenshotUITests: XCTestCase {
                 "--ui-testing-language=\(language)", "--ui-testing-appearance=dark"]
             if language == "de" { args.append("--ui-testing-dynamic-type-accessibility") }
             let app = togetherApp(args, findMore: false)
-            selectTogetherSection(1, in: app)
-            let add = addIntentionButton(in: app)
+            let feed = app.scrollViews["together-section-recommendations"].firstMatch
+            XCTAssertTrue(feed.waitForExistence(timeout: 5))
+            let heading = feed.staticTexts["together-intentions-heading"].firstMatch
+            XCTAssertTrue(heading.waitForExistence(timeout: 5))
+            XCTAssertEqual(heading.label, language == "de" ? "Vorhaben" : "My intentions")
+            let add = feed.buttons["together-add-intent"].firstMatch
             XCTAssertTrue(add.waitForExistence(timeout: 5))
+            XCTAssertEqual(add.label, language == "de" ? "Vorhaben hinzufügen" : "Add an intention")
             revealFlowElement(add, in: app)
             XCTAssertTrue(add.isHittable)
             XCTAssertFalse(app.navigationBars.buttons["together-add-intent"].exists)
@@ -1889,11 +1983,16 @@ final class VisualQAScreenshotUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(edit.frame.height, 44)
             XCTAssertLessThanOrEqual(edit.frame.maxX, app.frame.maxX)
             saveScreenshot(app: app, name: "together-tabs-intentions-\(language)-dark")
-            selectTogetherSection(0, in: app)
-            XCTAssertFalse(add.exists, "The add action belongs only to My intentions")
-            selectTogetherSection(2, in: app)
-            XCTAssertFalse(add.exists)
+            selectTogetherSection(.bookmarks, in: app)
+            let bookmarks = app.scrollViews["together-section-bookmarks"].firstMatch
+            XCTAssertTrue(bookmarks.waitForExistence(timeout: 5))
+            XCTAssertFalse(bookmarks.buttons["together-add-intent"].exists)
+            XCTAssertFalse(add.exists && add.isHittable)
             saveScreenshot(app: app, name: "together-tabs-bookmarks-\(language)-dark")
+            selectTogetherSection(.recommendations, in: app)
+            XCTAssertTrue(add.waitForExistence(timeout: 5))
+            revealFlowElement(add, in: app)
+            XCTAssertTrue(add.isHittable)
             app.terminate()
         }
     }
@@ -1916,7 +2015,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
                 "--ui-testing-recommendation-slow", "--ui-testing-language=\(language)"]
                 + (language == "de" ? ["--ui-testing-mutual-opportunity-empty",
                     "--ui-testing-appearance=dark", "--ui-testing-dynamic-type-accessibility"] : []), findMore: false)
-            selectTogetherSection(0, in: app)
+            selectTogetherSection(.recommendations, in: app)
             let more = app.buttons["together-find-more"]
             revealFlowElement(more, in: app)
             XCTAssertTrue(more.isEnabled)
@@ -1930,7 +2029,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
             let retryLabel = language == "zh-Hans" ? "重试" : "Erneut versuchen"
             XCTAssertFalse(app.buttons[retryLabel].exists, "Do not render an orphan retry button for an empty result")
             saveScreenshot(app: app, name: "more-recommendations-empty-\(language)")
-            selectTogetherSection(2, in: app)
+            selectTogetherSection(.bookmarks, in: app)
             XCTAssertFalse(empty.exists)
             app.buttons["together-saved-empty-recommendations"].tap()
             revealFlowElement(empty, in: app)
@@ -1947,10 +2046,10 @@ final class VisualQAScreenshotUITests: XCTestCase {
         let heart = app.buttons["mutual-opportunity-bookmark-\(id)"]
         revealFlowElement(heart, in: app)
         heart.tap()
-        selectTogetherSection(2, in: app)
+        selectTogetherSection(.bookmarks, in: app)
         XCTAssertTrue(heart.waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["explore-intents-empty"].exists)
-        selectTogetherSection(0, in: app)
+        selectTogetherSection(.recommendations, in: app)
         revealFlowElement(heart, in: app)
         XCTAssertTrue(heart.exists)
         app.terminate()
@@ -2033,8 +2132,9 @@ final class VisualQAScreenshotUITests: XCTestCase {
         for appearance in ["light", "dark"] {
             let app = togetherApp(["--ui-testing-language=zh-Hans", "--ui-testing-appearance=\(appearance)",
                 "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"])
-            selectTogetherSection(1, in: app)
-            addIntentionButton(in: app).tap()
+            let add = app.scrollViews["together-section-recommendations"].buttons["together-add-first-intent"]
+            XCTAssertTrue(add.waitForExistence(timeout: 5))
+            add.tap()
             let picker = app.descendants(matching: .any)["intent-editor-topic"].firstMatch
             XCTAssertTrue(picker.waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["intent-topic-coffee"].isSelected)
@@ -2097,18 +2197,16 @@ final class VisualQAScreenshotUITests: XCTestCase {
             "--ui-testing-mutual-opportunity", "--ui-testing-together-matching",
             "--ui-testing-flexible-timing", "--ui-testing-automatic-matching",
             "--ui-testing-ephemeral-credentials", "--ui-testing-local-api",
+            "--ui-testing-drafts=\(UUID().uuidString)",
             "--ui-testing-language=de", "--ui-testing-appearance=dark",
             "--ui-testing-dynamic-type-accessibility",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
         ]
         app.launchEnvironment["SIDESEAT_API_BASE_URL_OVERRIDE"] = "http://127.0.0.1:9"
         app.launch()
-        selectTogetherSection(1, in: app)
-        let addIntent = addIntentionButton(in: app)
-        for _ in 0..<8 where !addIntent.exists || !addIntent.isHittable {
-            app.scrollViews["together-section-intentions"].swipeUp(velocity: .slow)
-        }
-        XCTAssertTrue(addIntent.waitForExistence(timeout: 3))
+        let addIntent = app.scrollViews["together-section-recommendations"].buttons["together-add-first-intent"]
+        XCTAssertTrue(addIntent.waitForExistence(timeout: 8))
+        revealFlowElement(addIntent, in: app)
         XCTAssertTrue(addIntent.isHittable)
         saveScreenshot(app: app, name: "together-add-empty-de-large-type")
         addIntent.tap()
@@ -2847,7 +2945,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
         XCTAssertTrue(together.waitForExistence(timeout: 8))
         together.tap()
         XCTAssertTrue(app.descendants(matching: .any)["together-home"].waitForExistence(timeout: 6))
-        selectTogetherSection(0, in: app)
+        selectTogetherSection(.recommendations, in: app)
         XCTAssertTrue(app.descendants(matching: .any)["together-opportunities-empty"].waitForExistence(timeout: 5))
         RunLoop.current.run(until: Date().addingTimeInterval(0.35))
         saveScreenshot(app: app, name: "together-idle-\(appearance)")
