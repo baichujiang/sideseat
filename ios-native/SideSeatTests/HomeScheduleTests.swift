@@ -5,6 +5,29 @@ import UserNotifications
 
 @Suite("Home schedule")
 struct HomeScheduleTests {
+    @Test("Lecture boundaries apply to the daily view, calendar index and reminders across the Berlin clock change")
+    func lecturePeriodBoundaries() throws {
+        let calendar = Calendar.sideSeatBerlin
+        let block = try JSONDecoder().decode(NativeHomeClassBlock.self, from: Data("""
+        {"courseId":"lab","courseName":"Lab","weekday":"MON","startMinute":600,"endMinute":660,
+         "lectureStartDate":"2026-03-23","lectureEndDate":"2026-03-30"}
+        """.utf8))
+        let schedule = NativeHomeSchedule(
+            window: .init(start: "2026-03-15T23:00:00Z", end: "2026-04-06T22:00:00Z", timeZone: "Europe/Berlin"),
+            classBlocks: [block], studyEntries: [], companionOptions: [], initialCalendarCategories: []
+        )
+        let first = try #require(ISO8601DateFormatter().date(from: "2026-03-15T23:00:00Z"))
+        let index = schedule.indexedItemsByDay()
+        for week in 0...3 {
+            let day = try #require(calendar.date(byAdding: .day, value: 7 * week, to: first))
+            let count = (1...2).contains(week) ? 1 : 0
+            #expect(schedule.items(on: day).count == count)
+            #expect((index[day]?.count ?? 0) == count)
+        }
+        let reminders = CalendarReminderPlanner.candidates(for: schedule, userID: "current", now: first)
+        #expect(reminders.map { $0.eventStart.ISO8601Format() } == ["2026-03-23T09:00:00Z", "2026-03-30T08:00:00Z"])
+    }
+
     @Test("Combines weekday courses and events that cross midnight")
     func dailyAgenda() throws {
         let calendar = Calendar.sideSeatBerlin

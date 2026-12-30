@@ -3429,3 +3429,13 @@
 "Free tier" = "Free tier";
 "The retry window has expired. Check your intentions before submitting again." = "The retry window has expired. Check your intentions before submitting again.";
 "The retry window has expired. Check your feedback before sending again." = "The retry window has expired. Check your feedback before sending again.";
+"This course has changed. Check its current details before trying again." = "This course has changed. Check its current details before trying again.";
+"We could not confirm the change. Check your courses before trying again." = "We could not confirm the change. Check your courses before trying again.";
+"Your change may have been saved. Try again to reload the course without resubmitting." = "Your change may have been saved. Try again to reload the course without resubmitting.";
+"Checked your courses. You’re enrolled." = "Checked your courses. You’re enrolled.";
+"Checked your courses. You’re no longer enrolled." = "Checked your courses. You’re no longer enrolled.";
+"Your current timetable matches this selection." = "Your current timetable matches this selection.";
+"A course with this name may already exist. Check the course catalog before adding it." = "A course with this name may already exist. Check the course catalog before adding it.";
+"A course with this code may already exist. Check the course catalog before adding it." = "A course with this code may already exist. Check the course catalog before adding it.";
+"Check the semester review again. This will not submit your choices again." = "Check the semester review again. This will not submit your choices again.";
+"Semester review is still required. Check your choices before confirming." = "Semester review is still required. Check your choices before confirming.";

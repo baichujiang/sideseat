@@ -3,7 +3,7 @@ import SwiftUI
 struct CourseDetailView: View {
     @Environment(SessionStore.self) private var session
     @State private var store = CourseDetailStore()
-    @State private var confirmingLeave = false
+    @State private var pendingLeave: CourseSelection?
 
     let courseID: String
 
@@ -11,6 +11,7 @@ struct CourseDetailView: View {
         Group {
             if let detail = store.detail {
                 detailList(detail)
+                    .accessibilityIdentifier("course-detail")
             } else if let issue = store.issue {
                 ContentUnavailableView {
                     Label("Could not load course", systemImage: "wifi.exclamationmark")
@@ -18,6 +19,7 @@ struct CourseDetailView: View {
                     Text(issue)
                 } actions: {
                     Button("Try again") { Task { await load() } }
+                        .accessibilityIdentifier("course-detail-retry")
                 }
             } else {
                 SSLoadingState("Loading course")
@@ -25,16 +27,22 @@ struct CourseDetailView: View {
         }
         .navigationTitle("Course")
         .navigationBarTitleDisplayMode(.inline)
-        .task { if store.detail == nil { await load() } }
+        .task(id: "\(session.authorizationGeneration):\(courseID)") {
+            pendingLeave = nil
+            await load()
+        }
         .ssActionPrompt(
-            isPresented: $confirmingLeave,
+            isPresented: Binding(
+                get: { pendingLeave != nil },
+                set: { if !$0 { pendingLeave = nil } }
+            ),
             title: AppLocalization.string("Remove this course?"),
             message: AppLocalization.string("It will be removed from your current courses, timetable, and course-action matching."),
             systemImage: "rectangle.portrait.and.arrow.right",
             tint: SideSeatTheme.danger,
-            onDismiss: { confirmingLeave = false },
+            onDismiss: { pendingLeave = nil },
             accessibilityIdentifier: "course-leave-prompt"
-        ) {
+        ) { [pendingLeave] in
             [
                 SSActionPromptAction(
                     id: "course-leave-cancel",
@@ -48,16 +56,31 @@ struct CourseDetailView: View {
                     systemImage: "rectangle.portrait.and.arrow.right",
                     role: .destructive
                 ) {
-                    Task { _ = await store.setEnrolled(false, courseID: courseID, using: session) }
+                    guard let pendingLeave else { return }
+                    Task {
+                        _ = await store.setEnrolled(false, courseID: courseID, using: session, selection: pendingLeave)
+                    }
                 },
             ]
         }
-        .accessibilityIdentifier("course-detail")
     }
 
     private func detailList(_ detail: NativeCourseDetail) -> some View {
         List {
             header(detail.course)
+            if let status = store.verifiedStatus {
+                Section {
+                    Label(status, systemImage: "checkmark.circle")
+                        .accessibilityIdentifier("course-detail-verified")
+                }
+            }
+            if let issue = store.issue {
+                Section {
+                    Label(issue, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(SideSeatTheme.danger)
+                        .accessibilityIdentifier("course-detail-issue")
+                }
+            }
             actions(detail)
 
             if !detail.membershipSessions.isEmpty {
@@ -74,8 +97,11 @@ struct CourseDetailView: View {
                                 CourseSessionLabel(session: session)
                             }
                             Button("Use timetable") {
+                                let selection = CourseSelection(detail.course, using: session)
                                 Task {
-                                    _ = await store.applySchedule(variant, courseID: courseID, using: session)
+                                    _ = await store.applySchedule(
+                                        variant, courseID: courseID, using: session, selection: selection
+                                    )
                                 }
                             }
                             .buttonStyle(.bordered)
@@ -84,13 +110,6 @@ struct CourseDetailView: View {
                         }
                         .padding(.vertical, 4)
                     }
-                }
-            }
-
-            if let issue = store.issue {
-                Section {
-                    Label(issue, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(SideSeatTheme.danger)
                 }
             }
         }
@@ -132,13 +151,16 @@ struct CourseDetailView: View {
         Section {
             if detail.course.viewer.enrolled {
                 Button("Remove from my courses", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                    confirmingLeave = true
+                    pendingLeave = CourseSelection(detail.course, using: session)
                 }
                 .disabled(store.isMutating)
                 .accessibilityIdentifier("course-leave")
             } else {
                 Button("Add to my courses", systemImage: "plus.circle.fill") {
-                    Task { _ = await store.setEnrolled(true, courseID: courseID, using: session) }
+                    let selection = CourseSelection(detail.course, using: session)
+                    Task {
+                        _ = await store.setEnrolled(true, courseID: courseID, using: session, selection: selection)
+                    }
                 }
                 .disabled(store.isMutating)
                 .accessibilityIdentifier("course-join")
@@ -147,8 +169,11 @@ struct CourseDetailView: View {
                     detail.course.viewer.saved ? "Remove bookmark" : "Save course",
                     systemImage: detail.course.viewer.saved ? "bookmark.slash" : "bookmark"
                 ) {
+                    let selection = CourseSelection(detail.course, using: session)
                     Task {
-                        _ = await store.setSaved(!detail.course.viewer.saved, courseID: courseID, using: session)
+                        _ = await store.setSaved(
+                            !detail.course.viewer.saved, courseID: courseID, using: session, selection: selection
+                        )
                     }
                 }
                 .disabled(store.isMutating)

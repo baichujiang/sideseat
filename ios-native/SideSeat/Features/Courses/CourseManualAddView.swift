@@ -56,6 +56,7 @@ struct CourseManualAddView: View {
                     Section {
                         Label(issue, systemImage: "exclamationmark.triangle")
                             .foregroundStyle(SideSeatTheme.danger)
+                            .accessibilityIdentifier("course-manual-issue")
                     }
                 }
             }

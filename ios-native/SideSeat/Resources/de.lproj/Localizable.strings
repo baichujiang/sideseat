@@ -3428,3 +3428,13 @@
 "Free tier" = "Kostenlos";
 "The retry window has expired. Check your intentions before submitting again." = "Die Frist für einen erneuten Versuch ist abgelaufen. Prüfe vor dem erneuten Senden deine Vorhaben.";
 "The retry window has expired. Check your feedback before sending again." = "Die Frist für einen erneuten Versuch ist abgelaufen. Prüfe vor dem erneuten Senden dein Feedback.";
+"This course has changed. Check its current details before trying again." = "Dieser Kurs hat sich geändert. Prüfe die aktuellen Angaben, bevor du es erneut versuchst.";
+"We could not confirm the change. Check your courses before trying again." = "Die Änderung konnte nicht bestätigt werden. Prüfe deine Kurse, bevor du es erneut versuchst.";
+"Your change may have been saved. Try again to reload the course without resubmitting." = "Deine Änderung wurde möglicherweise gespeichert. Mit „Erneut versuchen“ lädst du den Kurs neu, ohne die Änderung erneut zu senden.";
+"Checked your courses. You’re enrolled." = "Kursliste geprüft. Du bist angemeldet.";
+"Checked your courses. You’re no longer enrolled." = "Kursliste geprüft. Du bist nicht mehr angemeldet.";
+"Your current timetable matches this selection." = "Dein aktueller Stundenplan entspricht deiner Auswahl.";
+"A course with this name may already exist. Check the course catalog before adding it." = "Es gibt möglicherweise schon einen Kurs mit diesem Namen. Prüfe zuerst das Vorlesungsverzeichnis.";
+"A course with this code may already exist. Check the course catalog before adding it." = "Es gibt möglicherweise schon einen Kurs mit diesem Code. Prüfe zuerst das Vorlesungsverzeichnis.";
+"Check the semester review again. This will not submit your choices again." = "Prüfe den Status der Semesterbestätigung erneut. Deine Auswahl wird dabei nicht noch einmal gesendet.";
+"Semester review is still required. Check your choices before confirming." = "Die Semesterbestätigung steht noch aus. Prüfe deine Auswahl vor der Bestätigung.";

@@ -254,9 +254,17 @@ struct NativeHomeClassBlock: Codable, Sendable {
     let endMinute: Int
     let location: String?
     let categoryColor: String?
+    var lectureStartDate: String?
+    var lectureEndDate: String?
 
     /// Weekly slots use the same local clock readings as the calendar grid.
     func interval(on day: Date, calendar: Calendar) -> DateInterval? {
+        if lectureStartDate != nil || lectureEndDate != nil {
+            let parts = calendar.dateComponents([.year, .month, .day], from: day)
+            let key = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+            if let lectureStartDate, key < lectureStartDate { return nil }
+            if let lectureEndDate, key > lectureEndDate { return nil }
+        }
         guard let start = CalendarTimelineClock.date(on: day, minute: startMinute, calendar: calendar),
               let end = CalendarTimelineClock.date(on: day, minute: endMinute, calendar: calendar),
               end > start else { return nil }

@@ -1,6 +1,60 @@
 import Foundation
 import Observation
 
+#if DEBUG
+private var usesCourseFixture: Bool {
+    let process = ProcessInfo.processInfo
+    guard process.arguments.contains("--ui-testing-authenticated") else { return false }
+    #if targetEnvironment(simulator)
+    if process.arguments.contains("--ui-testing-courses-live"),
+       let app = try? AppEnvironment.load(from: .main),
+       let local = AppEnvironment.debugAPIBaseURLOverride(
+           deployment: app.deployment, arguments: process.arguments, environment: process.environment
+       ), app.apiBaseURL == local {
+        return false
+    }
+    #endif
+    return true
+}
+#endif
+
+// Capture the row as shown, before the confirmation prompt dismisses or a refresh completes.
+struct CourseSelection: Equatable {
+    let id: String
+    let generation: UInt64
+    let revision: String?
+
+    @MainActor
+    init(_ course: NativeCourseSummary, using session: SessionStore) {
+        id = course.id
+        generation = session.authorizationGeneration
+        revision = course.viewer.enrollmentRevision
+    }
+}
+
+extension Notification.Name {
+    static let sideSeatCoursesNeedsRefresh = Notification.Name("sideSeatCoursesNeedsRefresh")
+}
+
+private enum CourseChangeIssue {
+    static var changed: String {
+        AppLocalization.string("This course has changed. Check its current details before trying again.")
+    }
+
+    static func recoveryMessage(_ error: Error) -> String? {
+        let apiError = error as? APIClientError
+        if let status = apiError?.statusCode, [404, 409, 422].contains(status) {
+            if case .server(_, let payload) = apiError,
+               payload.message == "A current version of this course is already active." {
+                return error.localizedDescription
+            }
+            return changed
+        }
+        guard apiError?.shouldPreserveIdempotencyKey == true || error is CancellationError else { return nil }
+        return AppLocalization.string("We could not confirm the change. Check your courses before trying again.")
+    }
+}
+
 @MainActor
 @Observable
 final class CourseListStore {
@@ -10,6 +64,12 @@ final class CourseListStore {
     private(set) var issue: String?
     private var latestRequestID: UUID?
     private var removedDuringSearch: Set<String> = []
+    private var generation: UInt64?
+    private let notifications: NotificationCenter
+
+    init(notifications: NotificationCenter = .default) {
+        self.notifications = notifications
+    }
 
     func load(
         using session: SessionStore,
@@ -20,6 +80,11 @@ final class CourseListStore {
         let requestID = UUID()
         latestRequestID = requestID
         removedDuringSearch.removeAll()
+        let login = session.authorizationGeneration
+        if generation != login {
+            payload = nil
+            generation = login
+        }
         if payload?.scope != scope
             || payload?.query != query
             || (school != nil && payload?.school != school)
@@ -36,7 +101,7 @@ final class CourseListStore {
         }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if usesCourseFixture {
             let fixture = NativeCourseList.uiTestingFixture
             guard latestRequestID == requestID else { return }
             let showsEmptyFixture = ProcessInfo.processInfo.arguments.contains("--ui-testing-empty-courses")
@@ -90,12 +155,12 @@ final class CourseListStore {
                 "api/v1/courses",
                 queryItems: queryItems
             )
-            guard latestRequestID == requestID else { return }
+            guard latestRequestID == requestID, session.authorizationGeneration == login else { return }
             payload = scope == .archived ? excluding(removedDuringSearch, from: response.data) : response.data
         } catch is CancellationError {
             return
         } catch {
-            guard latestRequestID == requestID else { return }
+            guard latestRequestID == requestID, session.authorizationGeneration == login else { return }
             issue = error.localizedDescription
         }
     }
@@ -104,11 +169,20 @@ final class CourseListStore {
         await mutateArchivedCourse(courseID, method: .post, using: session)
     }
 
-    func removeArchivedCourse(_ courseID: String, using session: SessionStore) async -> Bool {
-        await mutateArchivedCourse(
+    func removeArchivedCourse(
+        _ courseID: String, using session: SessionStore, selection: CourseSelection? = nil
+    ) async -> Bool {
+        guard payload?.scope == .archived,
+              let course = payload?.courses.first(where: { $0.id == courseID }) else { return false }
+        if let selection, selection != CourseSelection(course, using: session) {
+            issue = CourseChangeIssue.changed
+            return false
+        }
+        return await mutateArchivedCourse(
             courseID,
             method: .delete,
             pathSuffix: "archive",
+            revision: course.viewer.enrollmentRevision,
             using: session
         )
     }
@@ -117,15 +191,17 @@ final class CourseListStore {
         _ courseID: String,
         method: HTTPMethod,
         pathSuffix: String = "enrollment",
+        revision: String? = nil,
         using session: SessionStore
     ) async -> Bool {
-        guard mutatingCourseID == nil else { return false }
+        let login = session.authorizationGeneration
+        guard generation == login, mutatingCourseID == nil else { return false }
         mutatingCourseID = courseID
         issue = nil
         defer { mutatingCourseID = nil }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if usesCourseFixture {
             removeCourseFromPayload(courseID)
             return true
         }
@@ -135,12 +211,27 @@ final class CourseListStore {
             let _: APIEnvelope<LooseMutationResponse> = try await session.sendAuthorized(
                 "api/v1/courses/\(courseID)/\(pathSuffix)",
                 method: method,
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: UUID().uuidString,
+                courseRevision: revision
             )
+            guard session.authorizationGeneration == login else { return false }
             removeCourseFromPayload(courseID)
+            if method == .post { notifications.post(name: .sideSeatCalendarNeedsRefresh, object: nil) }
             return true
         } catch {
-            issue = error.localizedDescription
+            guard session.authorizationGeneration == login else { return false }
+            guard let message = CourseChangeIssue.recoveryMessage(error) else {
+                if payload?.scope == .archived { issue = error.localizedDescription }
+                return false
+            }
+            notifications.post(name: .sideSeatCoursesNeedsRefresh, object: nil)
+            notifications.post(name: .sideSeatCalendarNeedsRefresh, object: nil)
+            guard let current = payload, current.scope == .archived else { return false }
+            payload = nil
+            await load(using: session, scope: .archived, school: nil, query: current.query)
+            if session.authorizationGeneration == login, payload?.scope == .archived, payload?.query == current.query {
+                issue = message
+            }
             return false
         }
     }
@@ -177,14 +268,36 @@ final class CourseSemesterReviewStore {
     private(set) var isSaving = false
     private(set) var issue: String?
 
+    private var generation: UInt64?
+    private var previousReview: NativeCourseSemesterReview?
+    private var pending: (semester: String, ids: [String], key: String)?
+    private var confirmedSemester: String?
+    private let notifications: NotificationCenter
+
+    init(notifications: NotificationCenter = .default) {
+        self.notifications = notifications
+    }
+
+    var canConfirm: Bool {
+        !isLoading && !isSaving && review?.required == true && review?.courses.isEmpty == false
+    }
+
     func load(using session: SessionStore) async {
-        guard !isLoading else { return }
+        guard !isLoading, !isSaving else { return }
+        await read(using: session)
+    }
+
+    private func read(using session: SessionStore) async {
+        let login = session.authorizationGeneration
+        guard generation == nil || generation == login else { return }
+        generation = login
+        review = nil
         isLoading = true
         issue = nil
         defer { isLoading = false }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if usesCourseFixture {
             let course = NativeCourseList.uiTestingFixture.courses[0]
             let fixture = NativeCourseSemesterReview(
                 semesterLabel: "SS 2026",
@@ -212,14 +325,37 @@ final class CourseSemesterReviewStore {
             let response: APIEnvelope<NativeCourseSemesterReview> = try await session.sendAuthorized(
                 "api/v1/courses/semester-review"
             )
-            review = response.data
-            selectedCourseIDs = Set(response.data.courses.map(\.id))
+            guard session.authorizationGeneration == login else { return }
+            let current = response.data
+            if current.required && (current.courses.isEmpty || current.semesterLabel == confirmedSemester) {
+                throw APIClientError.invalidResponse
+            }
+            let candidates = Set(current.courses.map(\.id))
+            if let previousReview, previousReview.semesterLabel == current.semesterLabel {
+                let added = candidates.subtracting(previousReview.courses.map(\.id))
+                selectedCourseIDs = selectedCourseIDs.intersection(candidates).union(added)
+            } else {
+                selectedCourseIDs = candidates
+                pending = nil
+            }
+            if !current.required {
+                selectedCourseIDs = []
+                pending = nil
+                if previousReview == nil {
+                    notifications.post(name: .sideSeatCalendarNeedsRefresh, object: nil)
+                }
+            }
+            previousReview = current
+            review = current
         } catch {
-            issue = error.localizedDescription
+            guard session.authorizationGeneration == login else { return }
+            issue = previousReview == nil ? error.localizedDescription :
+                AppLocalization.string("Check the semester review again. This will not submit your choices again.")
         }
     }
 
     func toggle(_ courseID: String) {
+        guard canConfirm, review?.courses.contains(where: { $0.id == courseID }) == true else { return }
         if selectedCourseIDs.contains(courseID) {
             selectedCourseIDs.remove(courseID)
         } else {
@@ -228,31 +364,55 @@ final class CourseSemesterReviewStore {
     }
 
     func confirm(using session: SessionStore) async -> Bool {
-        guard !isSaving else { return false }
+        let login = session.authorizationGeneration
+        guard generation == login, canConfirm, let current = review else { return false }
         isSaving = true
         issue = nil
         defer { isSaving = false }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if usesCourseFixture {
+            review = nil
             return true
         }
         #endif
 
+        let ids = selectedCourseIDs.sorted()
+        let key = pending.flatMap {
+            $0.semester == current.semesterLabel && $0.ids == ids ? $0.key : nil
+        } ?? UUID().uuidString
+        pending = (current.semesterLabel, ids, key)
         do {
-            let _: APIEnvelope<NativeCourseSemesterReviewResult> = try await session.sendAuthorized(
+            let response: APIEnvelope<NativeCourseSemesterReviewResult> = try await session.sendAuthorized(
                 "api/v1/courses/semester-review",
                 method: .post,
-                body: NativeCourseSemesterReviewRequest(
-                    courseIds: selectedCourseIDs.sorted()
-                ),
-                idempotencyKey: UUID().uuidString
+                body: NativeCourseSemesterReviewRequest(courseIds: ids, expectedSemesterLabel: current.semesterLabel),
+                idempotencyKey: key
             )
-            return true
+            guard session.authorizationGeneration == login else { return false }
+            confirmedSemester = response.data.semesterLabel
+            pending = nil
         } catch {
-            issue = error.localizedDescription
-            return false
+            guard session.authorizationGeneration == login else { return false }
+            guard CourseChangeIssue.recoveryMessage(error) != nil else {
+                pending = nil
+                issue = error.localizedDescription
+                return false
+            }
+            if let status = (error as? APIClientError)?.statusCode, [409, 422].contains(status) {
+                pending = nil
+            }
         }
+        notifications.post(name: .sideSeatCalendarNeedsRefresh, object: nil)
+        // Completed reviews can still contain archived rows. Only required determines completion.
+        await read(using: session)
+        guard session.authorizationGeneration == login else { return false }
+        if review == nil {
+            notifications.post(name: .sideSeatCoursesNeedsRefresh, object: nil)
+        } else if review?.required == true {
+            issue = AppLocalization.string("Semester review is still required. Check your choices before confirming.")
+        }
+        return review?.required == false
     }
 }
 
@@ -280,7 +440,7 @@ final class CourseManualAddStore {
         defer { isSaving = false }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if usesCourseFixture {
             return "ui-community-course"
         }
         #endif
@@ -292,7 +452,14 @@ final class CourseManualAddStore {
                 body: NativeCourseManualCreateRequest(name: name, code: code),
                 idempotencyKey: UUID().uuidString
             )
+            NotificationCenter.default.post(name: .sideSeatCalendarNeedsRefresh, object: nil)
             return response.data.courseId
+        } catch APIClientError.server(status: 409, payload: let payload)
+            where payload.field == "name" || payload.field == "code" {
+            issue = payload.field == "name"
+                ? AppLocalization.string("A course with this name may already exist. Check the course catalog before adding it.")
+                : AppLocalization.string("A course with this code may already exist. Check the course catalog before adding it.")
+            return nil
         } catch {
             issue = error.localizedDescription
             return nil
@@ -303,6 +470,7 @@ final class CourseManualAddStore {
 @MainActor
 @Observable
 final class CourseDetailStore {
+    private(set) var verifiedStatus: String?
     private(set) var detail: NativeCourseDetail?
     private(set) var isLoading = false
     private(set) var isMutating = false
@@ -310,9 +478,24 @@ final class CourseDetailStore {
 
     private var latestRequestID: UUID?
     private var awaitingConfirmedDetail = false
+    private var loadedCourseID: String?
+    private var generation: UInt64?
+    private let notifications: NotificationCenter
+
+    init(notifications: NotificationCenter = .default) {
+        self.notifications = notifications
+    }
 
     func load(courseID: String, using session: SessionStore) async {
+        let login = session.authorizationGeneration
+        if loadedCourseID != courseID || generation != login {
+            detail = nil
+            awaitingConfirmedDetail = false
+            loadedCourseID = courseID
+            generation = login
+        }
         // A post-mutation refresh must supersede an earlier pull-to-refresh.
+        verifiedStatus = nil
         let requestID = UUID()
         latestRequestID = requestID
         isLoading = true
@@ -322,7 +505,7 @@ final class CourseDetailStore {
         }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if usesCourseFixture {
             detail = .uiTestingFixture
             return
         }
@@ -332,33 +515,46 @@ final class CourseDetailStore {
             let response: APIEnvelope<NativeCourseDetail> = try await session.sendAuthorized(
                 "api/v1/courses/\(courseID)"
             )
-            guard latestRequestID == requestID else { return }
+            guard latestRequestID == requestID, session.authorizationGeneration == login else { return }
+            guard response.data.course.id == courseID else { throw APIClientError.invalidResponse }
             detail = response.data
             awaitingConfirmedDetail = false
         } catch {
-            guard latestRequestID == requestID else { return }
-            // Once a write succeeds the old actions are stale. Show the read-only
-            // retry state instead of inviting the user to repeat the mutation.
-            if awaitingConfirmedDetail { detail = nil }
-            issue = error.localizedDescription
+            guard latestRequestID == requestID, session.authorizationGeneration == login else { return }
+            // A confirmed or ambiguous write makes the old actions unsafe until a fresh read.
+            if awaitingConfirmedDetail {
+                detail = nil
+                issue = AppLocalization.string("Your change may have been saved. Try again to reload the course without resubmitting.")
+            } else {
+                issue = error.localizedDescription
+            }
         }
     }
 
-    func setSaved(_ saved: Bool, courseID: String, using session: SessionStore) async -> Bool {
-        await mutate(
+    func setSaved(
+        _ saved: Bool, courseID: String, using session: SessionStore, selection: CourseSelection? = nil
+    ) async -> Bool {
+        guard let viewer = detail?.course.viewer, !viewer.enrolled, viewer.saved != saved else { return false }
+        return await mutate(
             path: "api/v1/courses/\(courseID)/saved",
             method: saved ? .post : .delete,
             body: nil,
+            selection: selection,
             courseID: courseID,
             using: session
         )
     }
 
-    func setEnrolled(_ enrolled: Bool, courseID: String, using session: SessionStore) async -> Bool {
-        await mutate(
+    func setEnrolled(
+        _ enrolled: Bool, courseID: String, using session: SessionStore, selection: CourseSelection? = nil
+    ) async -> Bool {
+        guard let course = detail?.course, course.viewer.enrolled != enrolled else { return false }
+        return await mutate(
             path: "api/v1/courses/\(courseID)/enrollment",
             method: enrolled ? .post : .delete,
             body: nil,
+            selection: selection,
+            revision: enrolled ? nil : course.viewer.enrollmentRevision,
             courseID: courseID,
             using: session
         )
@@ -367,12 +563,20 @@ final class CourseDetailStore {
     func applySchedule(
         _ variant: NativeCourseScheduleVariant,
         courseID: String,
-        using session: SessionStore
+        using session: SessionStore,
+        selection: CourseSelection? = nil
     ) async -> Bool {
-        await mutate(
+        guard let detail, detail.course.viewer.enrolled,
+              detail.officialScheduleVariants.contains(where: {
+                  $0.fingerprint == variant.fingerprint && $0.sessions == variant.sessions
+              }) else { return false }
+        return await mutate(
             path: "api/v1/courses/\(courseID)/schedule",
             method: .patch,
             body: NativeCourseScheduleRequest(variantFingerprint: variant.fingerprint),
+            selection: selection,
+            revision: detail.course.viewer.enrollmentRevision,
+            expectedSessions: variant.sessions,
             courseID: courseID,
             using: session
         )
@@ -382,35 +586,77 @@ final class CourseDetailStore {
         path: String,
         method: HTTPMethod,
         body: (any Encodable & Sendable)?,
+        selection: CourseSelection? = nil,
+        revision: String? = nil,
+        expectedSessions: [NativeCourseSession]? = nil,
         courseID: String,
         using session: SessionStore
     ) async -> Bool {
-        guard !isMutating else { return false }
+        let login = session.authorizationGeneration
+        guard !isMutating, !awaitingConfirmedDetail, let course = detail?.course,
+              loadedCourseID == courseID, generation == login else { return false }
+        verifiedStatus = nil
+        if let selection, selection != CourseSelection(course, using: session) {
+            issue = CourseChangeIssue.changed
+            return false
+        }
         isMutating = true
         issue = nil
         defer { isMutating = false }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if usesCourseFixture {
             applyUITestingMutation(path: path, method: method)
             return true
         }
         #endif
 
+        var recoveryMessage: String?
+        var receiptMissing = false
         do {
-            let _: APIEnvelope<LooseMutationResponse> = try await session.sendAuthorized(
+            let response: APIEnvelope<LooseMutationResponse> = try await session.sendAuthorized(
                 path,
                 method: method,
                 body: body,
-                idempotencyKey: UUID().uuidString
+                idempotencyKey: UUID().uuidString,
+                courseRevision: revision
             )
-            awaitingConfirmedDetail = true
-            await load(courseID: courseID, using: session)
-            return true
+            guard response.data.courseId == courseID else { throw APIClientError.invalidResponse }
         } catch {
-            issue = error.localizedDescription
-            return false
+            guard session.authorizationGeneration == login else { return false }
+            guard let message = CourseChangeIssue.recoveryMessage(error) else {
+                if loadedCourseID == courseID { issue = error.localizedDescription }
+                return false
+            }
+            recoveryMessage = message
+            receiptMissing = ![404, 409, 422].contains((error as? APIClientError)?.statusCode ?? 0)
         }
+
+        // The user may already be back on the course list when the write completes.
+        guard session.authorizationGeneration == login else { return false }
+        notifications.post(name: .sideSeatCoursesNeedsRefresh, object: nil)
+        if !path.hasSuffix("/saved") || recoveryMessage != nil {
+            notifications.post(name: .sideSeatCalendarNeedsRefresh, object: nil)
+        }
+        guard loadedCourseID == courseID else { return false }
+        // Never resubmit the write with a newer revision on behalf of the user.
+        awaitingConfirmedDetail = true
+        await load(courseID: courseID, using: session)
+        if let recoveryMessage, loadedCourseID == courseID, session.authorizationGeneration == login, let detail {
+            // A readback verifies the current state, not which device wrote it.
+            if receiptMissing,
+               path.hasSuffix("/enrollment"), detail.course.viewer.enrolled == (method == .post) {
+                verifiedStatus = detail.course.viewer.enrolled
+                    ? AppLocalization.string("Checked your courses. You’re enrolled.")
+                    : AppLocalization.string("Checked your courses. You’re no longer enrolled.")
+            } else if receiptMissing, let expectedSessions,
+                      detail.membership?.sessions == expectedSessions {
+                verifiedStatus = AppLocalization.string("Your current timetable matches this selection.")
+            } else {
+                issue = recoveryMessage
+            }
+        }
+        return recoveryMessage == nil
     }
 
     #if DEBUG

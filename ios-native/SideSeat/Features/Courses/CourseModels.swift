@@ -56,6 +56,7 @@ struct NativeCourseSemesterReviewCourse: Decodable, Identifiable, Sendable {
 
 struct NativeCourseSemesterReviewRequest: Encodable, Sendable {
     let courseIds: [String]
+    let expectedSemesterLabel: String
 }
 
 struct NativeCourseSemesterReviewResult: Decodable, Sendable {
@@ -117,17 +118,20 @@ struct NativeCourseViewerState: Decodable, Sendable {
     let saved: Bool
     let canRestore: Bool?
     let restoreBlockReason: String?
+    let enrollmentRevision: String?
 
     init(
         enrolled: Bool,
         saved: Bool,
         canRestore: Bool? = nil,
-        restoreBlockReason: String? = nil
+        restoreBlockReason: String? = nil,
+        enrollmentRevision: String? = nil
     ) {
         self.enrolled = enrolled
         self.saved = saved
         self.canRestore = canRestore
         self.restoreBlockReason = restoreBlockReason
+        self.enrollmentRevision = enrollmentRevision
     }
 }
 

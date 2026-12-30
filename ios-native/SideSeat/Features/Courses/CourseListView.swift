@@ -18,6 +18,12 @@ struct CourseListView: View {
         List {
             controls
 
+            if let issue = store.issue, store.payload != nil {
+                Label(issue, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(SideSeatTheme.danger)
+                    .accessibilityIdentifier("course-list-issue")
+            }
+
             if let review = store.payload?.semesterReview, review.required {
                 semesterReviewPrompt(review)
             }
@@ -125,6 +131,9 @@ struct CourseListView: View {
                 guard !Task.isCancelled else { return }
             }
             await load()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .sideSeatCoursesNeedsRefresh)) { _ in
+            Task { await load() }
         }
         .accessibilityIdentifier("courses-list")
     }
@@ -398,7 +407,7 @@ struct CourseListView: View {
     }
 
     private var loadKey: CourseListLoadKey {
-        CourseListLoadKey(scope: scope, school: selectedSchool, query: query)
+        CourseListLoadKey(scope: scope, school: selectedSchool, query: query, generation: session.authorizationGeneration)
     }
 
     private func load() async {
@@ -418,7 +427,7 @@ struct ArchivedCourseListView: View {
     var onChange: () async -> Void = {}
     @State private var store = CourseListStore()
     @State private var query = ""
-    @State private var pendingRemoval: NativeCourseSummary?
+    @State private var pendingRemoval: CourseSelection?
 
     var body: some View {
         List {
@@ -456,7 +465,7 @@ struct ArchivedCourseListView: View {
                         archivedCourseRow(course)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) {
-                                    pendingRemoval = course
+                                    pendingRemoval = CourseSelection(course, using: session)
                                 } label: {
                                     Label("Remove from archive", systemImage: "trash")
                                 }
@@ -487,7 +496,10 @@ struct ArchivedCourseListView: View {
                 }.ssStandaloneAction()
             }
         }
-        .task(id: query.trimmingCharacters(in: .whitespacesAndNewlines)) {
+        .task(id: CourseListLoadKey(
+            scope: .archived, school: nil, query: query.trimmingCharacters(in: .whitespacesAndNewlines),
+            generation: session.authorizationGeneration
+        )) {
             if !query.isEmpty {
                 try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
@@ -517,7 +529,7 @@ struct ArchivedCourseListView: View {
     }
 
     private var archivedCourseRemovalActions: [SSActionPromptAction] {
-        guard let courseID = pendingRemoval?.id else { return [] }
+        guard let selection = pendingRemoval else { return [] }
 
         return [
             SSActionPromptAction(
@@ -535,7 +547,7 @@ struct ArchivedCourseListView: View {
                 role: .destructive
             ) {
                 Task {
-                    if await store.removeArchivedCourse(courseID, using: session) {
+                    if await store.removeArchivedCourse(selection.id, using: session, selection: selection) {
                         await onChange()
                     }
                 }
@@ -595,7 +607,7 @@ private struct CourseSemesterReviewSheet: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let review = store.review {
+                if let review = store.review, review.required {
                     List {
                         Section {
                             ForEach(review.courses) { course in
@@ -632,6 +644,8 @@ private struct CourseSemesterReviewSheet: View {
                                     .padding(.vertical, 3)
                                 }
                                 .buttonStyle(SSPressButtonStyle())
+                                .disabled(!store.canConfirm)
+                                .accessibilityAddTraits(store.selectedCourseIDs.contains(course.id) ? .isSelected : [])
                                 .accessibilityIdentifier("course-review-row-\(course.id)")
                             }
                         } header: {
@@ -648,14 +662,17 @@ private struct CourseSemesterReviewSheet: View {
                             }
                         }
                     }
-                } else if store.isLoading {
+                } else if store.isLoading || store.review?.required == false {
                     SSLoadingState("Loading courses")
                 } else {
-                    ContentUnavailableView(
-                        "Could not load courses",
-                        systemImage: "wifi.exclamationmark",
-                        description: Text(store.issue ?? "Try again shortly.")
-                    )
+                    ContentUnavailableView {
+                        Label("Could not load courses", systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text(store.issue ?? "Try again shortly.")
+                    } actions: {
+                        Button("Try again") { Task { await checkReview() } }
+                            .accessibilityIdentifier("course-review-retry")
+                    }
                 }
             }
             .navigationTitle(store.review?.semesterLabel ?? AppLocalization.string( "Course review"))
@@ -663,6 +680,7 @@ private struct CourseSemesterReviewSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", systemImage: "xmark") { dismiss() }.ssToolbarAction()
+                        .disabled(store.isSaving)
                         .accessibilityIdentifier("course-review-cancel")
                 }.ssStandaloneAction()
                 ToolbarItem(placement: .confirmationAction) {
@@ -674,13 +692,24 @@ private struct CourseSemesterReviewSheet: View {
                             }
                         }
                     }
-                    .disabled(store.review == nil || store.isSaving)
+                    .disabled(!store.canConfirm)
                     .ssConfirmationActionStyle()
                     .accessibilityIdentifier("course-review-confirm")
                 }
             }
         }
-        .task { await store.load(using: session) }
+        .interactiveDismissDisabled(store.isSaving)
+        .onChange(of: session.authorizationGeneration) { _, _ in dismiss() }
+        .task { await checkReview() }
+    }
+
+    private func checkReview() async {
+        let login = session.authorizationGeneration
+        await store.load(using: session)
+        if login == session.authorizationGeneration, store.review?.required == false {
+            await onComplete()
+            dismiss()
+        }
     }
 
     private var confirmTitle: String {
@@ -695,6 +724,7 @@ private struct CourseListLoadKey: Hashable {
     let scope: NativeCourseScope
     let school: String?
     let query: String
+    let generation: UInt64
 }
 
 private struct CourseSummaryRow: View {

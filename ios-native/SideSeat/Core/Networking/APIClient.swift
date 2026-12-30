@@ -31,7 +31,8 @@ actor APIClient {
         accessToken: String? = nil,
         idempotencyKey: String? = nil,
         pollCreation: PollCreation? = nil,
-        calendarImportReplayOnly: Bool = false
+        calendarImportReplayOnly: Bool = false,
+        courseRevision: String? = nil
     ) async throws -> Response {
         let baseURL = environment.apiBaseURL.appending(
             path: path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -65,6 +66,9 @@ actor APIClient {
         }
         if let idempotencyKey {
             request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+        }
+        if let courseRevision {
+            request.setValue(courseRevision, forHTTPHeaderField: "X-Course-Revision")
         }
         let checkingCalendarImport = calendarImportReplayOnly && path == "api/v1/calendar/import" && method == .post
         if pollCreation == .replayOnly || checkingCalendarImport {

@@ -3429,3 +3429,13 @@
 "Free tier" = "免费版";
 "The retry window has expired. Check your intentions before submitting again." = "已超过重试期限，请先查看自己的意向，再决定是否重新提交。";
 "The retry window has expired. Check your feedback before sending again." = "已超过重试期限，请先查看自己的反馈，再决定是否重新发送。";
+"This course has changed. Check its current details before trying again." = "这门课的信息已更新。请核对最新状态后再试。";
+"We could not confirm the change. Check your courses before trying again." = "无法确认更改是否成功。请先核对课程状态，再决定是否重试。";
+"Your change may have been saved. Try again to reload the course without resubmitting." = "更改可能已保存。轻点“重试”只会重新读取课程，不会重复提交。";
+"Checked your courses. You’re enrolled." = "已核对，你已加入这门课。";
+"Checked your courses. You’re no longer enrolled." = "已核对，你已退出这门课。";
+"Your current timetable matches this selection." = "已核对，当前课表与所选时间一致。";
+"A course with this name may already exist. Check the course catalog before adding it." = "可能已有相同名称的课程。请先在课程目录中核对，再决定是否添加。";
+"A course with this code may already exist. Check the course catalog before adding it." = "可能已有相同编号的课程。请先在课程目录中核对，再决定是否添加。";
+"Check the semester review again. This will not submit your choices again." = "请再次核对本学期的课程确认状态。核对时不会重新提交你的选择。";
+"Semester review is still required. Check your choices before confirming." = "本学期仍需确认课程。请核对已勾选的课程，再决定是否确认。";

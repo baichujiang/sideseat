@@ -46,7 +46,7 @@ struct CourseModelsTests {
         let transport = CourseListTestTransport()
         let session = makeSession(transport: transport)
         await session.login(identifier: "test_001", password: "Password123")
-        let store = CourseListStore()
+        let store = CourseListStore(notifications: NotificationCenter())
 
         await store.load(using: session, scope: .popular, school: nil, query: "")
         #expect(store.payload?.scope == .popular)
@@ -64,7 +64,7 @@ struct CourseModelsTests {
         let transport = CourseListTestTransport()
         let session = makeSession(transport: transport)
         await session.login(identifier: "test_001", password: "Password123")
-        let store = CourseListStore()
+        let store = CourseListStore(notifications: NotificationCenter())
 
         await store.load(using: session, scope: .popular, school: nil, query: "")
         await transport.setFailingScopes([NativeCourseScope.popular.rawValue])
@@ -81,7 +81,7 @@ struct CourseModelsTests {
         let transport = CourseListTestTransport()
         let session = makeSession(transport: transport)
         await session.login(identifier: "test_001", password: "Password123")
-        let store = CourseDetailStore()
+        let store = CourseDetailStore(notifications: NotificationCenter())
         await store.load(courseID: "course-1", using: session)
         try #require(store.detail?.course.viewer.enrolled == true)
 
@@ -103,7 +103,7 @@ struct CourseModelsTests {
         let transport = CourseListTestTransport()
         let session = makeSession(transport: transport)
         await session.login(identifier: "test_001", password: "Password123")
-        let store = CourseDetailStore()
+        let store = CourseDetailStore(notifications: NotificationCenter())
         await store.load(courseID: "course-1", using: session)
         try #require(store.detail?.course.viewer.enrolled == true)
 
@@ -118,13 +118,288 @@ struct CourseModelsTests {
         #expect(await transport.enrollmentWrites == 1)
     }
 
+    @Test("Losing the join or leave response rechecks the enrollment without writing twice", arguments: [false, true])
+    @MainActor
+    func lostEnrollmentReceipt(join: Bool) async throws {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseDetailStore(notifications: NotificationCenter())
+        await transport.setEnrolled(!join)
+        await store.load(courseID: "course-1", using: session)
+        try #require(store.detail?.course.viewer.enrolled == !join)
+        await transport.loseNextWriteReceipt()
+        _ = await store.setEnrolled(join, courseID: "course-1", using: session)
+        #expect(store.detail?.course.viewer.enrolled == join)
+        #expect(store.verifiedStatus != nil)
+        #expect(store.issue == nil)
+        #expect(await transport.enrollmentWrites == 1)
+        let revision = await transport.lastRevision
+        #expect(revision == (join ? nil : "revision-1"))
+    }
+
+    @Test("After losing an official timetable receipt, recover by reading only", arguments: [false, true])
+    @MainActor
+    func lostScheduleReceipt(readTimeout: Bool) async throws {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseDetailStore(notifications: NotificationCenter())
+        await store.load(courseID: "course-1", using: session)
+        let variant = try #require(store.detail?.officialScheduleVariants.last)
+        try #require(store.detail?.membership?.sessions != variant.sessions)
+        await transport.loseNextWriteReceipt()
+        if readTimeout { await transport.failNextDetail() }
+        _ = await store.applySchedule(variant, courseID: "course-1", using: session)
+        if readTimeout {
+            #expect(store.detail == nil)
+            #expect(store.issue != nil)
+            await store.load(courseID: "course-1", using: session)
+        }
+        #expect(store.detail?.membership?.sessions == variant.sessions)
+        if !readTimeout {
+            #expect(store.verifiedStatus != nil)
+            #expect(store.issue == nil)
+        }
+        #expect(await transport.lastRevision == "revision-1")
+        #expect(await transport.scheduleWrites == 1)
+    }
+
+    @Test("An outdated official timetable cannot be applied after another device leaves the course")
+    @MainActor
+    func scheduleConflictRefreshesEnrollment() async throws {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseDetailStore(notifications: NotificationCenter())
+        await store.load(courseID: "course-1", using: session)
+        let variant = try #require(store.detail?.officialScheduleVariants.last)
+        await transport.setEnrolled(false)
+        #expect(await !store.applySchedule(variant, courseID: "course-1", using: session))
+        #expect(store.detail?.course.viewer.enrolled == false)
+        #expect(store.issue != nil)
+        #expect(await !store.applySchedule(variant, courseID: "course-1", using: session))
+        #expect(await transport.scheduleWrites == 1)
+    }
+
+    @Test("A 409 refreshes the new timetable, then only another explicit tap may replace it")
+    @MainActor
+    func scheduleConflictNeedsNewSelection() async throws {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseDetailStore(notifications: NotificationCenter())
+        await store.load(courseID: "course-1", using: session)
+        let before = try #require(store.detail)
+        let oldConfirmation = CourseSelection(before.course, using: session)
+        let variant = try #require(before.officialScheduleVariants.first)
+        await transport.changeTimetableElsewhere()
+
+        let accepted = await store.applySchedule(variant, courseID: "course-1", using: session)
+        #expect(!accepted)
+        #expect(await transport.scheduleWrites == 1)
+        #expect(await transport.lastRevision == "revision-1")
+        #expect(store.issue != nil)
+        #expect(store.detail?.membership?.sessions == before.officialScheduleVariants.last?.sessions)
+        let withdrawn = await store.setEnrolled(false, courseID: "course-1", using: session, selection: oldConfirmation)
+        #expect(!withdrawn)
+        #expect(await transport.enrollmentWrites == 0)
+
+        #expect(await store.applySchedule(variant, courseID: "course-1", using: session))
+        #expect(await transport.scheduleWrites == 2)
+        #expect(await transport.lastRevision == "revision-2")
+        #expect(store.detail?.membership?.sessions == variant.sessions)
+        #expect(store.issue == nil)
+    }
+
+    @Test("An outdated archive deletion refreshes just the archive and does not retry the deletion")
+    @MainActor
+    func archiveRevisionConflict() async throws {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseListStore(notifications: NotificationCenter())
+        await store.load(using: session, scope: .archived, school: nil, query: "Lab")
+        try #require(store.payload?.courses.count == 2)
+        await transport.restoreElsewhere()
+        let removed = await store.removeArchivedCourse("course-1", using: session)
+        #expect(!removed)
+        #expect(await transport.archiveDeletes == 1)
+        #expect(store.payload?.query == "Lab")
+        #expect(store.payload?.courses.map(\.id) == ["course-2"])
+        #expect(store.issue != nil)
+    }
+
+    @Test("Permanent archive removal carries the revision of the selected course")
+    @MainActor
+    func archiveRevision() async {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseListStore(notifications: NotificationCenter())
+        await store.load(using: session, scope: .archived, school: nil, query: "")
+        #expect(await store.removeArchivedCourse("course-1", using: session))
+        #expect(await transport.lastRevision == "archived-1")
+    }
+
+    @Test("A delayed withdrawal cannot reopen a course after switching to an unavailable course")
+    @MainActor
+    func withdrawalAfterCourseChange() async throws {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseDetailStore(notifications: NotificationCenter())
+        await store.load(courseID: "course-1", using: session)
+        await transport.holdNextResponse()
+        let withdrawal = Task { await store.setEnrolled(false, courseID: "course-1", using: session) }
+        try await transport.waitForHeldResponse()
+        await store.load(courseID: "course-2", using: session)
+        #expect(store.detail == nil)
+        await transport.releaseResponse()
+        _ = await withdrawal.value
+        #expect(store.detail == nil)
+        #expect(store.issue != nil)
+    }
+
+    #if DEBUG
+    @Test("A delayed withdrawal confirmation from an earlier login cannot act on another account")
+    @MainActor
+    func withdrawalAfterLoginChange() async {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseDetailStore(notifications: NotificationCenter())
+        await store.load(courseID: "course-1", using: session)
+        session.installUITestingSession()
+        #expect(await !store.setEnrolled(false, courseID: "course-1", using: session))
+        #expect(await transport.enrollmentWrites == 0)
+    }
+    #endif
+
+    @Test("Confirmation arriving after a return to the course list invalidates both lists and calendar", arguments: [false, true])
+    @MainActor
+    func refreshAfterLeavingDetail(lostReceipt: Bool) async throws {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let center = NotificationCenter()
+        let store = CourseDetailStore(notifications: center)
+        await store.load(courseID: "course-1", using: session)
+        try #require(store.detail?.course.viewer.enrolled == true)
+        if lostReceipt { await transport.loseNextWriteReceipt() }
+        await confirmation("Reload calendar once") { calendar in
+            await confirmation("Reload list once") { list in
+                let observer = center.addObserver(forName: .sideSeatCoursesNeedsRefresh, object: nil, queue: nil) { _ in
+                    list()
+                }
+                let calendarObserver = center.addObserver(forName: .sideSeatCalendarNeedsRefresh, object: nil, queue: nil) { _ in
+                    calendar()
+                }
+                defer {
+                    center.removeObserver(observer)
+                    center.removeObserver(calendarObserver)
+                }
+                _ = await store.setEnrolled(false, courseID: "course-1", using: session)
+            }
+        }
+        #expect(await transport.enrollmentWrites == 1)
+    }
+
+    @Test("A manual course conflict identifies the field to check in the catalog", arguments: ["name", "code"])
+    @MainActor
+    func catalogConflict(field: String) async {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseManualAddStore()
+        let result = await store.create(name: "Test Course", code: field, using: session)
+        let expected = field == "name"
+            ? AppLocalization.string("A course with this name may already exist. Check the course catalog before adding it.")
+            : AppLocalization.string("A course with this code may already exist. Check the course catalog before adding it.")
+        #expect(result == nil)
+        #expect(store.issue == expected)
+        #expect(!store.isSaving)
+    }
+
+    @Test("After semester submission, a read timeout can only retry the read", arguments: ["ok", "lost", "conflict"])
+    @MainActor
+    func semesterReadRetry(outcome: String) async throws {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseSemesterReviewStore(notifications: NotificationCenter())
+        await store.load(using: session)
+        try #require(store.canConfirm)
+        store.toggle("course-1")
+        await transport.setReviewOutcome(outcome)
+        await transport.holdNextResponse()
+        let first = Task { await store.confirm(using: session) }
+        try await transport.waitForHeldResponse()
+        store.toggle("course-1")
+        #expect(store.selectedCourseIDs.isEmpty)
+        let duplicate = await store.confirm(using: session)
+        #expect(!duplicate)
+        await transport.releaseResponse()
+        let completed = await first.value
+        #expect(!completed)
+        #expect(store.issue != nil)
+        #expect(!store.canConfirm)
+        #expect(store.review == nil)
+        let unsafeRetry = await store.confirm(using: session)
+        #expect(!unsafeRetry)
+        await store.load(using: session)
+        #expect(store.review?.required == false)
+        #expect(store.review?.courses.count == 1)
+        #expect(!store.canConfirm)
+        #expect(await transport.reviewKeys.count == 1)
+    }
+
+    @Test("An ambiguous semester write keeps unchecked rows and its key until explicit resubmission")
+    @MainActor
+    func semesterPendingChoices() async throws {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseSemesterReviewStore(notifications: NotificationCenter())
+        await store.load(using: session)
+        store.toggle("course-1")
+        await transport.setReviewOutcome("not-sent")
+        let success = await store.confirm(using: session)
+        #expect(!success)
+        #expect(store.canConfirm)
+        #expect(store.selectedCourseIDs.isEmpty)
+        #expect(await transport.reviewKeys.count == 1)
+        await transport.setReviewOutcome("confirmed")
+        #expect(await store.confirm(using: session))
+        let keys = await transport.reviewKeys
+        #expect(keys.count == 2)
+        #expect(keys.first == keys.last)
+        #expect(!store.canConfirm)
+    }
+
+    #if DEBUG
+    @Test("A semester draft is invalid after signing in as someone else")
+    @MainActor
+    func semesterLoginChange() async {
+        let transport = CourseListTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CourseSemesterReviewStore(notifications: NotificationCenter())
+        await store.load(using: session)
+        session.installUITestingSession()
+        let submitted = await store.confirm(using: session)
+        #expect(!submitted)
+        #expect(await transport.reviewKeys.isEmpty)
+    }
+    #endif
+
     @Test("A delayed restore acknowledgement cannot remove a row in the enrolled results")
     @MainActor
     func restoreAfterScopeChange() async throws {
         let transport = CourseListTestTransport()
         let session = makeSession(transport: transport)
         await session.login(identifier: "test_001", password: "Password123")
-        let store = CourseListStore()
+        let store = CourseListStore(notifications: NotificationCenter())
         await store.load(using: session, scope: .archived, school: nil, query: "")
         await transport.holdNextResponse()
         let restore = Task { await store.restoreArchivedCourse("course-1", using: session) }
@@ -144,7 +419,7 @@ struct CourseModelsTests {
         let transport = CourseListTestTransport()
         let session = makeSession(transport: transport)
         await session.login(identifier: "test_001", password: "Password123")
-        let store = CourseListStore()
+        let store = CourseListStore(notifications: NotificationCenter())
         await store.load(using: session, scope: .archived, school: nil, query: "")
         try #require(store.payload?.courses.first?.id == "course-1")
 
@@ -1052,6 +1327,37 @@ private actor CourseListTestTransport: APITransport {
     private var enrolled = true
     private var failDetail = false
     private(set) var enrollmentWrites = 0
+    private(set) var scheduleWrites = 0
+    private(set) var lastRevision: String?
+    private var dropNextReceipt = false
+    private var selected = "early"
+    private var revision = "revision-1"
+    private var restored = false
+    private(set) var archiveDeletes = 0
+    private(set) var reviewKeys: [String] = []
+    private var reviewRequired = true
+    private var reviewOutcome = "confirmed"
+    private var failReviewRead = false
+
+    func setReviewOutcome(_ outcome: String) { reviewOutcome = outcome }
+
+
+    func changeTimetableElsewhere() {
+        selected = "late"
+        revision = "revision-2"
+    }
+
+    func restoreElsewhere() { restored = true }
+
+    func setEnrolled(_ value: Bool) { enrolled = value }
+    func loseNextWriteReceipt() { dropNextReceipt = true }
+
+    private func checkReceipt() throws {
+        if dropNextReceipt {
+            dropNextReceipt = false
+            throw URLError(.networkConnectionLost)
+        }
+    }
 
     func failNextDetail() { failDetail = true }
 
@@ -1095,17 +1401,65 @@ private actor CourseListTestTransport: APITransport {
                 status: 200,
                 body: #"{"data":{"user":{"id":"user-1","username":"test_001","nickname":"Test User","gender":"UNSPECIFIED","onboardingComplete":true,"isGuest":false,"verifiedStudent":true,"studentVerificationStatus":"VERIFIED","locale":"en"},"tokens":{"accessToken":"access-token","accessExpiresIn":900,"refreshToken":"refresh-token","refreshExpiresAt":"2026-08-16T00:00:00.000Z"}}}"#
             )
+        case "/api/v1/courses/semester-review":
+            if request.httpMethod == "POST" {
+                let payload = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+                #expect(payload?["expectedSemesterLabel"] as? String == "SS 2026")
+                reviewKeys.append(request.value(forHTTPHeaderField: "Idempotency-Key") ?? "")
+                await pauseIfNeeded()
+                if reviewOutcome == "not-sent" { throw URLError(.timedOut) }
+                reviewRequired = false
+                failReviewRead = reviewOutcome != "confirmed"
+                if reviewOutcome == "lost" { throw URLError(.networkConnectionLost) }
+                if reviewOutcome == "conflict" {
+                    return response(for: request, status: 409, body: #"{"error":{"code":"INVALID_REQUEST","message":"Reload","field":null,"retryable":false,"requestId":"conflict"}}"#)
+                }
+                return response(for: request, status: 200, body: #"{"data":{"semesterLabel":"SS 2026","renewedCount":0,"archivedCount":1}}"#)
+            }
+            if failReviewRead {
+                failReviewRead = false
+                throw URLError(.timedOut)
+            }
+            let body = #"{"data":{"semesterLabel":"SS 2026","required":\#(reviewRequired),"courseCount":1,"courses":[{"id":"course-1","name":"Lab","school":"TUM","previousSemesterLabel":"WS 2025/26","activeUntil":"2026-03-31T21:59:59Z","sessions":[]}]}}"#
+            return response(for: request, status: 200, body: body)
+        case "/api/v1/courses/manual":
+            let input = try JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data())
+            let field = input["code"] ?? ""
+            return response(for: request, status: 409, body: #"{"error":{"code":"INVALID_REQUEST","message":"Conflict","field":"\#(field)","retryable":false,"requestId":"conflict"}}"#)
+        case "/api/v1/courses/course-1/archive":
+            archiveDeletes += 1
+            lastRevision = request.value(forHTTPHeaderField: "X-Course-Revision")
+            if restored {
+                return response(for: request, status: 409, body: #"{"error":{"code":"INVALID_REQUEST","message":"Reload","field":null,"retryable":false,"requestId":"conflict"}}"#)
+            }
+            return response(for: request, status: 200, body: #"{"data":{"courseId":"course-1"}}"#)
+        case "/api/v1/courses/course-1/schedule":
+            scheduleWrites += 1
+            lastRevision = request.value(forHTTPHeaderField: "X-Course-Revision")
+            guard enrolled, lastRevision == revision else {
+                return response(for: request, status: 409, body: #"{"error":{"code":"INVALID_REQUEST","message":"Reload","field":null,"retryable":false,"requestId":"conflict"}}"#)
+            }
+            let input = try JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data())
+            selected = input["variantFingerprint"] ?? "early"
+            try checkReceipt()
+            return response(for: request, status: 200, body: #"{"data":{"courseId":"course-1"}}"#)
         case "/api/v1/courses/course-1/enrollment":
+            lastRevision = request.value(forHTTPHeaderField: "X-Course-Revision")
             enrollmentWrites += 1
             enrolled = request.httpMethod == "POST"
             await pauseIfNeeded()
+            try checkReceipt()
             return response(for: request, status: 200, body: #"{"data":{"courseId":"course-1"}}"#)
         case "/api/v1/courses/course-1":
             if failDetail {
                 failDetail = false
                 throw URLError(.timedOut)
             }
-            let body = #"{"data":{"course":{"id":"course-1","name":"Lab","school":"TUM","semesterLabel":"SS 2026","memberCount":3,"viewer":{"enrolled":\#(enrolled),"saved":false},"sessions":[]},"officialScheduleVariants":[],"members":[],"chat":{"available":false,"unreadCount":0}}}"#
+            let early = #"[{"weekday":"MON","startMinute":540,"endMinute":600,"location":"A"}]"#
+            let late = #"[{"weekday":"THU","startMinute":840,"endMinute":900,"location":"B"}]"#
+            let sessions = selected == "late" ? late : early
+            let membership = enrolled ? #"{"id":"enrollment","intentions":[],"sessions":\#(sessions)}"# : "null"
+            let body = #"{"data":{"course":{"id":"course-1","name":"Lab","school":"TUM","semesterLabel":"SS 2026","memberCount":3,"viewer":{"enrolled":\#(enrolled),"saved":false,"enrollmentRevision":"\#(revision)"},"sessions":[]},"membership":\#(membership),"officialScheduleVariants":[{"label":"Early","fingerprint":"early","sessions":\#(early)},{"label":"Late","fingerprint":"late","sessions":\#(late)}],"members":[],"chat":{"available":false,"unreadCount":0}}}"#
             await pauseIfNeeded()
             return response(for: request, status: 200, body: body)
         case "/api/v1/courses":
@@ -1113,7 +1467,8 @@ private actor CourseListTestTransport: APITransport {
             let scope = components?.queryItems?.first(where: { $0.name == "scope" })?.value ?? "popular"
             if scope == "archived" {
                 let query = components?.queryItems?.first(where: { $0.name == "q" })?.value ?? ""
-                let body = #"{"data":{"school":"TUM","semesterLabel":"SS 2026","scope":"archived","query":"\#(query)","schools":[],"courses":[{"id":"course-1","name":"Lab I","school":"TUM","semesterLabel":"SS 2026","memberCount":3,"viewer":{"enrolled":false,"saved":false,"canRestore":true},"sessions":[]},{"id":"course-2","name":"Lab II","school":"TUM","semesterLabel":"SS 2026","memberCount":3,"viewer":{"enrolled":false,"saved":false,"canRestore":true},"sessions":[]}]}}"#
+                let firstRow = restored ? "" : #"{"id":"course-1","name":"Lab I","school":"TUM","semesterLabel":"SS 2026","memberCount":3,"viewer":{"enrolled":false,"saved":false,"canRestore":true,"enrollmentRevision":"archived-1"},"sessions":[]},"#
+                let body = #"{"data":{"school":"TUM","semesterLabel":"SS 2026","scope":"archived","query":"\#(query)","schools":[],"courses":[\#(firstRow){"id":"course-2","name":"Lab II","school":"TUM","semesterLabel":"SS 2026","memberCount":3,"viewer":{"enrolled":false,"saved":false,"canRestore":true},"sessions":[]}]}}"#
                 await pauseIfNeeded()
                 return response(for: request, status: 200, body: body)
             }

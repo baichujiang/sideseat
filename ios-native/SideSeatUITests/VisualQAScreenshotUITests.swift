@@ -3651,6 +3651,95 @@ final class VisualQAScreenshotUITests: XCTestCase {
     }
 
     @MainActor
+    func testLocalCourseEnrollment() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let marker = env["SIDESEAT_QA_COURSE_TOKEN"] else {
+            throw XCTSkip("Requires the isolated course API fixture.")
+        }
+        let token = String(marker.dropFirst("local-qa:".count))
+        guard let courseID = env["SIDESEAT_QA_COURSE_ID"], !courseID.isEmpty,
+              let mode = env["SIDESEAT_QA_COURSE_MODE"], ["lost", "changed"].contains(mode),
+              marker.hasPrefix("local-qa:"), !token.isEmpty, !token.contains(where: \.isWhitespace) else {
+            return XCTFail("Provide the complete local course fixture.")
+        }
+        let language = mode == "changed" ? "de" : "en"
+        let appearance = mode == "changed" ? "dark" : "light"
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-testing-authenticated", "--ui-testing-skip-tutorial", "--ui-testing-ephemeral-credentials",
+            "--ui-testing-local-api", "--ui-testing-time-poll-live", "--ui-testing-courses-live",
+            "--ui-testing-language=\(language)", "--ui-testing-appearance=\(appearance)", "-AppleLanguages", "(\(language))",
+        ]
+        app.launchEnvironment = [
+            "SIDESEAT_API_BASE_URL_OVERRIDE": "http://127.0.0.1:3942",
+            "SIDESEAT_QA_ACCESS_TOKEN": token,
+        ]
+        app.launch()
+        defer { app.terminate() }
+        func capture(_ state: String) {
+            let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            item.name = "course-\(mode)-\(state)"
+            item.lifetime = .keepAlways
+            add(item)
+        }
+        func check(_ element: XCUIElement, _ name: String) -> Bool {
+            if element.waitForExistence(timeout: 12) { return true }
+            capture("missing-\(name)")
+            add(XCTAttachment(string: app.debugDescription))
+            XCTFail("Course flow missing \(name)")
+            return false
+        }
+        let me = tabButton(in: app, labels: ["Me", "Ich", "我"])
+        guard check(me, "me") else { return }
+        me.tap()
+        let all = app.descendants(matching: .any)
+        let profile = all["me-profile"]
+        guard check(profile, "profile") else { return }
+        let courses = app.buttons["me-courses"]
+        for _ in 0..<8 where !courses.exists || !courses.isHittable { profile.swipeUp() }
+        guard check(courses, "courses") else { return }
+        courses.tap()
+        let row = app.buttons["course-row-\(courseID)"]
+        guard check(row, "row") else { return }
+        row.tap()
+        let leave = app.buttons["course-leave"]
+        let join = app.buttons["course-join"]
+        let confirm = app.buttons["course-leave-confirm"]
+        guard check(leave, "enrolled") else { return }
+        let schedule = app.buttons["course-use-schedule-lab"]
+        if mode == "lost" {
+            guard check(schedule, "variant") else { return }
+            for _ in 0..<3 where !schedule.isHittable { app.swipeUp() }
+            schedule.tap()
+            let retry = app.buttons["course-detail-retry"]
+            guard check(retry, "read-only-retry") else { return }
+            XCTAssertFalse(leave.exists)
+            XCTAssertFalse(schedule.exists)
+            capture("read-only")
+            retry.tap()
+            guard check(leave, "readback") else { return }
+            let heading = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "My timetable")).firstMatch
+            guard check(heading, "my-timetable") else { return }
+            capture("restored")
+        }
+        for _ in 0..<3 where !leave.isHittable { app.swipeDown() }
+        leave.tap()
+        guard check(confirm, "confirmation") else { return }
+        confirm.tap()
+        if mode == "changed" {
+            guard check(all["course-detail-issue"], "conflict") else { return }
+            guard check(leave, "replacement") else { return }
+            XCTAssertFalse(join.exists)
+        } else {
+            guard check(all["course-detail-verified"], "verified"), check(join, "withdrawn") else { return }
+            XCTAssertFalse(all["course-detail-issue"].exists)
+            XCTAssertFalse(leave.exists)
+            XCTAssertFalse(schedule.isEnabled)
+        }
+        capture("outcome")
+    }
+
+    @MainActor
     func testCaptureCourses() throws {
         let appearance = Self.resolvedAppearance()
         let app = XCUIApplication()
