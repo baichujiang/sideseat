@@ -1,15 +1,11 @@
-import { Prisma } from "@prisma/client";
-
 import { requireV1User } from "@/lib/api/v1/auth";
 import {
   calendarCategoryDomainError,
-  calendarCategoryMutationResponse,
   limitCalendarCategoryWrite,
   requireCalendarCategoryIdempotencyKey,
 } from "@/lib/api/v1/calendar-category-route";
 import { parseV1Json, v1Error, v1Success } from "@/lib/api/v1/http";
-import { hashIdempotencyRequest } from "@/lib/api/v1/idempotency";
-import { runV1Mutation } from "@/lib/api/v1/mutation";
+import { runTransactionalV1Mutation } from "@/lib/api/v1/transactional-mutation";
 import {
   createCalendarCategoryForUser,
   listCalendarCategoriesForUser,
@@ -43,29 +39,42 @@ export async function POST(request: Request) {
   if (!auth.ok) return auth.response;
   const idempotency = requireCalendarCategoryIdempotencyKey(request);
   if (!idempotency.ok) return idempotency.response;
+  const check = request.headers.get("Idempotency-Replay-Only");
+  if (check !== null && check !== "true") {
+    return v1Error(request, { code: "INVALID_REQUEST", field: "Idempotency-Replay-Only",
+      message: "Only true is valid for Idempotency-Replay-Only.", status: 422 });
+  }
   const parsed = await parseV1Json(request, calendarCategoryCreateSchema);
   if (!parsed.ok) return parsed.response;
 
   try {
     const input = normalizeCalendarCategoryCreateInput(parsed.data);
-    const limited = await limitCalendarCategoryWrite(request, auth.user.id);
-    if (limited) return limited;
-    await ensureUserCalendarCategories(prisma, auth.user.id);
-    const result = await runV1Mutation({
-      actorId: auth.user.id,
-      key: idempotency.key,
+    const userId = auth.user.id;
+    if (!check) {
+      const limited = await limitCalendarCategoryWrite(request, userId);
+      if (limited) return limited;
+    }
+    return await runTransactionalV1Mutation({
+      request, actorId: userId, requestBody: input, status: 201, replayOnly: check === "true",
       scope: "native-calendar-category:create",
-      requestHash: hashIdempotencyRequest(input),
-      execute: async (tx) => ({
-        status: 201,
-        body: (await createCalendarCategoryForUser(tx, {
-          userId: auth.user.id,
-          input,
-        })) as Prisma.InputJsonObject,
-      }),
+      finalizeExpired: () => ensureUserCalendarCategories(prisma, userId).then(() => {}),
+      execute: tx => createCalendarCategoryForUser(tx, { userId, input }),
+      projectReceipt: category => ({ id: category.id }),
+      onReplay: async receipt => {
+        const id = receipt && typeof receipt === "object" && !Array.isArray(receipt) && receipt.id;
+        const current = typeof id === "string" && await prisma.userCalendarCategory.findFirst({
+          where: { userId, id },
+          select: { id: true, name: true, color: true, sortOrder: true, presetKey: true, icsSubscriptionUrl: true },
+        });
+        if (!current) throw new RemovedCategory();
+        return current;
+      },
     });
-    return calendarCategoryMutationResponse(request, result);
   } catch (cause) {
+    if (cause instanceof RemovedCategory) {
+      return v1Error(request, { code: "NOT_FOUND", field: "categoryId",
+        message: "The calendar was removed after creation.", status: 404 });
+    }
     const domainError = calendarCategoryDomainError(request, cause);
     if (domainError) return domainError;
     console.error("POST /api/v1/calendar/categories", cause);
@@ -77,3 +86,5 @@ export async function POST(request: Request) {
     });
   }
 }
+
+class RemovedCategory extends Error {}

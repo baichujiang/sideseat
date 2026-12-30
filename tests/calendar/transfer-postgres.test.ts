@@ -129,7 +129,102 @@ async function setup(t: TestContext) {
     assert.equal(response.status, 200);
     return (await response.json()).data;
   };
-  return { db, userId, users, send, count, receipts, download, fault, batch, batchReceipts, event, home };
+  const category = async (input: unknown, key: string, check?: string) => {
+    const h = new Headers(headers);
+    h.set("Content-Type", "application/json");
+    h.set("Idempotency-Key", key);
+    if (check !== undefined) h.set("Idempotency-Replay-Only", check);
+    return (await import("../../app/api/v1/calendar/categories/route")).POST(
+      new Request(api + "categories", { method: "POST", headers: h, body: JSON.stringify(input) }),
+    );
+  };
+  const feeds = async () => {
+    const route = await import("../../app/api/v1/home/schedule/ics-subscriptions/route");
+    const response = await route.GET(new Request(
+      "http://localhost/api/v1/home/schedule/ics-subscriptions?windowStart=2027-02-01&windowEnd=2027-03-01", { headers },
+    ));
+    assert.equal(response.status, 200);
+    return (await response.json()).data;
+  };
+  return { db, userId, users, send, count, receipts, download, fault, batch, batchReceipts, event, home, category, feeds };
+}
+
+const source = { name: "Semester", color: "#117755", icsSubscriptionUrl: "https://calendar.example.test/one.ics" };
+
+test("UC07.2 category lookup never creates a calendar or brings back a removed source", options, async t => {
+  const { db, userId, category } = await setup(t);
+  const key = randomUUID();
+  const count = () => db.userCalendarCategory.count({ where: { userId } });
+  const missing = await category(source, key, "true");
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).error.field, "Idempotency-Key");
+  assert.equal((await category(source, key, "yes")).status, 422);
+  assert.equal(await count(), 0);
+  const response = await category(source, key);
+  assert.equal(response.status, 201);
+  const { data } = await response.json();
+  const confirmed = await category(source, key, "true");
+  assert.equal(confirmed.headers.get("Idempotency-Replayed"), "true");
+  assert.deepEqual((await confirmed.json()).data, data);
+  assert.equal((await category({ ...source, name: "Week" }, key, "true")).status, 409);
+  const where = { id: data.id, userId };
+  await db.userCalendarCategory.update({ where, data: { icsSubscriptionUrl: null } });
+  assert.equal((await (await category(source, key)).json()).data.icsSubscriptionUrl, null);
+  await db.userCalendarCategory.delete({ where });
+  const total = await count();
+  for (const replayOnly of ["true", undefined]) {
+    const removed = await category(source, key, replayOnly);
+    assert.equal(removed.status, 404);
+    assert.equal((await removed.json()).error.field, "categoryId");
+    assert.equal(await count(), total);
+  }
+});
+
+test("UC07.2 a truncated response only reports the sources still active after refresh", options, async t => {
+  const { category, feeds, db, userId } = await setup(t);
+  const { data } = await (await category(source, randomUUID())).json();
+  const events = Array.from({ length: 401 }, (_, n) =>
+    ["BEGIN:VEVENT", "UID:event-" + n, "DTSTART:20270202T110000Z", "DTEND:20270202T120000Z",
+     "SUMMARY:Seminar " + n, "END:VEVENT"].join("\r\n"));
+  const feed = ["BEGIN:VCALENDAR", "VERSION:2.0", ...events, "END:VCALENDAR", ""].join("\r\n");
+  let remove = false;
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(url, source.icsSubscriptionUrl);
+    if (remove) await db.userCalendarCategory.delete({ where: { id: data.id, userId } });
+    return new Response(feed);
+  });
+  const first = await feeds();
+  assert.equal(first.studyEntries.length, 400);
+  assert.deepEqual(first.failedCategoryIds, []);
+  assert.deepEqual(first.truncatedCategoryIds, [data.id]);
+  remove = true;
+  const second = await feeds();
+  assert.deepEqual(second.studyEntries, []);
+  assert.deepEqual(second.truncatedCategoryIds, []);
+  assert.equal(second.sourceChangeDetected, true);
+});
+
+for (const mode of ["change", "remove", "unavailable", "clear", "same"] as const) {
+  test("UC07.2 feed snapshot during refresh: " + mode, options, async t => {
+    const { category, feeds, db, userId } = await setup(t);
+    const { data } = await (await category(source, randomUUID())).json();
+    const where = { id: data.id, userId };
+    t.mock.method(console, "warn", () => {});
+    t.mock.method(globalThis, "fetch", async (url: string) => {
+      assert.equal(url, source.icsSubscriptionUrl);
+      if (mode === "change") await db.userCalendarCategory.update({ where, data: { icsSubscriptionUrl: url + "?v=2" } });
+      if (mode === "remove") await db.userCalendarCategory.delete({ where });
+      if (mode === "unavailable") throw new Error("local test timeout");
+      const event = ["BEGIN:VEVENT","UID:example","DTSTART:20270202T110000Z","DTEND:20270202T120000Z","SUMMARY:Seminar","END:VEVENT"];
+      return new Response(["BEGIN:VCALENDAR","VERSION:2.0",...mode === "clear" ? [] : event,"END:VCALENDAR",""].join("\r\n"));
+    });
+    const result = await feeds();
+    const mismatched = mode === "change" || mode === "remove";
+    assert.deepEqual(result.studyEntries.map((row: { title: string }) => row.title), mode === "same" ? ["Seminar"] : []);
+    assert.deepEqual(result.failedCategoryIds, mode === "unavailable" ? [data.id] : []);
+    assert.deepEqual(result.sources, mismatched ? [] : [{ id: data.id, icsSubscriptionUrl: data.icsSubscriptionUrl }]);
+    assert.equal(!!result.sourceChangeDetected, mismatched);
+  });
 }
 
 const draft = { title: "Study lab", startAt: "2027-02-11T09:00:00Z", endAt: "2027-02-11T10:00:00Z" };

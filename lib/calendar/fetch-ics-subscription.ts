@@ -33,9 +33,23 @@ export async function fetchIcsSubscriptionText(rawUrl: string): Promise<string> 
       throw new Error("Calendar feed is too large.");
     }
     const text = new TextDecoder("utf-8", { fatal: false }).decode(buf);
-    if (!/BEGIN:VCALENDAR/i.test(text)) {
-      throw new Error("Response is not a valid iCalendar feed.");
+    // A disconnected publisher can return HTTP 200 and half a calendar.
+    // Never let that look like an authoritative empty or partial schedule.
+    const stack: string[] = [];
+    let completed = false;
+    for (const line of text.split(/\r\n?|\n/)) {
+      const marker = /^(BEGIN|END):([A-Z0-9-]+)\s*$/i.exec(line);
+      if (!marker) continue;
+      const name = marker[2].toUpperCase();
+      if (marker[1].toUpperCase() === "BEGIN") {
+        if (!stack.length && name !== "VCALENDAR") throw new Error("Missing calendar envelope.");
+        stack.push(name);
+      } else {
+        if (stack.pop() !== name) throw new Error("Incomplete calendar component.");
+        if (!stack.length) completed = true;
+      }
     }
+    if (!completed || stack.length) throw new Error("Incomplete iCalendar feed.");
     return text;
   } finally {
     clearTimeout(t);

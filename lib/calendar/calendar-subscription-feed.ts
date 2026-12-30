@@ -9,7 +9,7 @@ type CalendarSubscriptionFeedLink<Owner> = {
 type CalendarSubscriptionFeedDependencies<Owner> = {
   resolve: (rawToken: string) => Promise<CalendarSubscriptionFeedLink<Owner> | null>;
   loadIcs: (owner: Owner) => Promise<string>;
-  touch: (link: CalendarSubscriptionFeedLink<Owner>) => Promise<void>;
+  touch: (link: CalendarSubscriptionFeedLink<Owner>) => Promise<boolean | void>;
   reportError: (cause: unknown) => void;
 };
 
@@ -52,9 +52,11 @@ export async function serveCalendarSubscriptionFeed<Owner>(
 
     const ics = await dependencies.loadIcs(link.owner);
     const etag = `"${createHash("sha256").update(ics, "utf8").digest("hex")}"`;
-    await dependencies.touch(link);
+    if (await dependencies.touch(link) === false) return notFound();
 
-    if (request.headers.get("if-none-match") === etag) {
+    // GET uses a weak comparison and clients can send several cached tags.
+    const validators = request.headers.get("if-none-match")?.split(",").map(value => value.trim());
+    if (validators?.some(tag => tag === "*" || tag === etag || tag === "W/" + etag)) {
       return new Response(null, {
         status: 304,
         headers: { ETag: etag, "Cache-Control": "private, max-age=300, must-revalidate" },

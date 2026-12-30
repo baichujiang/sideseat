@@ -18,7 +18,47 @@ function calendar(...events: string[]) {
   ].join("\r\n");
 }
 
+function fullFeed(...extra: string[]) {
+  const rows = Array.from({ length: 400 }, (_, index) => [
+    "BEGIN:VEVENT", "UID:event-" + index, "DTSTART:20260712T100000Z", "DTEND:20260712T110000Z",
+    "SUMMARY:Event " + index, "END:VEVENT",
+  ].join("\r\n"));
+  return calendar(...rows, ...extra);
+}
+
+const earlierEvent = [
+  "BEGIN:VEVENT", "UID:earlier", "DTSTART:20260712T080000Z", "DTEND:20260712T090000Z",
+  "SUMMARY:Earlier event", "END:VEVENT",
+];
+
 describe("parseIcsForSubscriptionWindow", () => {
+  it("UC07.2 exactly 400 accepted events are complete, even with cancelled and skipped entries", () => {
+    const start = new Date("2026-07-12T00:00:00Z");
+    const end = new Date("2026-07-13T00:00:00Z");
+    const exact = parseIcsForSubscriptionWindow(fullFeed(), start, end);
+    assert.equal(exact.events.length, 400);
+    assert.ok(!("truncated" in exact));
+    const ignored = parseIcsForSubscriptionWindow(fullFeed(
+      "BEGIN:VEVENT", "UID:cancelled", "DTSTART:20260712T120000Z", "DTEND:20260712T130000Z",
+      "STATUS:CANCELLED", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:outside", "DTSTART:20260714T120000Z", "DTEND:20260714T130000Z", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:ending", "DTSTART:20260711T230000Z", "DTEND:20260712T000000Z", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:starting", "DTSTART:20260713T000000Z", "DTEND:20260713T010000Z", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:too-long", "DTSTART:20260712T120000Z", "DTEND:20260715T130000Z", "END:VEVENT",
+    ), start, end);
+    assert.equal(ignored.events.length, 400);
+    assert.ok(!("truncated" in ignored));
+  });
+
+  it("UC07.2 flags the 401st eligible event and retains the first 400 in source order before sorting", () => {
+    const result = parseIcsForSubscriptionWindow(
+      fullFeed(...earlierEvent), new Date("2026-07-12T00:00:00Z"), new Date("2026-07-13T00:00:00Z"),
+    );
+    assert.equal(result.truncated, true);
+    assert.equal(result.events.length, 400);
+    assert.ok(result.events.every(event => event.title.startsWith("Event ")));
+  });
+
   it("expands time-zone-aware recurrences, exclusions and overrides across DST", () => {
     const raw = calendar(
       [
@@ -122,6 +162,7 @@ describe("parseIcsForSubscriptionWindow", () => {
     );
 
     assert.equal(result.events.length, 400);
+    assert.equal(result.truncated, true);
     assert.ok(result.events.every((event) => event.title === "Dense feed"));
   });
 
@@ -181,6 +222,21 @@ describe("loadIcsSubscriptionSchedule", () => {
     return { id, name: id, color: "#123456", icsSubscriptionUrl: "https://example.test/" + id };
   }
 
+  it("UC07.2 returns partial feeds with their own category IDs separately from failures", async t => {
+    t.mock.method(console, "warn", () => {});
+    t.mock.method(globalThis, "fetch", async (url: string) => {
+      if (url.endsWith("/failed")) return new Response(null, { status: 503 });
+      return new Response(url.endsWith("/partial") ? fullFeed(...earlierEvent) : fullFeed());
+    });
+    const result = await loadIcsSubscriptionSchedule({
+      ...window, categories: ["complete", "partial", "failed"].map(feed),
+    });
+    assert.deepEqual(result.failedCategoryIds, ["failed"]);
+    assert.deepEqual(result.truncatedCategoryIds, ["partial"]);
+    assert.equal(result.studyEntries.filter(row => row.categoryId === "partial").length, 400);
+    assert.equal(result.studyEntries.length, 800);
+  });
+
   it("keeps ready entries and distinguishes empty, failed and unfinished subscriptions", async (t) => {
     let finish!: (response: Response) => void;
     const slow = new Promise<Response>((resolve) => { finish = resolve; });
@@ -207,6 +263,16 @@ describe("loadIcsSubscriptionSchedule", () => {
     } finally {
       finish(new Response(good));
     }
+  });
+
+  it("UC07.2 an interrupted response must not clear a cached feed or accept half a calendar", async t => {
+    t.mock.method(console, "warn", () => {});
+    const sample = calendar("BEGIN:VEVENT", "UID:part", "DTSTART:20260712T100000Z", "DTEND:20260712T110000Z", "END:VEVENT");
+    t.mock.method(globalThis, "fetch", async (url: string) => new Response(url.endsWith("/cut")
+      ? sample.slice(0, sample.indexOf("END:VCALENDAR")) : sample.replace("END:VEVENT", "")));
+    const result = await loadIcsSubscriptionSchedule({ ...window, categories: [feed("cut"), feed("incomplete")] });
+    assert.deepEqual(result.failedCategoryIds, ["cut", "incomplete"]);
+    assert.deepEqual(result.studyEntries, []);
   });
 
   it("a valid empty calendar authoritatively clears prior entries", async (t) => {

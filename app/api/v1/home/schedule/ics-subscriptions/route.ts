@@ -47,7 +47,7 @@ export async function GET(request: Request) {
   }
 
   try {
-    const categories = await prisma.userCalendarCategory.findMany({
+    const readSources = () => prisma.userCalendarCategory.findMany({
       where: { userId: auth.user.id, icsSubscriptionUrl: { not: null } },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
       select: {
@@ -57,13 +57,35 @@ export async function GET(request: Request) {
         icsSubscriptionUrl: true,
       },
     });
+    const categories = await readSources();
     const schedule = await loadIcsSubscriptionSchedule({
       categories,
       windowStart,
       windowEnd,
       maxWaitMs: MAX_FEED_WAIT_MILLISECONDS,
     });
-    return v1Success(schedule, { request });
+    // Both the primary calendar and another device can change while a feed
+    // is loading. Do not mix an old response with a newly selected source.
+    const latest = categories.length ? await readSources() : categories;
+    const current = new Map(latest.map(row => [row.id, row]));
+    const confirmed = new Map<string, string>();
+    for (const { id, icsSubscriptionUrl } of categories) {
+      if (icsSubscriptionUrl && current.get(id)?.icsSubscriptionUrl === icsSubscriptionUrl) {
+        confirmed.set(id, icsSubscriptionUrl);
+      }
+    }
+    return v1Success({
+      studyEntries: schedule.studyEntries.flatMap(entry => {
+        const id = entry.categoryId;
+        if (!id || !confirmed.has(id)) return [];
+        const category = current.get(id)!;
+        return [{ ...entry, categoryColor: category.color, categoryName: category.name }];
+      }),
+      failedCategoryIds: schedule.failedCategoryIds.filter(id => confirmed.has(id)),
+      truncatedCategoryIds: (schedule.truncatedCategoryIds ?? []).filter(id => confirmed.has(id)),
+      sources: [...confirmed].map(([id, icsSubscriptionUrl]) => ({ id, icsSubscriptionUrl })),
+      sourceChangeDetected: confirmed.size !== categories.length || confirmed.size !== latest.length,
+    }, { request });
   } catch (cause) {
     console.error("GET /api/v1/home/schedule/ics-subscriptions", cause);
     return v1Error(request, {

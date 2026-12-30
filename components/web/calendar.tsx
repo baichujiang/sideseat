@@ -37,6 +37,8 @@ import {
 } from "@/lib/web/client";
 import { Empty, ErrorNotice, Field, Loading, Modal, PageHeading } from "./ui";
 import { useWebUser } from "./web-shell";
+import { SubscriptionDetails, useCalendarSubscriptions } from "./calendar-subscriptions";
+import { normalizeCalendarSubscriptionUrl } from "@/lib/calendar/subscription-url";
 import { closeStaleWorkspace } from "@/lib/auth/workspace-change";
 import {
   calendarExportFilename, calendarYearInBerlin, MAX_CALENDAR_EXPORT_YEAR, MIN_CALENDAR_EXPORT_YEAR,
@@ -57,6 +59,7 @@ const repeatNames: Record<string, string> = {
 };
 type DisplayEvent = HomeStudyEntry & {
   isClass?: boolean;
+  feedSource?: string;
 };
 type EventWrite = {
   method: "POST" | "PATCH" | "DELETE";
@@ -708,6 +711,8 @@ function CalendarSettings({
     [notice, setNotice] = useState("");
   const [year, setYear] = useState(() => calendarYearInBerlin());
   const [review, setReview] = useState<{ signature: string; confirmed: boolean }>();
+  const [categoryReview, setCategoryReview] = useState<{ signature: string; missing: boolean }>();
+  const categoryForm = useRef<HTMLFormElement>(null);
   const user = useWebUser();
   const file = useRef<HTMLInputElement>(null);
   const current = useRef<AbortController | null>(null);
@@ -734,6 +739,78 @@ function CalendarSettings({
         current.current = null;
         setBusy(false);
       }
+    }
+  }
+
+  async function addCategory(signal: AbortSignal, confirmed = false) {
+    const element = categoryForm.current;
+    if (!element) return;
+    const form = new FormData(element);
+    const name = String(form.get("name") ?? "").trim();
+    if (!name) throw new Error("请填写日历名称。");
+    const color = String(form.get("color")).toUpperCase();
+    const url = normalizeCalendarSubscriptionUrl(String(form.get("url") ?? ""));
+    const body = { name, color, ...(url ? { icsSubscriptionUrl: url } : {}) };
+    // Persist only the session-bound digest and random key. Subscription URLs
+    // can include private access tokens and must not enter web storage.
+    const input = new TextEncoder().encode(JSON.stringify([user.id, user.webSessionId, body]));
+    const digest = await crypto.subtle.digest("SHA-256", input);
+    if (signal.aborted) return;
+    if (document.querySelector<HTMLElement>("[data-sideseat-session]")?.dataset.sideseatSession !== user.webSessionId) {
+      closeStaleWorkspace();
+      return;
+    }
+    const signature = "sideseat:category:v1:" + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+    const previous = importAttempt(attempts, signature);
+    if (confirmed && (!categoryReview?.missing || categoryReview.signature !== signature || !previous)) {
+      setCategoryReview(undefined);
+      throw new Error("日历信息已变化，请重新核对。");
+    }
+    const key = previous ?? crypto.randomUUID();
+    const replayOnly = !!previous && !confirmed;
+    rememberImport(attempts, signature, key);
+    const finish = (message: string) => {
+      rememberImport(attempts, signature);
+      setCategoryReview(undefined);
+      element.reset();
+      setNotice(message);
+      saved();
+      refreshWebData();
+    };
+    try {
+      const row = await webRequest<HomeSchedulePayload["initialCalendarCategories"][number]>(
+        "/api/v1/calendar/categories", "POST", body, signal, key, { replayOnly },
+      );
+      if (signal.aborted) return;
+      if (!row?.id || typeof row.name !== "string" || typeof row.color !== "string" ||
+          !(row.icsSubscriptionUrl === null || typeof row.icsSubscriptionUrl === "string")) {
+        throw new Error("Incomplete calendar receipt");
+      }
+      const matches = row.name === name && row.color.toUpperCase() === color && (row.icsSubscriptionUrl ?? "") === url;
+      if (!matches && !previous) throw new Error("Unexpected calendar receipt");
+      finish(!matches ? "上次添加的日历已变更，请查看最新设置。未重复添加。"
+        : previous && replayOnly ? "已确认日历存在，未重复添加。" : "日历已添加。");
+    } catch (cause) {
+      if (signal.aborted) return;
+      if (cause instanceof WebApiError) {
+        if (cause.status === 401) throw cause;
+        if (previous && cause.status === 404 && cause.code === "NOT_FOUND" && cause.retryable === false) {
+          if (cause.field === "categoryId") {
+            finish("上次添加的日历已被删除，未重新添加。");
+            return;
+          }
+          if (replayOnly && cause.field === "Idempotency-Key") {
+            setCategoryReview({ signature, missing: true });
+            throw new Error("未找到上次添加的回执。请先核对日历，避免重复添加。");
+          }
+        }
+        if (!previous && (cause.status === 422 || cause.status === 429)) {
+          rememberImport(attempts, signature);
+          throw new Error(cause.status === 429 ? "添加过于频繁，请稍后重试。" : "请检查日历名称和订阅地址。");
+        }
+      }
+      setCategoryReview({ signature, missing: false });
+      throw new Error("未收到添加确认，请核对添加结果。核对时不会新增日历。");
     }
   }
 
@@ -843,35 +920,33 @@ function CalendarSettings({
           添加日历分类或订阅
         </summary>
         <form
-          onSubmit={(event) => {
+          ref={categoryForm}
+          onChange={() => { setCategoryReview(undefined); setError(""); setNotice(""); }}
+          onSubmit={event => {
             event.preventDefault();
-            const form = new FormData(event.currentTarget);
-            void run(async () => {
-              await webRequest("/api/v1/calendar/categories", "POST", {
-                name: form.get("name"),
-                color: form.get("color"),
-                ...(form.get("url")
-                  ? { icsSubscriptionUrl: form.get("url") }
-                  : {}),
-              });
-              setNotice("日历已添加。");
-              saved();
-              refreshWebData();
-            });
+            if (!categoryReview?.missing) void run(addCategory);
           }}
         >
-          <Field label="日历名称">
-            <input name="name" required maxLength={40} />
-          </Field>
-          <Field label="颜色">
-            <input name="color" type="color" defaultValue="#8b9e75" />
-          </Field>
-          <Field label="ICS 订阅地址（选填）">
-            <input name="url" type="url" placeholder="https://…" />
-          </Field>
-          <button className="sw-button sw-soft" disabled={busy}>
-            添加日历
-          </button>
+          <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+            <Field label="日历名称">
+              <input name="name" required maxLength={40} />
+            </Field>
+            <Field label="颜色">
+              <input name="color" type="color" defaultValue="#8b9e75" />
+            </Field>
+            <Field label="ICS 订阅地址（选填）">
+              <input name="url" type="url" autoComplete="off" spellCheck={false} placeholder="https://…" />
+            </Field>
+            {categoryReview?.missing ? (
+              <button type="button" className="sw-button sw-soft" onClick={() => void run(signal => addCategory(signal, true))}>
+                已核对，确认再次添加
+              </button>
+            ) : (
+              <button type="submit" className="sw-button sw-soft">
+                {categoryReview ? "核对添加结果" : "添加日历"}
+              </button>
+            )}
+          </fieldset>
         </form>
       </details>
       <div className="sw-line" />
@@ -955,6 +1030,7 @@ export function CalendarPage() {
   const schedule = useWebResource<HomeSchedulePayload>(
     `/api/v1/home/schedule?windowStart=${encodeURIComponent(from)}&windowEnd=${encodeURIComponent(to)}`,
   );
+  const feeds = useCalendarSubscriptions(schedule.data, from, to, schedule.reload);
   const firstGridDay = dateKey(windowStart);
   const days = useMemo(
     () =>
@@ -999,7 +1075,7 @@ export function CalendarPage() {
           };
         }),
     );
-    return [...data.studyEntries, ...classes]
+    return [...data.studyEntries, ...classes, ...feeds.entries]
       .filter(
         (event) =>
           !hidden.includes(event.categoryId ?? "default") &&
@@ -1009,7 +1085,7 @@ export function CalendarPage() {
             )),
       )
       .sort((a, b) => a.startISO.localeCompare(b.startISO));
-  }, [schedule.data, days, hidden, query]);
+  }, [schedule.data, days, hidden, query, feeds.entries]);
   const dayEvents = (key: string) =>
     events.filter(
       (event) =>
@@ -1105,6 +1181,7 @@ export function CalendarPage() {
             </div>
           </div>
           <ErrorNotice message={schedule.error} retry={schedule.reload} />
+          {feeds.status}
           {schedule.loading ? (
             <Loading />
           ) : view === "month" ? (
@@ -1281,6 +1358,7 @@ export function CalendarPage() {
                   </button>
                 ))
               ) : (
+                feeds.incomplete ? <p className="sw-muted">订阅日程尚未全部加载。</p> :
                 <Empty icon={CalendarDays} title="给空白的日子，一点新的可能。">
                   这个时间范围还没有安排。
                 </Empty>
@@ -1378,7 +1456,8 @@ export function CalendarPage() {
                 </button>
               ))
             ) : (
-              <p className="sw-muted">今天没有安排。也许，可以约个人见面。</p>
+              <p className="sw-muted">{feeds.incomplete ? "订阅日程尚未全部加载。"
+                : "今天没有安排。也许，可以约个人见面。"}</p>
             )}
           </div>
           <Link href="/web/plans" className="sw-aside-note">
@@ -1396,7 +1475,9 @@ export function CalendarPage() {
           </Link>
         </aside>
       </div>
-      {editing && schedule.data ? (
+      {editing && editing !== true && editing.feedSource ? (
+        <SubscriptionDetails opened={editing} entries={feeds.entries} close={() => setEditing(null)} />
+      ) : editing && schedule.data ? (
         <EventForm
           attempts={importAttempts}
           event={editing === true ? undefined : editing}

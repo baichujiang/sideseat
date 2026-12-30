@@ -155,12 +155,13 @@ export function parseIcsForSubscriptionWindow(
   raw: string,
   windowStart: Date,
   windowEnd: Date,
-): { events: ParsedIcsEvent[]; skipped: number } {
+): { events: ParsedIcsEvent[]; skipped: number; truncated?: true } {
   const parsed = parseCalendar(raw);
   const events: ParsedIcsEvent[] = [];
   let skipped = 0;
+  let truncated = false;
 
-  for (const component of Object.values(parsed)) {
+  components: for (const component of Object.values(parsed)) {
     if (!component || component.type !== "VEVENT") continue;
     const event = component as VEvent;
     if (isCancelled(event)) {
@@ -184,7 +185,6 @@ export function parseIcsForSubscriptionWindow(
 
     let accepted = 0;
     for (const instance of instances) {
-      if (events.length >= MAX_SUBSCRIPTION_EVENTS) break;
       if (isCancelled(instance.event)) continue;
 
       const allDay = instance.isFullDay || instance.start.dateOnly === true;
@@ -197,15 +197,24 @@ export function parseIcsForSubscriptionWindow(
         : new Date(instance.end);
       const duration = end.getTime() - start.getTime();
       const maximumDuration = allDay ? MAX_ALL_DAY_DURATION_MS_SUB : MAX_DURATION_MS_SUB;
+      // node-ical includes both endpoints. Count only entries occupying
+      // time inside the displayed window, after Berlin day normalization.
       if (
         !Number.isFinite(start.getTime()) ||
         !Number.isFinite(end.getTime()) ||
+        start >= windowEnd ||
+        end <= windowStart ||
         duration <= 0 ||
         duration > maximumDuration
       ) {
         continue;
       }
 
+      // Reaching the limit alone does not mean anything was left out.
+      if (events.length >= MAX_SUBSCRIPTION_EVENTS) {
+        truncated = true;
+        break components;
+      }
       events.push({
         start,
         end,
@@ -218,9 +227,8 @@ export function parseIcsForSubscriptionWindow(
     }
 
     if (accepted === 0) skipped += 1;
-    if (events.length >= MAX_SUBSCRIPTION_EVENTS) break;
   }
 
   events.sort((a, b) => a.start.getTime() - b.start.getTime());
-  return { events, skipped };
+  return truncated ? { events, skipped, truncated } : { events, skipped };
 }

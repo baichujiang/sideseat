@@ -1480,6 +1480,13 @@
         ],
         "parameters": [
           {
+            "name": "Idempotency-Replay-Only",
+            "in": "header",
+            "required": false,
+            "description": "Check the original request and key without performing the mutation. A missing or expired receipt returns 404 with error.field Idempotency-Key. A removed category returns 404 with error.field categoryId.",
+            "schema": { "type": "string", "enum": ["true"] }
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": true,
@@ -1512,6 +1519,9 @@
             }
           },
           "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
             "$ref": "#/components/responses/Error"
           },
           "409": {
@@ -1810,13 +1820,20 @@
       },
       "post": {
         "operationId": "createCalendarSubscription",
-        "description": "Create a revocable private read-only calendar feed. The bearer URL is returned only when the connection is created.",
+        "description": "Create a revocable private read-only calendar feed. The feed URL is returned on creation and on replay of the same active creation receipt.",
         "security": [
           {
             "bearerAuth": []
           }
         ],
         "parameters": [
+          {
+            "name": "Idempotency-Replay-Only",
+            "in": "header",
+            "required": false,
+            "description": "Check the original request and key without performing the mutation. A missing or expired receipt returns 404 with error.field Idempotency-Key. A revoked creation or missing link returns 404 with error.field linkId.",
+            "schema": { "type": "string", "enum": ["true"] }
+          },
           {
             "name": "Idempotency-Key",
             "in": "header",
@@ -1855,6 +1872,9 @@
           "403": {
             "$ref": "#/components/responses/Error"
           },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
           "409": {
             "$ref": "#/components/responses/Error"
           },
@@ -1885,6 +1905,13 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          {
+            "name": "Idempotency-Replay-Only",
+            "in": "header",
+            "required": false,
+            "description": "Check the original request and key without performing the mutation. A missing or expired receipt returns 404 with error.field Idempotency-Key. A revoked creation or missing link returns 404 with error.field linkId.",
+            "schema": { "type": "string", "enum": ["true"] }
           },
           {
             "name": "Idempotency-Key",
@@ -20874,9 +20901,30 @@
                   "$ref": "#/components/schemas/HomeStudyEntry"
                 }
               },
+              "sources": {
+                "description": "Sources that matched before and after the refresh. Compare both ID and URL against the primary calendar before displaying or retaining feed entries.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": { "type": "string" },
+                    "icsSubscriptionUrl": { "type": "string" }
+                  },
+                  "required": ["id", "icsSubscriptionUrl"]
+                }
+              },
+              "sourceChangeDetected": {
+                "description": "A source was added, changed or removed while refreshing. Refresh the primary schedule before using a new source.",
+                "type": "boolean"
+              },
+              "truncatedCategoryIds": {
+                "type": "array",
+                "description": "Subscriptions with more than 400 events in this window. Display the returned subset with an incomplete-results warning.",
+                "items": { "type": "string" }
+              },
               "failedCategoryIds": {
                 "type": "array",
-                "description": "Subscriptions that failed or timed out. Entries for other categories are authoritative, including empty feeds.",
+                "description": "Subscriptions that failed or timed out. Other categories are fresh, including empty feeds. Check truncatedCategoryIds for completeness.",
                 "items": {
                   "type": "string"
                 }

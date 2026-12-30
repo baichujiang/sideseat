@@ -1,6 +1,7 @@
 import "server-only";
 
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { z } from "zod";
 
 import { publicScheduleShareOrigin } from "@/lib/schedule-share/public-share-origin";
 import {
@@ -49,13 +50,16 @@ export async function listCalendarSubscriptions(db: PrismaClient, ownerUserId: s
 }
 
 export async function createCalendarSubscription(
-  db: PrismaClient,
+  db: Prisma.TransactionClient,
   args: {
     ownerUserId: string;
     label: string;
     requestOrigin: string;
   },
 ) {
+  // The fifth slot can be requested by different devices with different
+  // idempotency keys. Serialize the count and insertion for this owner only.
+  await db.$queryRaw`SELECT id FROM "User" WHERE id = ${args.ownerUserId} FOR NO KEY UPDATE`;
   const activeCount = await db.calendarSubscriptionLink.count({
     where: { ownerUserId: args.ownerUserId, revokedAt: null },
   });
@@ -82,8 +86,29 @@ export async function createCalendarSubscription(
   };
 }
 
+const creationReceipt = z.object({
+  connection: z.object({ id: z.string().min(1) }),
+  subscriptionUrl: z.string().url(),
+});
+
+/** Reuse the originally issued address only while that same link is active.
+ * The owner may have visited, revoked or replaced it since the first POST. */
+export async function replayCalendarSubscription(db: PrismaClient, ownerUserId: string, body: Prisma.JsonValue) {
+  const parsed = creationReceipt.safeParse(body);
+  if (!parsed.success) throw new CalendarSubscriptionNotFoundError();
+  const { connection, subscriptionUrl } = parsed.data;
+  const token = new URL(subscriptionUrl).pathname.match(/^\/api\/public\/calendar-subscriptions\/([A-Za-z0-9_-]{40,96})\.ics$/)?.[1];
+  if (!token) throw new CalendarSubscriptionNotFoundError();
+  const active = await db.calendarSubscriptionLink.findFirst({
+    where: { ownerUserId, id: connection.id, tokenHash: hashScheduleShareToken(token), revokedAt: null },
+    select: { id: true, label: true, createdAt: true, lastAccessedAt: true },
+  });
+  if (!active) throw new CalendarSubscriptionNotFoundError();
+  return { connection: ownerConnection(active), subscriptionUrl };
+}
+
 export async function revokeCalendarSubscription(
-  db: PrismaClient,
+  db: Prisma.TransactionClient,
   args: { ownerUserId: string; linkId: string },
 ) {
   const existing = await db.calendarSubscriptionLink.findFirst({
@@ -92,8 +117,8 @@ export async function revokeCalendarSubscription(
   });
   if (!existing) throw new CalendarSubscriptionNotFoundError();
   if (!existing.revokedAt) {
-    await db.calendarSubscriptionLink.update({
-      where: { id: existing.id },
+    await db.calendarSubscriptionLink.updateMany({
+      where: { id: existing.id, ownerUserId: args.ownerUserId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
   }
@@ -118,14 +143,18 @@ export async function touchCalendarSubscription(
   db: PrismaClient,
   link: { id: string; lastAccessedAt: Date | null },
 ) {
+  // Compilation may take long enough for the owner to revoke the link. A
+  // recent access suppresses the timestamp write, never the final check.
+  const where = { id: link.id, revokedAt: null };
   if (
     link.lastAccessedAt &&
     Date.now() - link.lastAccessedAt.getTime() < ACCESS_TOUCH_INTERVAL_MS
   ) {
-    return;
+    return !!await db.calendarSubscriptionLink.findFirst({ where, select: { id: true } });
   }
-  await db.calendarSubscriptionLink.updateMany({
-    where: { id: link.id, revokedAt: null },
+  const result = await db.calendarSubscriptionLink.updateMany({
+    where,
     data: { lastAccessedAt: new Date() },
   });
+  return result.count === 1;
 }

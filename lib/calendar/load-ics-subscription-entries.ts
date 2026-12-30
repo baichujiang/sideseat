@@ -36,11 +36,11 @@ type SubscriptionLoadOptions = {
 
 export async function loadIcsSubscriptionSchedule(args: SubscriptionLoadOptions) {
   const feeds = args.categories.filter((cat) => cat.icsSubscriptionUrl?.trim());
-  const loadFeed = async (cat: SubscriptionCategoryInput): Promise<SubscriptionStudyEntryShape[] | null> => {
+  const loadFeed = async (cat: SubscriptionCategoryInput) => {
     try {
       const raw = await fetchIcsSubscriptionText(cat.icsSubscriptionUrl!.trim());
-      const { events } = parseIcsForSubscriptionWindow(raw, args.windowStart, args.windowEnd);
-      return events.map((ev, index) => ({
+      const { events, truncated } = parseIcsForSubscriptionWindow(raw, args.windowStart, args.windowEnd);
+      const entries: SubscriptionStudyEntryShape[] = events.map((ev, index) => ({
         id: makeIcsFeedStudyEntryId(cat.id, ev.start.getTime(), index),
         title: ev.title,
         location: ev.location,
@@ -55,6 +55,7 @@ export async function loadIcsSubscriptionSchedule(args: SubscriptionLoadOptions)
         categoryColor: cat.color,
         categoryName: cat.name,
       }));
+      return { entries, truncated };
     } catch {
       console.warn("ICS subscription could not be refreshed.");
       return null;
@@ -73,9 +74,11 @@ export async function loadIcsSubscriptionSchedule(args: SubscriptionLoadOptions)
     const results = await Promise.all(
       feeds.map((cat) => deadline ? Promise.race([loadFeed(cat), deadline]) : loadFeed(cat)),
     );
+    const truncatedCategoryIds = feeds.filter((_, index) => results[index]?.truncated).map((cat) => cat.id);
     return {
-      studyEntries: results.flatMap((entries) => entries ?? []),
+      studyEntries: results.flatMap((result) => result?.entries ?? []),
       failedCategoryIds: feeds.filter((_, index) => results[index] === null).map((cat) => cat.id),
+      ...(truncatedCategoryIds.length ? { truncatedCategoryIds } : {}),
     };
   } finally {
     if (timer != null) clearTimeout(timer);
