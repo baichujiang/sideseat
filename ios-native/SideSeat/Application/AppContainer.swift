@@ -25,7 +25,11 @@ final class AppContainer {
         self.session = SessionStore(
             apiClient: apiClient,
             credentialStore: credentialStore,
-            device: NativeDevice.current
+            device: NativeDevice.current,
+            calendarBatchRecovery: .init(
+                directory: URL.applicationSupportDirectory.appending(path: "CalendarBatchRecovery", directoryHint: .isDirectory),
+                scope: environment.apiBaseURL.absoluteString
+            )
         )
         self.clientConfiguration = ClientConfigurationStore(
             apiClient: apiClient,
@@ -99,7 +103,8 @@ final class AppContainer {
             session.installUITestingSession()
             clientConfiguration.installUITestingAvailability(
                 features: [
-                    "naturalLanguageSchedule": arguments.contains("--ui-testing-smart-schedule"),
+                    "naturalLanguageSchedule": arguments.contains("--ui-testing-smart-schedule")
+                        || CalendarSmartAddStore.usesLocalSmartAPI,
                     "storeKitSupport": true,
                     "apnsDelivery": false,
                     "v2FlexibleTiming": arguments.contains("--ui-testing-flexible-timing"),

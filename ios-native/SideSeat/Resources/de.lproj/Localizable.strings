@@ -267,6 +267,9 @@
 "Smart add made a few assumptions." = "Smart hinzufügen hat einige Angaben interpretiert.";
 "Add %lld events" = "%lld Termine hinzufügen";
 "%lld events" = "%lld Termine";
+"1 event" = "1 Termin";
+"Add 1 event" = "1 Termin hinzufügen";
+"1 event ready" = "1 Termin bereit";
 "Adding events" = "Termine werden hinzugefügt";
 "Important" = "Wichtig";
 "Buddies" = "Buddies";
@@ -3438,3 +3441,16 @@
 "A course with this code may already exist. Check the course catalog before adding it." = "Es gibt möglicherweise schon einen Kurs mit diesem Code. Prüfe zuerst das Vorlesungsverzeichnis.";
 "Check the semester review again. This will not submit your choices again." = "Prüfe den Status der Semesterbestätigung erneut. Deine Auswahl wird dabei nicht noch einmal gesendet.";
 "Semester review is still required. Check your choices before confirming." = "Die Semesterbestätigung steht noch aus. Prüfe deine Auswahl vor der Bestätigung.";
+"Shorten the event title to 120 characters." = "Kürze den Titel auf höchstens 120 Zeichen.";
+"Shorten the location to 120 characters." = "Kürze den Ort auf höchstens 120 Zeichen.";
+"Shorten the notes to 500 characters." = "Kürze die Notizen auf höchstens 500 Zeichen.";
+"These events may already be in your calendar. Checking the result will not add them again." = "Diese Termine sind möglicherweise bereits gespeichert. Beim Prüfen werden sie nicht erneut hinzugefügt.";
+"No end date" = "Kein Enddatum";
+"Cannot check the last save on this device. Try again before adding events." = "Der letzte Speichervorgang lässt sich auf diesem Gerät nicht prüfen. Versuche es später erneut.";
+"Keep up to 10 events in one preview." = "Behalte höchstens 10 Termine in der Vorschau.";
+"No receipt was found. Check your calendar before adding these events again." = "Keine Bestätigung gefunden. Prüfe deinen Kalender, bevor du diese Termine erneut hinzufügst.";
+"Too many saves. Wait a minute before adding these events." = "Zu viele Speicherversuche. Warte eine Minute, bevor du die Termine hinzufügst.";
+"Check the dates, times and calendars for all events before saving." = "Prüfe vor dem Speichern Datum, Uhrzeit und Kalender aller Termine.";
+"Check saved events" = "Termine prüfen";
+"Checking saved events" = "Gespeicherte Termine werden geprüft";
+"I checked my calendar. Add events" = "Kalender geprüft. Termine hinzufügen";

@@ -3651,6 +3651,110 @@ final class VisualQAScreenshotUITests: XCTestCase {
     }
 
     @MainActor
+    func testLocalSmartBatchRecovery() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let marker = env["SIDESEAT_QA_SMART_TOKEN"] else {
+            throw XCTSkip("Requires the isolated smart calendar fixture.")
+        }
+        let token = String(marker.dropFirst("local-qa:".count))
+        guard let mode = env["SIDESEAT_QA_SMART_MODE"], ["relaunch", "missing"].contains(mode),
+              marker.hasPrefix("local-qa:"), !token.isEmpty, !token.contains(where: \.isWhitespace) else {
+            return XCTFail("Provide the complete local smart calendar fixture.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-testing-authenticated", "--ui-testing-skip-tutorial", "--ui-testing-ephemeral-credentials",
+            "--ui-testing-local-api", "--ui-testing-time-poll-live", "--ui-testing-calendar-smart-live",
+            "--ui-testing-language=en", "--ui-testing-appearance=\(mode == "missing" ? "dark" : "light")",
+            "-AppleLanguages", "(en)",
+        ]
+        app.launchEnvironment = [
+            "SIDESEAT_API_BASE_URL_OVERRIDE": "http://127.0.0.1:3942",
+            "SIDESEAT_QA_ACCESS_TOKEN": token,
+        ]
+        defer { app.terminate() }
+        func capture(_ state: String) {
+            let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            item.name = "smart-\(mode)-\(state)"
+            item.lifetime = .keepAlways
+            add(item)
+        }
+        func check(_ element: XCUIElement, _ name: String) -> Bool {
+            if element.waitForExistence(timeout: 12) { return true }
+            capture("missing-\(name)")
+            add(XCTAttachment(string: app.debugDescription))
+            XCTFail("Missing \(name) in the smart calendar flow")
+            return false
+        }
+        let all = app.descendants(matching: .any)
+        let save = app.buttons["smart-schedule-save"]
+        let issue = all["smart-schedule-issue"]
+        let resubmit = app.buttons["smart-schedule-confirm-retry"]
+        let drafts = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'smart-schedule-draft-'"))
+        func preview() -> Bool {
+            app.launch()
+            let addEvent = app.buttons["new-event"]
+            guard check(addEvent, "event") else { return false }
+            addEvent.tap()
+            let smart = app.buttons["event-smart-fill"]
+            guard check(smart, "smart") else { return false }
+            smart.tap()
+            let input = app.textViews["smart-schedule-input"]
+            guard check(input, "input") else { return false }
+            input.tap()
+            input.typeText("2027-01-08 10:00 Study lab; 2027-01-09 15:00 Lunch")
+            app.buttons["smart-schedule-parse"].tap()
+            let basic = app.alerts.buttons.matching(identifier: "smart-consent-basic").firstMatch
+            guard check(basic, "basic") else { return false }
+            basic.tap()
+            guard check(drafts.firstMatch, "drafts"), check(save, "save") else { return false }
+            XCTAssertEqual(drafts.count, 2)
+            XCTAssertTrue(app.staticTexts["1 event"].firstMatch.exists)
+            XCTAssertFalse(app.staticTexts["1 events"].firstMatch.exists)
+            XCTAssertTrue((drafts.firstMatch.value as? String)?.contains("2027") == true)
+            return true
+        }
+        guard preview() else { return }
+        if mode == "missing" {
+            drafts.firstMatch.tap()
+            let title = app.collectionViews["smart-schedule-draft-editor"].textFields["event-title"]
+            guard check(title, "edit-title") else { return }
+            title.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
+            title.typeText(" QA")
+            XCTAssertEqual(title.value as? String, "2027-01-08 10:00 Study lab QA")
+            app.buttons["smart-draft-apply"].tap()
+            guard all["smart-schedule-draft-editor"].waitForNonExistence(timeout: 6) else {
+                return XCTFail("The draft editor did not close.")
+            }
+        }
+        capture("preview")
+        save.tap()
+        guard check(issue, "uncertain") else { return }
+        XCTAssertFalse(resubmit.exists)
+        XCTAssertFalse(drafts.firstMatch.isEnabled)
+        XCTAssertFalse(app.buttons["smart-schedule-start-over"].isEnabled)
+        XCTAssertEqual(save.label, "Check saved events")
+        capture("uncertain")
+        if mode == "relaunch" {
+            app.terminate()
+            guard preview(), check(issue, "restored") else { return }
+            XCTAssertFalse(drafts.firstMatch.isEnabled)
+            XCTAssertEqual(save.label, "Check saved events")
+            capture("restored")
+        }
+        save.tap()
+        if mode == "missing" {
+            guard check(resubmit, "explicit-resubmit") else { return }
+            for _ in 0..<4 where !resubmit.isHittable { app.swipeUp() }
+            capture("confirm")
+            resubmit.tap()
+        }
+        XCTAssertTrue(all["smart-schedule-view"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.textFields["event-title"].waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["new-event"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
     func testLocalCourseEnrollment() throws {
         let env = ProcessInfo.processInfo.environment
         guard let marker = env["SIDESEAT_QA_COURSE_TOKEN"] else {

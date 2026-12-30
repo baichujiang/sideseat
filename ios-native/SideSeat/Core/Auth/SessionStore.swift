@@ -11,6 +11,7 @@ enum SessionPhase: Sendable {
 @Observable
 final class SessionStore {
     private let apiClient: APIClient
+    let calendarBatchRecovery: CalendarSmartAddStore.Recovery
     private let credentialStore: any CredentialStore
     private let device: NativeDevice
     private var refreshOperation: (id: UUID, epoch: UInt64, task: Task<AuthPayload, Error>)?
@@ -27,6 +28,9 @@ final class SessionStore {
     private(set) var currentUser: CurrentUser? {
         didSet {
             if oldValue?.id != currentUser?.id {
+                if let previousID = oldValue?.id, currentUser != nil {
+                    calendarBatchRecovery.forget(userID: previousID)
+                }
                 pollCreationRecovery = .init()
                 calendarImportRecovery = .init()
             }
@@ -77,8 +81,10 @@ final class SessionStore {
     init(
         apiClient: APIClient,
         credentialStore: any CredentialStore,
-        device: NativeDevice
+        device: NativeDevice,
+        calendarBatchRecovery: CalendarSmartAddStore.Recovery = .init()
     ) {
+        self.calendarBatchRecovery = calendarBatchRecovery
         self.apiClient = apiClient
         self.credentialStore = credentialStore
         self.device = device
@@ -321,6 +327,7 @@ final class SessionStore {
 
         // Local identity must disappear before any network wait. This also
         // prevents a stale screen or refresh response from surviving logout.
+        if let userID = currentUser?.id { calendarBatchRecovery.forget(userID: userID) }
         currentUser = nil
         accessToken = nil
         isOffline = false
@@ -344,6 +351,7 @@ final class SessionStore {
     func deleteAccount(confirmUsername: String) async -> String? {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+            if let userID = currentUser?.id { calendarBatchRecovery.forget(userID: userID) }
             sessionEpoch &+= 1
             refreshOperation?.task.cancel()
             refreshOperation = nil
@@ -377,6 +385,7 @@ final class SessionStore {
             guard epoch == authorizationGeneration, result.data.deleted else {
                 return AppLocalization.string("Deletion could not be confirmed. Reconnect and check your account before trying again.")
             }
+            if let userID = currentUser?.id { calendarBatchRecovery.forget(userID: userID) }
             sessionEpoch &+= 1
             refreshOperation?.task.cancel()
             refreshOperation = nil
@@ -421,7 +430,17 @@ final class SessionStore {
     func submitCalendarImport(_ ics: String, key: String, replayOnly: Bool) async throws -> NativeCalendarIcsImportResult {
         let response: APIEnvelope<NativeCalendarIcsImportResult> = try await authorizedRequest { token in
             try await apiClient.send("api/v1/calendar/import", method: .post, body: NativeCalendarIcsImportRequest(ics: ics),
-                                     accessToken: token, idempotencyKey: key, calendarImportReplayOnly: replayOnly)
+                                     accessToken: token, idempotencyKey: key, calendarReplayOnly: replayOnly)
+        }
+        return response.data
+    }
+
+    func submitCalendarBatch(
+        _ request: NativeCalendarEventBatchRequest, key: String, replayOnly: Bool
+    ) async throws -> NativeCalendarEventBatchResult {
+        let response: APIEnvelope<NativeCalendarEventBatchResult> = try await authorizedRequest { token in
+            try await apiClient.send("api/v1/calendar/events/batch", method: .post, body: request,
+                                     accessToken: token, idempotencyKey: key, calendarReplayOnly: replayOnly)
         }
         return response.data
     }

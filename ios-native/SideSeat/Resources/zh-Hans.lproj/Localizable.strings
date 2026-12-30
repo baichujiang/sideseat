@@ -267,6 +267,9 @@
 "Smart add made a few assumptions." = "智能添加对部分描述进行了推断。";
 "Add %lld events" = "添加 %lld 个日程";
 "%lld events" = "%lld 个日程";
+"1 event" = "1 个日程";
+"Add 1 event" = "添加 1 个日程";
+"1 event ready" = "已生成 1 个日程";
 "Adding events" = "正在添加日程";
 "Important" = "重要";
 "Buddies" = "搭子";
@@ -3439,3 +3442,16 @@
 "A course with this code may already exist. Check the course catalog before adding it." = "可能已有相同编号的课程。请先在课程目录中核对，再决定是否添加。";
 "Check the semester review again. This will not submit your choices again." = "请再次核对本学期的课程确认状态。核对时不会重新提交你的选择。";
 "Semester review is still required. Check your choices before confirming." = "本学期仍需确认课程。请核对已勾选的课程，再决定是否确认。";
+"Shorten the event title to 120 characters." = "请将日程标题缩短到 120 个字符以内。";
+"Shorten the location to 120 characters." = "请将地点缩短到 120 个字符以内。";
+"Shorten the notes to 500 characters." = "请将备注缩短到 500 个字符以内。";
+"These events may already be in your calendar. Checking the result will not add them again." = "这些日程可能已保存。核对结果不会重复添加。";
+"No end date" = "无截止日期";
+"Cannot check the last save on this device. Try again before adding events." = "暂时无法读取本机保存记录。请稍后再试。";
+"Keep up to 10 events in one preview." = "每次最多添加 10 项日程，请移除多余的项目。";
+"No receipt was found. Check your calendar before adding these events again." = "未查到保存回执。再次添加可能产生重复日程，请先核对日历。";
+"Too many saves. Wait a minute before adding these events." = "保存过于频繁，请等一分钟后再添加。";
+"Check the dates, times and calendars for all events before saving." = "请核对各项日程的日期、时间及所属日历后再保存。";
+"Check saved events" = "核对保存结果";
+"Checking saved events" = "正在核对保存结果";
+"I checked my calendar. Add events" = "已核对日历，确认添加";

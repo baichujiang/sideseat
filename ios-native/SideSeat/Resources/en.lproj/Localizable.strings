@@ -267,6 +267,9 @@
 "Smart add made a few assumptions." = "Smart add made a few assumptions.";
 "Add %lld events" = "Add %lld events";
 "%lld events" = "%lld events";
+"1 event" = "1 event";
+"Add 1 event" = "Add 1 event";
+"1 event ready" = "1 event ready";
 "Adding events" = "Adding events";
 "Important" = "Important";
 "Buddies" = "Buddies";
@@ -3439,3 +3442,16 @@
 "A course with this code may already exist. Check the course catalog before adding it." = "A course with this code may already exist. Check the course catalog before adding it.";
 "Check the semester review again. This will not submit your choices again." = "Check the semester review again. This will not submit your choices again.";
 "Semester review is still required. Check your choices before confirming." = "Semester review is still required. Check your choices before confirming.";
+"Shorten the event title to 120 characters." = "Shorten the event title to 120 characters.";
+"Shorten the location to 120 characters." = "Shorten the location to 120 characters.";
+"Shorten the notes to 500 characters." = "Shorten the notes to 500 characters.";
+"These events may already be in your calendar. Checking the result will not add them again." = "These events may already be in your calendar. Checking the result will not add them again.";
+"No end date" = "No end date";
+"Cannot check the last save on this device. Try again before adding events." = "Cannot check the last save on this device. Try again before adding events.";
+"Keep up to 10 events in one preview." = "Keep up to 10 events in one preview.";
+"No receipt was found. Check your calendar before adding these events again." = "No receipt was found. Check your calendar before adding these events again.";
+"Too many saves. Wait a minute before adding these events." = "Too many saves. Wait a minute before adding these events.";
+"Check the dates, times and calendars for all events before saving." = "Check the dates, times and calendars for all events before saving.";
+"Check saved events" = "Check saved events";
+"Checking saved events" = "Checking saved events";
+"I checked my calendar. Add events" = "I checked my calendar. Add events";

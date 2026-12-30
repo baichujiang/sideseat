@@ -40,6 +40,55 @@ struct NativeCalendarNaturalDraft: Decodable, Identifiable, Sendable {
         case repeatRule = "repeat"
     }
 
+    var recurrenceSummary: String? {
+        guard let rule = NativeCalendarRepeatRule(rawValue: repeatRule), rule != .none else { return nil }
+        if repeatUntil.isEmpty {
+            return "\(rule.localizedLabel) · \(AppLocalization.string("No end date"))"
+        }
+        guard let end = CalendarSmartDateParser.parse(repeatUntil) else { return rule.localizedLabel }
+        let date = end.formatted(Date.FormatStyle(
+            date: .abbreviated, time: .omitted, locale: AppLocalization.selectedLanguage.locale,
+            calendar: .sideSeatBerlin, timeZone: Calendar.sideSeatBerlin.timeZone
+        ))
+        return "\(rule.localizedLabel) · \(AppLocalization.string("Repeat until")) \(date)"
+    }
+
+    var repeatedClockSummary: String? {
+        let zone = Calendar.sideSeatBerlin.timeZone
+        guard let start = CalendarSmartDateParser.parse(startAt),
+              let end = CalendarSmartDateParser.parse(endAt),
+              WallClock.repeated(start, in: zone) || WallClock.repeated(end, in: zone) else { return nil }
+        return "\(CalendarChrome.reviewClock(start)) – \(CalendarChrome.reviewClock(end))"
+    }
+
+    var previewLabel: String {
+        [title, repeatedClockSummary, recurrenceSummary].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    var validationIssue: String? {
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > 120 {
+            return AppLocalization.string("Shorten the event title to 120 characters.")
+        }
+        if location.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > 120 {
+            return AppLocalization.string("Shorten the location to 120 characters.")
+        }
+        if note.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > 500 {
+            return AppLocalization.string("Shorten the notes to 500 characters.")
+        }
+        guard let start = CalendarSmartDateParser.parse(startAt),
+              let end = CalendarSmartDateParser.parse(endAt),
+              let rule = NativeCalendarRepeatRule(rawValue: repeatRule) else {
+            return AppLocalization.string("Check the date before saving.")
+        }
+        if needsClockReview { return AppLocalization.string("Check the time and UTC offset before saving.") }
+        let until = CalendarSmartDateParser.parse(repeatUntil)
+        if !repeatUntil.isEmpty && until == nil { return AppLocalization.string("Check the date before saving.") }
+        return CalendarEventFormValidation.issue(
+            title: title, startAt: start, endAt: end, repeatRule: rule, repeatUntil: until ?? start,
+            repeatHasEnd: until != nil
+        )
+    }
+
     var eventRequest: NativeCalendarEventRequest {
         NativeCalendarEventRequest(
             title: title,

@@ -31,7 +31,7 @@ actor APIClient {
         accessToken: String? = nil,
         idempotencyKey: String? = nil,
         pollCreation: PollCreation? = nil,
-        calendarImportReplayOnly: Bool = false,
+        calendarReplayOnly: Bool = false,
         courseRevision: String? = nil
     ) async throws -> Response {
         let baseURL = environment.apiBaseURL.appending(
@@ -70,8 +70,9 @@ actor APIClient {
         if let courseRevision {
             request.setValue(courseRevision, forHTTPHeaderField: "X-Course-Revision")
         }
-        let checkingCalendarImport = calendarImportReplayOnly && path == "api/v1/calendar/import" && method == .post
-        if pollCreation == .replayOnly || checkingCalendarImport {
+        let checkingCalendarReceipt = calendarReplayOnly && method == .post
+            && (path == "api/v1/calendar/import" || path == "api/v1/calendar/events/batch")
+        if pollCreation == .replayOnly || checkingCalendarReceipt {
             request.setValue("true", forHTTPHeaderField: "Idempotency-Replay-Only")
         }
         if let body {
@@ -93,7 +94,7 @@ actor APIClient {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIClientError.invalidResponse
         }
-        if checkingCalendarImport, httpResponse.statusCode == 404,
+        if checkingCalendarReceipt, httpResponse.statusCode == 404,
            let envelope = try? decoder.decode(APIErrorEnvelope.self, from: data),
            envelope.error.code == "NOT_FOUND", !envelope.error.retryable,
            envelope.error.field == "Idempotency-Key" {

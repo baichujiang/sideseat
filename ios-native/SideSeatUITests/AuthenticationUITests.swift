@@ -3714,7 +3714,7 @@ final class AuthenticationUITests: XCTestCase {
         waitForExpectations(timeout: 3)
         input.typeText("Tomorrow at 3 in the library")
         app.buttons["smart-schedule-parse"].tap()
-        app.buttons["smart-consent-basic"].tap()
+        app.alerts.buttons.matching(identifier: "smart-consent-basic").firstMatch.tap()
 
         let draft = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "smart-schedule-draft-")
@@ -3822,7 +3822,7 @@ final class AuthenticationUITests: XCTestCase {
         input.tap()
         input.typeText("Study for three days")
         app.buttons["smart-schedule-parse"].tap()
-        app.buttons["smart-consent-basic"].tap()
+        app.alerts.buttons.matching(identifier: "smart-consent-basic").firstMatch.tap()
 
         let summary = app.descendants(matching: .any)["smart-schedule-result-summary"]
         XCTAssertTrue(summary.waitForExistence(timeout: 3))

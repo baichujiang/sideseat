@@ -10,6 +10,8 @@ struct CalendarSmartAddView: View {
     let onSaved: @MainActor () async -> Void
 
     @State private var store = CalendarSmartAddStore()
+    @State private var parseTask: Task<Void, Never>?
+    @State private var finishingSave = false
     @State private var voiceInput = CalendarVoiceInput.forCurrentProcess()
     @State private var text = ""
     @State private var selectedPhoto: PhotosPickerItem?
@@ -34,38 +36,48 @@ struct CalendarSmartAddView: View {
             ZStack {
                 SideSeatTheme.bgGrouped.ignoresSafeArea()
 
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: SideSeatTheme.spaceXL) {
-                        if store.drafts.isEmpty {
-                            inputPanel
-                        } else {
-                            previewContent
-                        }
+                ScrollViewReader { reader in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: SideSeatTheme.spaceXL) {
+                            if store.drafts.isEmpty {
+                                inputPanel
+                            } else {
+                                previewContent
+                            }
 
-                        if let issue = store.issue {
-                            issuePanel(issue)
+                            if let issue = store.issue {
+                                issuePanel(issue).id("smart-schedule-issue")
+                            }
                         }
+                        .padding(.horizontal, SideSeatTheme.screenHorizontal)
+                        .padding(.top, SideSeatTheme.spaceLG)
+                        .padding(.bottom, SideSeatTheme.spaceXL)
                     }
-                    .padding(.horizontal, SideSeatTheme.screenHorizontal)
-                    .padding(.top, SideSeatTheme.spaceLG)
-                    .padding(.bottom, SideSeatTheme.spaceXL)
+                    .scrollDismissesKeyboard(.interactively)
+                    .accessibilityIdentifier("smart-schedule-view")
+                    .accessibilityValue(
+                        Self.exposesPresentationStateForUITesting
+                            ? (dynamicTypeSize.isAccessibilitySize || selectedPresentationDetent == .large
+                                ? "large"
+                                : "compact")
+                            : ""
+                    )
+                    .disabled(finishingSave)
+                    .onChange(of: store.issue) { _, issue in
+                        if issue != nil { reader.scrollTo("smart-schedule-issue", anchor: .bottom) }
+                    }
                 }
-                .scrollDismissesKeyboard(.interactively)
-                .accessibilityIdentifier("smart-schedule-view")
-                .accessibilityValue(
-                    Self.exposesPresentationStateForUITesting
-                        ? (dynamicTypeSize.isAccessibilitySize || selectedPresentationDetent == .large
-                            ? "large"
-                            : "compact")
-                        : ""
-                )
             }
             .toolbar(.hidden, for: .navigationBar)
-            .interactiveDismissDisabled(store.isSaving)
+            .interactiveDismissDisabled(finishingSave)
+            .onChange(of: session.authorizationGeneration) { _, _ in
+                parseTask?.cancel()
+                dismiss()
+            }
             .alert("Use AI for this preview?", isPresented: $requestingAIConsent) {
-                Button("Allow once") { Task { await parse(allowDashScope: true) } }
+                Button("Allow once") { startParsing(allowDashScope: true) }
                     .accessibilityIdentifier("smart-consent-once")
-                Button("Use basic preview") { Task { await parse(allowDashScope: false) } }
+                Button("Use basic preview") { startParsing(allowDashScope: false) }
                     .accessibilityIdentifier("smart-consent-basic")
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -79,7 +91,7 @@ struct CalendarSmartAddView: View {
             }
             .overlay {
                 if store.isSaving {
-                    SSLoadingState("Adding events")
+                    SSLoadingState(store.checkingReceipt ? "Checking saved events" : "Adding events")
                         .padding(18)
                         .background(.regularMaterial)
                         .clipShape(RoundedRectangle(cornerRadius: SideSeatTheme.controlRadius, style: .continuous))
@@ -116,7 +128,7 @@ struct CalendarSmartAddView: View {
                 readImage(item)
             }
             .onChange(of: voiceInput.transcript) { _, transcript in
-                guard !isReadingImage, !showsPhotoPicker else { return }
+                guard !isReadingImage, !showsPhotoPicker, !store.isParsing, store.drafts.isEmpty else { return }
                 text = CalendarVoiceTranscript.merge(prefix: voicePrefix, transcript: transcript)
             }
             .onChange(of: isInputFocused) { _, isFocused in
@@ -128,6 +140,8 @@ struct CalendarSmartAddView: View {
                 selectedPresentationDetent = .large
             }
             .onDisappear {
+                parseTask?.cancel()
+                parseTask = nil
                 voiceStartTask?.cancel()
                 voiceStartTask = nil
                 voiceInput.stop()
@@ -170,7 +184,7 @@ struct CalendarSmartAddView: View {
                         }
                 }
                 .buttonStyle(SSActionButtonStyle(horizontalPadding: 0, size: .icon))
-                .disabled(store.isSaving)
+                .disabled(finishingSave)
                 .accessibilityLabel("Cancel")
                 .accessibilityIdentifier("smart-schedule-cancel")
 
@@ -392,10 +406,13 @@ struct CalendarSmartAddView: View {
                     ForEach(Array(group.drafts.enumerated()), id: \.element.id) { index, draft in
                         CalendarSmartDraftRow(
                             draft: draft,
-                            categories: categories
+                            categories: categories,
+                            locked: store.previewLocked
                         ) {
+                            guard !store.previewLocked else { return }
                             editingDraft = draft
                         }
+                        .disabled(store.previewLocked)
 
                         if index < group.drafts.count - 1 {
                             Divider()
@@ -438,12 +455,12 @@ struct CalendarSmartAddView: View {
                         .frame(width: 48, height: 48)
                         .background(SideSeatTheme.Interaction.neutralControlFill, in: Circle())
                 }
-                .disabled(store.isSaving)
+                .disabled(finishingSave || store.previewLocked)
                 .accessibilityLabel("Start over")
                 .accessibilityIdentifier("smart-schedule-start-over")
 
                 SSPrimaryButton(
-                    title: addEventsLabel,
+                    title: store.checkingReceipt ? AppLocalization.string("Check saved events") : addEventsLabel,
                     isLoading: store.isSaving,
                     fill: .product,
                     height: 48,
@@ -451,7 +468,7 @@ struct CalendarSmartAddView: View {
                 ) {
                     Task { await save() }
                 }
-                .disabled(store.isSaving)
+                .disabled(finishingSave)
             }
             .padding(.horizontal, SideSeatTheme.spaceLG)
             .padding(.vertical, 10)
@@ -465,6 +482,19 @@ struct CalendarSmartAddView: View {
             Label(issue, systemImage: "exclamationmark.triangle")
                 .font(.subheadline)
                 .foregroundStyle(SideSeatTheme.danger)
+                .accessibilityIdentifier("smart-schedule-issue")
+            if let key = store.missingReceipt {
+                Button("I checked my calendar. Add events", role: .destructive) {
+                    Task { await save(confirming: key) }
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("smart-schedule-confirm-retry")
+                Button("Cancel", role: .cancel) {
+                    store.abandonMissingBatch(key)
+                    dismiss()
+                }
+                .accessibilityIdentifier("smart-schedule-abandon")
+            }
             if store.needsSignIn {
                 Button("Sign in") {
                     dismiss()
@@ -520,7 +550,8 @@ struct CalendarSmartAddView: View {
     }
 
     private func eventCountLabel(_ count: Int) -> String {
-        String.localizedStringWithFormat(
+        if count == 1 { return AppLocalization.string("1 event") }
+        return String.localizedStringWithFormat(
             AppLocalization.string( "%lld events"),
             count
         )
@@ -588,13 +619,15 @@ struct CalendarSmartAddView: View {
     }
 
     private var addEventsLabel: String {
-        String.localizedStringWithFormat(
+        if store.drafts.count == 1 { return AppLocalization.string("Add 1 event") }
+        return String.localizedStringWithFormat(
             AppLocalization.string( "Add %lld events"),
             store.drafts.count
         )
     }
 
     private func startOver() {
+        guard !store.previewLocked, !finishingSave else { return }
         store = CalendarSmartAddStore()
         isInputFocused = false
         selectedPresentationDetent = SSSheetPresentation.adaptiveInput
@@ -618,15 +651,26 @@ struct CalendarSmartAddView: View {
         }
     }
 
-    private func parse(allowDashScope: Bool) async {
+    private func startParsing(allowDashScope: Bool) {
         let language = Locale.current.language.languageCode?.identifier == "zh" ? "zh-CN" : "en"
-        await store.parse(text: text, locale: language, using: session, allowDashScope: allowDashScope)
+        let login = session.authorizationGeneration
+        parseTask = Task { [text] in
+            guard !Task.isCancelled, login == session.authorizationGeneration else { return }
+            await store.parse(text: text, locale: language, using: session, allowDashScope: allowDashScope)
+        }
     }
 
-    private func save() async {
-        guard await store.save(using: session) else { return }
+    private func save(confirming key: String? = nil) async {
+        guard !finishingSave else { return }
+        finishingSave = true
+        let login = session.authorizationGeneration
+        guard await store.save(using: session, confirming: key) else {
+            finishingSave = false
+            return
+        }
+        guard login == session.authorizationGeneration else { return }
         await onSaved()
-        dismiss()
+        if login == session.authorizationGeneration { dismiss() }
     }
 }
 
@@ -664,16 +708,31 @@ private struct CalendarSmartResultSummary: View {
     }
 
     private var eventCountLabel: String {
-        String.localizedStringWithFormat(
+        if eventCount == 1 { return AppLocalization.string("1 event ready") }
+        return String.localizedStringWithFormat(
             AppLocalization.string( "%lld events ready"),
             eventCount
         )
     }
 }
 
+// A locked preview is still the user's record of what might have been saved.
+// Keep its text legible while the edit action is disabled.
+private struct CalendarPreviewRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .background(SideSeatTheme.fillTertiary,
+                        in: RoundedRectangle(cornerRadius: SideSeatTheme.controlRadius, style: .continuous))
+            .opacity(configuration.isPressed ? SideSeatTheme.Interaction.pressedOpacity : 1)
+    }
+}
+
 private struct CalendarSmartDraftRow: View {
     let draft: NativeCalendarNaturalDraft
     let categories: [NativeHomeCalendarCategory]
+    let locked: Bool
     let onEdit: () -> Void
 
     var body: some View {
@@ -691,7 +750,7 @@ private struct CalendarSmartDraftRow: View {
                             .foregroundStyle(SideSeatTheme.textSecondary)
                     }
                     .monospacedDigit()
-                    .frame(width: 52, alignment: .trailing)
+                    .frame(minWidth: 52, alignment: .trailing)
                 }
 
                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
@@ -699,8 +758,8 @@ private struct CalendarSmartDraftRow: View {
                     .frame(width: 3, height: 58)
 
                 VStack(alignment: .leading, spacing: 6) {
-                    if draft.needsClockReview {
-                        Text("Check the time and UTC offset before saving.")
+                    if let warning = draft.validationIssue {
+                        Text(warning)
                             .foregroundStyle(SideSeatTheme.danger)
                             .font(.subheadline)
                             .fixedSize(horizontal: false, vertical: true)
@@ -709,6 +768,20 @@ private struct CalendarSmartDraftRow: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(SideSeatTheme.textPrimary)
                         .lineLimit(2)
+
+                    if let time = draft.repeatedClockSummary {
+                        Text(time)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(SideSeatTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if let recurrence = draft.recurrenceSummary {
+                        Label(recurrence, systemImage: "repeat")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(SideSeatTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
                     if let start = CalendarSmartDateParser.parse(draft.startAt),
                        let end = CalendarSmartDateParser.parse(draft.endAt),
@@ -737,7 +810,7 @@ private struct CalendarSmartDraftRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Image(systemName: "pencil")
+                Image(systemName: locked ? "lock" : "pencil")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(SideSeatTheme.textSecondary)
                     .frame(width: 32, height: 44)
@@ -746,10 +819,19 @@ private struct CalendarSmartDraftRow: View {
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
-        .buttonStyle(SSActionButtonStyle(horizontalPadding: 0))
-        .accessibilityLabel(draft.title)
-        .accessibilityHint(draft.needsClockReview ? "Check the time and UTC offset before saving." : "Edit event details")
+        .buttonStyle(CalendarPreviewRowStyle())
+        .accessibilityLabel(draft.previewLabel)
+        .accessibilityValue(Text(accessibilityDetails))
+        .accessibilityHint(Text(locked ? AppLocalization.string("Check saved events")
+            : draft.validationIssue ?? AppLocalization.string("Edit event details")))
         .accessibilityIdentifier("smart-schedule-draft-\(draft.id.uuidString)")
+    }
+
+    private var accessibilityDetails: String {
+        let date = smartInputDateStyle.year().month(.abbreviated).day().hour().minute()
+        let times = [draft.startAt, draft.endAt].compactMap { CalendarSmartDateParser.parse($0)?.formatted(date) }
+        return [times.joined(separator: " – "), draft.location, selectedCategoryName, draft.validationIssue ?? ""]
+            .filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     private var selectedCategory: NativeHomeCalendarCategory? {
@@ -761,7 +843,7 @@ private struct CalendarSmartDraftRow: View {
     }
 
     private var selectedCategoryName: String {
-        selectedCategory?.displayName ?? AppLocalization.string( "None")
+        selectedCategory?.displayName ?? AppLocalization.string("No category")
     }
 }
 
@@ -923,12 +1005,16 @@ private struct CalendarSmartDraftEditorView: View {
             ? ""
             : CalendarEventTiming.editTimestamp(repeatUntil, original: draft.repeatUntil)
         updated.categoryId = categoryID
+        if let message = updated.validationIssue {
+            issue = message
+            return
+        }
         onApply(updated)
         dismiss()
     }
 }
 
-private enum CalendarSmartDateParser {
+enum CalendarSmartDateParser {
     static func parse(_ value: String) -> Date? {
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
