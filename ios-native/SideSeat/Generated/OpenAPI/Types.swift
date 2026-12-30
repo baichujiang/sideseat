@@ -22639,6 +22639,10 @@ internal enum Components {
             internal var phase: Components.Schemas.TimePoll.PhasePayload
             /// - Remark: Generated from `#/components/schemas/TimePoll/invitationVersion`.
             internal var invitationVersion: Swift.Int
+            /// Revision of this viewer's reply within this invitation version. The value is none before the first invitation row, otherwise an ISO timestamp. Omitted for anonymous viewers.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimePoll/myReplyRevision`.
+            internal var myReplyRevision: Swift.String?
             /// - Remark: Generated from `#/components/schemas/TimePoll/chosenStart`.
             internal var chosenStart: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/TimePoll/chosenEnd`.
@@ -22695,6 +22699,7 @@ internal enum Components {
             ///   - needsLinkReview: Organizer only. Previous link access is ambiguous. Until explicitly reopened, only the saved invitees can reply.
             ///   - phase:
             ///   - invitationVersion:
+            ///   - myReplyRevision: Revision of this viewer's reply within this invitation version. The value is none before the first invitation row, otherwise an ISO timestamp. Omitted for anonymous viewers.
             ///   - chosenStart:
             ///   - chosenEnd:
             ///   - invitations:
@@ -22730,6 +22735,7 @@ internal enum Components {
                 needsLinkReview: Swift.Bool? = nil,
                 phase: Components.Schemas.TimePoll.PhasePayload,
                 invitationVersion: Swift.Int,
+                myReplyRevision: Swift.String? = nil,
                 chosenStart: Foundation.Date? = nil,
                 chosenEnd: Foundation.Date? = nil,
                 invitations: [Components.Schemas.TimePollInvitation],
@@ -22765,6 +22771,7 @@ internal enum Components {
                 self.needsLinkReview = needsLinkReview
                 self.phase = phase
                 self.invitationVersion = invitationVersion
+                self.myReplyRevision = myReplyRevision
                 self.chosenStart = chosenStart
                 self.chosenEnd = chosenEnd
                 self.invitations = invitations
@@ -22801,6 +22808,7 @@ internal enum Components {
                 case needsLinkReview
                 case phase
                 case invitationVersion
+                case myReplyRevision
                 case chosenStart
                 case chosenEnd
                 case invitations
@@ -22907,6 +22915,10 @@ internal enum Components {
                     Swift.Int.self,
                     forKey: .invitationVersion
                 )
+                self.myReplyRevision = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .myReplyRevision
+                )
                 self.chosenStart = try container.decodeIfPresent(
                     Foundation.Date.self,
                     forKey: .chosenStart
@@ -22975,6 +22987,7 @@ internal enum Components {
                     "needsLinkReview",
                     "phase",
                     "invitationVersion",
+                    "myReplyRevision",
                     "chosenStart",
                     "chosenEnd",
                     "invitations",
@@ -24043,21 +24056,29 @@ internal enum Components {
             internal var status: Components.Schemas.RespondPollInvitationRequest.StatusPayload
             /// - Remark: Generated from `#/components/schemas/RespondPollInvitationRequest/version`.
             internal var version: Swift.Int
+            /// Echo myReplyRevision from the viewed plan. Conflicting stale changes return 409. Repeating an already applied choice succeeds.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RespondPollInvitationRequest/expectedReplyRevision`.
+            internal var expectedReplyRevision: Swift.String?
             /// Creates a new `RespondPollInvitationRequest`.
             ///
             /// - Parameters:
             ///   - status:
             ///   - version:
+            ///   - expectedReplyRevision: Echo myReplyRevision from the viewed plan. Conflicting stale changes return 409. Repeating an already applied choice succeeds.
             internal init(
                 status: Components.Schemas.RespondPollInvitationRequest.StatusPayload,
-                version: Swift.Int
+                version: Swift.Int,
+                expectedReplyRevision: Swift.String? = nil
             ) {
                 self.status = status
                 self.version = version
+                self.expectedReplyRevision = expectedReplyRevision
             }
             internal enum CodingKeys: String, CodingKey {
                 case status
                 case version
+                case expectedReplyRevision
             }
             internal init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -24069,9 +24090,14 @@ internal enum Components {
                     Swift.Int.self,
                     forKey: .version
                 )
+                self.expectedReplyRevision = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .expectedReplyRevision
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "status",
-                    "version"
+                    "version",
+                    "expectedReplyRevision"
                 ])
             }
         }

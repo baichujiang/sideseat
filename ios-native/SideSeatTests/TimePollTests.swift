@@ -101,6 +101,70 @@ struct TimePollTests {
         #expect(try !poll(phase: "CONFIRMED", reserved: false).canReplyToInvitation(at: now.addingTimeInterval(3600)))
     }
 
+    @Test("Invitation replies preserve the displayed version and distinguish absent, none and timestamp revisions")
+    func invitationReplyRequest() throws {
+        for revision: String? in [nil, "none", "2029-01-02T03:04:05.678Z"] {
+            let poll = try replyPoll(revision: revision)
+            let shown = PollReplySnapshot(poll, generation: 1)
+            for value in ["ACCEPTED", "DECLINED"] {
+                let data = try JSONEncoder().encode(shown.request(value))
+                let body = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+                #expect(body["version"] as? Int == 7)
+                #expect(body["status"] as? String == value)
+                #expect(body["expectedReplyRevision"] as? String == revision)
+                #expect(body.keys.contains("expectedReplyRevision") == (revision != nil))
+            }
+        }
+    }
+
+    @Test("An old release or publish confirmation cannot follow a refreshed reply, phase or invitation")
+    @MainActor
+    func staleInvitationConfirmation() async throws {
+        let transport = PollReplyConflictTransport()
+        let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: transport),
+                                   credentialStore: EphemeralCredentialStore(), device: .current)
+        session.installUITestingSession()
+        let initial = try replyPoll()
+        let shown = PollReplySnapshot(initial, generation: session.authorizationGeneration)
+        let store = TimePollStore(token: initial.token, poll: initial, draftDefaults: nil)
+        for updated in [try replyPoll(revision: "2030-10-12T12:30:00.001Z"),
+                        try replyPoll(phase: "CONFIRMED"), try replyPoll(version: 8)] {
+            store.accept(updated)
+            let issue = await store.respondToInvitation("DECLINED", from: shown, session: session)
+            #expect(issue == PollReplySnapshot.changedMessage)
+        }
+        let publishing = PollReplySnapshot(try replyPoll(owner: true), generation: session.authorizationGeneration)
+        for updated in [try replyPoll(owner: true, phase: "CONFIRMED"), try replyPoll(owner: true, version: 8)] {
+            store.accept(updated)
+            let issue = await store.publishInvitation(from: publishing, session: session)
+            #expect(issue == PollReplySnapshot.changedMessage)
+        }
+        #expect(await transport.methods.isEmpty)
+    }
+
+    @Test("A conflicting invitation reply reloads once without retrying against the other device's revision")
+    @MainActor
+    func invitationReplyConflict() async throws {
+        let transport = PollReplyConflictTransport()
+        let session = SessionStore(apiClient: APIClient(environment: .developmentFallback, transport: transport),
+                                   credentialStore: EphemeralCredentialStore(), device: .current)
+        session.installUITestingSession()
+        let initial = try replyPoll(status: "INVITED", revision: "none")
+        let shown = PollReplySnapshot(initial, generation: session.authorizationGeneration)
+        let store = TimePollStore(token: initial.token, poll: initial, draftDefaults: nil)
+        let issue = await store.respondToInvitation("ACCEPTED", from: shown, session: session)
+        #expect(issue != nil)
+        #expect(store.poll?.myReplyRevision == "2030-10-12T12:30:00.001Z")
+        #expect(store.poll?.allInvitations.first?.status == "DECLINED")
+        let retry = await store.respondToInvitation("ACCEPTED", from: shown, session: session)
+        #expect(retry == PollReplySnapshot.changedMessage)
+        #expect(await transport.methods == ["PUT", "GET"])
+        let sent = await transport.sent
+        let body = try JSONSerialization.jsonObject(with: sent) as! [String: Any]
+        #expect(body["version"] as? Int == 7)
+        #expect(body["expectedReplyRevision"] as? String == "none")
+    }
+
     @Test("An unlimited link stays open after more than 20 people join")
     func unlimitedInvitationRemainsOpen() throws {
         let now = try #require(ISO8601DateFormatter().date(from: "2030-10-16T06:00:00Z"))
@@ -1106,6 +1170,43 @@ private func invitationPoll(responses: [[String: Any]], candidates: [[String: An
     object["participants"] = responses; object["invitees"] = candidates
     let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
     return try decoder.decode(NativeTimePoll.self, from: JSONSerialization.data(withJSONObject: object))
+}
+
+private func replyPoll(owner: Bool = false, phase: String = "INVITING", version: Int = 7,
+                       status: String = "ACCEPTED", revision: String? = "2030-10-12T12:30:00.000Z") throws -> NativeTimePoll {
+    var poll = try JSONSerialization.jsonObject(with: collectingPollData()) as! [String: Any]
+    poll["phase"] = phase
+    poll["invitationVersion"] = version
+    poll["isOwner"] = owner
+    poll["linkJoinOpen"] = true
+    poll["chosenStart"] = "2099-10-16T07:00:00Z"
+    poll["chosenEnd"] = "2099-10-16T08:00:00Z"
+    poll["myReplyRevision"] = revision
+    poll["invitations"] = [["id": "viewer", "displayName": "Ming", "isMe": true,
+                            "selected": status != "DECLINED", "status": status]]
+    let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+    return try decoder.decode(NativeTimePoll.self, from: JSONSerialization.data(withJSONObject: poll))
+}
+
+private actor PollReplyConflictTransport: APITransport {
+    private(set) var methods: [String] = []
+    private(set) var sent = Data()
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        methods.append(request.httpMethod ?? "")
+        if request.httpMethod != "GET" {
+            sent = request.httpBody ?? Data()
+            return (Data(#"{"error":{"code":"STATE_CONFLICT","message":"Reply changed","retryable":false}}"#.utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: nil)!)
+        }
+        var poll = try JSONSerialization.jsonObject(with: collectingPollData()) as! [String: Any]
+        poll["phase"] = "INVITING"; poll["invitationVersion"] = 7; poll["isOwner"] = false
+        poll["linkJoinOpen"] = true
+        poll["chosenStart"] = "2099-10-16T07:00:00Z"; poll["chosenEnd"] = "2099-10-16T08:00:00Z"
+        poll["myReplyRevision"] = "2030-10-12T12:30:00.001Z"
+        poll["invitations"] = [["id": "viewer", "displayName": "Ming", "isMe": true, "selected": false, "status": "DECLINED"]]
+        return (try JSONSerialization.data(withJSONObject: ["data": poll]),
+                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
 }
 
 private actor PollInvitationTransport: APITransport {

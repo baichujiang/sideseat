@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { ReportReason } from "@prisma/client";
-import { pollOptionInterestSchema, pollPreferencesSchema, suggestPollOptionSchema, saveTimePollResponseSchema, updateTimePollDetailsSchema } from "../../lib/time-polls/domain";
+import { pollOptionInterestSchema, pollPreferencesSchema, respondPollInvitationSchema, suggestPollOptionSchema, saveTimePollResponseSchema, updateTimePollDetailsSchema } from "../../lib/time-polls/domain";
 import { weeklyPlanChange } from "../../lib/time-polls/weekly-plan";
 
 const spec = JSON.parse(readFileSync(new URL("../../openapi/v1.json", import.meta.url), "utf8"));
@@ -72,6 +72,17 @@ test("editing plan details requires a change and availability can keep a newer p
   assert.deepEqual(updateTimePollDetailsSchema.parse({ title: " Chess " }), { title: "Chess" });
   assert.deepEqual(schemas.SaveTimePollResponseRequest.required, ["displayName", "slotIds"]);
   assert.equal(schemas.SaveTimePollResponseRequest.properties.preserveDisplayName.type, "boolean");
+  assert.equal(schemas.TimePoll.properties.myReplyRevision.type, "string");
+  assert.equal(schemas.RespondPollInvitationRequest.properties.expectedReplyRevision.type, "string");
+  assert.deepEqual(schemas.RespondPollInvitationRequest.required, ["status", "version"]);
+  const reply = { status: "ACCEPTED", version: 1 };
+  assert.ok(respondPollInvitationSchema.safeParse(reply).success);
+  for (const expectedReplyRevision of ["none", "2030-01-03T22:00:00.001Z"]) {
+    assert.ok(respondPollInvitationSchema.safeParse({ ...reply, expectedReplyRevision }).success);
+  }
+  for (const expectedReplyRevision of [null, 1, "", "wrong"]) {
+    assert.equal(respondPollInvitationSchema.safeParse({ ...reply, expectedReplyRevision }).success, false);
+  }
   assert.equal(saveTimePollResponseSchema.safeParse({ displayName: "Jo", slotIds: [], preserveDisplayName: true }).success, true);
 });
 

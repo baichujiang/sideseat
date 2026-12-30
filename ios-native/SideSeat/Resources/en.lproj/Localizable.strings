@@ -3325,6 +3325,7 @@
 "Choose a future end time for at least one candidate date." = "Choose a future end time for at least one candidate date.";
 "The selected time does not exist in this time zone. Choose another time." = "The selected time does not exist in this time zone. Choose another time.";
 "The invitation list changed. Reopen it before sending." = "The invitation list changed. Reopen it before sending.";
+"Your response or invitation changed. Review the current plan before replying." = "Your response or invitation changed. Review the current plan before replying.";
 "Confirm link access in the latest invitation editor before reopening this plan." = "Confirm link access in the latest invitation editor before reopening this plan.";
 "Account created. Sign in with your new username." = "Account created. Sign in with your new username.";
 "We couldn’t confirm account creation. Try signing in before registering again." = "We couldn’t confirm account creation. Try signing in before registering again.";

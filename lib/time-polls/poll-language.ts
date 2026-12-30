@@ -206,6 +206,7 @@ const errors: Record<string, [string, string]> = {
   "Suggestions are closed for this plan.": ["此计划已停止收集提议。", "Für diesen Plan werden keine Vorschläge mehr angenommen."],
   "This plan changed. Reopen it.": ["计划已更新，请打开最新安排。", "Der Plan hat sich geändert. Öffne ihn erneut."],
   "The invitation time changed. Reopen the plan.": ["时间已变化，请重新打开计划核对后再确认。", "Die Uhrzeit hat sich geändert. Öffne den Plan erneut und prüfe die neue Zeit."],
+  "Your response or invitation changed. Review the current plan before replying.": ["回复或邀请状态已变化，请核对最新安排后再回复。", "Deine Antwort oder die Einladung hat sich geändert. Prüfe den aktuellen Plan, bevor du antwortest."],
   "This invitation is no longer awaiting confirmation.": ["此邀请已结束，请查看最新安排。", "Die Einladung ist nicht mehr offen. Prüfe den aktuellen Plan."],
   "You are not included in this invitation.": ["你未受邀参加本次活动。", "Du stehst nicht auf der Einladungsliste."],
   "An invitation has been sent. Respond to the proposed time.": ["邀请已发出，请查看时间并回复。", "Die Einladung wurde gesendet. Antworte auf den Zeitvorschlag."],

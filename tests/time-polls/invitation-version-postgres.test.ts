@@ -321,3 +321,73 @@ test("publishing, two-device retries and a late acceptance racing cancellation k
   assert.equal((await db.timePoll.findUniqueOrThrow({ where: { token } })).phase, "CANCELLED");
   assert.deepEqual(await calendars(), []);
 });
+
+test("stale replies in the same invitation version cannot restore or remove a calendar seat", { skip: !local }, async t => {
+  const { createTimePoll, getTimePoll, publishPollPlan, respondPollInvitation } = await import("../../lib/api/v1/time-poll-service");
+  const db = new PrismaClient();
+  const ids: string[] = [];
+  t.after(async () => {
+    await db.user.deleteMany({ where: { id: { in: ids } } });
+    await db.$disconnect();
+  });
+  for (const role of ["creator", "peer", "other"]) {
+    ids.push((await db.user.create({ data: {
+      username: "test_reply_" + role + "_" + randomUUID().slice(0, 8), hashedPassword: "unused", onboardingComplete: true,
+    } })).id);
+  }
+  const [creator, peer, other] = ids;
+  const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+  const { token } = await createTimePoll(creator, {
+    title: "Court", timeZone: "UTC", dates: [day], startMinute: 540, endMinute: 600, durationMinutes: 60,
+    planningMode: "FIXED", fixedStart: day + "T09:00:00.000Z", expectedCount: 3,
+  }, origin);
+  await publishPollPlan(token, creator, 1, origin);
+  const { id: timePollId } = await db.timePoll.findUniqueOrThrow({ where: { token } });
+  const calendars = async (...attendees: string[]) => {
+    const rows = await db.calendarEntry.findMany({ where: { timePollId },
+      select: { userId: true, companions: { select: { userId: true } } } });
+    attendees.sort();
+    assert.deepEqual(rows.map(row => row.userId).sort(), attendees);
+    for (const row of rows) {
+      assert.deepEqual(row.companions.map(person => person.userId).sort(), attendees.filter(id => id !== row.userId));
+    }
+  };
+  const revision = async (actor: string) => (await getTimePoll(token, actor, origin)).myReplyRevision;
+  const reply = (actor: string, status: "ACCEPTED" | "DECLINED", expectedReplyRevision: string) =>
+    respondPollInvitation(token, actor, { version: 1, status, expectedReplyRevision }, origin);
+
+  // Both devices see an empty seat. One request arrives after a newer withdrawal.
+  const otherStart = await revision(other);
+  const join = () => reply(peer, "ACCEPTED", "none");
+  const accepted = await join();
+  const acceptedRevision = accepted.myReplyRevision;
+  assert.ok(acceptedRevision);
+  const leave = () => reply(peer, "DECLINED", acceptedRevision);
+  const withdrawn = await leave();
+  await calendars(creator);
+  const [lateJoin] = await Promise.allSettled([join()]);
+  await calendars(creator);
+  assert.equal(lateJoin.status, "rejected");
+  assert.equal(lateJoin.reason.status, 409);
+
+  // A repeated withdrawal is a lost receipt. Other participants can still use their own snapshots.
+  assert.equal(otherStart, "none");
+  assert.notEqual(accepted.myReplyRevision, withdrawn.myReplyRevision);
+  assert.equal((await leave()).myReplyRevision, withdrawn.myReplyRevision);
+  await reply(other, "ACCEPTED", otherStart);
+  const refreshed = await revision(peer);
+  assert.ok(refreshed);
+  assert.equal(refreshed, withdrawn.myReplyRevision);
+  const rejoined = await reply(peer, "ACCEPTED", refreshed);
+  await calendars(creator, peer, other);
+  const [lateLeave] = await Promise.allSettled([leave()]);
+  await calendars(creator, peer, other);
+  assert.equal(lateLeave.status, "rejected");
+  assert.equal(lateLeave.reason.status, 409);
+  assert.notEqual(rejoined.myReplyRevision, accepted.myReplyRevision);
+  assert.equal(await revision(peer), rejoined.myReplyRevision);
+
+  // Older clients omit the revision and keep their original response contract.
+  await respondPollInvitation(token, other, { version: 1, status: "DECLINED" }, origin);
+  await calendars(creator, peer);
+});

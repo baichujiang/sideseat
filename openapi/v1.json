@@ -24281,6 +24281,10 @@
           "invitationVersion": {
             "type": "integer"
           },
+          "myReplyRevision": {
+            "type": "string",
+            "description": "Revision of this viewer's reply within this invitation version. The value is none before the first invitation row, otherwise an ISO timestamp. Omitted for anonymous viewers."
+          },
           "chosenStart": {
             "type": [
               "string",
@@ -24840,6 +24844,10 @@
           "version": {
             "type": "integer",
             "minimum": 1
+          },
+          "expectedReplyRevision": {
+            "type": "string",
+            "description": "Echo myReplyRevision from the viewed plan. Conflicting stale changes return 409. Repeating an already applied choice succeeds."
           }
         }
       },

@@ -56,6 +56,8 @@ struct NativeTimePoll: Decodable, Sendable {
     }
     var linkJoinOpen: Bool? = nil
     var needsLinkReview: Bool? = nil
+    // Opaque to the client. "none" is a real precondition, unlike an absent field.
+    var myReplyRevision: String? = nil
     var acceptsLinkReplies: Bool { linkJoinOpen ?? (planningMode == "FIXED") }
     var collaboration: Collaboration? = nil
     var supportReference: String? = nil
@@ -275,7 +277,72 @@ struct SendPollInvitationsRequest: Encodable, Sendable {
     var linkJoinOpen: Bool? = nil
     var previousAttendeeIds: [String]? = nil
 }
-struct RespondPollInvitationRequest: Encodable, Sendable { let status: String; let version: Int }
+struct RespondPollInvitationRequest: Encodable, Sendable {
+    let status: String
+    let version: Int
+    var expectedReplyRevision: String? = nil
+}
+
+/// Keep the decision visible at the tap, including while a release prompt is open.
+/// Other people's replies do not invalidate this participant's choice.
+struct PollReplySnapshot: Equatable, Sendable {
+    let generation: UInt64
+    let token: String
+    let phase: String
+    let version: Int?
+    let revision: String?
+    let status: String?
+    let selected: Bool?
+    let linkOpen: Bool
+
+    init(_ poll: NativeTimePoll, generation: UInt64) {
+        let mine = poll.allInvitations.first(where: \.isMe)
+        self.generation = generation
+        token = poll.token
+        phase = poll.planningPhase
+        version = poll.invitationVersion
+        revision = poll.myReplyRevision
+        status = mine?.status
+        selected = mine?.selected
+        linkOpen = poll.acceptsLinkReplies
+    }
+
+    func request(_ choice: String) -> RespondPollInvitationRequest {
+        RespondPollInvitationRequest(status: choice, version: version ?? 0, expectedReplyRevision: revision)
+    }
+
+    static var changedMessage: String {
+        AppLocalization.string("Your response or invitation changed. Review the current plan before replying.")
+    }
+}
+
+extension TimePollStore {
+    func respondToInvitation(_ choice: String, from shown: PollReplySnapshot, session: SessionStore) async -> String? {
+        guard canMutate, shown.generation == session.authorizationGeneration else { return nil }
+        guard token == shown.token, let current = poll, current.canReplyToInvitation(at: Date()),
+              PollReplySnapshot(current, generation: session.authorizationGeneration) == shown
+        else { return PollReplySnapshot.changedMessage }
+        await mutate("invitation-response", method: .put, body: shown.request(choice), session: session)
+        return await refreshAfterInvitationFailure(shown, session: session)
+    }
+
+    func publishInvitation(from shown: PollReplySnapshot, session: SessionStore) async -> String? {
+        guard canMutate, shown.generation == session.authorizationGeneration else { return nil }
+        guard token == shown.token, let current = poll, current.isOwner, shown.phase == "INVITING",
+              PollReplySnapshot(current, generation: session.authorizationGeneration) == shown
+        else { return PollReplySnapshot.changedMessage }
+        await mutate("publish", body: CancelPollPlanRequest(version: shown.version ?? 0), session: session)
+        return await refreshAfterInvitationFailure(shown, session: session)
+    }
+
+    private func refreshAfterInvitationFailure(_ shown: PollReplySnapshot, session: SessionStore) async -> String? {
+        guard shown.generation == session.authorizationGeneration, let message = error else { return nil }
+        // A conflict or a lost response needs an authoritative read. Never
+        // replay the old choice with the freshly loaded reply revision.
+        await load(session: session)
+        return shown.generation == session.authorizationGeneration ? message : nil
+    }
+}
 struct CancelPollPlanRequest: Encodable, Sendable { let version: Int }
 struct TimePollDisplayNameRequest: Encodable, Sendable { let displayName: String }
 

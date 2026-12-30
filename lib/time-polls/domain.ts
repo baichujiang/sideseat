@@ -100,6 +100,7 @@ export const sendPollInvitationsSchema = z.object({
 export const respondPollInvitationSchema = z.object({
   status: z.enum(["ACCEPTED", "DECLINED"]),
   version: z.number().int().min(1),
+  expectedReplyRevision: z.union([z.literal("none"), z.string().datetime()]).optional(),
 }).strict();
 export const cancelPollPlanSchema = z.object({ version: z.number().int().min(1) }).strict();
 

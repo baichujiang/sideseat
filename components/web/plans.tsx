@@ -35,6 +35,7 @@ import {
   prettyDate,
   refreshWebData,
   useWebResource,
+  WebApiError,
   webRequest,
 } from "@/lib/web/client";
 import {
@@ -637,7 +638,10 @@ function PollWorkspace({
       reload();
       return result;
     } catch (cause) {
-      setError(messageOf(cause));
+      if (path === "/invitation-response" && cause instanceof WebApiError && cause.status === 409) {
+        setError("回复或邀请状态已变化，请核对最新安排后再回复。");
+        reload();
+      } else setError(messageOf(cause));
       return null;
     } finally {
       setBusy(false);
@@ -889,7 +893,7 @@ function PollWorkspace({
                   disabled={busy || mine?.status === "DECLINED"}
                   onClick={() => {
                     if (openLink && mine?.status === "ACCEPTED" && !window.confirm("取消参加将释放名额。开始前如有余位才能重新加入，确定取消吗？")) return;
-                    void action("/invitation-response", "PUT", { status: "DECLINED", version: poll.invitationVersion });
+                    void action("/invitation-response", "PUT", { status: "DECLINED", version: poll.invitationVersion, expectedReplyRevision: poll.myReplyRevision });
                   }}
                 >
                   这次不参加
@@ -901,6 +905,7 @@ function PollWorkspace({
                     void action("/invitation-response", "PUT", {
                       status: "ACCEPTED",
                       version: poll.invitationVersion,
+                      expectedReplyRevision: poll.myReplyRevision,
                     })
                   }
                 >

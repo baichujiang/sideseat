@@ -135,7 +135,11 @@ struct UnifiedPlanConfirmationView: View {
     @Bindable var store: TimePollStore
     let chooseAnotherTime: () -> Void
     @State private var showsPublish = false
-    @State private var departureVersion: Int?
+    @State private var publication: PollReplySnapshot?
+    @State private var departure: PollReplySnapshot?
+    @State private var replyIssue: String?
+    @State private var replying = false
+    private var replySnapshot: PollReplySnapshot { PollReplySnapshot(poll, generation: session.authorizationGeneration) }
     private var mine: NativeTimePoll.Invitation? { poll.allInvitations.first(where: \.isMe) }
     private var accepted: Int { poll.allInvitations.filter { $0.selected && $0.status == "ACCEPTED" }.count }
     private var presentation: PlanPresentation { poll.presentation(at: Date()) }
@@ -207,7 +211,7 @@ struct UnifiedPlanConfirmationView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
-                if let error = store.error { Text(error).font(.footnote).foregroundStyle(SideSeatTheme.danger) }
+                if let error = replyIssue ?? store.error { Text(error).font(.footnote).foregroundStyle(SideSeatTheme.danger) }
                 if canReply {
                     Text(presentation.nextStep == .waitForReplies && presentation.viewerHasConfirmed
                         ? AppLocalization.string("Waiting for the organizer to send")
@@ -215,7 +219,7 @@ struct UnifiedPlanConfirmationView: View {
                         .foregroundStyle(SideSeatTheme.textSecondaryStrong).accessibilityIdentifier("plan-next-step")
                     if mine?.status != "ACCEPTED" {
                         PlanActionButton(title: AppLocalization.string("Confirm participation"), symbol: "checkmark.circle", kind: .commit, isLoading: store.acting,
-                                         accessibilityID: "unified-plan-accept") { reply("ACCEPTED") }
+                                         accessibilityID: "unified-plan-accept") { reply("ACCEPTED", from: replySnapshot) }
                     } else {
                         Text(presentation.detail).font(.subheadline).accessibilityIdentifier("unified-plan-accepted-status")
                         if poll.planningPhase == "CONFIRMED" {
@@ -225,8 +229,8 @@ struct UnifiedPlanConfirmationView: View {
                     }
                     PlanActionButton(title: AppLocalization.string("I can't attend"), symbol: "xmark.circle", kind: .decline,
                                      accessibilityID: "unified-plan-decline") {
-                        if mine?.status == "ACCEPTED" && poll.acceptsLinkReplies { departureVersion = poll.invitationVersion }
-                        else { reply("DECLINED") }
+                        if mine?.status == "ACCEPTED" && poll.acceptsLinkReplies { departure = replySnapshot }
+                        else { reply("DECLINED", from: replySnapshot) }
                     }
                         .disabled(mine?.status == "DECLINED")
                 } else if poll.planningPhase == "INVITING" && poll.isOwner {
@@ -234,6 +238,7 @@ struct UnifiedPlanConfirmationView: View {
                         .font(.caption).foregroundStyle(SideSeatTheme.textSecondaryStrong)
                     PlanActionButton(title: AppLocalization.string("Send final plan"), symbol: "paperplane.fill", kind: .commit,
                                      isLoading: store.acting, accessibilityID: "unified-plan-publish") {
+                        publication = replySnapshot
                         showsPublish = true
                     }
                 } else if poll.planningPhase == "CONFIRMED" && included {
@@ -244,29 +249,51 @@ struct UnifiedPlanConfirmationView: View {
                                     accessibilityID: "plan-done-back") { dismiss() }
                 }
             }.padding(SideSeatTheme.spaceMD).background(SideSeatTheme.surface)
-                .overlay(alignment: .top) { Divider() }.disabled(store.acting)
+                .overlay(alignment: .top) { Divider() }.disabled(store.acting || replying)
         }
         .confirmationDialog("Release your place?", isPresented: Binding(
-            get: { departureVersion != nil }, set: { if !$0 { departureVersion = nil } }),
-            titleVisibility: .visible, presenting: departureVersion) { version in
+            get: { departure != nil }, set: { if !$0 { departure = nil } }),
+            titleVisibility: .visible, presenting: departure) { shown in
             Button("I can't attend", role: .destructive) {
-                if version == poll.invitationVersion { reply("DECLINED") }
+                reply("DECLINED", from: shown)
             }.accessibilityIdentifier("unified-plan-release-place")
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("You can only rejoin before the start if a place is available.")
+        }
+        .onChange(of: replySnapshot) { _, current in
+            if let departure, departure != current {
+                self.departure = nil
+                replyIssue = PollReplySnapshot.changedMessage
+            }
+            if let publication, publication != current {
+                self.publication = nil
+                showsPublish = false
+                replyIssue = PollReplySnapshot.changedMessage
+            }
         }
         .ssActionPrompt(
             isPresented: $showsPublish,
             title: AppLocalization.string("Send final plan?"),
             message: String(format: AppLocalization.string("Send to %d accepted people, including you. Pending and declined people will not be notified."), accepted),
             systemImage: "paperplane.fill",
+            onDismiss: { publication = nil },
             accessibilityIdentifier: "unified-plan-publish-prompt"
         ) {
-            [
-                SSActionPromptAction(id: "unified-plan-publish-cancel", title: AppLocalization.string("Cancel"), role: .cancel) {},
+            let shown = publication
+            return [
+                SSActionPromptAction(id: "unified-plan-publish-cancel", title: AppLocalization.string("Cancel"), role: .cancel) {
+                    if publication == shown { publication = nil }
+                },
                 SSActionPromptAction(id: "unified-plan-publish-confirm", title: AppLocalization.string("Send final plan"), systemImage: "paperplane.fill") {
-                    Task { await store.mutate("publish", body: CancelPollPlanRequest(version: poll.invitationVersion ?? 0), session: session) }
+                    guard let shown, publication == shown, !replying, store.canMutate else { return }
+                    publication = nil
+                    replyIssue = nil
+                    replying = true
+                    Task {
+                        defer { replying = false }
+                        replyIssue = await store.publishInvitation(from: shown, session: session)
+                    }
                 },
             ]
         }
@@ -281,8 +308,15 @@ struct UnifiedPlanConfirmationView: View {
             : poll.planningPhase == "CONFIRMED" ? (included ? "Synced to Sideseat calendars" : "Only accepted participants have this plan in their calendars.")
             : "The organizer can send at any time. Only accepted participants are notified and added to calendars.")
     }
-    private func reply(_ status: String) {
-        Task { await store.mutate("invitation-response", method: .put, body: RespondPollInvitationRequest(status: status, version: poll.invitationVersion ?? 0), session: session) }
+    private func reply(_ status: String, from shown: PollReplySnapshot) {
+        guard !replying, store.canMutate else { return }
+        departure = nil
+        replying = true
+        replyIssue = nil
+        Task {
+            defer { replying = false }
+            replyIssue = await store.respondToInvitation(status, from: shown, session: session)
+        }
     }
 }
 

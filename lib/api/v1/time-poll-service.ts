@@ -52,6 +52,10 @@ async function accessiblePoll(token: string, actor: TimePollActor | null) {
   return poll;
 }
 
+function replyRevision(row?: { updatedAt: Date }) {
+  return row?.updatedAt?.toISOString() ?? "none";
+}
+
 export async function getTimePoll(token: string, actor: TimePollActor | null, appOrigin: string) {
   const poll = await accessiblePoll(token, actor);
   const userId = accountId(actor);
@@ -96,6 +100,7 @@ export async function getTimePoll(token: string, actor: TimePollActor | null, ap
     linkJoinOpen: poll.linkJoinOpen === true,
     ...(poll.creatorId === userId && poll.linkJoinOpen === null ? { needsLinkReview: true } : {}),
     planningMode: poll.planningMode, phase: timePollPhase(poll), expiresAt: timePollExpiresAt(poll)?.toISOString() ?? null, invitationVersion: poll.invitationVersion,
+    ...(actor ? { myReplyRevision: replyRevision(invitation?.version === poll.invitationVersion ? invitation : undefined) } : {}),
     chosenStart: poll.chosenStart?.toISOString() ?? null, chosenEnd: poll.chosenEnd?.toISOString() ?? null,
     invitations: currentInvitations.filter(i => i.status !== "SHARED").map((i) => ({ id: i.id, displayName: i.displayName, status: i.status, selected: i.selected, isMe: isActor(i, actor), isGuest: i.guestId !== null, ...recoveryStatus(i.guestId) })),
     activitySelection: poll.activityTopic ? { ...activitySummary(poll, actor), ideas: poll.activityIdeas.filter(legacyActivity).map(idea => ({
@@ -291,6 +296,9 @@ export async function respondPollInvitation(token: string, actor: TimePollActor,
     if ((!mine || !mine.selected) && !open) throw new TimePollError(403, "You are not included in this invitation.");
     const wantsSeat = input.status === "ACCEPTED";
     if (mine?.status === input.status && mine.selected === (!open || wantsSeat)) return;
+    if (input.expectedReplyRevision !== undefined && input.expectedReplyRevision !== replyRevision(mine)) {
+      throw new TimePollError(409, "Your response or invitation changed. Review the current plan before replying.");
+    }
     if (open && wantsSeat && !mine?.selected && selected.length >= (poll.expectedCount ?? 20)) throw new TimePollError(409, "This plan's participant list is full.");
     const userIds = [accountId(actor), ...selected.map((i) => i.userId)].filter((id): id is string => id !== null);
     if (await hasPlanningBlock(tx, userIds)) throw new TimePollError(404, "Plan unavailable.");
@@ -299,7 +307,9 @@ export async function respondPollInvitation(token: string, actor: TimePollActor,
     await tx.timePollInvitation.upsert({
       where: typeof actor === "string" ? { pollId_userId: { pollId: poll.id, userId: actor } } : { pollId_guestId: { pollId: poll.id, guestId: actor.guestId } },
       create: { pollId: poll.id, ...(typeof actor === "string" ? { userId: actor } : { guestId: actor.guestId }), displayName: guest?.displayName ?? (viewer ? viewer.nickname?.trim() || viewer.username : ""), status: input.status, version: input.version, selected: open ? wantsSeat : true },
-      update: { status: input.status, version: input.version, selected: open ? wantsSeat : true } });
+      // The lock serializes changes, but two writes can still share a millisecond.
+      update: { status: input.status, version: input.version, selected: open ? wantsSeat : true,
+        updatedAt: new Date(Math.max(Date.now(), (mine?.updatedAt?.getTime() ?? 0) + 1)) } });
     await tx.timePoll.update({ where: { id: poll.id }, data: { updatedAt: new Date() } });
     if (poll.phase === "CONFIRMED") {
       await syncPublishedPollCalendars(tx, { ...poll, chosenStart: poll.chosenStart, chosenEnd: poll.chosenEnd });

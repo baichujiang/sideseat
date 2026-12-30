@@ -1,5 +1,5 @@
-import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
-import { pollEndpoint as endpoint } from "./local-time";
+import { formatInTimeZone } from "date-fns-tz";
+import { localMinute, pollBoundaryOptions, pollEndpoint as endpoint } from "./local-time";
 import { z } from "zod";
 
 export const weeklyPlanChange = z.object({
@@ -69,6 +69,23 @@ export function minuteLabel(minute: number) {
   return [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, "0")).join(":");
 }
 
+function preparationStart(day: string, zone: string) {
+  // Unlike an activity boundary, a reminder can use the first of two midnights.
+  const [midnight] = pollBoundaryOptions(day, 0, zone);
+  if (midnight) return midnight;
+
+  // Midnight was skipped. Search UTC for the first instant on or after the
+  // target local date, including the case where the entire date was skipped.
+  const utc = Date.parse(day);
+  let before = utc - dayMs, after = utc + dayMs;
+  while (after - before > 1) {
+    const middle = Math.floor((before + after) / 2);
+    if (localMinute(middle, zone).slice(0, 10) < day) before = middle;
+    else after = middle;
+  }
+  return new Date(after);
+}
+
 /** One weekly timetable per distinct weekday. Skip any week with a missing
  * or repeated boundary. An unambiguous range may still span a clock change. */
 export function weeklyWindow(source: Schedule, firstAllowed: string | null, now: Date) {
@@ -96,7 +113,7 @@ export function weeklyWindow(source: Schedule, firstAllowed: string | null, now:
     const startsAt = endpoint(occurrenceDate, startMinute, timeZone);
     if (!startsAt || startsAt <= now) continue;
     if (dates.some(date => !endpoint(date, startMinute, timeZone) || !endpoint(date, endMinute, timeZone))) continue;
-    const prepareAt = fromZonedTime(moveDate(occurrenceDate, -7) + "T00:00", timeZone);
+    const prepareAt = preparationStart(moveDate(occurrenceDate, -7), timeZone);
     // The series row already points to the valid week after a scheduler run.
     // Reconstruct a skipped local boundary so the reason survives a refresh.
     const previous = moveDate(occurrenceDate, -7);

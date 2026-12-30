@@ -23,6 +23,7 @@ export type SharedTimePoll = {
   linkJoinOpen?: boolean;
   needsLinkReview?: boolean;
   expiresAt?: string | null; planningMode: string; phase: string; invitationVersion: number; chosenStart: string | null; chosenEnd: string | null;
+  myReplyRevision?: string;
   summary: { counts: number[]; participantCount: number; maximum: number; common: boolean; windows: PollWindow[] };
   activitySelection?: PollActivitySelection | null;
   collaboration?: PollCollaboration | null;

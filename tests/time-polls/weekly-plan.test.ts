@@ -43,6 +43,45 @@ test("Berlin spring and autumn transitions retain wall-clock hours", () => {
   }
 });
 
+test("after a skip, a missing preparation midnight never opens a draft the previous evening", () => {
+  for (const [timeZone, preparationDate, expected] of [
+    ["Asia/Beirut", "2027-03-28", "2027-03-27T22:00:00.000Z"],
+    ["America/Santiago", "2027-09-05", "2027-09-05T04:00:00.000Z"],
+    ["America/Havana", "2027-03-14", "2027-03-14T05:00:00.000Z"],
+    ["Africa/Cairo", "2027-04-30", "2027-04-29T22:00:00.000Z"],
+    ["Europe/Berlin", "2027-03-28", "2027-03-27T23:00:00.000Z"],
+  ]) {
+    const source = { ...schedule, timeZone, dates: [moveDate(preparationDate, -7)] };
+    const before = new Date(Date.parse(expected) - 1);
+    const current = weeklyWindow(source, null, before);
+    assert.equal(current.occurrenceDate, preparationDate);
+    const next = weeklyWindow(source, moveDate(current.occurrenceDate, 7), before);
+    assert.equal(next.prepareAt.toISOString(), expected, timeZone);
+    assert.equal(next.occurrenceDate, moveDate(preparationDate, 7));
+    assert.equal(next.skippedLocalDate, undefined);
+    assert.equal(weeklyWindow(source, next.occurrenceDate, next.prepareAt).prepareAt.getTime(), +next.prepareAt);
+  }
+});
+
+test("a repeated preparation midnight uses its first occurrence on either side of UTC", () => {
+  for (const [timeZone, day, firstMidnight] of [
+    ["Asia/Amman", "2021-10-29", "2021-10-28T21:00:00.000Z"],
+    ["America/Havana", "2027-11-07", "2027-11-07T04:00:00.000Z"],
+  ]) {
+    const next = weeklyWindow({ ...schedule, timeZone, dates: [moveDate(day, -7)] }, moveDate(day, 7),
+      new Date(moveDate(day, -2)));
+    assert.equal(next.prepareAt.toISOString(), firstMidnight, timeZone);
+  }
+});
+
+test("an entirely skipped preparation date opens at the next local day without skipping the following week", () => {
+  const next = weeklyWindow({ ...schedule, timeZone: "Pacific/Apia", dates: ["2011-12-23"] },
+    null, new Date("2011-12-28T12:00:00Z"));
+  assert.equal(next.skippedLocalDate, "2011-12-30");
+  assert.equal(next.occurrenceDate, "2012-01-06");
+  assert.equal(next.prepareAt.toISOString(), "2011-12-30T10:00:00.000Z"); // 2011-12-31 00:00 UTC+14.
+});
+
 test("nonexistent local boundary skips the affected week, 24:00 remains next midnight", () => {
   const next = weeklyWindow({ ...schedule, startMinute: 150 }, null, new Date("2027-03-21T00:00:00Z"));
   assert.equal(next.occurrenceDate, "2027-04-04");
