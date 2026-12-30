@@ -117,6 +117,9 @@ struct CalendarConnectionView: View {
     @State private var transferStore = CalendarTransferStore()
     @State private var pendingRevocation: NativeCalendarSubscriptionConnection?
     @State private var isShowingImporter = false
+    @State private var fileLogin: CalendarTransferStore.Recovery?
+    @State private var importConfirmation: CalendarTransferStore.MissingImport?
+    @State private var fileTask: Task<Void, Never>?
     @State private var isShowingExportYearSheet = false
     @State private var isShowingExporter = false
     @State private var selectedExportYear = CalendarExportYearOptions.currentYear()
@@ -170,6 +173,18 @@ struct CalendarConnectionView: View {
             }
             .task { await connectionStore.load(using: session) }
             .refreshable { await connectionStore.load(using: session) }
+            .onDisappear { fileTask?.cancel() }
+            .onChange(of: session.authorizationGeneration) { _, _ in
+                fileTask?.cancel()
+                fileLogin = nil
+                importConfirmation = nil
+                pendingExportYear = nil
+                exportDocument = nil
+                isShowingImporter = false
+                isShowingExportYearSheet = false
+                isShowingExporter = false
+                transferStore.clearMessage()
+            }
             .fileImporter(
                 isPresented: $isShowingImporter,
                 allowedContentTypes: [.sideSeatICalendar],
@@ -194,12 +209,13 @@ struct CalendarConnectionView: View {
                 contentType: .sideSeatICalendar,
                 defaultFilename: exportFilename
             ) { result in
+                defer { exportDocument = nil }
+                guard fileLogin === session.calendarImportRecovery else { return }
                 if case .success = result {
                     transferStore.reportExportSaved()
                 } else if case .failure(let error) = result {
                     transferStore.reportFileError(error)
                 }
-                exportDocument = nil
             }
             .ssActionPrompt(
                 isPresented: transferMessageBinding,
@@ -210,13 +226,7 @@ struct CalendarConnectionView: View {
                 onDismiss: { transferStore.clearMessage() },
                 accessibilityIdentifier: "calendar-transfer-prompt"
             ) {
-                [
-                    SSActionPromptAction(
-                        id: "calendar-transfer-ok",
-                        title: AppLocalization.string("OK"),
-                        role: .cancel
-                    ) { transferStore.clearMessage() }
-                ]
+                transferActions
             }
             .ssActionPrompt(
                 isPresented: revocationBinding,
@@ -265,6 +275,22 @@ struct CalendarConnectionView: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+    }
+
+    private var transferActions: [SSActionPromptAction] {
+        guard let missing = transferStore.missingImport else {
+            return [SSActionPromptAction(id: "calendar-transfer-ok", title: AppLocalization.string("OK"), role: .cancel) {}]
+        }
+        return [
+            SSActionPromptAction(id: "calendar-import-cancel", title: AppLocalization.string("Cancel"), role: .cancel) {},
+            SSActionPromptAction(id: "calendar-import-again", title: AppLocalization.string("Choose file to import again"),
+                                 role: .destructive) {
+                guard missing.login === session.calendarImportRecovery else { return }
+                fileLogin = missing.login
+                importConfirmation = missing
+                isShowingImporter = true
+            },
+        ]
     }
 
     private var transferMessageBinding: Binding<Bool> {
@@ -415,6 +441,12 @@ struct CalendarConnectionView: View {
     private var calendarFilesSection: some View {
         VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
             calendarConnectionSectionHeader("Calendar files")
+            if let operation = transferStore.operation {
+                ProgressView(operation == .importing
+                    ? AppLocalization.string("Importing calendar…")
+                    : AppLocalization.string("Preparing calendar file…"))
+                    .accessibilityIdentifier("calendar-transfer-progress")
+            }
 
             VStack(spacing: 0) {
                 calendarFileAction(
@@ -422,6 +454,8 @@ struct CalendarConnectionView: View {
                     systemImage: "square.and.arrow.down",
                     accessibilityIdentifier: "calendar-import"
                 ) {
+                    fileLogin = session.calendarImportRecovery
+                    importConfirmation = nil
                     isShowingImporter = true
                 }
 
@@ -433,6 +467,7 @@ struct CalendarConnectionView: View {
                     systemImage: "square.and.arrow.up",
                     accessibilityIdentifier: "calendar-export"
                 ) {
+                    fileLogin = session.calendarImportRecovery
                     isShowingExportYearSheet = true
                 }
             }
@@ -660,41 +695,39 @@ struct CalendarConnectionView: View {
     }
 
     private func importSelection(_ result: Result<[URL], Error>) {
+        guard let login = fileLogin, login === session.calendarImportRecovery else { return }
+        let confirmation = importConfirmation
+        importConfirmation = nil
         switch result {
         case .failure(let error):
             transferStore.reportFileError(error)
         case .success(let urls):
             guard let url = urls.first else { return }
-            Task { await importCalendar(from: url) }
-        }
-    }
-
-    @MainActor
-    private func importCalendar(from url: URL) async {
-        let hasAccess = url.startAccessingSecurityScopedResource()
-        defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let ics = try await Task.detached(priority: .userInitiated) {
-                try CalendarTransferFileReader.readICS(from: url)
-            }.value
-            if await transferStore.importICS(ics, using: session) {
-                await onChanged()
+            fileTask = Task {
+                let imported = await transferStore.importICS(using: session, login: login, confirming: confirmation) {
+                    try await Task.detached(priority: .userInitiated) {
+                        let hasAccess = url.startAccessingSecurityScopedResource()
+                        defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
+                        return try CalendarTransferFileReader.readICS(from: url)
+                    }.value
+                }
+                if imported, login === session.calendarImportRecovery { await onChanged() }
             }
-        } catch {
-            transferStore.reportFileError(error)
         }
     }
 
     @MainActor
     private func beginPendingExport() {
-        guard let year = pendingExportYear else { return }
+        guard let year = pendingExportYear, let login = fileLogin else { return }
         pendingExportYear = nil
-        Task { await prepareExport(year: year) }
+        fileTask = Task { await prepareExport(year: year, login: login) }
     }
 
     @MainActor
-    private func prepareExport(year: Int) async {
-        guard let exported = await transferStore.prepareExport(year: year, using: session) else {
+    private func prepareExport(year: Int, login: CalendarTransferStore.Recovery) async {
+        guard login === session.calendarImportRecovery,
+              let exported = await transferStore.prepareExport(year: year, using: session),
+              login === session.calendarImportRecovery else {
             return
         }
         exportDocument = CalendarICSFileDocument(ics: exported.ics)

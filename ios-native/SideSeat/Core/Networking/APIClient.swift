@@ -3,6 +3,7 @@ import Foundation
 actor APIClient {
     enum PollCreation: Sendable { case create, replayOnly }
     enum PollReceiptError: Error { case missing, deleted }
+    enum CalendarImportReceiptError: Error { case missing }
     enum AvatarReceiptError: Error { case missing, changed }
 
     static let actionCoordinationCapability = "action-coordination-v2"
@@ -29,7 +30,8 @@ actor APIClient {
         queryItems: [URLQueryItem] = [],
         accessToken: String? = nil,
         idempotencyKey: String? = nil,
-        pollCreation: PollCreation? = nil
+        pollCreation: PollCreation? = nil,
+        calendarImportReplayOnly: Bool = false
     ) async throws -> Response {
         let baseURL = environment.apiBaseURL.appending(
             path: path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -64,7 +66,8 @@ actor APIClient {
         if let idempotencyKey {
             request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
         }
-        if pollCreation == .replayOnly {
+        let checkingCalendarImport = calendarImportReplayOnly && path == "api/v1/calendar/import" && method == .post
+        if pollCreation == .replayOnly || checkingCalendarImport {
             request.setValue("true", forHTTPHeaderField: "Idempotency-Replay-Only")
         }
         if let body {
@@ -85,6 +88,12 @@ actor APIClient {
         }
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIClientError.invalidResponse
+        }
+        if checkingCalendarImport, httpResponse.statusCode == 404,
+           let envelope = try? decoder.decode(APIErrorEnvelope.self, from: data),
+           envelope.error.code == "NOT_FOUND", !envelope.error.retryable,
+           envelope.error.field == "Idempotency-Key" {
+            throw CalendarImportReceiptError.missing
         }
         // Classify only the creation endpoint's structured response, before the
         // general fallback for legacy error bodies. A token refresh may also 404.

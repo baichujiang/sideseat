@@ -9,12 +9,24 @@ struct NativeCalendarIcsImportRequest: Codable, Sendable {
 struct NativeCalendarIcsImportResult: Decodable, Sendable {
     let imported: Int
     let skipped: Int
+
+    // The limit applies only to inserted events. Larger files can skip more.
+    var hasValidCounts: Bool { (1...200).contains(imported) && skipped >= 0 }
 }
 
 struct NativeCalendarIcsExport: Decodable, Sendable {
     let filename: String
     let mediaType: String
     let ics: String
+
+    func matches(year: Int) -> Bool {
+        guard filename == "sideseat-schedule-\(year).ics",
+              mediaType.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased() == "text/calendar",
+              ics.hasPrefix("BEGIN:VCALENDAR\r\n") || ics.hasPrefix("BEGIN:VCALENDAR\n")
+        else { return false }
+        let content = ics.trimmingCharacters(in: .whitespacesAndNewlines)
+        return content.hasSuffix("\r\nEND:VCALENDAR") || content.hasSuffix("\nEND:VCALENDAR")
+    }
 }
 
 struct NativeCalendarSubscriptionConnection: Decodable, Identifiable, Sendable, Equatable {

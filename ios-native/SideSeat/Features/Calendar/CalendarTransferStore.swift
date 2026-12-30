@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -45,8 +46,8 @@ enum CalendarSubscriptionLink {
     }
 }
 
-// Only the pending intent in this sheet may be retried. Never place
-// calendar data or a private URL in the idempotency header or defaults.
+// Only the pending subscription operation in this sheet may be retried.
+// Never put a private URL in the idempotency header or defaults.
 private struct CalendarRetryKey<Payload: Equatable> {
     private var pending: (epoch: UInt64, payload: Payload, key: String)?
 
@@ -67,59 +68,136 @@ private struct CalendarRetryKey<Payload: Equatable> {
 final class CalendarTransferStore {
     nonisolated static let maximumImportBytes = 512 * 1024
 
-    private var importRetry = CalendarRetryKey<Data>()
-    private(set) var isWorking = false
+    #if DEBUG
+    private var usesTransferFixture: Bool {
+        let process = ProcessInfo.processInfo
+        guard process.arguments.contains("--ui-testing-authenticated") else { return false }
+        #if targetEnvironment(simulator)
+        if process.arguments.contains("--ui-testing-calendar-transfer-live"),
+           let app = try? AppEnvironment.load(from: .main),
+           let local = AppEnvironment.debugAPIBaseURLOverride(
+               deployment: app.deployment, arguments: process.arguments, environment: process.environment
+           ), app.apiBaseURL == local {
+            return false
+        }
+        #endif
+        return true
+    }
+    #endif
+
+    // The session owns unconfirmed attempts across sheet presentations.
+    // File contents, names and URLs are never stored in the retry history.
+    @MainActor final class Recovery {
+        fileprivate var keys: [Data: String] = [:]
+    }
+
+    struct MissingImport {
+        let login: Recovery
+        fileprivate let key: String
+    }
+
+    enum Operation { case importing, exporting }
+    private(set) var operation: Operation?
+    var isWorking: Bool { operation != nil }
     private(set) var message: String?
+    private(set) var missingImport: MissingImport?
 
     func clearMessage() {
         message = nil
+        missingImport = nil
     }
 
     func reportFileError(_ error: Error) {
+        clearMessage()
+        guard !(error is CancellationError), (error as? CocoaError)?.code != .userCancelled else { return }
         message = error.localizedDescription
     }
 
     func importICS(_ ics: String, using session: SessionStore) async -> Bool {
-        guard !isWorking else { return false }
-        isWorking = true
-        message = nil
-        defer { isWorking = false }
+        await importICS(using: session, login: session.calendarImportRecovery) { ics }
+    }
 
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
-            message = String(format: AppLocalization.string( "Imported %lld events. Skipped %lld."), 1, 0)
-            return true
-        }
-        #endif
-
+    func importICS(
+        using session: SessionStore,
+        login: Recovery,
+        confirming: MissingImport? = nil,
+        read: @MainActor () async throws -> String
+    ) async -> Bool {
+        guard !isWorking, login === session.calendarImportRecovery, !Task.isCancelled else { return false }
+        operation = .importing
+        clearMessage()
+        defer { operation = nil }
         do {
-            let response: APIEnvelope<NativeCalendarIcsImportResult> = try await session.sendAuthorized(
-                "api/v1/calendar/import",
-                method: .post,
-                body: NativeCalendarIcsImportRequest(ics: ics),
-                idempotencyKey: importRetry.key(for: Data(ics.utf8), epoch: session.authorizationGeneration)
-            )
-            importRetry.reset()
+            // Reserve the operation before Files or iCloud starts reading.
+            let ics = try await read()
+            guard login === session.calendarImportRecovery, !Task.isCancelled else { return false }
+            let digest = Data(SHA256.hash(data: Data(ics.utf8)))
+            let previous = login.keys[digest]
+            if let confirming, confirming.login !== login || confirming.key != previous {
+                message = AppLocalization.string("The file or import status changed. Choose the file again to start a new import.")
+                return false
+            }
+            // A missing receipt is not evidence that the first request failed.
+            // Reuse its key even on an explicitly confirmed write.
+            let key = previous ?? UUID().uuidString
+            let replayOnly = previous != nil && confirming == nil
+            login.keys[digest] = key
+
+            #if DEBUG
+            if usesTransferFixture {
+                login.keys.removeValue(forKey: digest)
+                message = String(format: AppLocalization.string("Imported %lld events. Skipped %lld."), 1, 0)
+                return true
+            }
+            #endif
+
+            let result: NativeCalendarIcsImportResult
+            do {
+                result = try await session.submitCalendarImport(ics, key: key, replayOnly: replayOnly)
+                guard result.hasValidCounts else { throw APIClientError.invalidResponse }
+            } catch APIClient.CalendarImportReceiptError.missing {
+                guard login === session.calendarImportRecovery, login.keys[digest] == key,
+                      !Task.isCancelled else { return false }
+                missingImport = MissingImport(login: login, key: key)
+                message = AppLocalization.string("The previous import may have succeeded. Check your calendar first. Selecting the same file again may duplicate events.")
+                return false
+            } catch {
+                guard login === session.calendarImportRecovery, !Task.isCancelled else { return false }
+                // A failed lookup or confirmed retry cannot disprove the original write.
+                if previous == nil, case APIClientError.server(let status, _) = error, status == 422 || status == 429 {
+                    if login.keys[digest] == key { login.keys.removeValue(forKey: digest) }
+                    message = status == 429
+                        ? AppLocalization.string("Too many imports. Wait a minute, then select the file again.")
+                        : AppLocalization.string("No events were imported. Check the file format, dates and event durations, then select the corrected file.")
+                } else {
+                    message = AppLocalization.string("The import may have succeeded. Keep the app open and stay signed in. Selecting the same file again will only check the result.")
+                }
+                return false
+            }
+            guard login === session.calendarImportRecovery, !Task.isCancelled else { return false }
+            if login.keys[digest] == key { login.keys.removeValue(forKey: digest) }
             message = String(
-                format: AppLocalization.string( "Imported %lld events. Skipped %lld."),
-                response.data.imported,
-                response.data.skipped
-            ) + (response.data.skipped > 0 ? "\n" + AppLocalization.string("Check the file for cancelled or unsupported events and entries beyond the 200-event limit.") : "")
+                format: AppLocalization.string("Imported %lld events. Skipped %lld."),
+                result.imported,
+                result.skipped
+            ) + (result.skipped > 0 ? "\n" + AppLocalization.string("Check the file for cancelled or unsupported events and entries beyond the 200-event limit.") : "")
             return true
         } catch {
-            message = error.localizedDescription
+            guard login === session.calendarImportRecovery, !Task.isCancelled else { return false }
+            reportFileError(error)
             return false
         }
     }
 
     func prepareExport(year: Int, using session: SessionStore) async -> NativeCalendarIcsExport? {
-        guard !isWorking else { return nil }
-        isWorking = true
-        message = nil
-        defer { isWorking = false }
+        guard !isWorking, !Task.isCancelled else { return nil }
+        let login = session.calendarImportRecovery
+        operation = .exporting
+        clearMessage()
+        defer { operation = nil }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if usesTransferFixture {
             return NativeCalendarIcsExport(
                 filename: "sideseat-schedule-\(year).ics",
                 mediaType: "text/calendar; charset=utf-8",
@@ -133,9 +211,12 @@ final class CalendarTransferStore {
                 "api/v1/calendar/export",
                 queryItems: [URLQueryItem(name: "year", value: String(year))]
             )
+            guard login === session.calendarImportRecovery, !Task.isCancelled else { return nil }
+            guard response.data.matches(year: year) else { throw APIClientError.invalidResponse }
             return response.data
         } catch {
-            message = error.localizedDescription
+            guard login === session.calendarImportRecovery, !Task.isCancelled, !(error is CancellationError) else { return nil }
+            message = String(format: AppLocalization.string("Could not export the calendar for %lld. Try again."), year)
             return nil
         }
     }

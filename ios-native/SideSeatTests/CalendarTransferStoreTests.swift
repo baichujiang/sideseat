@@ -58,6 +58,221 @@ struct CalendarTransferStoreTests {
         #expect(await transport.createIdempotencyKey != createKey)
     }
 
+    @Test("Unconfirmed calendar imports survive another file or reopening the sheet", arguments: [false, true])
+    @MainActor
+    func retryAcrossCalendarFiles(reopen: Bool) async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let first = CalendarTransferStore()
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nSUMMARY:Seminar\r\nDTSTART:20270108T160000Z\r\nDTEND:20270108T170000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        await transport.dropNextWriteResponse()
+        #expect(await first.importICS(ics, using: session) == false)
+        let lost = try #require(await transport.importIdempotencyKey)
+        if !reopen {
+            let other = ics.replacingOccurrences(of: "Seminar", with: "Lecture")
+            #expect(await first.importICS(other, using: session))
+            #expect(await transport.importIdempotencyKey != lost)
+        }
+        let retry = reopen ? CalendarTransferStore() : first
+        #expect(await retry.importICS(ics, using: session))
+        #expect(await transport.importIdempotencyKey == lost)
+        #expect(await transport.uniqueImportCount == (reopen ? 1 : 2))
+        #expect(await transport.importLookups == (reopen ? [false, true] : [false, false, true]))
+        // A successful acknowledgement completes the intent, even across views.
+        #expect(await first.importICS(ics, using: session))
+        #expect(await transport.importIdempotencyKey != lost)
+    }
+
+    @Test("An unconfirmed file never carries its key into the next login")
+    @MainActor
+    func importAfterLoginChange() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let transfer = CalendarTransferStore()
+        let ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
+        await transport.dropNextWriteResponse()
+        #expect(await transfer.importICS(ics, using: session) == false)
+        let previous = try #require(await transport.importIdempotencyKey)
+        session.installUITestingSession()
+        #expect(await transfer.importICS(ics, using: session))
+        #expect(await transport.importIdempotencyKey != previous)
+    }
+
+    @Test("Cancelling a file picker does not report a failed transfer")
+    @MainActor
+    func pickerCancellationIsSilent() {
+        let transfer = CalendarTransferStore()
+        transfer.reportFileError(CocoaError(.userCancelled))
+        #expect(transfer.message == nil)
+        transfer.reportFileError(CocoaError(.fileWriteOutOfSpace))
+        #expect(transfer.message?.isEmpty == false)
+        transfer.clearMessage()
+        #expect(transfer.message == nil)
+    }
+
+    @Test("Only an explicit receipt miss allows a reviewed import with the original key")
+    @MainActor
+    func reviewMissingImportReceipt() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let login = session.calendarImportRecovery
+        let file = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
+        let store = CalendarTransferStore()
+        func submit(_ confirmation: CalendarTransferStore.MissingImport? = nil, text: String? = nil) async -> Bool {
+            await store.importICS(using: session, login: login, confirming: confirmation) { text ?? file }
+        }
+        await transport.loseBeforeWriting()
+        #expect(await submit() == false)
+        let first = try #require(await transport.importIdempotencyKey)
+        #expect(store.missingImport == nil)
+        await transport.failNextLookup()
+        #expect(await submit() == false)
+        #expect(store.missingImport == nil)
+        #expect(await submit() == false)
+        let confirmation = try #require(store.missingImport)
+        #expect(store.message?.isEmpty == false)
+        store.clearMessage()
+        #expect(store.missingImport == nil)
+        #expect(await submit(confirmation, text: file + "\n") == false)
+        #expect(await submit() == false)
+        let reviewed = try #require(store.missingImport)
+        #expect(await transport.importLookups == [false, true, true, true])
+        #expect(await transport.uniqueImportCount == 0)
+        #expect(await submit(reviewed))
+        #expect(await transport.importIdempotencyKey == first)
+        #expect(await submit(confirmation) == false)
+        #expect(await transport.importLookups == [false, true, true, true, false])
+        #expect(await transport.uniqueImportCount == 1)
+    }
+
+    @Test("Reading a document serializes file transfers and cannot cross logins")
+    @MainActor
+    func fileReadHeldAcrossLogin() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CalendarTransferStore()
+        let owner = session.calendarImportRecovery
+        let unreadable = await store.importICS(using: session, login: owner) { throw CocoaError(.fileReadNoSuchFile) }
+        #expect(!unreadable && !store.isWorking)
+        #expect(store.message?.isEmpty == false)
+        let imported = await store.importICS(using: session, login: owner) {
+            #expect(store.isWorking && store.message == nil)
+            #expect(await store.prepareExport(year: 2028, using: session) == nil)
+            #expect(await store.importICS("other file", using: session) == false)
+            session.installUITestingSession()
+            return "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
+        }
+        #expect(!imported && !store.isWorking && store.message == nil)
+        let stale = await store.importICS(using: session, login: owner) {
+            Issue.record("A previous login must not read the file")
+            return ""
+        }
+        #expect(!stale)
+        #expect(await transport.importLookups.isEmpty)
+        #expect(await transport.exportYear == nil)
+        let file = try #require(await store.prepareExport(year: 2029, using: session))
+        #expect(file.filename == "sideseat-schedule-2029.ics")
+        #expect(!store.isWorking && store.message == nil)
+    }
+
+    @Test("A late export cannot present the previous login's file or an obsolete error")
+    @MainActor
+    func staleExportAfterLoginChange() async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CalendarTransferStore()
+        await transport.beforeNextExportResponse { session.installUITestingSession() }
+        #expect(await store.prepareExport(year: 2028, using: session) == nil)
+        #expect(store.message == nil && !store.isWorking)
+        let next = try #require(await store.prepareExport(year: 2030, using: session))
+        #expect(next.filename == "sideseat-schedule-2030.ics")
+    }
+
+    @Test("Only a definite rejection of the first write starts a fresh import", arguments: [422, 429])
+    @MainActor
+    func initialImportRejection(status: Int) async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CalendarTransferStore()
+        let file = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
+        let rejection = status == 429
+            ? #"{"error":{"code":"RATE_LIMITED","message":"Limited","retryable":true}}"#
+            : #"{"error":{"code":"INVALID_REQUEST","message":"Invalid","retryable":false}}"#
+        await transport.setImportReply(status, rejection)
+        #expect(await store.importICS(file, using: session) == false)
+        let rejected = try #require(await transport.importIdempotencyKey)
+        let hint = status == 429
+            ? AppLocalization.string("Too many imports. Wait a minute, then select the file again.")
+            : AppLocalization.string("No events were imported. Check the file format, dates and event durations, then select the corrected file.")
+        #expect(store.message == hint)
+        await transport.dropNextWriteResponse()
+        #expect(await store.importICS(file, using: session) == false)
+        let pending = try #require(await transport.importIdempotencyKey)
+        #expect(pending != rejected)
+        let unknown = try #require(store.message)
+        await transport.setImportReply(status, rejection)
+        #expect(await store.importICS(file, using: session) == false)
+        #expect(store.message == unknown)
+        #expect(await transport.importIdempotencyKey == pending)
+        #expect(await store.importICS(file, using: session))
+        #expect(await transport.importLookups == [false, false, true, true])
+        #expect(await transport.importIdempotencyKey == pending)
+        #expect(await transport.uniqueImportCount == 1)
+    }
+
+    @Test("Uncertain or invalid counts cannot acknowledge an import", arguments: [
+        #"{"error":{"code":"INTERNAL_ERROR","message":"Unavailable","retryable":true}}"#,
+        #"{"data":{"imported":0,"skipped":1}}"#, #"{"data":{"imported":-1,"skipped":0}}"#,
+        #"{"data":{"imported":201,"skipped":0}}"#, #"{"data":{"imported":1,"skipped":-1}}"#,
+        #"{"data":{"imported":1}}"#,
+    ])
+    @MainActor
+    func uncertainImportReply(body: String) async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CalendarTransferStore()
+        let file = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
+        await transport.setImportReply(body.contains("INTERNAL_ERROR") ? 503 : 201, body, committed: true)
+        #expect(await store.importICS(file, using: session) == false)
+        let pending = try #require(await transport.importIdempotencyKey)
+        #expect(store.message == AppLocalization.string("The import may have succeeded. Keep the app open and stay signed in. Selecting the same file again will only check the result."))
+        #expect(store.missingImport == nil)
+        await transport.setImportReply(201, #"{"data":{"imported":200,"skipped":250}}"#)
+        #expect(await store.importICS(file, using: session))
+        #expect(await transport.importIdempotencyKey == pending)
+        #expect(await transport.importLookups == [false, true])
+        #expect(await transport.uniqueImportCount == 1)
+    }
+
+    @Test("A damaged or wrong-year export never reaches Files", arguments: ["year", "html", "truncated"])
+    @MainActor
+    func invalidAnnualExport(reason: String) async throws {
+        let transport = CalendarTransferTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = CalendarTransferStore()
+        let filename = reason == "year" ? "sideseat-schedule-2029.ics" : "sideseat-schedule-2028.ics"
+        let ics = reason == "html" ? "<html>Error</html>" : "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n" +
+            (reason == "truncated" ? "BEGIN:VEVENT" : "END:VCALENDAR\r\n")
+        let data = try JSONSerialization.data(withJSONObject: [
+            "data": ["filename": filename, "mediaType": "text/calendar; charset=utf-8", "ics": ics],
+        ])
+        await transport.setExportReply(String(decoding: data, as: UTF8.self))
+        #expect(await store.prepareExport(year: 2028, using: session) == nil)
+        #expect(!store.isWorking)
+        #expect(store.message?.contains("2028") == true)
+        let recovered = try #require(await store.prepareExport(year: 2028, using: session))
+        #expect(recovered.filename == "sideseat-schedule-2028.ics")
+        #expect(store.message == nil)
+    }
+
     @Test("Export returns a writable iCalendar document")
     @MainActor
     func exportDocument() async throws {
@@ -429,6 +644,21 @@ private actor CalendarTransferMemoryCredentialStore: CredentialStore {
 private actor CalendarTransferTestTransport: APITransport {
     private(set) var importedICS: String?
     private(set) var importIdempotencyKey: String?
+    private(set) var importLookups: [Bool] = []
+    private var loseImportRequest = false
+    private var missingEndpoint = false
+    func loseBeforeWriting() { loseImportRequest = true }
+    func failNextLookup() { missingEndpoint = true }
+    private var importReceipts: Set<String> = []
+    private var importReply: (status: Int, body: String, committed: Bool)?
+    private var exportReply: String?
+    func setImportReply(_ status: Int, _ body: String, committed: Bool = false) {
+        importReply = (status, body, committed)
+    }
+    func setExportReply(_ body: String) { exportReply = body }
+    private var exportHook: (@MainActor @Sendable () -> Void)?
+    func beforeNextExportResponse(_ hook: @escaping @MainActor @Sendable () -> Void) { exportHook = hook }
+    var uniqueImportCount: Int { importReceipts.count }
     private(set) var exportYear: String?
     private(set) var createIdempotencyKey: String?
     private(set) var revokeIdempotencyKey: String?
@@ -472,6 +702,28 @@ private actor CalendarTransferTestTransport: APITransport {
             let body = try #require(request.httpBody)
             importedICS = try JSONDecoder().decode(NativeCalendarIcsImportRequest.self, from: body).ics
             importIdempotencyKey = request.value(forHTTPHeaderField: "Idempotency-Key")
+            let lookup = request.value(forHTTPHeaderField: "Idempotency-Replay-Only") == "true"
+            importLookups.append(lookup)
+            if let reply = importReply {
+                importReply = nil
+                if reply.committed, let importIdempotencyKey { importReceipts.insert(importIdempotencyKey) }
+                return response(for: request, status: reply.status, body: reply.body)
+            }
+            if loseImportRequest {
+                loseImportRequest = false
+                throw URLError(.networkConnectionLost)
+            }
+            if missingEndpoint {
+                missingEndpoint = false
+                return response(for: request, status: 404,
+                    body: #"{"error":{"code":"NOT_FOUND","message":"Missing endpoint","retryable":false}}"#)
+            }
+            if lookup, let key = importIdempotencyKey, !importReceipts.contains(key) {
+                return response(for: request, status: 404,
+                    body: #"{"error":{"code":"NOT_FOUND","field":"Idempotency-Key","message":"Missing receipt","retryable":false}}"#)
+            }
+            // The import commits first. Only the response is lost.
+            if let importIdempotencyKey { importReceipts.insert(importIdempotencyKey) }
             try checkResponse()
             return response(
                 for: request,
@@ -484,6 +736,13 @@ private actor CalendarTransferTestTransport: APITransport {
                 .first { $0.name == "year" }?
                 .value
             let responseYear = exportYear ?? "current"
+            let hook = exportHook
+            exportHook = nil
+            await hook?()
+            if let replacement = exportReply {
+                exportReply = nil
+                return response(for: request, status: 200, body: replacement)
+            }
             return response(
                 for: request,
                 status: 200,

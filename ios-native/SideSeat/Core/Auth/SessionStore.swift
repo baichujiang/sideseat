@@ -15,14 +15,21 @@ final class SessionStore {
     private let device: NativeDevice
     private var refreshOperation: (id: UUID, epoch: UInt64, task: Task<AuthPayload, Error>)?
     @ObservationIgnored private(set) var pollCreationRecovery = TimePollCreationStore.Recovery()
+    @ObservationIgnored private(set) var calendarImportRecovery = CalendarTransferStore.Recovery()
     private var sessionEpoch: UInt64 = 0 {
-        didSet { pollCreationRecovery = .init() }
+        didSet {
+            pollCreationRecovery = .init()
+            calendarImportRecovery = .init()
+        }
     }
 
     private(set) var phase: SessionPhase = .restoring
     private(set) var currentUser: CurrentUser? {
         didSet {
-            if oldValue?.id != currentUser?.id { pollCreationRecovery = .init() }
+            if oldValue?.id != currentUser?.id {
+                pollCreationRecovery = .init()
+                calendarImportRecovery = .init()
+            }
         }
     }
     private(set) var accessToken: String?
@@ -407,6 +414,14 @@ final class SessionStore {
                 idempotencyKey: idempotencyKey
             )
         }
+    }
+
+    func submitCalendarImport(_ ics: String, key: String, replayOnly: Bool) async throws -> NativeCalendarIcsImportResult {
+        let response: APIEnvelope<NativeCalendarIcsImportResult> = try await authorizedRequest { token in
+            try await apiClient.send("api/v1/calendar/import", method: .post, body: NativeCalendarIcsImportRequest(ics: ics),
+                                     accessToken: token, idempotencyKey: key, calendarImportReplayOnly: replayOnly)
+        }
+        return response.data
     }
 
     func submitTimePoll(_ request: CreateTimePollRequest, key: String, replayOnly: Bool) async throws -> NativeTimePoll {

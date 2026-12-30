@@ -3751,6 +3751,116 @@ final class VisualQAScreenshotUITests: XCTestCase {
         app.tabBars.buttons.matching(NSPredicate(format: "label IN %@", labels)).firstMatch
     }
 
+    #if targetEnvironment(simulator)
+    /// Dedicated simulator with local SideSeatLab.ics and a loopback fault injector.
+    @MainActor
+    func testLocalCalendarFileTransfer() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let marker = environment["SIDESEAT_QA_CALENDAR_TOKEN"] else {
+            throw XCTSkip("Requires an isolated calendar fixture.")
+        }
+        let mode = environment["SIDESEAT_QA_CALENDAR_ACTION"] ?? ""
+        let token = String(marker.dropFirst("local-qa:".count))
+        guard ["lost", "missing", "export", "restore"].contains(mode),
+              marker.hasPrefix("local-qa:"), !token.isEmpty, !token.contains(where: \.isWhitespace) else {
+            return XCTFail("Provide the complete local calendar fixture.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--ui-testing-authenticated", "--ui-testing-skip-tutorial", "--ui-testing-ephemeral-credentials",
+            "--ui-testing-local-api", "--ui-testing-time-poll-live", "--ui-testing-calendar-transfer-live",
+            "--ui-testing-language=en", "--ui-testing-appearance=light", "-AppleLanguages", "(en)",
+        ]
+        app.launchEnvironment = [
+            "SIDESEAT_API_BASE_URL_OVERRIDE": "http://127.0.0.1:3942",
+            "SIDESEAT_QA_ACCESS_TOKEN": token,
+        ]
+        app.launch()
+        defer { app.terminate() }
+        func capture(_ name: String) {
+            let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            item.name = "calendar-\(mode)-\(name)"
+            item.lifetime = .keepAlways
+            add(item)
+        }
+        func check(_ element: XCUIElement, _ name: String, timeout: Double = 10) -> Bool {
+            if element.waitForExistence(timeout: timeout) { return true }
+            capture("missing-\(name)")
+            add(XCTAttachment(string: app.debugDescription))
+            XCTFail("Missing \(name)")
+            return false
+        }
+        let all = app.descendants(matching: .any)
+        let connections = app.buttons["calendar-connections"]
+        guard check(connections, "connections", timeout: 15) else { return }
+        connections.tap()
+        let ok = app.buttons["calendar-transfer-ok"]
+        let importButton = app.buttons["calendar-import"]
+        guard check(importButton, "import") else { return }
+        if mode == "export" {
+            app.buttons["calendar-export"].tap()
+            let picker = all["calendar-export-year-picker"].firstMatch
+            guard check(picker, "year"), let text = picker.value as? String, let year = Int(text) else {
+                return XCTFail("Missing initial export year")
+            }
+            let adjust = app.buttons[year < 2027 ? "calendar-export-year-increment" : "calendar-export-year-decrement"]
+            for _ in 0 ..< abs(year - 2027) { adjust.tap() }
+            XCTAssertEqual(picker.value as? String, "2027")
+            capture("selected")
+            app.buttons["calendar-export-confirm"].tap()
+            let save = app.buttons["Save"].firstMatch
+            guard check(save, "save-file", timeout: 18) else { return }
+            capture("destination")
+            save.tap()
+            guard check(ok, "saved") else { return }
+            XCTAssertTrue(app.staticTexts["Calendar exported."].exists)
+            capture("saved")
+            return
+        }
+
+        func choose() -> Bool {
+            let prefix = mode == "restore" ? "sideseat-schedule-2027" : "SideSeatLab"
+            let document = all.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+            let local = all.matching(NSPredicate(format: "label == %@", "On My iPhone")).firstMatch
+            if !document.waitForExistence(timeout: 3) {
+                if local.isHittable { local.tap() }
+                else if app.buttons["Browse"].firstMatch.isHittable {
+                    app.buttons["Browse"].firstMatch.tap()
+                    if local.waitForExistence(timeout: 2), local.isHittable { local.tap() }
+                }
+            }
+            guard check(document, "file") else { return false }
+            document.tap()
+            return true
+        }
+        importButton.tap()
+        if mode == "restore" {
+            guard choose(), check(ok, "restored", timeout: 18) else { return }
+            XCTAssertTrue(app.staticTexts["Imported 2 events. Skipped 0."].exists)
+            capture("confirmed")
+            return
+        }
+        guard choose(), check(ok, "lost-receipt", timeout: 18) else { return }
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "same file again will only check")).firstMatch.exists)
+        capture("uncertain")
+        ok.tap()
+        guard check(importButton, "retry") else { return }
+        importButton.tap()
+        guard choose() else { return }
+        if mode == "missing" {
+            let again = app.buttons["calendar-import-again"]
+            guard check(again, "confirm-again") else { return }
+            capture("review")
+            again.tap()
+            guard choose() else { return }
+        }
+        guard check(ok, "imported") else { return }
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Imported 2 events. Skipped 1.")).firstMatch.exists)
+        capture("confirmed")
+        ok.tap()
+    }
+    #endif
+
     @MainActor
     private func saveScreenshot(app: XCUIApplication, name: String) {
         let shot = app.screenshot()

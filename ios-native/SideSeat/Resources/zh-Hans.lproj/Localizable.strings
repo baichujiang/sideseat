@@ -129,6 +129,15 @@
 "Calendar transfer" = "日历导入与导出";
 "Imported %lld events. Skipped %lld." = "已导入 %lld 个日程，跳过 %lld 个。";
 "Calendar exported." = "日历已导出。";
+"Importing calendar…" = "正在导入日历…";
+"Preparing calendar file…" = "正在准备日历文件…";
+"The import may have succeeded. Keep the app open and stay signed in. Selecting the same file again will only check the result." = "日程可能已导入。请保持应用打开，不要退出登录。重新选择同一文件只会核对导入结果。";
+"Too many imports. Wait a minute, then select the file again." = "导入过于频繁。请等一分钟后重新选择文件。";
+"No events were imported. Check the file format, dates and event durations, then select the corrected file." = "未导入任何日程。请检查文件格式、日期和日程时长，再选择修正后的文件。";
+"Could not export the calendar for %lld. Try again." = "%lld 年的日历导出失败，请重试。";
+"The previous import may have succeeded. Check your calendar first. Selecting the same file again may duplicate events." = "上次可能已导入成功。请先核对日历，再次选择同一文件可能会产生重复日程。";
+"Choose file to import again" = "重新选文件并导入";
+"The file or import status changed. Choose the file again to start a new import." = "文件或导入状态已变化。若要重新导入，请再次选择文件。";
 "The iCalendar file is larger than 512 KB." = "iCalendar 文件不能超过 512 KB。";
 "The iCalendar file is not valid UTF-8 text." = "iCalendar 文件不是有效的 UTF-8 文本。";
 "Courses" = "课程";

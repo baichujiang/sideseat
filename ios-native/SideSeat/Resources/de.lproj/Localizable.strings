@@ -129,6 +129,15 @@
 "Calendar transfer" = "Kalenderübertragung";
 "Imported %lld events. Skipped %lld." = "%lld Termine importiert. %lld übersprungen.";
 "Calendar exported." = "Kalender exportiert.";
+"Importing calendar…" = "Kalender wird importiert…";
+"Preparing calendar file…" = "Kalenderdatei wird vorbereitet…";
+"The import may have succeeded. Keep the app open and stay signed in. Selecting the same file again will only check the result." = "Der Import war möglicherweise erfolgreich. Lass die App geöffnet und bleib angemeldet. Wenn du dieselbe Datei erneut auswählst, wird nur das Ergebnis geprüft.";
+"Too many imports. Wait a minute, then select the file again." = "Zu viele Importe. Warte eine Minute und wähle die Datei dann erneut aus.";
+"No events were imported. Check the file format, dates and event durations, then select the corrected file." = "Es wurden keine Termine importiert. Prüfe Dateiformat, Datum und Dauer der Termine und wähle die korrigierte Datei aus.";
+"Could not export the calendar for %lld. Try again." = "Der Kalender für %lld konnte nicht exportiert werden. Versuche es erneut.";
+"The previous import may have succeeded. Check your calendar first. Selecting the same file again may duplicate events." = "Der letzte Import war möglicherweise erfolgreich. Prüfe zuerst deinen Kalender. Wenn du dieselbe Datei erneut auswählst, können doppelte Termine entstehen.";
+"Choose file to import again" = "Datei erneut zum Import auswählen";
+"The file or import status changed. Choose the file again to start a new import." = "Die Datei oder der Importstatus hat sich geändert. Wähle die Datei für einen neuen Import erneut aus.";
 "The iCalendar file is larger than 512 KB." = "Die iCalendar-Datei ist größer als 512 KB.";
 "The iCalendar file is not valid UTF-8 text." = "Die iCalendar-Datei ist kein gültiger UTF-8-Text.";
 "Courses" = "Kurse";
