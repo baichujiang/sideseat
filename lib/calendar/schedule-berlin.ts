@@ -1,6 +1,6 @@
 import type { Weekday } from "@prisma/client";
 import { endOfWeek, startOfDay, startOfWeek } from "date-fns";
-import { formatInTimeZone, toZonedTime } from "date-fns-tz";
+import { formatInTimeZone, fromZonedTime, toZonedTime } from "date-fns-tz";
 
 /** Home schedule uses German wall time for class recurrence alignment and ICS-friendly dates. */
 export const SCHEDULE_DISPLAY_TZ = "Europe/Berlin";
@@ -18,6 +18,27 @@ const ISO_DOW_TO_WEEKDAY: Record<number, Weekday> = {
 /** yyyy-MM-dd in Berlin — used for month dots and day matching. */
 export function scheduleDateKeyInBerlin(d: Date): string {
   return formatInTimeZone(d, SCHEDULE_DISPLAY_TZ, "yyyy-MM-dd");
+}
+
+/** Enumerate the civil days touched by [start, end), independent of host DST. */
+export function* berlinScheduleDays(start: Date, end: Date) {
+  if (end <= start) return;
+  const day = new Date(scheduleDateKeyInBerlin(start));
+  const last = new Date(scheduleDateKeyInBerlin(new Date(end.getTime() - 1)));
+  for (; day <= last; day.setUTCDate(day.getUTCDate() + 1)) {
+    yield { dateKey: day.toISOString().slice(0, 10), weekday: ISO_DOW_TO_WEEKDAY[day.getUTCDay() || 7] };
+  }
+}
+
+export function berlinTimeOnDateKey(dateKey: string, minuteOfDay: number): Date {
+  if (minuteOfDay >= 24 * 60) {
+    const day = new Date(dateKey);
+    day.setUTCDate(day.getUTCDate() + 1);
+    return fromZonedTime(`${day.toISOString().slice(0, 10)}T00:00:00`, SCHEDULE_DISPLAY_TZ);
+  }
+  const hours = String(Math.floor(minuteOfDay / 60)).padStart(2, "0");
+  const minutes = String(minuteOfDay % 60).padStart(2, "0");
+  return fromZonedTime(`${dateKey}T${hours}:${minutes}:00`, SCHEDULE_DISPLAY_TZ);
 }
 
 export function berlinClockMinutes(d: Date): number {

@@ -1,7 +1,8 @@
-import { StudentVerificationStatus } from "@prisma/client";
+import { Prisma, StudentVerificationStatus } from "@prisma/client";
 import { z } from "zod";
 
 import { requireV1User } from "@/lib/api/v1/auth";
+import { CourseStateChanged, courseConflict, lockCourseOwner } from "@/lib/api/v1/course-enrollment";
 import { runCourseMutation } from "@/lib/api/v1/course-mutation";
 import {
   courseMutationResponse,
@@ -12,11 +13,15 @@ import { v1Error } from "@/lib/api/v1/http";
 import { hashIdempotencyRequest } from "@/lib/api/v1/idempotency";
 import { getCurrentSemesterLabel } from "@/lib/constants/semester";
 import { normalizeSchoolCode } from "@/lib/constants/schools";
-import { courseMembershipActiveUntil } from "@/lib/courses/active-membership";
-import { normalizeCourseIdentityCode } from "@/lib/courses/course-identity";
-import { prisma } from "@/lib/db/prisma";
+import { activeCourseMembershipWhere, courseMembershipActiveUntil } from "@/lib/courses/active-membership";
+import { normalizeCourseIdentityCode, sameCourseIdentityWhere } from "@/lib/courses/course-identity";
 
 export const dynamic = "force-dynamic";
+
+class SubmissionLimit extends Error {}
+class CatalogConflict extends Error {
+  constructor(readonly field: "name" | "code") { super(field); }
+}
 
 const requestSchema = z.object({
   name: z.string().trim().min(2).max(160),
@@ -87,18 +92,6 @@ export async function POST(request: Request) {
 
   const limited = await limitCourseWrite(request, auth.user.id);
   if (limited) return limited;
-  const since = new Date(Date.now() - 24 * 60 * 60_000);
-  const recentSubmissions = await prisma.course.count({
-    where: { submittedById: auth.user.id, createdAt: { gte: since } },
-  });
-  if (recentSubmissions >= 5) {
-    return v1Error(request, {
-      code: "RATE_LIMITED",
-      message: "You can add up to five new community courses per day.",
-      status: 429,
-      retryable: true,
-    });
-  }
 
   const semesterLabel = getCurrentSemesterLabel();
   try {
@@ -108,6 +101,7 @@ export async function POST(request: Request) {
       scope: "native-course-manual-create",
       requestHash: hashIdempotencyRequest({ name: parsed.data.name, code, school, semesterLabel }),
       execute: async (tx) => {
+        await lockCourseOwner(tx, auth.user);
         const create = {
           name: parsed.data.name,
           code,
@@ -116,17 +110,34 @@ export async function POST(request: Request) {
           semesterLabel,
           submittedById: auth.user.id,
         };
-        const course = code
-          ? await tx.course.upsert({
-              where: { code_school_semesterLabel: { code, school, semesterLabel } },
-              create,
-              update: {},
-            })
-          : await tx.course.upsert({
-              where: { name_school_semesterLabel: { name: parsed.data.name, school, semesterLabel } },
-              create,
-              update: {},
-            });
+        const matches = await tx.course.findMany({
+          where: {
+            school, semesterLabel,
+            OR: [
+              { name: create.name },
+              ...(code ? [{ code }, { identityCode: code }] : []),
+            ],
+          },
+        });
+        if (matches.some(row => row.name !== create.name)) throw new CatalogConflict("code");
+        if (code && matches.some(row => normalizeCourseIdentityCode(row.code) !== code)) {
+          throw new CatalogConflict("name");
+        }
+        if (!matches.length) {
+          const since = new Date(Date.now() - 24 * 60 * 60_000);
+          const recent = await tx.course.count({
+            where: { submittedById: auth.user.id, createdAt: { gte: since } },
+          });
+          if (recent >= 5) throw new SubmissionLimit();
+        }
+        const course = matches[0] ?? await tx.course.create({ data: create });
+        if (await tx.userCourse.findFirst({
+          where: {
+            userId: auth.user.id, courseId: { not: course.id },
+            ...activeCourseMembershipWhere(), course: sameCourseIdentityWhere(course),
+          },
+          select: { id: true },
+        })) throw new CatalogConflict("code");
         await tx.userCourse.upsert({
           where: { userId_courseId: { userId: auth.user.id, courseId: course.id } },
           create: {
@@ -154,6 +165,24 @@ export async function POST(request: Request) {
     });
     return courseMutationResponse(request, result);
   } catch (cause) {
+    if (cause instanceof CourseStateChanged) return courseConflict(request);
+    if (cause instanceof SubmissionLimit) {
+      return v1Error(request, {
+        code: "RATE_LIMITED",
+        message: "You can add up to five new community courses per day.",
+        status: 429,
+        retryable: true,
+      });
+    }
+    if (cause instanceof CatalogConflict ||
+        (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === "P2002")) {
+      return v1Error(request, {
+        code: "INVALID_REQUEST",
+        message: "Check the course name and code in the catalog before joining.",
+        status: 409,
+        field: cause instanceof CatalogConflict ? cause.field : "name",
+      });
+    }
     console.error("POST /api/v1/courses/manual", cause);
     return v1Error(request, {
       code: "INTERNAL_ERROR",

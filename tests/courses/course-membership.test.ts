@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  activeCourseMembershipWhere,
+  courseMembershipActiveUntil,
   courseMembershipActiveUntilForSemester,
   isCourseMembershipActive,
 } from "../../lib/courses/active-membership";
+import { getCurrentSemesterDateRange, getCurrentSemesterLabel } from "../../lib/constants/semester";
 import {
   courseIdentityKey,
   normalizeCourseIdentityCode,
@@ -25,25 +28,49 @@ describe("course social identity", () => {
   });
 
   it("keeps a membership current through the end of its academic term", () => {
-    const now = new Date(2026, 7, 4, 12, 0, 0, 0);
+    const now = new Date("2026-08-04T10:00:00Z");
     const summer = courseMembershipActiveUntilForSemester("SS 2026", now);
-    assert.deepEqual(
-      [summer.getFullYear(), summer.getMonth(), summer.getDate()],
-      [2026, 8, 30],
-    );
+    assert.equal(summer.toISOString(), "2026-09-30T21:59:59.999Z");
 
     const winter = courseMembershipActiveUntilForSemester("WS 2026/27", now);
-    assert.deepEqual(
-      [winter.getFullYear(), winter.getMonth(), winter.getDate()],
-      [2027, 2, 31],
-    );
+    assert.equal(winter.toISOString(), "2027-03-31T21:59:59.999Z");
 
     const historical = courseMembershipActiveUntilForSemester("SS 2025", now);
-    assert.deepEqual(
-      [historical.getFullYear(), historical.getMonth(), historical.getDate()],
-      [2026, 8, 30],
-    );
+    assert.deepEqual(historical, summer);
   });
+
+  for (const zone of ["UTC", "Europe/Berlin", "America/New_York", "Asia/Kathmandu"]) {
+    it("changes enrolment, matching and archive dates at Berlin midnight on a " + zone + " server", () => {
+      const previous = process.env.TZ;
+      try {
+        process.env.TZ = zone;
+        for (const [instant, oldTerm, newTerm, nextEnd] of [
+          ["2026-03-31T22:00:00Z", "WS 2025/26", "SS 2026", "2026-09-30T21:59:59.999Z"],
+          ["2026-09-30T22:00:00Z", "SS 2026", "WS 2026/27", "2027-03-31T21:59:59.999Z"],
+        ]) {
+          const boundary = new Date(instant);
+          const last = new Date(boundary.getTime() - 1);
+          assert.equal(getCurrentSemesterLabel(last), oldTerm);
+          assert.equal(getCurrentSemesterLabel(boundary), newTerm);
+          assert.deepEqual(getCurrentSemesterDateRange(last).end, last);
+          assert.deepEqual(getCurrentSemesterDateRange(boundary), { start: boundary, end: new Date(nextEnd) });
+          const membership = { activeUntil: courseMembershipActiveUntil(last) };
+          assert.equal(isCourseMembershipActive(membership, last), true);
+          assert.equal(isCourseMembershipActive(membership, boundary), false);
+          assert.deepEqual(activeCourseMembershipWhere(boundary).OR, [
+            { activeUntil: null }, { activeUntil: { gte: boundary } },
+          ]);
+          assert.equal(courseMembershipActiveUntilForSemester(oldTerm, boundary).toISOString(), nextEnd);
+          assert.equal(courseMembershipActiveUntilForSemester(newTerm, last).toISOString(), nextEnd);
+        }
+        assert.equal(getCurrentSemesterLabel(new Date("2026-12-31T23:00Z")), "WS 2026/27");
+        assert.equal(courseMembershipActiveUntil(new Date("2027-01-01T10:00Z")).toISOString(), "2027-03-31T21:59:59.999Z");
+      } finally {
+        if (previous === undefined) delete process.env.TZ;
+        else process.env.TZ = previous;
+      }
+    });
+  }
 
   it("treats expired memberships as inactive", () => {
     const now = new Date("2026-08-04T12:00:00.000Z");

@@ -9,7 +9,10 @@ import {
   requireCourseIdempotencyKey,
 } from "@/lib/api/v1/course-route";
 import { v1Error } from "@/lib/api/v1/http";
-import { hashIdempotencyRequest } from "@/lib/api/v1/idempotency";
+import {
+  clearCourseMirrors, courseConflict, courseRequestHash, CourseStateChanged,
+  lockCourseOwner, readEnrollmentForChange,
+} from "@/lib/api/v1/course-enrollment";
 import { isCourseMembershipActive } from "@/lib/courses/active-membership";
 
 export const dynamic = "force-dynamic";
@@ -41,21 +44,20 @@ export async function DELETE(
       actorId: auth.user.id,
       key: idempotency.key,
       scope: `native-course-archive-remove:${courseId}`,
-      requestHash: hashIdempotencyRequest({ courseId, action: "remove-archived" }),
+      requestHash: courseRequestHash(request, { courseId, action: "remove-archived" }),
       execute: async (tx) => {
+        await lockCourseOwner(tx, auth.user);
         const course = await tx.course.findUnique({
           where: { id: courseId },
           select: { id: true },
         });
         if (!course) return null;
-        const membership = await tx.userCourse.findUnique({
-          where: { userId_courseId: { userId: auth.user.id, courseId } },
-          select: { id: true, activeUntil: true },
-        });
+        const membership = await readEnrollmentForChange(tx, auth.user.id, courseId, request);
         if (isCourseMembershipActive(membership)) {
           throw new ArchivedCourseIsActiveError();
         }
         if (membership) {
+          await clearCourseMirrors(tx, auth.user.id, membership);
           await tx.userCourse.delete({ where: { id: membership.id } });
         }
         return {
@@ -70,6 +72,7 @@ export async function DELETE(
     });
     return courseMutationResponse(request, result);
   } catch (cause) {
+    if (cause instanceof CourseStateChanged) return courseConflict(request);
     if (cause instanceof ArchivedCourseIsActiveError) {
       return v1Error(request, {
         code: "INVALID_REQUEST",

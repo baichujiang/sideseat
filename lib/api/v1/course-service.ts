@@ -2,6 +2,7 @@ import "server-only";
 
 import type { CourseIntent, Prisma, PrismaClient, Weekday } from "@prisma/client";
 
+import { CourseStateChanged, enrollmentRevision, includeMirrorRevisions } from "@/lib/api/v1/course-enrollment";
 import { DEFAULT_SCHOOL, getSchoolMatchValues, normalizeSchoolCode, schoolOptions } from "@/lib/constants/schools";
 import { getCurrentSemesterLabel } from "@/lib/constants/semester";
 import {
@@ -35,6 +36,7 @@ export type NativeCourseSummary = {
   memberCount: number;
   viewer: {
     enrolled: boolean;
+    enrollmentRevision?: string;
     saved: boolean;
     canRestore?: boolean;
     restoreBlockReason?: "SCHOOL_MISMATCH" | "ACTIVE_EQUIVALENT" | null;
@@ -133,13 +135,17 @@ export class CourseSemesterReviewError extends Error {
 
 export async function confirmCourseSemesterReview(
   db: Prisma.TransactionClient,
-  options: { userId: string; courseIds: string[]; now?: Date },
+  options: { userId: string; courseIds: string[]; expectedSemesterLabel?: string; now?: Date },
 ) {
   const now = options.now ?? new Date();
   const review = await loadCourseSemesterReview(db, {
     userId: options.userId,
     now,
   });
+  if (!review.required ||
+      (options.expectedSemesterLabel !== undefined && options.expectedSemesterLabel !== review.semesterLabel)) {
+    throw new CourseStateChanged();
+  }
   const candidateIds = new Set(review.courses.map((course) => course.id));
   const selectedIds = [...new Set(options.courseIds)];
   if (selectedIds.some((courseId) => !candidateIds.has(courseId))) {
@@ -289,6 +295,7 @@ export async function listCoursesForNative(
         memberCount: membership.course._count.members,
         viewer: {
           enrolled: false,
+          enrollmentRevision: enrollmentRevision(membership),
           saved: savedIds.has(membership.course.id),
           canRestore: restoreBlockReason === null,
           restoreBlockReason,
@@ -324,7 +331,7 @@ export async function listCoursesForNative(
       school: membership.course.school,
       semesterLabel: membership.course.semesterLabel,
       memberCount: membership.course._count.members,
-      viewer: { enrolled: true, saved: false },
+      viewer: { enrolled: true, saved: false, enrollmentRevision: enrollmentRevision(membership) },
       sessions: membership.sessions.map(toSessionDto),
       communitySubmitted: Boolean(membership.course.submittedById),
     }));
@@ -394,7 +401,10 @@ export async function listCoursesForNative(
         school: course.school,
         semesterLabel: course.semesterLabel,
         memberCount: course._count.members,
-        viewer: { enrolled: Boolean(membership), saved: savedIds.has(course.id) },
+        viewer: {
+          enrolled: Boolean(membership), saved: savedIds.has(course.id),
+          enrollmentRevision: membership && enrollmentRevision(membership),
+        },
         sessions: membership?.sessions.map(toSessionDto) ?? [],
         communitySubmitted: Boolean(course.submittedById),
       };
@@ -403,6 +413,7 @@ export async function listCoursesForNative(
 
   const hasMore = rows.length > take;
   const courses = hasMore ? rows.slice(0, take) : rows;
+  await includeMirrorRevisions(db, options.userId, courses);
   const semesterReview = await loadCourseSemesterReview(db, {
     userId: options.userId,
   });
@@ -460,7 +471,7 @@ export async function matchCoursesForNative(
   ]);
   const membershipByCourse = new Map(memberships.map((row) => [row.courseId, row]));
   const savedIds = new Set(saved.map((row) => row.courseId));
-  return {
+  const result = {
     school,
     semesterLabel,
     courses: courses.map((course): NativeCourseSummary => {
@@ -473,12 +484,17 @@ export async function matchCoursesForNative(
         school: course.school,
         semesterLabel: course.semesterLabel,
         memberCount: course._count.members,
-        viewer: { enrolled: Boolean(membership), saved: savedIds.has(course.id) },
+        viewer: {
+          enrolled: Boolean(membership), saved: savedIds.has(course.id),
+          enrollmentRevision: membership && enrollmentRevision(membership),
+        },
         sessions: membership?.sessions.map(toSessionDto) ?? [],
         communitySubmitted: Boolean(course.submittedById),
       };
     }),
   };
+  await includeMirrorRevisions(db, options.userId, result.courses);
+  return result;
 }
 
 export async function loadCourseDetailForNative(
@@ -544,6 +560,11 @@ export async function loadCourseDetailForNative(
   const unreadCount = membership
     ? (await inboxCourseUnreadCounts(options.userId, [course.id])).get(course.id) ?? 0
     : 0;
+  const viewer = {
+    enrolled: Boolean(membership), saved: Boolean(saved),
+    enrollmentRevision: membership ? enrollmentRevision(membership) : undefined,
+  };
+  await includeMirrorRevisions(db, options.userId, [{ id: course.id, viewer }]);
 
   return {
     course: {
@@ -555,7 +576,7 @@ export async function loadCourseDetailForNative(
       semesterLabel: course.semesterLabel,
       memberCount,
       officialScheduleSyncedAt: course.officialScheduleSyncedAt?.toISOString() ?? null,
-      viewer: { enrolled: Boolean(membership), saved: Boolean(saved) },
+      viewer,
       sessions: membership?.sessions.map(toSessionDto) ?? [],
       communitySubmitted: Boolean(course.submittedById),
     },

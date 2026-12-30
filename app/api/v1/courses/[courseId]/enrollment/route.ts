@@ -9,7 +9,10 @@ import {
   requireCourseIdempotencyKey,
 } from "@/lib/api/v1/course-route";
 import { v1Error } from "@/lib/api/v1/http";
-import { hashIdempotencyRequest } from "@/lib/api/v1/idempotency";
+import {
+  clearCourseMirrors, courseConflict, courseRequestHash, CourseStateChanged,
+  lockCourseOwner, readEnrollmentForChange,
+} from "@/lib/api/v1/course-enrollment";
 import {
   activeCourseMembershipWhere,
   courseMembershipActiveUntilForSemester,
@@ -47,8 +50,9 @@ async function mutate(
       actorId: auth.user.id,
       key: idempotency.key,
       scope: `native-course-enrollment:${action}:${courseId}`,
-      requestHash: hashIdempotencyRequest({ courseId, action }),
+      requestHash: courseRequestHash(request, { courseId, action }),
       execute: async (tx) => {
+        await lockCourseOwner(tx, auth.user);
         const course = await tx.course.findUnique({
           where: { id: courseId },
           select: { id: true, school: true, code: true, semesterLabel: true },
@@ -72,10 +76,7 @@ async function mutate(
           });
           if (activeEquivalent) throw new ActiveEquivalentCourseError();
         }
-        const existing = await tx.userCourse.findUnique({
-          where: { userId_courseId: { userId: auth.user.id, courseId } },
-          select: { id: true, activeUntil: true },
-        });
+        const existing = await readEnrollmentForChange(tx, auth.user.id, courseId, request);
         if (action === "enroll") {
           const activeUntil = courseMembershipActiveUntilForSemester(
             course.semesterLabel,
@@ -97,6 +98,8 @@ async function mutate(
           }
           await tx.savedCourse.deleteMany({ where: { userId: auth.user.id, courseId } });
         } else if (existing) {
+          if (!isCourseMembershipActive(existing)) throw new CourseStateChanged();
+          await clearCourseMirrors(tx, auth.user.id, existing);
           await tx.userCourse.delete({ where: { id: existing.id } });
         }
         return {
@@ -114,6 +117,7 @@ async function mutate(
     });
     return courseMutationResponse(request, result);
   } catch (cause) {
+    if (cause instanceof CourseStateChanged) return courseConflict(request);
     if (cause instanceof CourseSchoolMismatchError) {
       return v1Error(request, {
         code: "CONTENT_RESTRICTED",

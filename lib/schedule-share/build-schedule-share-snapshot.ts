@@ -1,11 +1,11 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { addDays, max as maxDate, min as minDate, startOfDay } from "date-fns";
-import { fromZonedTime } from "date-fns-tz";
+import { max as maxDate, min as minDate } from "date-fns";
 
 import { normalizeCalendarCategoryHex } from "@/lib/calendar/calendar-category-colors";
 import { isCalendarCourseMirrorRow } from "@/lib/calendar/calendar-course-mirror";
 import { loadCalendarEntryOccurrences } from "@/lib/calendar/load-calendar-entry-occurrences";
-import { SCHEDULE_DISPLAY_TZ } from "@/lib/calendar/schedule-berlin";
+import { berlinTimeOnDateKey } from "@/lib/calendar/schedule-berlin";
+import { courseScheduleBlocks, courseScheduleIntervals } from "@/lib/calendar/course-schedule-projection";
 import { activeCourseMembershipWhere } from "@/lib/courses/active-membership";
 import { SCHEDULE_SHARE_MIN_PROPOSAL_MINUTES } from "@/lib/schedule-share/constants";
 import { shareDateKeysInInclusiveRange } from "@/lib/schedule-share/share-selected-days";
@@ -56,17 +56,6 @@ export type PublicScheduleShareSnapshot = {
 };
 
 type Db = PrismaClient | Prisma.TransactionClient;
-
-function weekdayForDate(date: Date) {
-  return ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][date.getDay()] as
-    | "SUN"
-    | "MON"
-    | "TUE"
-    | "WED"
-    | "THU"
-    | "FRI"
-    | "SAT";
-}
 
 function mergeIntervals(intervals: Array<{ start: Date; end: Date }>): Array<{ start: Date; end: Date }> {
   if (intervals.length === 0) return [];
@@ -122,27 +111,6 @@ function computeFreeRanges(
   }
 
   return free.filter((f) => f.end.getTime() > f.start.getTime());
-}
-
-function berlinStartOfDateKey(dateKey: string): Date {
-  return fromZonedTime(`${dateKey}T00:00:00`, SCHEDULE_DISPLAY_TZ);
-}
-
-function berlinTimeOnDateKey(dateKey: string, minuteOfDay: number): Date {
-  if (minuteOfDay >= 24 * 60) {
-    return berlinStartOfDateKey(nextDateKey(dateKey));
-  }
-  const hours = Math.floor(minuteOfDay / 60);
-  const minutes = minuteOfDay % 60;
-  return fromZonedTime(
-    `${dateKey}T${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:00`,
-    SCHEDULE_DISPLAY_TZ,
-  );
-}
-
-function nextDateKey(dateKey: string): string {
-  const [year, month, day] = dateKey.split("-").map(Number);
-  return new Date(Date.UTC(year!, month! - 1, day! + 1)).toISOString().slice(0, 10);
 }
 
 function scheduleShareAvailabilityWindows(args: {
@@ -228,7 +196,7 @@ export async function collectInternalScheduleBlocks(
       select: { courseScheduleMirrorKey: true },
     }),
     db.userCourse.findMany({
-      where: { userId: ownerUserId, ...activeCourseMembershipWhere(rangeStart) },
+      where: { userId: ownerUserId, ...activeCourseMembershipWhere() },
       include: {
         course: true,
         sessions: { orderBy: [{ weekday: "asc" }, { startMinute: "asc" }] },
@@ -261,10 +229,6 @@ export async function collectInternalScheduleBlocks(
     };
   }
 
-  const mirroredSlotKeySet = new Set(
-    mirroredRows.map((r) => r.courseScheduleMirrorKey).filter((k): k is string => Boolean(k)),
-  );
-
   const blocks: InternalScheduleBlock[] = [];
 
   for (const e of calendarEntries) {
@@ -289,37 +253,20 @@ export async function collectInternalScheduleBlocks(
     });
   }
 
-  for (
-    let cursor = startOfDay(rangeStart);
-    cursor.getTime() <= rangeEnd.getTime();
-    cursor = addDays(cursor, 1)
-  ) {
-    const weekday = weekdayForDate(cursor);
-    for (const m of memberships) {
-      for (const s of m.sessions) {
-        if (s.weekday !== weekday) continue;
-        const key = `${m.course.id}_${s.weekday}_${s.startMinute}`;
-        if (mirroredSlotKeySet.has(key)) continue;
-        const start = new Date(cursor);
-        start.setHours(0, s.startMinute, 0, 0);
-        const end = new Date(cursor);
-        end.setHours(0, s.endMinute, 0, 0);
-        const clipped = clipBlock(start, end, rangeStart, rangeEnd);
-        if (!clipped) continue;
-        const titleParts = [m.course.code ? `[${m.course.code}]` : null, m.course.name].filter(Boolean);
-        blocks.push({
-          start: clipped.start,
-          end: clipped.end,
-          title: titleParts.join(" ") || m.course.name,
-          location: s.location,
-          internalCategoryId: null,
-          internalPresetKey: "course",
-          internalCategoryColor: null,
-          internalCategoryName: null,
-          internalSource: "course_session",
-        });
-      }
-    }
+  const classes = courseScheduleBlocks(memberships, mirroredRows);
+  for (const { block, start, end } of courseScheduleIntervals(classes, rangeStart, rangeEnd)) {
+    const clipped = clipBlock(start, end, rangeStart, rangeEnd);
+    if (!clipped) continue;
+    blocks.push({
+      ...clipped,
+      title: block.courseCode ? `[${block.courseCode}] ${block.courseName}` : block.courseName,
+      location: block.location,
+      internalCategoryId: null,
+      internalPresetKey: "course",
+      internalCategoryColor: null,
+      internalCategoryName: null,
+      internalSource: "course_session",
+    });
   }
 
   const icsEntries = await loadIcsSubscriptionStudyEntries({

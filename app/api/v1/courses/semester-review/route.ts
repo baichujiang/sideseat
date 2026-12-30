@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { requireV1User } from "@/lib/api/v1/auth";
+import { CourseStateChanged, courseConflict, lockCourseOwner } from "@/lib/api/v1/course-enrollment";
 import { runCourseMutation } from "@/lib/api/v1/course-mutation";
 import {
   courseMutationResponse,
@@ -21,6 +22,7 @@ export const dynamic = "force-dynamic";
 
 const reviewSchema = z.object({
   courseIds: z.array(z.string().cuid()).max(100),
+  expectedSemesterLabel: z.string().trim().min(1).max(40).optional(),
 });
 
 export async function GET(request: Request) {
@@ -60,16 +62,21 @@ export async function POST(request: Request) {
       key: idempotency.key,
       scope: "native-course-semester-review",
       requestHash: hashIdempotencyRequest(values),
-      execute: async (tx) => ({
-        status: 200,
-        body: (await confirmCourseSemesterReview(tx, {
-          userId: auth.user.id,
-          courseIds: values.courseIds,
-        })) as Prisma.InputJsonObject,
-      }),
+      execute: async (tx) => {
+        await lockCourseOwner(tx, auth.user);
+        return {
+          status: 200,
+          body: (await confirmCourseSemesterReview(tx, {
+            userId: auth.user.id,
+            courseIds: values.courseIds,
+            expectedSemesterLabel: values.expectedSemesterLabel,
+          })) as Prisma.InputJsonObject,
+        };
+      },
     });
     return courseMutationResponse(request, result);
   } catch (cause) {
+    if (cause instanceof CourseStateChanged) return courseConflict(request);
     if (cause instanceof CourseSemesterReviewError) {
       return v1Error(request, {
         code: "INVALID_REQUEST",

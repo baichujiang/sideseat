@@ -14,6 +14,9 @@ export type HomeClassBlock = {
   courseId: string;
   courseName: string;
   courseCode: string | null;
+  /** Inclusive Berlin civil dates for this particular course. */
+  lectureStartDate?: string;
+  lectureEndDate?: string;
   weekday: ScheduleWeekday;
   startMinute: number;
   endMinute: number;

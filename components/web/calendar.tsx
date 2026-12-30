@@ -794,7 +794,9 @@ export function CalendarPage() {
         .filter(
           (block) =>
             ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][day.getDay()] ===
-            block.weekday,
+            block.weekday &&
+            (!block.lectureStartDate || dateKey(day) >= block.lectureStartDate) &&
+            (!block.lectureEndDate || dateKey(day) <= block.lectureEndDate),
         )
         .map((block) => {
           const at = (minute: number) =>

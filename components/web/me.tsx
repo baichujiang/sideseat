@@ -29,6 +29,7 @@ import { AccountLogout, useWebUser } from "./web-shell";
 import { LocaleProvider } from "@/components/i18n/locale-provider";
 import { apiFetch } from "@/lib/auth/api-fetch";
 import { closeStaleWorkspace } from "@/lib/auth/workspace-change";
+import { normalizeCourseIdentityCode } from "@/lib/courses/course-identity";
 import {
   LANGUAGE_TAG_OPTIONS,
   LANGUAGE_PROFICIENCY_OPTIONS,
@@ -92,7 +93,7 @@ type Course = {
   memberCount: number;
   viewer: {
     enrolled: boolean;
-    saved: boolean;
+    enrollmentRevision?: string;
   };
   sessions: {
     weekday: string;
@@ -101,47 +102,177 @@ type Course = {
     location: string | null;
   }[];
 };
+type CourseDialog = { kind: "manual" } | { kind: "schedule" | "leave"; course: Course };
+type CourseWrite = { kind: "manual"; name: string; code: string }
+  | { kind: "join" | "leave"; course: Course }
+  | { kind: "schedule"; course: Course; variantFingerprint: string };
+
+function courseTimes(sessions: Course["sessions"]) {
+  const day: Record<string, string> = { MON: "周一", TUE: "周二", WED: "周三", THU: "周四", FRI: "周五", SAT: "周六", SUN: "周日" };
+  const time = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+  return sessions.map(item =>
+    `${day[item.weekday] ?? item.weekday} ${time(item.startMinute)}–${time(item.endMinute)}${item.location ? " · " + item.location : ""}`,
+  ).join(" / ");
+}
+
+function CourseSchedule({
+  course, busy, onApply, refresh,
+}: {
+  course: Course;
+  busy: boolean;
+  onApply: (fingerprint: string) => void;
+  refresh: () => void;
+}) {
+  const [selected, setSelected] = useState("");
+  const detail = useWebResource<{
+    course: Course;
+    officialScheduleVariants: { fingerprint: string; label: string; sessions: Course["sessions"] }[];
+  }>(`/api/v1/courses/${course.id}`);
+  if (detail.error) return <ErrorNotice message="暂时无法读取课程时间。" retry={detail.reload} />;
+  if (!detail.data) return <Loading />;
+  const { course: current, officialScheduleVariants } = detail.data;
+  if (!current.viewer.enrolled || !current.viewer.enrollmentRevision ||
+      course.viewer.enrollmentRevision !== current.viewer.enrollmentRevision) {
+    return <ErrorNotice message="选课或课表已变化，请重新核对。" retry={refresh} retryLabel="更新课程" />;
+  }
+  const variants = officialScheduleVariants.filter(item => item.sessions.length);
+  return <>
+    <p>{course.name}</p>
+    <p className="sw-muted">{current.sessions.length
+      ? "当前上课时间为 " + courseTimes(current.sessions) + "。采用新时间将替换当前安排。"
+      : "尚未设置上课时间。"}</p>
+    {!variants.length ? <p>暂无官方上课时间。</p> : <>
+      {variants.map(variant =>
+        <label key={variant.fingerprint} className="sw-check">
+          <input type="radio" name="course-schedule" checked={selected === variant.fingerprint}
+            disabled={busy} onChange={() => setSelected(variant.fingerprint)} />
+          <span>{variant.label} · {courseTimes(variant.sessions)}</span>
+        </label>
+      )}
+      <div className="sw-form-actions">
+        <button type="button" className="sw-button sw-primary"
+          disabled={busy || !variants.some(item => item.fingerprint === selected)}
+          onClick={() => onApply(selected)}>采用所选时间</button>
+      </div>
+    </>}
+  </>;
+}
+
 function Courses() {
   const [scope, setScope] = useState("enrolled"),
     [query, setQuery] = useState(""),
     [draft, setDraft] = useState(""),
-    [manual, setManual] = useState(false),
+    [manualDraft, setManualDraft] = useState({ name: "", code: "" }),
+    [conflictQuery, setConflictQuery] = useState(""),
+    [editor, setEditor] = useState<CourseDialog | null>(null),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState<string | null>(null),
-    [remove, setRemove] = useState<Course | null>(null);
+    [uncertain, setUncertain] = useState(false),
+    [busy, setBusy] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => pending.current?.abort(), []);
   const data = useWebResource<{
     courses: Course[];
     nextCursor: string | null;
   }>(`/api/v1/courses?scope=${scope}&q=${encodeURIComponent(query)}&limit=50`);
-  async function enrollment(course: Course) {
-    setBusy(course.id);
+  const locked = busy || uncertain;
+  const stale = locked || !!data.error || !data.data || draft.trim() !== query;
+
+  // A receipt describes an earlier write. Re-read the current enrollment
+  // before offering another action, including after a lost response.
+  function refresh(message = "") {
+    if (editor?.kind === "manual") {
+      setScope("enrolled");
+      setDraft("");
+      setQuery("");
+    }
+    setEditor(null);
+    setError(message);
+    setUncertain(false);
+    data.setData(null);
+    data.reload();
+    refreshWebData();
+  }
+  function dismiss() {
+    if (pending.current) return;
+    if (uncertain) return refresh();
+    if (editor?.kind === "manual") setManualDraft({ name: "", code: "" });
+    setEditor(null);
+    setError("");
+  }
+  function open(next: CourseDialog) {
+    if (pending.current || uncertain) return;
+    setError("");
+    setConflictQuery("");
+    setEditor(next);
+  }
+  function editManual(value: typeof manualDraft) {
+    setManualDraft(value);
+    setConflictQuery("");
+    setError("");
+  }
+  async function write(change: CourseWrite) {
+    if (pending.current || uncertain) return;
+    const schedule = change.kind === "schedule";
+    const leaving = change.kind === "leave";
+    const revision = schedule || leaving ? change.course.viewer.enrollmentRevision : undefined;
+    if ((schedule || leaving) && !revision) return refresh("选课或课表已变化，请核对后再操作。");
+    const path = change.kind === "manual"
+      ? "/api/v1/courses/manual"
+      : `/api/v1/courses/${change.course.id}/${schedule ? "schedule" : "enrollment"}`;
+    const body = change.kind === "manual" ? { name: change.name, ...(change.code ? { code: change.code } : {}) }
+      : schedule ? { variantFingerprint: change.variantFingerprint } : {};
+    const request = new AbortController();
+    pending.current = request;
+    setBusy(true);
     setError("");
     try {
-      await webRequest(
-        `/api/v1/courses/${course.id}/enrollment`,
-        course.viewer.enrolled ? "DELETE" : "POST",
-        {},
+      const result = await webRequest<{ courseId: string; enrolled?: boolean; variantFingerprint?: string }>(
+        path, leaving ? "DELETE" : schedule ? "PATCH" : "POST", body,
+        request.signal, undefined, { courseRevision: revision },
       );
-      data.reload();
-      refreshWebData();
-      setRemove(null);
+      if (request.signal.aborted) return;
+      if (!result.courseId || (change.kind !== "manual" && result.courseId !== change.course.id) ||
+          (schedule && result.variantFingerprint !== change.variantFingerprint) ||
+          ((leaving || change.kind === "join") && result.enrolled !== !leaving)) {
+        throw new Error("Invalid course receipt");
+      }
+      if (change.kind === "manual") setManualDraft({ name: "", code: "" });
+      refresh();
     } catch (cause) {
-      setError(messageOf(cause));
+      if (request.signal.aborted) return;
+      if (cause instanceof WebApiError && cause.status === 401) return closeStaleWorkspace();
+      if (change.kind === "manual" && cause instanceof WebApiError && cause.status === 409 &&
+          (cause.field === "name" || cause.field === "code")) {
+        setConflictQuery(cause.field === "code" ? normalizeCourseIdentityCode(change.code) ?? change.code : change.name);
+        setError(cause.field === "code" ? "该课程编号对应其他名称，请核对后再加入。" : "该课程名称对应其他编号，请核对后再加入。");
+      } else if (cause instanceof WebApiError && cause.status === 409 && cause.code !== "REQUEST_IN_PROGRESS") {
+        refresh("选课或课表已变化，请核对后再操作。");
+      } else if (cause instanceof WebApiError && [403, 404, 422, 429].includes(cause.status)) {
+        if (cause.status === 404) refresh("课程已不可用，请核对最新列表。");
+        else if (cause.status === 429) setError("已达到本次操作次数上限，请稍后重试。");
+        else if (cause.status === 403) setError(change.kind === "manual" ? "请完成学生认证后再添加课程。" : "请核对课程所属学校。");
+        else setError("请核对课程名称、编号和学校后再试。");
+      } else {
+        setUncertain(true);
+        setError("未收到操作确认，请重新核对当前选课和课表。");
+      }
     } finally {
-      setBusy(null);
+      if (!request.signal.aborted) {
+        pending.current = null;
+        setBusy(false);
+      }
     }
   }
+
   return (
     <>
       <div className="sw-panel-heading">
         <div>
           <h2>我的课程</h2>
-          <p className="sw-muted">加入课程后，课表和手机端一起更新。</p>
+          <p className="sw-muted">加入课程后，可选择官方上课时间同步到日历。</p>
         </div>
-        <button
-          className="sw-button sw-soft sw-small"
-          onClick={() => setManual(true)}
-        >
+        <button className="sw-button sw-soft sw-small" disabled={locked || !data.data || !!data.error}
+          onClick={() => open({ kind: "manual" })}>
           <Plus size={14} />
           手动添加
         </button>
@@ -153,168 +284,112 @@ function Courses() {
           ["saved", "已收藏"],
           ["archived", "已归档"],
         ].map(([key, name]) => (
-          <button
-            key={key}
-            className={scope === key ? "is-active" : ""}
-            onClick={() => setScope(key)}
-          >
+          <button key={key} className={scope === key ? "is-active" : ""} disabled={locked}
+            onClick={() => { setScope(key); setQuery(draft.trim()); setError(""); }}>
             {name}
           </button>
         ))}
       </div>
-      <form
-        className="sw-course-search"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setQuery(draft);
-        }}
-      >
+      <form className="sw-course-search" onSubmit={event => {
+        event.preventDefault();
+        if (locked) return;
+        setError("");
+        if (draft.trim() === query) data.reload();
+        else setQuery(draft.trim());
+      }}>
         <label className="sw-calendar-search">
           <Search size={15} />
-          <input
-            placeholder="课程名称或编号"
-            aria-label="搜索课程"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-          />
+          <input placeholder="课程名称或编号" aria-label="搜索课程" maxLength={120} disabled={locked}
+            value={draft} onChange={event => setDraft(event.target.value)} />
         </label>
-        <button className="sw-button sw-small">搜索</button>
+        <button className="sw-button sw-small" disabled={locked}>搜索</button>
       </form>
-      <ErrorNotice message={error || data.error} retry={data.reload} />
-      {data.loading ? (
+      {!editor && <ErrorNotice message={error || (data.error ? "无法加载课程，请重试。" : "")}
+        retry={() => refresh()} retryLabel={uncertain ? "重新核对" : "重试"} />}
+      {data.loading || (!data.data && !data.error) ? (
         <Loading />
-      ) : data.data?.courses.length ? (
-        data.data.courses.map((course) => (
+      ) : !data.data ? null : data.data.courses.length ? (
+        data.data.courses.map(course => (
           <article className="sw-course-row" key={course.id}>
-            <span className="sw-activity-icon STUDY">
-              <BookOpen size={21} />
-            </span>
+            <span className="sw-activity-icon STUDY"><BookOpen size={21} /></span>
             <div className="sw-grow">
               <h3>{course.name}</h3>
-              <p>
-                {course.code || "自定义课程"} · {course.semesterLabel} ·{" "}
-                {course.memberCount} 位同学
-              </p>
-              {course.sessions.length ? (
-                <small>
-                  {course.sessions
-                    .map(
-                      (session) =>
-                        `${{ MON: "周一", TUE: "周二", WED: "周三", THU: "周四", FRI: "周五", SAT: "周六", SUN: "周日" }[session.weekday] ?? session.weekday} ${String(Math.floor(session.startMinute / 60)).padStart(2, "0")}:${String(session.startMinute % 60).padStart(2, "0")}`,
-                    )
-                    .join(" · ")}
-                </small>
-              ) : null}
+              <p>{course.code || "自定义课程"} · {course.semesterLabel} · {course.memberCount} 位同学</p>
+              {course.sessions.length > 0 && <small>{courseTimes(course.sessions)}</small>}
+              {course.viewer.enrolled && <div>
+                <button type="button" className="sw-text-button" disabled={stale}
+                  onClick={() => open({ kind: "schedule", course })}>设置课表</button>
+              </div>}
             </div>
-            <button
-              className={`sw-button sw-small ${course.viewer.enrolled ? "" : "sw-soft"}`}
-              disabled={busy === course.id || scope === "archived"}
-              onClick={() =>
-                course.viewer.enrolled
-                  ? setRemove(course)
-                  : void enrollment(course)
-              }
-            >
-              {course.viewer.enrolled
-                ? "退出课程"
-                : scope === "archived"
-                  ? "历史记录"
-                  : "加入课程"}
+            <button className={`sw-button sw-small ${course.viewer.enrolled ? "" : "sw-soft"}`}
+              disabled={stale || scope === "archived"}
+              onClick={() => course.viewer.enrolled ? open({ kind: "leave", course }) : void write({ kind: "join", course })}>
+              {course.viewer.enrolled ? "退出课程" : scope === "archived" ? "历史记录" : "加入课程"}
             </button>
           </article>
         ))
       ) : (
-        <Empty
-          icon={BookOpen}
-          title={
-            scope === "enrolled"
-              ? "课表之外，也可以认识同路的人。"
-              : "没有找到这门课。"
-          }
-          action={
-            scope === "enrolled" ? (
-              <button
-                className="sw-button sw-soft"
-                onClick={() => setScope("popular")}
-              >
-                查找我的课程
-              </button>
-            ) : undefined
-          }
-        >
-          {scope === "enrolled"
+        <Empty icon={BookOpen}
+          title={scope === "enrolled" && !query ? "课表之外，也可以认识同路的人。" : "没有找到这门课。"}
+          action={scope === "enrolled" ? (
+            <button className="sw-button sw-soft" disabled={locked} onClick={() => setScope("popular")}>
+              查找我的课程
+            </button>
+          ) : undefined}>
+          {scope === "enrolled" && !query
             ? "先添加你正在修读的课程，SideSeat 会记住你的校园日常。"
             : "换个关键词试试，或手动添加尚未收录的课程。"}
         </Empty>
       )}
-      {data.data?.nextCursor ? (
-        <p className="sw-muted">结果较多，请输入更具体的课程名称或编号。</p>
-      ) : null}
-      {manual ? (
-        <Modal title="添加正在修读的课程" onClose={() => setManual(false)}>
-          <form
-            onSubmit={async (event) => {
-              event.preventDefault();
-              const form = new FormData(event.currentTarget);
-              setBusy("manual");
-              setError("");
-              try {
-                await webRequest("/api/v1/courses/manual", "POST", {
-                  name: form.get("name"),
-                  ...(form.get("code") ? { code: form.get("code") } : {}),
-                });
-                setManual(false);
-                setScope("enrolled");
-                data.reload();
-                refreshWebData();
-              } catch (cause) {
-                setError(messageOf(cause));
-              } finally {
-                setBusy(null);
-              }
-            }}
-          >
-            <Field label="课程名称">
-              <input name="name" minLength={2} maxLength={120} required />
-            </Field>
-            <Field label="课程编号（选填）">
-              <input name="code" maxLength={40} />
-            </Field>
-            <p className="sw-muted">
-              课程会添加到你的当前学校与学期。手动添加需要完成学生认证。
-            </p>
-            <ErrorNotice message={error} />
-            <div className="sw-form-actions">
-              <button
-                className="sw-button sw-primary"
-                disabled={busy === "manual"}
-              >
-                添加并加入
-              </button>
-            </div>
-          </form>
-        </Modal>
-      ) : null}
-      {remove ? (
-        <Modal title="退出这门课程？" onClose={() => setRemove(null)}>
-          <p className="sw-muted">
-            {remove.name} 将从当前修读课程中移除，相应课程安排也会更新。
-          </p>
+      {data.data?.nextCursor && <p className="sw-muted">结果较多，请输入更具体的课程名称或编号。</p>}
+      {editor && (
+        <Modal title={editor.kind === "manual" ? "添加正在修读的课程" : editor.kind === "leave" ? "退出这门课程？" : "设置课表"}
+          onClose={dismiss}>
           <ErrorNotice message={error} />
-          <div className="sw-form-actions">
-            <button className="sw-button" onClick={() => setRemove(null)}>
-              保留
-            </button>
-            <button
-              className="sw-button sw-danger"
-              disabled={!!busy}
-              onClick={() => void enrollment(remove)}
-            >
-              确认退出
-            </button>
-          </div>
+          {uncertain ? <div className="sw-form-actions">
+            <button type="button" className="sw-button" onClick={() => refresh()}>重新核对</button>
+          </div> : editor.kind === "manual" ? (
+            <form onSubmit={event => {
+              event.preventDefault();
+              const name = manualDraft.name.trim();
+              if (name.length < 2) return setError("请输入至少两个字符的课程名称。");
+              void write({ kind: "manual", name, code: manualDraft.code.trim() });
+            }}>
+              <Field label="课程名称">
+                <input name="name" minLength={2} maxLength={120} required disabled={busy} value={manualDraft.name}
+                  onChange={event => editManual({ ...manualDraft, name: event.target.value })} />
+              </Field>
+              <Field label="课程编号（选填）">
+                <input name="code" maxLength={40} disabled={busy} value={manualDraft.code}
+                  onChange={event => editManual({ ...manualDraft, code: event.target.value })} />
+              </Field>
+              <p className="sw-muted">课程会添加到你的当前学校与学期。手动添加需要完成学生认证。</p>
+              <div className="sw-form-actions">
+                {conflictQuery && <button type="button" className="sw-button" disabled={busy} onClick={() => {
+                  setScope("popular");
+                  setQuery(conflictQuery);
+                  setDraft(conflictQuery);
+                  setConflictQuery("");
+                  setEditor(null);
+                  setError("");
+                  data.reload();
+                }}>查看已有课程</button>}
+                <button className="sw-button sw-primary" disabled={busy}>添加并加入</button>
+              </div>
+            </form>
+          ) : editor.kind === "leave" ? <>
+              <p className="sw-muted">{editor.course.name} 将从当前修读课程中移除，相应课程安排也会更新。</p>
+              <div className="sw-form-actions">
+                <button className="sw-button" disabled={busy} onClick={dismiss}>保留</button>
+                <button className="sw-button sw-danger" disabled={busy}
+                  onClick={() => void write({ kind: "leave", course: editor.course })}>确认退出</button>
+              </div>
+          </> : (
+            <CourseSchedule course={editor.course} busy={busy} refresh={() => refresh()}
+              onApply={variantFingerprint => void write({ kind: "schedule", course: editor.course, variantFingerprint })} />
+          )}
         </Modal>
-      ) : null}
+      )}
     </>
   );
 }

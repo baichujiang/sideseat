@@ -9,8 +9,11 @@ import {
   requireCourseIdempotencyKey,
 } from "@/lib/api/v1/course-route";
 import { parseV1Json, v1Error } from "@/lib/api/v1/http";
-import { hashIdempotencyRequest } from "@/lib/api/v1/idempotency";
-import { courseMembershipActiveUntilForSemester } from "@/lib/courses/active-membership";
+import {
+  clearCourseMirrors, courseConflict, courseRequestHash, CourseStateChanged,
+  lockCourseOwner, readEnrollmentForChange, sameTimetable,
+} from "@/lib/api/v1/course-enrollment";
+import { isCourseMembershipActive } from "@/lib/courses/active-membership";
 import { schoolIdentityChanged } from "@/lib/profile/school-change";
 
 export const dynamic = "force-dynamic";
@@ -47,21 +50,19 @@ export async function PATCH(
       actorId: auth.user.id,
       key: idempotency.key,
       scope: `native-course-schedule:${courseId}`,
-      requestHash: hashIdempotencyRequest(parsed.data),
+      requestHash: courseRequestHash(request, parsed.data),
       execute: async (tx) => {
+        await lockCourseOwner(tx, auth.user);
         const course = await tx.course.findUnique({
           where: { id: courseId },
-          select: { id: true, school: true, semesterLabel: true },
+          select: { id: true, school: true },
         });
         if (!course) return null;
         if (schoolIdentityChanged(auth.user.school, course.school)) {
           throw new CourseSchoolMismatchError();
         }
-        const membership = await tx.userCourse.findUnique({
-          where: { userId_courseId: { userId: auth.user.id, courseId } },
-          select: { id: true },
-        });
-        if (!membership) throw new CourseEnrollmentRequiredError();
+        const membership = await readEnrollmentForChange(tx, auth.user.id, courseId, request);
+        if (!membership || !isCourseMembershipActive(membership)) throw new CourseEnrollmentRequiredError();
         const variant = await tx.courseOfficialScheduleVariant.findUnique({
           where: {
             courseId_fingerprint: {
@@ -72,24 +73,19 @@ export async function PATCH(
           include: { sessions: true },
         });
         if (!variant || variant.sessions.length === 0) throw new InvalidCourseScheduleError();
-        await tx.courseSession.deleteMany({ where: { userCourseId: membership.id } });
-        await tx.courseSession.createMany({
-          data: variant.sessions.map((session) => ({
-            userCourseId: membership.id,
-            weekday: session.weekday,
-            startMinute: session.startMinute,
-            endMinute: session.endMinute,
-            location: session.location,
-          })),
-        });
-        await tx.userCourse.update({
-          where: { id: membership.id },
-          data: {
-            activeUntil: courseMembershipActiveUntilForSemester(
-              course.semesterLabel,
-            ),
-          },
-        });
+        if (!sameTimetable(membership.sessions, variant.sessions)) {
+          await clearCourseMirrors(tx, auth.user.id, membership, variant.sessions);
+          await tx.courseSession.deleteMany({ where: { userCourseId: membership.id } });
+          await tx.courseSession.createMany({
+            data: variant.sessions.map((session) => ({
+              userCourseId: membership.id,
+              weekday: session.weekday,
+              startMinute: session.startMinute,
+              endMinute: session.endMinute,
+              location: session.location,
+            })),
+          });
+        }
         return {
           status: 200,
           body: {
@@ -102,6 +98,7 @@ export async function PATCH(
     });
     return courseMutationResponse(request, result);
   } catch (cause) {
+    if (cause instanceof CourseStateChanged) return courseConflict(request);
     if (cause instanceof CourseSchoolMismatchError) {
       return v1Error(request, {
         code: "CONTENT_RESTRICTED",

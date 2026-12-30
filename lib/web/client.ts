@@ -20,7 +20,7 @@ export async function webEnvelope<T>(
   body?: unknown,
   signal?: AbortSignal,
   idempotencyKey?: string,
-  options?: { replayOnly?: boolean },
+  options?: { replayOnly?: boolean; courseRevision?: string },
 ): Promise<{
   data: T;
   meta?: {
@@ -39,6 +39,7 @@ export async function webEnvelope<T>(
   bindRenderedWebSession(headers, path, method);
   if (method !== "GET") headers.set("Idempotency-Key", idempotencyKey ?? crypto.randomUUID());
   if (options?.replayOnly) headers.set("Idempotency-Replay-Only", "true");
+  if (options?.courseRevision) headers.set("X-Course-Revision", options.courseRevision);
   if (body !== undefined) headers.set("Content-Type", "application/json");
   // Web sessions use the shared HttpOnly cookie; an expired in-memory native JWT
   // must never shadow a valid browser session or sign the user out after 15 min.
@@ -71,7 +72,7 @@ export async function webRequest<T>(
   body?: unknown,
   signal?: AbortSignal,
   idempotencyKey?: string,
-  options?: { replayOnly?: boolean },
+  options?: { replayOnly?: boolean; courseRevision?: string },
 ): Promise<T> {
   return (await webEnvelope<T>(path, method, body, signal, idempotencyKey, options)).data;
 }

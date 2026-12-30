@@ -3,14 +3,14 @@ import { PlanType } from "@prisma/client";
 import {
   addDays,
   endOfDay,
-  format,
-  isSameDay,
   startOfDay,
   startOfWeek,
 } from "date-fns";
 
 import { activeCourseMembershipWhere } from "@/lib/courses/active-membership";
 import { loadCalendarEntryOccurrences } from "@/lib/calendar/load-calendar-entry-occurrences";
+import { courseScheduleBlocks, courseScheduleIntervals } from "@/lib/calendar/course-schedule-projection";
+import { berlinScheduleDays, berlinTimeOnDateKey, scheduleDateKeyInBerlin } from "@/lib/calendar/schedule-berlin";
 
 type DbClient = Prisma.TransactionClient;
 
@@ -75,7 +75,8 @@ export function rangeFitsAvailability(
   startTime: Date,
   endTime: Date,
 ) {
-  const day = days.find((entry) => entry.date === format(startTime, "yyyy-MM-dd"));
+  const dateKey = scheduleDateKeyInBerlin(startTime);
+  const day = days.find((entry) => entry.date === dateKey);
   if (!day) return false;
   return day.slots.some(
     (slot) =>
@@ -194,7 +195,7 @@ async function getBusyIntervalsForUser(
   rangeStart: Date,
   rangeEnd: Date,
 ): Promise<BusyInterval[]> {
-  const [calendarEntries, memberships] = await Promise.all([
+  const [calendarEntries, memberships, mirrors] = await Promise.all([
     loadCalendarEntryOccurrences(db, {
       userId,
       windowStart: rangeStart,
@@ -203,13 +204,19 @@ async function getBusyIntervalsForUser(
     db.userCourse.findMany({
       where: {
         userId,
-        ...activeCourseMembershipWhere(rangeStart),
+        ...activeCourseMembershipWhere(),
       },
       include: {
+        course: { select: { id: true, code: true, name: true, school: true, semesterLabel: true } },
         sessions: {
           orderBy: [{ weekday: "asc" }, { startMinute: "asc" }],
         },
       },
+    }),
+    // The mirror may have moved outside the requested window.
+    db.calendarEntry.findMany({
+      where: { userId, projectionStatus: "ACTIVE", courseScheduleMirrorKey: { not: null } },
+      select: { courseScheduleMirrorKey: true },
     }),
   ]);
 
@@ -218,23 +225,9 @@ async function getBusyIntervalsForUser(
     end: entry.endAt,
   }));
 
-  for (
-    let cursor = startOfDay(rangeStart);
-    cursor.getTime() <= rangeEnd.getTime();
-    cursor = addDays(cursor, 1)
-  ) {
-    const weekday = weekdayForDate(cursor);
-    for (const membership of memberships) {
-      for (const session of membership.sessions) {
-        if (session.weekday !== weekday) continue;
-        const start = new Date(cursor);
-        start.setHours(0, session.startMinute, 0, 0);
-        const end = new Date(cursor);
-        end.setHours(0, session.endMinute, 0, 0);
-        if (end <= rangeStart || start >= rangeEnd) continue;
-        intervals.push({ start, end });
-      }
-    }
+  const blocks = courseScheduleBlocks(memberships, mirrors);
+  for (const { start, end } of courseScheduleIntervals(blocks, rangeStart, rangeEnd)) {
+    intervals.push({ start, end });
   }
 
   return mergeIntervals(intervals);
@@ -250,21 +243,13 @@ function materializeAvailabilityDays(
   const allow =
     includedDates && includedDates.length > 0 ? new Set(includedDates) : null;
 
-  for (
-    let cursor = startOfDay(rangeStart);
-    cursor.getTime() <= rangeEnd.getTime();
-    cursor = addDays(cursor, 1)
-  ) {
-    const dateKey = format(cursor, "yyyy-MM-dd");
+  for (const { dateKey } of berlinScheduleDays(rangeStart, rangeEnd)) {
     if (allow && !allow.has(dateKey)) continue;
 
-    const dayStart = new Date(cursor);
-    dayStart.setHours(0, DAY_START_MINUTE, 0, 0);
-    const dayEnd = new Date(cursor);
-    dayEnd.setHours(0, DAY_END_MINUTE, 0, 0);
-
-    const visibleStart = dayStart < rangeStart && isSameDay(dayStart, rangeStart) ? rangeStart : dayStart;
-    const visibleEnd = dayEnd > rangeEnd && isSameDay(dayEnd, rangeEnd) ? rangeEnd : dayEnd;
+    const dayStart = berlinTimeOnDateKey(dateKey, DAY_START_MINUTE);
+    const dayEnd = berlinTimeOnDateKey(dateKey, DAY_END_MINUTE);
+    const visibleStart = dayStart < rangeStart ? rangeStart : dayStart;
+    const visibleEnd = dayEnd > rangeEnd ? rangeEnd : dayEnd;
     if (visibleEnd <= visibleStart) continue;
 
     const dayBusy = busy
@@ -355,17 +340,6 @@ function mergeIntervals(intervals: Array<{ start: Date; end: Date }>): BusyInter
 
 function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date) {
   return aStart.getTime() < bEnd.getTime() && aEnd.getTime() > bStart.getTime();
-}
-
-function weekdayForDate(date: Date) {
-  return ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][date.getDay()] as
-    | "SUN"
-    | "MON"
-    | "TUE"
-    | "WED"
-    | "THU"
-    | "FRI"
-    | "SAT";
 }
 
 export function defaultShareRange(preset: "TODAY" | "NEXT_3_DAYS" | "NEXT_7_DAYS") {

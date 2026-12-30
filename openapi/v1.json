@@ -4246,6 +4246,16 @@
         ],
         "parameters": [
           {
+            "name": "X-Course-Revision",
+            "in": "header",
+            "required": false,
+            "description": "Use the enrollmentRevision from the course you reviewed. A changed enrollment returns 409. Refresh before deciding again.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          {
             "name": "courseId",
             "in": "path",
             "required": true,
@@ -4306,6 +4316,16 @@
         ],
         "parameters": [
           {
+            "name": "X-Course-Revision",
+            "in": "header",
+            "required": false,
+            "description": "Use the enrollmentRevision from the course you reviewed. A changed enrollment returns 409. Refresh before deciding again.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          {
             "name": "courseId",
             "in": "path",
             "required": true,
@@ -4365,6 +4385,16 @@
           }
         ],
         "parameters": [
+          {
+            "name": "X-Course-Revision",
+            "in": "header",
+            "required": false,
+            "description": "Use the enrollmentRevision from the course you reviewed. A changed enrollment returns 409. Refresh before deciding again.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
           {
             "name": "courseId",
             "in": "path",
@@ -19700,6 +19730,11 @@
       "CourseViewerState": {
         "type": "object",
         "properties": {
+          "enrollmentRevision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Opaque revision of the viewer's membership and personal timetable. Omitted without a membership."
+          },
           "enrolled": {
             "type": "boolean"
           },
@@ -19900,6 +19935,12 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "expectedSemesterLabel": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "Semester from the review being confirmed, including when no courses were selected. Refresh on 409."
+          },
           "courseIds": {
             "type": "array",
             "maxItems": 100,
@@ -20428,6 +20469,16 @@
       "HomeClassBlock": {
         "type": "object",
         "properties": {
+          "lectureStartDate": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive start of this course's lecture period in Europe/Berlin."
+          },
+          "lectureEndDate": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive end of this course's lecture period in Europe/Berlin."
+          },
           "courseId": {
             "type": "string"
           },

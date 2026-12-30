@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 import { requireV1User } from "@/lib/api/v1/auth";
+import { CourseStateChanged, courseConflict, lockCourseOwner } from "@/lib/api/v1/course-enrollment";
 import { runCourseMutation } from "@/lib/api/v1/course-mutation";
 import {
   courseMutationResponse,
@@ -43,6 +44,7 @@ async function mutate(
       scope: `native-course-saved:${action}:${courseId}`,
       requestHash: hashIdempotencyRequest({ courseId, action }),
       execute: async (tx) => {
+        await lockCourseOwner(tx, auth.user);
         const course = await tx.course.findUnique({ where: { id: courseId }, select: { id: true } });
         if (!course) return null;
         if (action === "save") {
@@ -71,6 +73,7 @@ async function mutate(
     });
     return courseMutationResponse(request, result);
   } catch (cause) {
+    if (cause instanceof CourseStateChanged) return courseConflict(request);
     if (cause instanceof CourseAlreadyEnrolledError) {
       return v1Error(request, {
         code: "INVALID_REQUEST",

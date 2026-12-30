@@ -9,6 +9,7 @@ import {
   type HomeStudyEntry,
 } from "@/lib/home/home-schedule-dto";
 import { isCalendarCourseMirrorRow } from "@/lib/calendar/calendar-course-mirror";
+import { courseScheduleBlocks } from "@/lib/calendar/course-schedule-projection";
 import { calendarEditRevision } from "@/lib/calendar/calendar-edit-revision";
 import { loadCalendarEntryOccurrences } from "@/lib/calendar/load-calendar-entry-occurrences";
 import { ensureUserCalendarCategories } from "@/lib/calendar/default-user-calendar-categories";
@@ -70,31 +71,9 @@ export async function loadHomeSchedulePayload(args: {
       }),
     ]);
 
-  const mirroredSlotKeySet = new Set(
-    mirroredScheduleKeys
-      .map((r) => r.courseScheduleMirrorKey)
-      .filter((k): k is string => Boolean(k)),
-  );
-
-  const classBlocks: HomeClassBlock[] = memberships.flatMap((m) =>
-    m.sessions
-      .filter((s) => {
-        const key = `${m.course.id}_${s.weekday}_${s.startMinute}`;
-        return !mirroredSlotKeySet.has(key);
-      })
-      .map((s) => ({
-        courseId: m.course.id,
-        courseName: m.course.name,
-        courseCode: m.course.code,
-        weekday: s.weekday,
-        startMinute: s.startMinute,
-        endMinute: s.endMinute,
-        location: s.location,
-        categoryColor: null,
-        categoryId: null,
-        categoryName: null,
-      })),
-  );
+  const classBlocks: HomeClassBlock[] = courseScheduleBlocks(
+    memberships, mirroredScheduleKeys,
+  ).map(block => ({ ...block, categoryColor: null, categoryId: null, categoryName: null }));
 
   const studyEntries: HomeStudyEntry[] = calendarEntries.map((e) => {
     const mirrorCourse = isCalendarCourseMirrorRow(e);

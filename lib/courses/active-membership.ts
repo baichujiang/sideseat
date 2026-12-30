@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
-import { getCurrentSemesterDateRange } from "@/lib/constants/semester";
+import { getCurrentSemesterDateRange, semesterDateRange } from "@/lib/constants/semester";
 
 /**
  * Course membership is intentionally simpler than the catalog semester model:
@@ -19,20 +19,12 @@ export function courseMembershipActiveUntilForSemester(
   let catalogTermEnd: Date | null = null;
   const summer = semesterLabel?.trim().match(/^SS\s+(\d{4})$/i);
   if (summer) {
-    catalogTermEnd = new Date(Number(summer[1]), 8, 30, 23, 59, 59, 999);
+    catalogTermEnd = semesterDateRange("SS", Number(summer[1])).end;
   }
 
   const winter = semesterLabel?.trim().match(/^WS\s+(\d{4})(?:\/\d{2,4})?$/i);
   if (winter) {
-    catalogTermEnd = new Date(
-      Number(winter[1]) + 1,
-      2,
-      31,
-      23,
-      59,
-      59,
-      999,
-    );
+    catalogTermEnd = semesterDateRange("WS", Number(winter[1])).end;
   }
 
   return catalogTermEnd && catalogTermEnd > currentTermEnd
