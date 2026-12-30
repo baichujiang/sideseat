@@ -420,6 +420,8 @@ struct PlusSubscriptionTests {
         test.clearTransactions()
         test.askToBuyEnabled = true
         defer { test.clearTransactions(); test.resetToDefaultState() }
+        try #require(test.disableDialogs && test.askToBuyEnabled,
+                     "StoreKitTest did not apply the local Ask to Buy configuration. Check SKTestSession setup before testing purchases.")
 
         func account() -> PlusOffer {
             PlusOffer(productId: PlusOffer.monthlyID, appAccountToken: UUID(), purchasingEnabled: true,
@@ -516,6 +518,8 @@ struct PlusSubscriptionTests {
         test.disableDialogs = true
         test.clearTransactions()
         defer { test.clearTransactions(); test.resetToDefaultState() }
+        try #require(test.disableDialogs,
+                     "StoreKitTest did not apply the local purchase configuration. Check SKTestSession setup before loading products.")
         let token = UUID()
         let offer = PlusOffer(productId: PlusOffer.monthlyID, appAccountToken: token, purchasingEnabled: true,
                               subscriptionExpiresAt: nil, environment: nil)
