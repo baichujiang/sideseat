@@ -1,0 +1,542 @@
+{
+  "date": "2026-12-30",
+  "timeZone": "Europe/Berlin",
+  "scope": "UC02.5 creation recovery with UC02.1–4, validation and cross-feature regressions",
+  "baseCommit": "6b6afbcaa27595e5fd74c16b18fe0f57337f3886",
+  "sourceCommits": {
+    "serverWeb": "1ce9c5c6a700aff4331a83d62313f9bba2ee945a",
+    "native": "97abcdb7bee88404e6fa80952e74ce8307a5ad25",
+    "availabilitySummary": "8e0908658a805ddc0b58b35d98c4399bae12dd01"
+  },
+  "database": "Disposable loopback PostgreSQL, 167 migrations. Synthetic users and cross-client edits only.",
+  "beforeCorrections": {
+    "creation": 7,
+    "replayOnly": 4,
+    "receiptField": 2,
+    "timezone": 7,
+    "legacyWeb": 5,
+    "tabAndConfirmation": 7,
+    "lateAndMissingReceipt": 4,
+    "webkitNavigationWait": 2
+  },
+  "server": {
+    "files": [
+      "tests/time-polls/*.test.ts",
+      "tests/v2/opportunity-message-requests-postgres.test.ts",
+      "tests/v2/weekly-intent-atomic-postgres.test.ts",
+      "tests/v2/plan-feedback-atomic-postgres.test.ts",
+      "tests/v2/opportunity-interaction-atomic-postgres.test.ts",
+      "tests/v2/direct-plan-atomic-postgres.test.ts",
+      "tests/feedback/feedback-atomic-postgres.test.ts",
+      "tests/profile/idempotency-owner-postgres.test.ts",
+      "tests/v2/bl-adr001-plan-safety-contract.test.ts",
+      "tests/v2/bl-adr001-plan-safety-postgres.test.ts",
+      "tests/v2/mutual-opportunity-plan-closure-postgres.test.ts",
+      "tests/auth/push-and-blocks-postgres.test.ts",
+      "tests/auth/native-push-retention-postgres.test.ts",
+      "tests/auth/web-push-session-postgres.test.ts",
+      "tests/chat/contact-exchange-state.test.ts",
+      "tests/v2/poll-contact-replay-postgres.test.ts",
+      "tests/v2/poll-create-replay-postgres.test.ts",
+      "tests/v2/idempotency-timezone-postgres.test.ts"
+    ],
+    "tests": 217,
+    "pass": 217,
+    "fail": 0,
+    "skipped": 0,
+    "creationCases": [
+      "UC02.5 poll creation rolls back a failed receipt and retries the same fixed plan",
+      "UC02.5 poll creation rolls back a failed receipt and retries the same collaborative plan",
+      "UC02.5 poll creation leaves the key free on validation failure and waits for a collaborative venue at a fixed time",
+      "UC02.5 poll creation serializes duplicate requests and rejects a different body under the same key",
+      "UC02.5 poll creation does not reopen a cancelled invitation from a current receipt",
+      "UC02.5 poll creation replays a current receipt after a plan was edited and rescheduled",
+      "UC02.5 poll creation replays a current receipt after a plan was deleted",
+      "UC02.5 poll creation does not reopen a cancelled invitation from a legacy receipt",
+      "UC02.5 poll creation replays a legacy receipt after a plan was edited and rescheduled",
+      "UC02.5 poll creation replays a legacy receipt after a plan was deleted",
+      "UC02.5 poll creation resolves legacy detail without a support reference by its original token",
+      "UC02.5 poll creation refuses a receipt containing mismatched legacy references",
+      "UC02.5 poll creation refuses a receipt containing malformed poll ID",
+      "UC02.5 poll creation refuses a receipt containing another creator's plan",
+      "UC02.5 poll creation keeps the original plan when a key is reused beyond the receipt lifetime",
+      "UC02.5 a lookup racing an uncommitted creation permits a confirmed retry with the same key",
+      "UC02.5 poll creation replay-only rejects an invalid flag and leaves an unused key available",
+      "UC02.5 poll creation replay-only checks a current receipt against edits, conflicts and deletion",
+      "UC02.5 poll creation replay-only checks a legacy receipt against edits, conflicts and deletion",
+      "UC02.5 poll creation replay-only leaves an expired receipt and its existing plan intact"
+    ],
+    "timezoneTests": 7
+  },
+  "browsers": {
+    "Chromium": [
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 lost creation survives A/B/A editing, reload and a fresh identical plan"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a late retry of A preserves B and creates two distinct plan links and locations"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 two tabs opening the same unsent draft submit one plan"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a second tab reuses a lost receipt and retires its draft after unchanged"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a second tab reuses a lost receipt and retires its draft after whitespace"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a second tab reuses a lost receipt and retires its draft after A/B/A"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 an already open tab honors the first tab's 24-hour boundary"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a retained plan uses its own date when the device is already on tomorrow"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a lost creation replays the current arrangement after another device reschedules"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 deleted creation stays deleted until explicitly creating a replacement"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a changed login closes the old creation draft instead of submitting it"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 only an identical fixed-time request can recover its receipt after the event starts"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 only an identical fixed-time request can recover its receipt after midnight passes"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a request lost before delivery cannot create a partially past collection at midnight"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 the server expires the receipt one second before the browser's retry deadline"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a missing receipt requires confirmation with the original key when the first POST never arrived"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a missing receipt requires confirmation with the original key when the first POST arrives late"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 transient or malformed 404s cannot authorize a second creation"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 the 24-hour retry boundary requires confirmation before another write"
+      },
+      {
+        "file": "e2e/fixed-invitation-clock.spec.ts",
+        "name": "fixed invitation reports the gap once and allows a positive duration across a backwards clock"
+      },
+      {
+        "file": "e2e/plan-recovery.spec.ts",
+        "name": "one creation retry, a recovered guest, and a closed roster survive a reschedule"
+      },
+      {
+        "file": "e2e/plan-recovery.spec.ts",
+        "name": "a late creation receipt leaves a newer plan draft in another tab intact"
+      }
+    ],
+    "WebKit": [
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 lost creation survives A/B/A editing, reload and a fresh identical plan"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a late retry of A preserves B and creates two distinct plan links and locations"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 two tabs opening the same unsent draft submit one plan"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a second tab reuses a lost receipt and retires its draft after unchanged"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a second tab reuses a lost receipt and retires its draft after whitespace"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a second tab reuses a lost receipt and retires its draft after A/B/A"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 an already open tab honors the first tab's 24-hour boundary"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a retained plan uses its own date when the device is already on tomorrow"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a lost creation replays the current arrangement after another device reschedules"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 deleted creation stays deleted until explicitly creating a replacement"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a changed login closes the old creation draft instead of submitting it"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 only an identical fixed-time request can recover its receipt after the event starts"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 only an identical fixed-time request can recover its receipt after midnight passes"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a request lost before delivery cannot create a partially past collection at midnight"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 the server expires the receipt one second before the browser's retry deadline"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a missing receipt requires confirmation with the original key when the first POST never arrived"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 a missing receipt requires confirmation with the original key when the first POST arrives late"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 transient or malformed 404s cannot authorize a second creation"
+      },
+      {
+        "file": "e2e/web-poll-create-recovery.spec.ts",
+        "name": "UC02.5 the 24-hour retry boundary requires confirmation before another write"
+      },
+      {
+        "file": "e2e/fixed-invitation-clock.spec.ts",
+        "name": "fixed invitation reports the gap once and allows a positive duration across a backwards clock"
+      },
+      {
+        "file": "e2e/plan-recovery.spec.ts",
+        "name": "one creation retry, a recovered guest, and a closed roster survive a reschedule"
+      },
+      {
+        "file": "e2e/plan-recovery.spec.ts",
+        "name": "a late creation receipt leaves a newer plan draft in another tab intact"
+      }
+    ]
+  },
+  "simulator": {
+    "unit": {
+      "totalTestCount": 138,
+      "passedTests": 138,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T04:52:22+00:00",
+      "finishTime": "2026-12-30T04:52:35+00:00",
+      "target": "SideSeatTests",
+      "suites": [
+        "TimePollTests",
+        "DiscoverPlanShareTests",
+        "ContactRemarkRequestContractTests",
+        "ContactExchangePresentationStateTests",
+        "PlanGuidanceTests",
+        "PlanPresentationTests",
+        "SessionStoreTests"
+      ]
+    },
+    "remove-en": {
+      "totalTestCount": 1,
+      "passedTests": 1,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T04:44:06+00:00",
+      "finishTime": "2026-12-30T04:45:06+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testLocalCreatePlanRecoveryAfterLostReceipt",
+          "result": "passed"
+        }
+      ],
+      "loopback": {
+        "mode": "remove",
+        "calls": [
+          {
+            "status": 201,
+            "lookup": false,
+            "replayed": false,
+            "other": 200,
+            "lost": true
+          },
+          {
+            "status": 404,
+            "lookup": true,
+            "replayed": false,
+            "sameKey": true
+          },
+          {
+            "status": 201,
+            "lookup": false,
+            "replayed": false,
+            "original": false,
+            "currentTitle": "QA Court",
+            "sameKey": false
+          }
+        ],
+        "plansAfterTest": 1,
+        "duplicateRows": 0,
+        "invitationCount": 0,
+        "receiptFields": [
+          "pollId"
+        ]
+      }
+    },
+    "late-en": {
+      "totalTestCount": 1,
+      "passedTests": 1,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T04:45:14+00:00",
+      "finishTime": "2026-12-30T04:45:57+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testLocalCreatePlanRecoveryAfterLostReceipt",
+          "result": "passed"
+        }
+      ],
+      "loopback": {
+        "mode": "late",
+        "calls": [
+          {
+            "status": 503,
+            "deferred": true
+          },
+          {
+            "status": 404,
+            "lookup": true,
+            "replayed": false,
+            "arrived": 201,
+            "sameKey": true
+          },
+          {
+            "status": 201,
+            "lookup": false,
+            "replayed": true,
+            "original": true,
+            "currentTitle": "QA Court",
+            "sameKey": true
+          }
+        ],
+        "plansAfterTest": 1,
+        "duplicateRows": 0,
+        "invitationCount": 0,
+        "receiptFields": [
+          "pollId"
+        ]
+      }
+    },
+    "remove-de-AX": {
+      "totalTestCount": 1,
+      "passedTests": 1,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T04:46:30+00:00",
+      "finishTime": "2026-12-30T04:47:28+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testLocalCreatePlanRecoveryAfterLostReceipt",
+          "result": "passed"
+        }
+      ],
+      "loopback": {
+        "mode": "remove",
+        "calls": [
+          {
+            "status": 201,
+            "lookup": false,
+            "replayed": false,
+            "other": 200,
+            "lost": true
+          },
+          {
+            "status": 404,
+            "lookup": true,
+            "replayed": false,
+            "sameKey": true
+          },
+          {
+            "status": 201,
+            "lookup": false,
+            "replayed": false,
+            "original": false,
+            "currentTitle": "QA Court",
+            "sameKey": false
+          }
+        ],
+        "plansAfterTest": 1,
+        "duplicateRows": 0,
+        "invitationCount": 0,
+        "receiptFields": [
+          "pollId"
+        ]
+      }
+    },
+    "rename-en": {
+      "totalTestCount": 1,
+      "passedTests": 1,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T04:47:37+00:00",
+      "finishTime": "2026-12-30T04:48:09+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testLocalCreatePlanRecoveryAfterLostReceipt",
+          "result": "passed"
+        }
+      ],
+      "loopback": {
+        "mode": "rename",
+        "calls": [
+          {
+            "status": 201,
+            "lookup": false,
+            "replayed": false,
+            "other": 200,
+            "lost": true
+          },
+          {
+            "status": 201,
+            "lookup": true,
+            "replayed": true,
+            "original": true,
+            "currentTitle": "QA Court East",
+            "sameKey": true
+          }
+        ],
+        "plansAfterTest": 1,
+        "duplicateRows": 0,
+        "invitationCount": 0,
+        "responseCount": 0,
+        "receiptFields": [
+          "pollId"
+        ]
+      }
+    },
+    "late-de-AX": {
+      "totalTestCount": 1,
+      "passedTests": 1,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T04:52:38+00:00",
+      "finishTime": "2026-12-30T04:53:29+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testLocalCreatePlanRecoveryAfterLostReceipt",
+          "result": "passed"
+        }
+      ],
+      "loopback": {
+        "mode": "late",
+        "calls": [
+          {
+            "status": 503,
+            "deferred": true
+          },
+          {
+            "status": 404,
+            "lookup": true,
+            "replayed": false,
+            "arrived": 201,
+            "sameKey": true
+          },
+          {
+            "status": 201,
+            "lookup": false,
+            "replayed": true,
+            "original": true,
+            "currentTitle": "QA Court",
+            "sameKey": true
+          }
+        ],
+        "plansAfterTest": 1,
+        "duplicateRows": 0,
+        "invitationCount": 0,
+        "responseCount": 0,
+        "receiptFields": [
+          "pollId"
+        ]
+      }
+    }
+  },
+  "checks": {
+    "openapi": 209,
+    "lint": "passed",
+    "targetedTypes": "passed",
+    "isolatedBuild": "passed",
+    "strings": [
+      "en",
+      "de",
+      "zh-Hans"
+    ]
+  },
+  "screenshots": {
+    "create-large-selected.png": "f18ab2e5b2205ac1edf3d8597c56b6900f447c54a19982eb16e5bd4f3803a547",
+    "create-late-confirm.png": "5dc3cb15dadbe37d61678846272247272a17b343d04bba61a9f8724926db9199",
+    "create-remove-confirm.png": "7eb753b3303455d8a4e42e57d236ac82bd296871bbea0e73131b521e9100a60f",
+    "create-remove-review.png": "4a5d4ba8010418a44bbf0f8073207a6cfb10e60d95d8183163072f20d83830ba",
+    "create-rename-detail.png": "7cd9f92d8131d1b38c7d1c92cf4ea8f1bc4cbccee463550800af267547aa81b5",
+    "create-rename-lost.png": "df10b31ba4908af88beaa455f796369b5b2d20a769cd9b09f7822d8b6ff74b34",
+    "create-restored-request.png": "fce2614dea5c9f396349deec2e0c1f3a54a5a31f2730f0e8e3c2c7ac1d239549"
+  },
+  "device": {
+    "name": "iPhone 14 Plus",
+    "probeUTC": "2026-12-30T04:41:54Z",
+    "coreDevice": "unavailable",
+    "xcode": "offline",
+    "usb": false,
+    "physicalRuns": 0
+  },
+  "production": {
+    "deployments": 0,
+    "previewInstalls": 0,
+    "publicReleases": 0,
+    "paidChanges": 0
+  },
+  "goal": "blocked"
+}
