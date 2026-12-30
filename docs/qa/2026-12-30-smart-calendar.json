@@ -1,0 +1,471 @@
+{
+  "date": "2026-12-30",
+  "focus": [
+    "UC07.5",
+    "UC07.4 mixed private companion batch only"
+  ],
+  "source": {
+    "baseline": "1334d3ed8290f3d50d481bbbc341ddb563292ed3",
+    "service": "3d218063c32e05c7cc6d7092c2068bbb32b55244",
+    "native": "6658c010cc1933714edbe065fa8991673bc8d5f1"
+  },
+  "iOS": {
+    "simulator": {
+      "unit": {
+        "totalTestCount": 107,
+        "passedTests": 107,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T07:16:07+00:00",
+        "finishTime": "2026-12-30T07:16:15+00:00",
+        "target": "SideSeatTests"
+      },
+      "relaunch": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T07:16:24+00:00",
+        "finishTime": "2026-12-30T07:17:15+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalSmartBatchRecovery",
+            "result": "passed"
+          }
+        ]
+      },
+      "beforeCommit": {
+        "totalTestCount": 1,
+        "passedTests": 1,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T07:17:18+00:00",
+        "finishTime": "2026-12-30T07:17:59+00:00",
+        "uiTests": [
+          {
+            "test": "VisualQAScreenshotUITests/testLocalSmartBatchRecovery",
+            "result": "passed"
+          }
+        ]
+      },
+      "fixture": {
+        "totalTestCount": 2,
+        "passedTests": 2,
+        "failedTests": 0,
+        "skippedTests": 0,
+        "simulator": "iPhone 14 Plus",
+        "runtime": "iOS 26.5",
+        "startTime": "2026-12-30T07:18:06+00:00",
+        "finishTime": "2026-12-30T07:19:00+00:00",
+        "uiTests": [
+          {
+            "test": "AuthenticationUITests/testSmartScheduleDensePreviewIsGroupedWithoutInferenceWarnings",
+            "result": "passed"
+          },
+          {
+            "test": "AuthenticationUITests/testSmartSchedulePreviewsAndSavesAParsedDraft",
+            "result": "passed"
+          }
+        ]
+      }
+    },
+    "physical": {
+      "target": "iPhone 14 Plus",
+      "at": "2026-12-30T07:17:28Z",
+      "coreDevice": "unavailable",
+      "xctrace": "offline",
+      "usb": false,
+      "installed": false,
+      "launched": false,
+      "acceptedFlows": 0
+    }
+  },
+  "isolatedNode": {
+    "files": [
+      "tests/calendar/*.test.ts",
+      "tests/profile/*.test.ts",
+      "tests/membership/plus-postgres.test.ts",
+      "tests/v2/poll-contact-replay-postgres.test.ts",
+      "tests/courses/*.test.ts",
+      "tests/v2/bl-adr001-plan-safety-postgres.test.ts",
+      "tests/schedule-share/*.test.ts",
+      "tests/time-polls/availability-cells.test.ts",
+      "tests/openapi/*.test.ts"
+    ],
+    "tests": 289,
+    "pass": 289,
+    "fail": 0,
+    "skipped": 0
+  },
+  "parserTimeZones": {
+    "UTC": {
+      "tests": 70,
+      "pass": 70,
+      "fail": 0,
+      "skipped": 0
+    },
+    "Europe/Berlin": {
+      "tests": 70,
+      "pass": 70,
+      "fail": 0,
+      "skipped": 0
+    },
+    "America/Los_Angeles": {
+      "tests": 70,
+      "pass": 70,
+      "fail": 0,
+      "skipped": 0
+    }
+  },
+  "web": {
+    "chromium": [
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a lost batch receipt cannot duplicate the corrected preview"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a slow save locks the preview and source without losing corrections"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 dates use Berlin time and invalid second rows are identified before saving"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a missing receipt needs explicit confirmation and a late first write still wins once"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 inconsistent batch counts are uncertain even on a successful HTTP response"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 Berlin gaps are blocked and the selected repeated minute survives a rename"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a reloaded tab recovers the key for an identical batch without retaining private text"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a changed login cannot receive an old schedule or reuse another person's recovery key"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a rejected first save leaves a recurring preview editable and the next submission starts fresh"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a reopened dialog recovers the original batch when tab storage is unavailable"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 relative previews in one minute share exact timestamps and the same receipt"
+      }
+    ],
+    "webkit": [
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a lost batch receipt cannot duplicate the corrected preview"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a slow save locks the preview and source without losing corrections"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 dates use Berlin time and invalid second rows are identified before saving"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a missing receipt needs explicit confirmation and a late first write still wins once"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 inconsistent batch counts are uncertain even on a successful HTTP response"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 Berlin gaps are blocked and the selected repeated minute survives a rename"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a reloaded tab recovers the key for an identical batch without retaining private text"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a changed login cannot receive an old schedule or reuse another person's recovery key"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a rejected first save leaves a recurring preview editable and the next submission starts fresh"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 a reopened dialog recovers the original batch when tab storage is unavailable"
+      },
+      {
+        "file": "e2e/web-calendar-smart.spec.ts",
+        "name": "UC07.5 relative previews in one minute share exact timestamps and the same receipt"
+      }
+    ]
+  },
+  "api": [
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › requires authentication, validation and an idempotency key"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › creates once, replays retries and rejects key reuse"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › rejects categories that do not belong to the user"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › updates once and exposes the change through Home"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › shares a filtered snapshot and imports one independent copy"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › deletes safely and replays a lost response"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › stores one never-ending master and expands its DST-safe occurrences by window"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › extends an old materialized never-ending series beyond its stored rows"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › stores a moved instance as an exception and a deleted instance as a tombstone"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › splits this-and-future without pre-generating the new series"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar events › keeps the legacy Web create, scoped update and delete contracts working"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar smart batch creation › requires authentication and produces editable drafts without provider availability"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar smart batch creation › creates a validated batch exactly once"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar smart batch creation › a receipt check from a different login never creates or exposes another student's events"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar ICS transfer › requires authentication, valid ICS and an idempotency key"
+    },
+    {
+      "file": "e2e/api-v1-calendar.spec.ts",
+      "name": "API v1 Calendar ICS transfer › imports once, replays retries and exports the imported event"
+    }
+  ],
+  "preFixFailures": {
+    "web": 3,
+    "postgres": 4,
+    "native": {
+      "totalTestCount": 20,
+      "passedTests": 12,
+      "failedTests": 8,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T07:01:21+00:00",
+      "finishTime": "2026-12-30T07:01:34+00:00",
+      "target": "SideSeatTests"
+    },
+    "minutePrecision": 1,
+    "oneOff": 1
+  },
+  "localRequests": [
+    {
+      "mode": "relaunch",
+      "events": [
+        {
+          "route": "parse",
+          "external": false,
+          "server": 200,
+          "client": 200,
+          "drafts": 2
+        },
+        {
+          "route": "batch",
+          "sameKey": true,
+          "sameBody": true,
+          "drafts": 2,
+          "edited": false,
+          "check": false,
+          "server": 201,
+          "client": 503,
+          "replayed": false,
+          "count": 2,
+          "events": 2
+        },
+        {
+          "route": "parse",
+          "external": false,
+          "server": 200,
+          "client": 200,
+          "drafts": 2
+        },
+        {
+          "route": "batch",
+          "sameKey": true,
+          "sameBody": true,
+          "drafts": 2,
+          "edited": false,
+          "check": true,
+          "server": 201,
+          "client": 201,
+          "replayed": true,
+          "count": 2,
+          "events": 2
+        }
+      ],
+      "receipts": [
+        {
+          "responseStatus": 201,
+          "responseBody": {
+            "count": 2,
+            "events": 2
+          }
+        }
+      ],
+      "saved": [
+        {
+          "edited": false,
+          "startAt": "2027-01-08T09:00:00.000Z",
+          "endAt": "2027-01-08T10:00:00.000Z"
+        },
+        {
+          "edited": false,
+          "startAt": "2027-01-09T14:00:00.000Z",
+          "endAt": "2027-01-09T15:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "mode": "missing",
+      "events": [
+        {
+          "route": "parse",
+          "external": false,
+          "server": 200,
+          "client": 200,
+          "drafts": 2
+        },
+        {
+          "route": "batch",
+          "sameKey": true,
+          "sameBody": true,
+          "drafts": 2,
+          "edited": true,
+          "check": false,
+          "withheld": true,
+          "client": 503
+        },
+        {
+          "route": "batch",
+          "sameKey": true,
+          "sameBody": true,
+          "drafts": 2,
+          "edited": true,
+          "check": true,
+          "server": 404,
+          "client": 404,
+          "replayed": false
+        },
+        {
+          "route": "batch",
+          "sameKey": true,
+          "sameBody": true,
+          "drafts": 2,
+          "edited": true,
+          "check": false,
+          "server": 201,
+          "client": 201,
+          "replayed": false,
+          "count": 2,
+          "events": 2
+        }
+      ],
+      "receipts": [
+        {
+          "responseStatus": 201,
+          "responseBody": {
+            "count": 2,
+            "events": 2
+          }
+        }
+      ],
+      "saved": [
+        {
+          "edited": true,
+          "startAt": "2027-01-08T09:00:00.000Z",
+          "endAt": "2027-01-08T10:00:00.000Z"
+        },
+        {
+          "edited": false,
+          "startAt": "2027-01-09T14:00:00.000Z",
+          "endAt": "2027-01-09T15:00:00.000Z"
+        }
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "file": "docs/qa/evidence/2026-12-30-smart-calendar/smart-missing-confirm.png",
+      "sha256": "c5441dfd780818c29e7945883bb5894ebfab325a25203efa21821d111321cd1b"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-smart-calendar/smart-missing-preview.png",
+      "sha256": "ecef10e190e728a3ee32c5252cc19f974429ea55ab551510daf1c81baac91ed5"
+    },
+    {
+      "file": "docs/qa/evidence/2026-12-30-smart-calendar/smart-relaunch-restored.png",
+      "sha256": "55447aefe7e604b9a405d28f06949258801bfe3c9c6ffcc640278f8a992125e6"
+    }
+  ],
+  "checks": {
+    "eslintFiles": 9,
+    "scopedTypeScript": true,
+    "localOptimizedBuild": true,
+    "staticPages": 132,
+    "openApiOperations": 209,
+    "localizations": [
+      "en",
+      "de",
+      "zh-Hans"
+    ]
+  },
+  "limits": [
+    "No live deployment or Apple account actions",
+    "No charge, real push, live model, voice or OCR",
+    "Recovery after reopening requires identical submitted content and an accessible original receipt key",
+    "Web storage disabled only supports reopening on the same loaded page",
+    "Backup retention below 7 days"
+  ]
+}
