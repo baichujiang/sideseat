@@ -58,6 +58,7 @@ test("lost intention receipts survive an undelivered edit without duplicating a 
       expect(await response.headerValue("Idempotency-Replayed")).toBe("true");
       await expect(dialog).toHaveCount(0);
       await expect(page.locator(".sw-intent-card")).toContainText(title);
+      await expect(page.locator(".sw-intent-card .sw-intent-top .sw-label")).toHaveText("正在找同行");
       const rows = await db.weeklyIntent.findMany({ where: { userId: id }, select: { note: true, version: true } });
       expect(rows).toEqual([{ note: title, version: creating ? 1 : 2 }]);
     }
@@ -117,11 +118,14 @@ test("editing a paused intention preserves its other times, sport, time zone and
 
     await page.goto("/web/together");
     const card = page.locator(".sw-intent-card");
+    const status = card.locator(".sw-intent-top .sw-label");
+    await expect(status).toHaveText("尚未寻找");
     // UTC device, Berlin intention. The card must use the editor's clock.
     await expect(card.locator(`time[datetime="${timeWindows[0].startAt}"]`)).toHaveText(first + " 08:15 UTC+00:00");
     await expect(card).toContainText("时区 · UTC");
     const paused = await patch(card.getByRole("button", { name: "暂停意愿" }));
     await expect(card.getByRole("button", { name: "恢复意愿" })).toBeVisible();
+    await expect(status).toHaveText("已暂停");
     const edit = card.getByRole("button", { name: "编辑", exact: true });
     const dialog = page.getByRole("dialog");
     const save = dialog.getByRole("button", { name: "保存修改" });
@@ -146,6 +150,33 @@ test("editing a paused intention preserves its other times, sport, time zone and
     const resumed = await patch(card.getByRole("button", { name: "恢复意愿" }));
     expect(resumed.result).toMatchObject({ ...original, status: "ACTIVE", note: "我会带两副球拍", timeWindows: updated });
     await expect(card.getByRole("button", { name: "暂停意愿" })).toBeVisible();
+    await expect(status).toHaveText("尚未寻找");
+
+    // Older clients opted in through a separate 48-hour session. Simulate
+    // that device's session without triggering matching or notifications.
+    const now = Date.now();
+    const session = await db.togetherMatchingSession.create({ data: {
+      userId: account.userId, startedAt: new Date(now), matchingUntil: new Date(now + 48 * 3_600_000),
+    } });
+    const refresh = () => page.evaluate(() => { window.dispatchEvent(new Event("sideseat:web-refresh")); });
+    await refresh();
+    await expect(status).toHaveText("正在找同行");
+    await db.togetherMatchingSession.update({ where: { id: session.id }, data: {
+      startedAt: new Date(now - 49 * 3_600_000), matchingUntil: new Date(now - 3_600_000),
+    } });
+    await refresh();
+    await expect(status).toHaveText("尚未寻找");
+    await page.route("**/api/v1/client-config", async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.data.features.v2MutualOpportunity = false;
+      return route.fulfill({ response, json });
+    });
+    await refresh();
+    await expect(status).toHaveText("寻找暂不可用");
+    expect(await db.weeklyIntent.findUniqueOrThrow({ where: { id: intent.id } })).toMatchObject({
+      automaticMatching: false, exploreVisible: false, version: resumed.result.version,
+    });
   } finally {
     try { if (userId) await db.user.deleteMany({ where: { id: userId, username } }); }
     finally { await db.$disconnect(); }

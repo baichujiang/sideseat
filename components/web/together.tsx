@@ -76,6 +76,7 @@ export type Intention = {
   note: string | null;
   status: string;
   version: number;
+  expiresAt?: string | null;
   timeZone: string;
   timeWindows: {
     startAt: string;
@@ -87,6 +88,29 @@ export type Intention = {
   courseId?: string | null;
   togetherMode?: string;
 };
+type MatchingFeatures = {
+  v2WeeklyIntent: boolean;
+  v2MutualOpportunity: boolean;
+  v2AutomaticMatching: boolean;
+};
+type MatchingSession = {
+  state: "IDLE" | "MATCHING" | "EXPIRED";
+  matchingUntil: string | null;
+};
+function matchingLabel(intent: Intention, features: MatchingFeatures | undefined, session: MatchingSession | null) {
+  const now = Date.now();
+  if (intent.status === "ENDED") return "已结束";
+  if (intent.status === "EXPIRED" || (intent.expiresAt && Date.parse(intent.expiresAt) <= now)) return "已过期";
+  if (intent.status === "PAUSED") return "已暂停";
+  if (!features) return "匹配状态待确认";
+  if (!features.v2WeeklyIntent || !features.v2MutualOpportunity) return "寻找暂不可用";
+  if (intent.automaticMatching) return features.v2AutomaticMatching ? "正在找同行" : "寻找暂不可用";
+  // ACTIVE only means the intention is saved. Legacy intentions participate
+  // through a separate account-wide session, independent of Explore visibility.
+  if (!session) return "匹配状态待确认";
+  return session.state === "MATCHING" && session.matchingUntil && Date.parse(session.matchingUntil) > now
+    ? "正在找同行" : "尚未寻找";
+}
 const sports: Record<string, string> = {
   BASKETBALL: "篮球", BADMINTON: "羽毛球", TABLE_TENNIS: "乒乓球", FOOTBALL: "足球",
   VOLLEYBALL: "排球", TENNIS: "网球", GYM: "健身", RUNNING: "跑步", HIKING: "徒步",
@@ -409,7 +433,7 @@ function IntentForm({
           允许符合条件的同校同学在「主动寻找」里看到活动、时间和说明
         </label>
         <p className="sw-muted">
-          关闭推荐后仍可匹配，已认证的外校匹配对象也可能看到活动、时间和课程。见面前仍需双方明确确认。
+          同校展示不影响匹配设置。参与匹配时，已认证的外校匹配对象也可能看到活动、时间和课程。见面前仍需双方明确确认。
         </p>
         <ErrorNotice message={error} />
         <div className="sw-form-actions">
@@ -545,6 +569,13 @@ export function TogetherPage() {
     intents: Intention[];
     expiredIntents: Intention[];
   }>("/api/v1/me/weekly-intents");
+  const active = mine.data?.intents.filter(intent => intent.status === "ACTIVE");
+  const config = useWebResource<{ features: MatchingFeatures }>(active?.length ? "/api/v1/client-config" : null, 60_000);
+  const features = config.error ? undefined : config.data?.features;
+  const session = useWebResource<MatchingSession>(
+    features?.v2WeeklyIntent && features.v2MutualOpportunity && active?.some(intent => !intent.automaticMatching)
+      ? "/api/v1/me/together-matching-session" : null,
+  );
   const recommendations = useWebResource<{
     opportunities: Opportunity[];
   }>("/api/v1/me/mutual-opportunities", 30000);
@@ -910,6 +941,7 @@ export function TogetherPage() {
             ) : mine.data?.intents.length ? (
               mine.data.intents.map((intent) => {
                 const Icon = topics[intent.topic]?.icon ?? Coffee;
+                const status = matchingLabel(intent, features, session.error ? null : session.data);
                 return (
                   <article className="sw-intent-card" key={intent.id}>
                     <div className="sw-intent-top">
@@ -920,10 +952,8 @@ export function TogetherPage() {
                         <h3>
                           {intentDetail(intent) || topics[intent.topic]?.name}
                         </h3>
-                        <span
-                          className={`sw-label ${intent.status === "PAUSED" ? "gray" : ""}`}
-                        >
-                          {intent.status === "PAUSED" ? "已暂停" : "正在找同行"}
+                        <span className={`sw-label ${status === "正在找同行" ? "" : "gray"}`}>
+                          {status}
                         </span>
                       </div>
                     </div>
