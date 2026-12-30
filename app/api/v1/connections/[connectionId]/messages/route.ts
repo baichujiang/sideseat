@@ -230,6 +230,21 @@ export async function POST(
         key: idempotencyKey,
         requestHash,
       });
+      if (claim.kind === "replay") {
+        // A receipt identifies the send, not a permanent copy of its text,
+        // location, quoted message or media grant. Reproject under the same
+        // pair lock and access check as a fresh send without consuming a slot.
+        const cached = claim.body;
+        if (!cached || typeof cached !== "object" || Array.isArray(cached) || typeof cached.id !== "string") {
+          return { kind: "not_found" } as const;
+        }
+        const message = await tx.message.findFirst({
+          where: { id: cached.id, connectionId, senderId: auth.user.id },
+          include: directMessageV1Include,
+        });
+        if (!message) return { kind: "not_found" } as const;
+        return { ...claim, body: directMessageV1(message, auth.user.id) };
+      }
       if (claim.kind !== "owner") return claim;
 
       const focusedContext = values.actionContextId
@@ -290,15 +305,7 @@ export async function POST(
       });
     }
     if (result.kind === "replay") {
-      // Replays may outlive a media grant or follow a message retraction.
-      let body = result.body;
-      if (body && typeof body === "object" && !Array.isArray(body) && typeof body.id === "string" && body.imageUrl) {
-        const message = await prisma.message.findFirst({
-          where: { id: body.id, connectionId }, include: directMessageV1Include,
-        });
-        if (message) body = directMessageV1(message, auth.user.id) as Prisma.JsonValue;
-      }
-      return v1Success(body, {
+      return v1Success(result.body, {
         request,
         status: result.status,
         headers: { "Idempotency-Replayed": "true" },

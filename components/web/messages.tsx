@@ -4,7 +4,7 @@ import { closeStaleWorkspace } from "@/lib/auth/workspace-change";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { readMessageWindow, type MessageWindow } from "@/lib/web/direct-history";
 import {
   ArrowLeft,
@@ -177,6 +177,8 @@ function CreateDirectPlan({
 }
 export function MessagesPage() {
   const viewer = useWebUser();
+  // Keep unsent content only for the lifetime of this signed-in Messages page.
+  const drafts = useRef(new Map<string, ChatDraft>());
   const params = useSearchParams();
   const selected = params.get("chat");
   const inbox = useWebResource<{
@@ -307,7 +309,8 @@ export function MessagesPage() {
         <section className="sw-chat-panel">
           {selected ? (
             <ChatThread
-              key={viewer.id + ":" + selected}
+              key={viewer.webSessionId + ":" + selected}
+              drafts={drafts}
               connectionId={selected}
               refreshInbox={inbox.reload}
             />
@@ -344,6 +347,13 @@ type ChatSendAttempt = {
     { type: "IMAGE"; file: File; uploadKey: string; url?: string };
 };
 
+type ChatDraft = {
+  text: string;
+  revision: number;
+  retries: { attempt: ChatSendAttempt; reason: string }[];
+};
+const emptyChatDraft: ChatDraft = { text: "", revision: 0, retries: [] };
+
 function renderedChatSession() {
   return document.querySelector("[data-sideseat-session]")?.getAttribute("data-sideseat-session") ?? null;
 }
@@ -352,10 +362,12 @@ const readUpdateNotice = "请刷新网页以同步已读状态。消息仍可正
 
 function ChatThread({
   connectionId,
+  drafts,
   refreshInbox,
 }: {
   connectionId: string;
   refreshInbox: () => void;
+  drafts: RefObject<Map<string, ChatDraft>>;
 }) {
   const user = useWebUser(),
     router = useRouter();
@@ -364,21 +376,33 @@ function ChatThread({
   const [readError, setReadError] = useState("");
   const needsReadUpdate = readError === readUpdateNotice;
   const [readRetry, setReadRetry] = useState(0);
-  const [failedSend, setFailedSend] = useState<{ attempt: ChatSendAttempt; reason: string } | null>(null);
+  const draftKey = user.webSessionId + ":" + connectionId;
+  const [draft, setDraft] = useState(emptyChatDraft);
+  const [reviewKey, setReviewKey] = useState<string | null>(null);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const updateDraft = useCallback((change: (current: ChatDraft) => ChatDraft) => {
+    const next = change(drafts.current.get(draftKey) ?? emptyChatDraft);
+    if (next.text || next.retries.length) drafts.current.set(draftKey, next);
+    else drafts.current.delete(draftKey);
+    setDraft(next);
+  }, [draftKey, drafts]);
   const activeSend = useRef<AbortController | null>(null);
   const windowRef = useRef<MessageWindow<ChatMessage> | null>(null);
   const activeRequest = useRef<AbortController | null>(null);
   const followLatest = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
   const scrollAnchor = useRef<{ node: HTMLElement; top: number } | null>(null);
-  const draftRevision = useRef(0);
-  const [text, setText] = useState(""),
-    [error, setError] = useState(""),
+  const [error, setError] = useState(""),
     [sending, setSending] = useState(false),
     [plan, setPlan] = useState(false),
     [direct, setDirect] = useState<DirectPlan | null>(null),
     [menu, setMenu] = useState(false),
     [blocking, setBlocking] = useState(false),
+    [blockingBusy, setBlockingBusy] = useState(false),
     [remark, setRemark] = useState(false),
     [olderAvailable, setOlderAvailable] = useState(true),
     [loadingEarlier, setLoadingEarlier] = useState(false);
@@ -386,6 +410,41 @@ function ChatThread({
     file = useRef<HTMLInputElement>(null),
     lastReadID = useRef<string | null>(null);
   const messages = data?.messages ?? [];
+  const { text } = draft;
+  const selectedRetry = draft.retries.findIndex(row => row.attempt.key === reviewKey);
+  const retryIndex = selectedRetry < 0 ? draft.retries.length - 1 : selectedRetry;
+  const failedSend = sending ? undefined : draft.retries[retryIndex];
+  const retryMessage = failedSend?.attempt.message;
+  const retryPreview = retryMessage?.type === "IMAGE" ? retryMessage.file.name :
+    retryMessage && retryMessage.revision !== draft.revision ? retryMessage.body : "";
+  function review(offset: number) {
+    const count = draft.retries.length;
+    setReviewKey(draft.retries[(retryIndex + offset + count) % count].attempt.key);
+  }
+  const clearComposer = useCallback(() => {
+    activeSend.current?.abort();
+    activeSend.current = null;
+    setSending(false);
+    updateDraft(() => emptyChatDraft);
+  }, [updateDraft]);
+  const forgetConversation = useCallback((reason: string) => {
+    // A GET started while the chat was accessible can finish after a denied write.
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+    windowRef.current = null;
+    lastReadID.current = null;
+    setLoadingEarlier(false);
+    setData(null);
+    setDirect(null);
+    setPlan(false);
+    setMenu(false);
+    setRemark(false);
+    setBlocking(false);
+    setReadError("");
+    setError("");
+    setLoadError(reason);
+    clearComposer();
+  }, [clearComposer]);
 
   const load = useCallback(async (older = false) => {
     if (older) {
@@ -417,6 +476,8 @@ function ChatThread({
         const node = scroll.current.querySelector<HTMLElement>("[data-chat-row]");
         if (node) scrollAnchor.current = { node, top: node.getBoundingClientRect().top };
       }
+      // Restore only after this login is still allowed to read the conversation.
+      if (!previous) setDraft(drafts.current.get(draftKey) ?? emptyChatDraft);
       windowRef.current = next;
       setData({ connection: page.connection, messages: next.messages });
       setOlderAvailable(next.hasMore);
@@ -427,14 +488,7 @@ function ChatThread({
       // Keep unsent text until then so a temporary outage is recoverable.
       if (cause instanceof WebApiError && cause.status === 401) return closeStaleWorkspace();
       if (cause instanceof WebApiError && [403, 404].includes(cause.status)) {
-        windowRef.current = null;
-        setData(null);
-        setDirect(null);
-        activeSend.current?.abort();
-        activeSend.current = null;
-        setFailedSend(null);
-        setSending(false);
-        setText("");
+        return forgetConversation(messageOf(cause));
       }
       setLoadError(messageOf(cause));
     } finally {
@@ -443,7 +497,7 @@ function ChatThread({
         if (older) setLoadingEarlier(false);
       }
     }
-  }, [connectionId]);
+  }, [connectionId, draftKey, drafts, forgetConversation]);
 
   useEffect(() => {
     const reload = () => { if (document.visibilityState === "visible") void load(); };
@@ -505,27 +559,41 @@ function ChatThread({
     return reader.dispose;
   }, [lastMessageID, connectionId, refreshInbox, atBottom, chatCovered, needsReadUpdate, readRetry]);
   function sendText() {
-    const revision = draftRevision.current;
-    const previous = failedSend?.attempt;
-    if (previous?.message.type === "TEXT" && previous.message.revision === revision) {
-      return send(previous);
-    }
+    const { revision } = draft;
+    const previous = draft.retries.find(({ attempt }) =>
+      attempt.message.type === "TEXT" && attempt.message.revision === revision);
+    if (previous) return send(previous.attempt);
     return send({ key: crypto.randomUUID(), session: renderedChatSession(),
       message: { type: "TEXT", body: text.trim(), revision } });
   }
+  function rememberAttempt(attempt: ChatSendAttempt, reason = "尚未收到发送确认，请核对后重试。") {
+    setReviewKey(attempt.key);
+    updateDraft(current => ({ ...current,
+      retries: [...current.retries.filter(row => row.attempt.key !== attempt.key), { attempt, reason }],
+    }));
+  }
+  function removeAttempt(key: string, confirmedRevision?: number) {
+    setReviewKey(null);
+    updateDraft(current => ({ ...current,
+      text: confirmedRevision === current.revision ? "" : current.text,
+      retries: current.retries.filter(row => row.attempt.key !== key),
+    }));
+  }
   async function send(attempt: ChatSendAttempt) {
-    if (activeSend.current) return;
+    if (activeSend.current || !data) return;
     const controller = new AbortController();
     activeSend.current = controller;
     setSending(true);
     setError("");
-    setFailedSend(null);
     const currentSession = () => {
       if (attempt.session !== renderedChatSession()) throw new Error("登录状态已变更，请重新打开对话。");
     };
     let message = attempt.message;
     try {
       currentSession();
+      // Leaving aborts the request, but the server may already have committed
+      // it. Keep the key until a receipt arrives or the sender dismisses it.
+      rememberAttempt(attempt);
       if (message.type === "IMAGE" && !message.url) {
         const form = new FormData();
         form.set("file", message.file);
@@ -533,10 +601,14 @@ function ChatThread({
           method: "POST", headers: { "Idempotency-Key": message.uploadKey },
           body: form, signal: controller.signal,
         });
-        const payload = await response.json();
-        if (!response.ok || !payload.data?.url)
-          throw new Error(typeof payload.error === "string" ? payload.error : "图片上传失败。");
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload?.data?.url) {
+          // Upload errors use a top-level code, while session failures use the V1 envelope.
+          const reason = typeof payload?.error === "string" ? payload.error : payload?.error?.message;
+          throw new WebApiError(reason || "图片上传失败。", response.status, payload?.error?.code ?? payload?.code);
+        }
         message = { ...message, url: payload.data.url };
+        if (!controller.signal.aborted) rememberAttempt({ ...attempt, message });
       }
       if (controller.signal.aborted) return;
       currentSession();
@@ -545,13 +617,20 @@ function ChatThread({
       await webRequest(`/api/v1/connections/${connectionId}/messages`, "POST", body, controller.signal, attempt.key);
       if (controller.signal.aborted) return;
       currentSession();
-      if (message.type === "TEXT" && message.revision === draftRevision.current) setText("");
+      removeAttempt(attempt.key, message.type === "TEXT" ? message.revision : undefined);
       followLatest.current = true;
       refreshWebData();
     } catch (cause) {
       if (controller.signal.aborted) return;
-      if (attempt.session !== renderedChatSession()) setError("登录状态已变更，请重新打开对话。");
-      else setFailedSend({ attempt: { ...attempt, message }, reason: messageOf(cause) });
+      if (attempt.session !== renderedChatSession() ||
+          (cause instanceof WebApiError && [403, 404].includes(cause.status) && cause.code !== "PEER_REPLY_REQUIRED")) {
+        forgetConversation(messageOf(cause));
+        refreshInbox();
+      } else {
+        rememberAttempt({ ...attempt, message }, cause instanceof WebApiError && cause.code === "PEER_REPLY_REQUIRED"
+          ? "请等对方回复后再发送。" : messageOf(cause));
+        if (cause instanceof WebApiError && cause.status === 401) closeStaleWorkspace();
+      }
     } finally {
       if (activeSend.current === controller) {
         activeSend.current = null;
@@ -639,9 +718,23 @@ function ChatThread({
         </div>
       </header>
       {failedSend ? (
-        <ErrorNotice message={failedSend.reason}
-          retryLabel={failedSend.attempt.message.type === "IMAGE" ? "重试原图" : "重试原消息"}
-          retry={() => void send(failedSend.attempt)} />
+        <div className="sw-error" role="alert" style={{ flexWrap: "wrap" }}>
+          <span style={{ overflowWrap: "anywhere" }}>{failedSend.reason}
+            {retryPreview && <span title={retryPreview}>「{retryPreview.length > 30
+              ? retryPreview.slice(0, 20) + "…" + retryPreview.slice(-9) : retryPreview}」</span>}
+          </span>
+          <div className="sw-row" style={{ width: "100%", gap: 8 }}>
+            {draft.retries.length > 1 && <>
+              <button type="button" aria-label="上一条待重试消息" onClick={() => review(-1)}><ArrowLeft size={16} /></button>
+              <span>{retryIndex + 1}/{draft.retries.length}</span>
+              <button type="button" aria-label="下一条待重试消息" onClick={() => review(1)}><ArrowRight size={16} /></button>
+            </>}
+            <button type="button" onClick={() => void send(failedSend.attempt)}>
+              {failedSend.attempt.message.type === "IMAGE" ? "重试原图" : "重试原消息"}
+            </button>
+            <button type="button" onClick={() => removeAttempt(failedSend.attempt.key)}>不再重试</button>
+          </div>
+        </div>
       ) : !error && !loadError && needsReadUpdate ? (
         <ErrorNotice message={readUpdateNotice} />
       ) : <ErrorNotice message={error || loadError || readError} retry={() => {
@@ -772,7 +865,7 @@ function ChatThread({
             className="sw-icon-button"
             type="button"
             aria-label="发送图片"
-            disabled={sending}
+            disabled={sending || !data}
             onClick={() => file.current?.click()}
           >
             <ImagePlus size={19} />
@@ -802,7 +895,11 @@ function ChatThread({
           placeholder="从一句话开始…"
           value={text}
           maxLength={500}
-          onChange={(event) => { draftRevision.current++; setText(event.target.value); }}
+          disabled={!data}
+          onChange={(event) => {
+            const value = event.target.value;
+            updateDraft(current => ({ ...current, text: value, revision: current.revision + 1 }));
+          }}
           onKeyDown={(event) => {
             if (
               event.key === "Enter" &&
@@ -884,17 +981,26 @@ function ChatThread({
             </button>
             <button
               className="sw-button sw-danger"
+              disabled={blockingBusy}
               onClick={async () => {
+                if (blockingBusy) return;
+                setBlockingBusy(true);
                 try {
                   await webRequest(
                     `/api/v1/connections/${connectionId}/block`,
                     "POST",
                     {},
                   );
+                  drafts.current.delete(draftKey);
+                  if (user.webSessionId !== renderedChatSession()) return;
                   refreshInbox();
+                  if (!mounted.current) return;
+                  clearComposer();
                   router.replace("/web/messages");
                 } catch (cause) {
-                  setError(messageOf(cause));
+                  if (mounted.current && user.webSessionId === renderedChatSession()) setError(messageOf(cause));
+                } finally {
+                  if (mounted.current) setBlockingBusy(false);
                 }
               }}
             >
