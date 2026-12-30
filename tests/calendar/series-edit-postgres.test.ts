@@ -6,7 +6,8 @@ import test from "node:test";
 import { PrismaClient } from "@prisma/client";
 import { calendarOccurrenceId } from "../../lib/calendar/calendar-occurrence-id";
 import { loadCalendarEntryOccurrences } from "../../lib/calendar/load-calendar-entry-occurrences";
-import type { CalendarEventInput } from "../../lib/validators/calendar";
+import { calendarEditRevision } from "../../lib/calendar/calendar-edit-revision";
+import { calendarEventSchema, type CalendarEventInput } from "../../lib/validators/calendar";
 
 const resolver = Module as typeof Module & { _resolveFilename: (request: string, ...args: unknown[]) => string };
 const original = resolver._resolveFilename;
@@ -249,4 +250,103 @@ test("calendar edits respect original dates, independent fields, cancellations a
       ]);
     });
   }
+});
+
+test("UC07.9 moved exceptions outside the series still load and claim only their new reminder", {
+  skip: !isolated && "requires an isolated local test database",
+}, async t => {
+  const { updateCalendarEventForUser, deleteCalendarEventForUser } =
+    await import("../../lib/api/v1/calendar-event-service");
+  const { default: webpush } = await import("web-push");
+  const provider = t.mock.method(webpush, "sendNotification", async () => {});
+  const { runCalendarReminderCron } = await import("../../lib/push/calendar-reminder-cron");
+  const db = new PrismaClient();
+  const globalDb = globalThis as { prisma?: unknown };
+  const old = globalDb.prisma;
+  const ids = [randomUUID(), randomUUID()];
+  const [userId, peerID] = ids;
+  t.after(async () => {
+    globalDb.prisma = old;
+    await db.user.deleteMany({ where: { id: { in: ids } } });
+    await db.$disconnect();
+  });
+  await db.user.createMany({
+    data: ids.map(id => ({ id, username: "test_move_" + id.slice(0, 8), hashedPassword: "isolated" })),
+  });
+  // Restrict both the owner scan and expiry sweep to these fixtures. Neither
+  // account has subscriptions and the transport is stubbed as a second guard.
+  const owner = { userId: { in: ids } };
+  globalDb.prisma = db.$extends({ query: {
+    calendarEntry: { findMany({ args, query }) {
+      return query({ ...args, where: { AND: [args.where ?? {}, owner] } });
+    } },
+    calendarRecurrenceReminderReceipt: { deleteMany({ args, query }) {
+      return query({ ...args, where: { AND: [args.where ?? {}, owner] } });
+    } },
+  } });
+
+  const hour = 3600000;
+  const day = 24 * hour;
+  const first = new Date("2027-04-05T10:00:00+02:00");
+  const until = new Date("2027-05-01T00:00:00+02:00");
+  const series = (id: string) => db.calendarEntry.create({ data: {
+    userId: id, title: "Seminar", location: "A", isRecurrenceMaster: true, repeatRule: "WEEKLY",
+    repeatUntil: until, startAt: first, endAt: new Date(+first + hour), recurrenceGroupId: randomUUID(),
+  } });
+  const master = await series(userId);
+  const peer = await series(peerID);
+  const around = (when: Date, id = userId, lead = 360000, tail = 360001) =>
+    loadCalendarEntryOccurrences(db, {
+      userId: id, windowStart: new Date(+when - lead), windowEnd: new Date(+when + tail),
+    });
+  const change = async (original: Date, destination: Date, scope: "this" | "all") => {
+    const [event] = await around(original);
+    assert.ok(event);
+    const values = calendarEventSchema.parse({
+      title: scope === "all" ? "Renamed" : "Seminar", location: scope === "all" ? "A" : "B",
+      startAt: destination.toISOString(), endAt: new Date(+destination + hour).toISOString(),
+      repeat: "WEEKLY", repeatUntil: destination < until ? until.toISOString() : "",
+    });
+    const result = await db.$transaction(tx => updateCalendarEventForUser(tx, {
+      userId, eventId: event.id, values, scope, editRevision: calendarEditRevision(event.id, event),
+    }));
+    assert.ok(result);
+  };
+  const cases = [
+    { original: first, destination: new Date("2027-02-01T10:00:00+01:00") },
+    { original: new Date(+first + 21 * day), destination: new Date("2027-07-26T10:00:00+02:00") },
+  ];
+  for (const { original, destination } of cases) await change(original, destination, "this");
+  const second = new Date(+first + 7 * day);
+  await change(second, second, "all");
+
+  for (const { original, destination } of cases) {
+    const eventId = calendarOccurrenceId(master.id, original);
+    await t.test("the destination window contains exactly the renamed exception on " + destination.toISOString(), async () => {
+      assert.deepEqual(await around(original), []);
+      for (const events of [await around(destination), await around(destination, userId, 14 * day, 45 * day)]) {
+        assert.deepEqual(events.map(e => [e.id, e.title, e.location, e.startAt, e.originalStartAt]),
+          [[eventId, "Renamed", "B", destination, original]]);
+      }
+      assert.deepEqual(await around(destination, peerID), []);
+      assert.deepEqual((await around(original, peerID)).map(e => [e.seriesMasterId, e.title]), [[peer.id, "Seminar"]]);
+    });
+    await t.test("the reminder is claimed once at " + destination.toISOString(), async () => {
+      const now = new Date(+destination - 15 * 60000);
+      assert.equal((await runCalendarReminderCron(now)).claimed, 1);
+      assert.equal((await runCalendarReminderCron(now)).claimed, 0);
+      const receipts = await db.calendarRecurrenceReminderReceipt.findMany({ where: owner });
+      assert.deepEqual(receipts.map(r => [r.userId, r.recurrenceMasterId, r.originalStartAt]),
+        [[userId, master.id, original]]);
+    });
+    await t.test("cancelling only this date hides both ends of the move " + destination.toISOString(), async () => {
+      await db.$transaction(tx => deleteCalendarEventForUser(tx, { userId, eventId, scope: "this" }));
+      assert.deepEqual(await around(destination), []);
+      assert.deepEqual(await around(original), []);
+      assert.equal((await runCalendarReminderCron(new Date(+destination - 15 * 60000))).claimed, 0);
+      assert.equal((await around(second))[0]?.title, "Renamed");
+      assert.equal((await around(original, peerID))[0]?.title, "Seminar");
+    });
+  }
+  assert.equal(provider.mock.calls.length, 0);
 });

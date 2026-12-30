@@ -1,5 +1,4 @@
-import { formatInTimeZone } from "date-fns-tz";
-import { localMinute, pollBoundaryOptions, pollEndpoint as endpoint } from "./local-time";
+import { localMinute, pollDayStart, pollEndpoint as endpoint } from "./local-time";
 import { z } from "zod";
 
 export const weeklyPlanChange = z.object({
@@ -44,16 +43,15 @@ type Schedule = Pick<WeeklyPlan, "timeZone" | "startMinute" | "endMinute" | "dat
 export function weeklySchedule(source: Schedule) {
   if (source.planningMode !== "FIXED") return source;
   const { chosenStart, chosenEnd, timeZone } = source;
-  if (!chosenStart || !chosenEnd || !(chosenEnd > chosenStart)) return null;
-  const start = formatInTimeZone(chosenStart, timeZone, "yyyy-MM-dd'T'HH:mm:ss.SSS");
-  const end = formatInTimeZone(chosenEnd, timeZone, "yyyy-MM-dd'T'HH:mm:ss.SSS");
+  if (!chosenStart || !chosenEnd || !(chosenEnd > chosenStart) || +chosenStart % 60_000 || +chosenEnd % 60_000) return null;
+  const start = localMinute(chosenStart, timeZone);
+  const end = localMinute(chosenEnd, timeZone);
   const date = start.slice(0, 10);
   const minutes = (value: string) => Number(value.slice(11, 13)) * 60 + Number(value.slice(14, 16));
   const startMinute = minutes(start);
   const endMinute = end.slice(0, 10) === date ? minutes(end)
-    : end === moveDate(date, 1) + "T00:00:00.000" ? 1440 : -1;
-  if (!start.endsWith(":00.000") || !end.endsWith(":00.000") ||
-    endMinute <= startMinute || startMinute % 15 || endMinute % 15) return null;
+    : end === moveDate(date, 1) + "T00:00" ? 1440 : -1;
+  if (endMinute <= startMinute || startMinute % 15 || endMinute % 15) return null;
   return { ...source, dates: [date], startMinute, endMinute };
 }
 
@@ -69,23 +67,6 @@ export function minuteLabel(minute: number) {
   return [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, "0")).join(":");
 }
 
-function preparationStart(day: string, zone: string) {
-  // Unlike an activity boundary, a reminder can use the first of two midnights.
-  const [midnight] = pollBoundaryOptions(day, 0, zone);
-  if (midnight) return midnight;
-
-  // Midnight was skipped. Search UTC for the first instant on or after the
-  // target local date, including the case where the entire date was skipped.
-  const utc = Date.parse(day);
-  let before = utc - dayMs, after = utc + dayMs;
-  while (after - before > 1) {
-    const middle = Math.floor((before + after) / 2);
-    if (localMinute(middle, zone).slice(0, 10) < day) before = middle;
-    else after = middle;
-  }
-  return new Date(after);
-}
-
 /** One weekly timetable per distinct weekday. Skip any week with a missing
  * or repeated boundary. An unambiguous range may still span a clock change. */
 export function weeklyWindow(source: Schedule, firstAllowed: string | null, now: Date) {
@@ -96,10 +77,10 @@ export function weeklyWindow(source: Schedule, firstAllowed: string | null, now:
   const offsets = [...new Set(schedule.dates.map(date =>
     ((Date.parse(date) - Date.parse(first)) / dayMs) % 7
   ))].sort((a, b) => a - b);
-  const today = formatInTimeZone(now, timeZone, "yyyy-MM-dd");
+  const today = localMinute(now, timeZone).slice(0, 10);
   // A poll can cover a whole month. Keep its weekdays, but make the first
   // follow-up later than the date actually chosen for the original activity.
-  const chosen = schedule.chosenStart ? formatInTimeZone(schedule.chosenStart, timeZone, "yyyy-MM-dd") : first;
+  const chosen = schedule.chosenStart ? localMinute(schedule.chosenStart, timeZone).slice(0, 10) : first;
   const sourceWeek = Math.max(0, Math.floor((Date.parse(chosen) - Date.parse(first)) / (7 * dayMs)));
   // An existing series may have saved a survey weekday before the fixed time was selected.
   const earliest = moveDate(first, 7 * (sourceWeek + 1));
@@ -113,7 +94,7 @@ export function weeklyWindow(source: Schedule, firstAllowed: string | null, now:
     const startsAt = endpoint(occurrenceDate, startMinute, timeZone);
     if (!startsAt || startsAt <= now) continue;
     if (dates.some(date => !endpoint(date, startMinute, timeZone) || !endpoint(date, endMinute, timeZone))) continue;
-    const prepareAt = preparationStart(moveDate(occurrenceDate, -7), timeZone);
+    const prepareAt = pollDayStart(moveDate(occurrenceDate, -7), timeZone);
     // The series row already points to the valid week after a scheduler run.
     // Reconstruct a skipped local boundary so the reason survives a refresh.
     const previous = moveDate(occurrenceDate, -7);

@@ -26,6 +26,24 @@ export function pollBoundaryOptions(date: string, minute: number, zone: string) 
   return pollLocalInstants(local, zone);
 }
 
+// Internal calendar-day expansion and reminder scheduling use the first real
+// instant of a date. User-selected boundaries still require an exact match.
+export function pollDayStart(day: string, zone: string) {
+  const [midnight] = pollBoundaryOptions(day, 0, zone);
+  if (midnight) return midnight;
+
+  // Midnight was skipped. Search UTC for the first instant on or after the
+  // target local date, including the case where the entire date was skipped.
+  const utc = Date.parse(day);
+  let before = utc - 86_400_000, after = utc + 86_400_000;
+  while (after - before > 1) {
+    const middle = Math.floor((before + after) / 2);
+    if (localMinute(middle, zone).slice(0, 10) < day) before = middle;
+    else after = middle;
+  }
+  return new Date(after);
+}
+
 // Weekly collections have no per-date offset. Both a gap and a fold need manual scheduling.
 export function pollEndpoint(date: string, minute: number, zone: string): Date | null {
   const options = pollBoundaryOptions(date, minute, zone);

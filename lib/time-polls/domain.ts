@@ -1,7 +1,7 @@
 import { checkPublishedText } from "@/lib/validators/published-text";
-import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { fromZonedTime } from "date-fns-tz";
 import { z } from "zod";
-import { pollBoundaryOptions, type FixedPollInstants } from "./local-time";
+import { localMinute, minuteOffset, pollBoundaryOptions, pollDayStart, type FixedPollInstants } from "./local-time";
 export { collectionTimeError } from "./local-time";
 
 const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
@@ -113,16 +113,18 @@ export function buildPollSlots(input: Pick<z.infer<typeof createTimePollSchema>,
   for (const date of [...new Set(input.dates)].sort()) {
     const nextDay = new Date(date + "T12:00:00Z"); nextDay.setUTCDate(nextDay.getUTCDate() + 1);
     // Respect explicit fixed-time choices without narrowing a legacy, wider survey window.
-    const boundary = (local: string, chosen?: Date) =>
-      chosen && formatInTimeZone(chosen, input.timeZone, "yyyy-MM-dd'T'HH:mm:ss.SSS") === local + ".000"
-        ? chosen : fromZonedTime(local, input.timeZone);
-    const start = boundary(`${date}T${clock(input.startMinute)}:00`, fixed?.start);
-    const end = boundary(input.endMinute === 1440 ? `${nextDay.toISOString().slice(0, 10)}T00:00:00` : `${date}T${clock(input.endMinute)}:00`, fixed?.end);
+    const boundary = (day: string, minute: number, chosen?: Date) => {
+      const local = `${day}T${clock(minute)}`;
+      if (chosen && +chosen % 60_000 === 0 && localMinute(chosen, input.timeZone) === local) return chosen;
+      return minute === 0 ? pollDayStart(day, input.timeZone) : fromZonedTime(local + ":00", input.timeZone);
+    };
+    const start = boundary(date, input.startMinute, fixed?.start);
+    const end = boundary(input.endMinute === 1440 ? nextDay.toISOString().slice(0, 10) : date, input.endMinute % 1440, fixed?.end);
     const occurrences = new Map<string, number>();
     for (let instant = start.getTime(); instant < end.getTime(); instant += 900_000) {
-      const label = formatInTimeZone(instant, input.timeZone, "HH:mm");
+      const label = localMinute(instant, input.timeZone).slice(11);
       const ordinal = occurrences.get(label) ?? 0; occurrences.set(label, ordinal + 1);
-      slots.push({ id: slots.length, date, row: `${label}-${ordinal}`, label: ordinal ? `${label} ${formatInTimeZone(instant, input.timeZone, "XXX")}` : label, start: new Date(instant).toISOString(), end: new Date(instant + 900_000).toISOString() });
+      slots.push({ id: slots.length, date, row: `${label}-${ordinal}`, label: ordinal ? `${label} ${minuteOffset(new Date(instant), input.timeZone)}` : label, start: new Date(instant).toISOString(), end: new Date(instant + 900_000).toISOString() });
     }
   }
   return slots;
@@ -133,8 +135,8 @@ export function buildPollSlots(input: Pick<z.infer<typeof createTimePollSchema>,
 // be quarter-aligned and continuous across the plan's actual candidate dates.
 export function isPollInvitationWindow(dates: string[], timeZone: string, start: Date, end: Date): boolean {
   if (!(end > start) || start.getTime() % 900_000 !== 0 || end.getTime() % 900_000 !== 0) return false;
-  const first = formatInTimeZone(start, timeZone, "yyyy-MM-dd");
-  const last = formatInTimeZone(new Date(end.getTime() - 1), timeZone, "yyyy-MM-dd");
+  const first = localMinute(start, timeZone).slice(0, 10);
+  const last = localMinute(end.getTime() - 1, timeZone).slice(0, 10);
   const range = buildPollSlots({ dates: dates.filter(date => date >= first && date <= last), timeZone, startMinute: 0, endMinute: 1440 })
     .filter(slot => slot.start >= start.toISOString() && slot.end <= end.toISOString());
   return range.length > 0 && range[0].start === start.toISOString() && range.at(-1)!.end === end.toISOString()

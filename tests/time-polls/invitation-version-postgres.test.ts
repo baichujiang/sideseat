@@ -17,6 +17,46 @@ const url = process.env.DATABASE_URL;
 const local = !!url && ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
 const origin = "http://localhost";
 
+test("the last 45 minutes before Cairo skips midnight can be invited, confirmed and published", { skip: !local }, async t => {
+  const { createTimePoll, saveTimePollResponse, sendPollInvitations, respondPollInvitation, publishPollPlan } =
+    await import("../../lib/api/v1/time-poll-service");
+  const db = new PrismaClient();
+  const users: string[] = [];
+  t.after(async () => {
+    await db.user.deleteMany({ where: { id: { in: users } } });
+    await db.$disconnect();
+  });
+  for (const role of ["host", "friend"]) {
+    const user = await db.user.create({ data: {
+      username: "test_gap_" + role + "_" + randomUUID().slice(0, 7), hashedPassword: "unused", onboardingComplete: true,
+    } });
+    users.push(user.id);
+  }
+  const [host, friend] = users;
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-04-20T12:00Z") });
+  const input = {
+    title: "Late dinner", timeZone: "Africa/Cairo", dates: ["2027-04-29"],
+    startMinute: 1380, endMinute: 1425, expectedCount: 2, durationMinutes: 45,
+  };
+  // The missing midnight is still invalid as a manually selected endpoint.
+  await assert.rejects(createTimePoll(host, { ...input, endMinute: 1440 }, origin), { status: 422 });
+  const { token, supportReference: timePollId } = await createTimePoll(host, input, origin);
+  const answered = await saveTimePollResponse(token, friend, { displayName: "Jo", slotIds: [0, 1, 2] }, origin);
+  const peer = answered.participants.find(p => p.isMe);
+  assert.ok(peer);
+  const start = "2027-04-29T21:00:00.000Z", end = "2027-04-29T21:45:00.000Z";
+  const sent = await sendPollInvitations(token, host, { version: 0, start, end, attendeeIds: [peer.id], linkJoinOpen: false }, origin);
+  const version = sent.invitationVersion;
+  await respondPollInvitation(token, friend, { version, status: "ACCEPTED" }, origin);
+  await publishPollPlan(token, host, version, origin);
+  const entries = await db.calendarEntry.findMany({ where: { timePollId } });
+  assert.deepEqual(entries.map(row => row.userId).sort(), [...users].sort());
+  for (const row of entries) {
+    assert.equal(row.startAt.toISOString(), start);
+    assert.equal(row.endAt.toISOString(), end);
+  }
+});
+
 test("saving or clearing one choice group leaves the other group intact", { skip: !local }, async t => {
   const { createTimePoll, savePollPreferences, renameTimePollParticipant } = await import("../../lib/api/v1/time-poll-service");
   const db = new PrismaClient();

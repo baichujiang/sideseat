@@ -102,8 +102,17 @@ export async function loadCalendarEntryOccurrences(
         userId,
         projectionStatus: "ACTIVE",
         isRecurrenceMaster: true,
-        startAt: { lt: windowEnd },
-        OR: [{ repeatUntil: null }, { repeatUntil: { gte: windowStart } }],
+        // A single occurrence can be moved before the first or beyond the
+        // last series date. Its original identity still belongs to this master.
+        OR: [
+          { startAt: { lt: windowEnd }, OR: [{ repeatUntil: null }, { repeatUntil: { gte: windowStart } }] },
+          { recurrenceOverrides: { some: {
+            userId,
+            projectionStatus: "ACTIVE",
+            startAt: { lt: windowEnd },
+            endAt: { gt: windowStart },
+          } } },
+        ],
       },
       include: calendarEntryInclude,
       orderBy: { startAt: "asc" },
@@ -201,7 +210,7 @@ export async function loadCalendarEntryOccurrences(
 
       // An occurrence can be moved into this window from a date outside it.
       for (const [originalMilliseconds, override] of overrideMap) {
-        if (generatedStarts.has(originalMilliseconds)) continue;
+        if (generatedStarts.has(originalMilliseconds) || cancellationSet.has(originalMilliseconds)) continue;
         if (intersects(override.startAt, override.endAt, windowStart, windowEnd)) {
           output.push(occurrenceFromOverride(master, override));
         }

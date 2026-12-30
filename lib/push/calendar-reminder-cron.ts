@@ -42,6 +42,14 @@ export async function runCalendarReminderCron(now = new Date()): Promise<{ claim
           endAt: { gt: now },
         },
         {
+          // A moved exception may be due outside the master series' date range.
+          // The occurrence loader checks its master and cancellation state.
+          isRecurrenceMaster: false,
+          recurrenceMasterId: { not: null },
+          startAt: { gte: startAtMin, lte: startAtMax },
+          endAt: { gt: now },
+        },
+        {
           isRecurrenceMaster: true,
           startAt: { lte: startAtMax },
           OR: [{ repeatUntil: null }, { repeatUntil: { gte: startAtMin } }],
