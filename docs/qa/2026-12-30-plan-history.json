@@ -1,0 +1,362 @@
+{
+  "date": "2026-12-30",
+  "production": false,
+  "physicalDeviceRuns": 0,
+  "deviceCheck": {
+    "start": "2026-12-30T02:57:01Z",
+    "finish": "2026-12-30T02:57:03Z",
+    "model": "iPhone 14 Plus",
+    "coreDevice": "unavailable",
+    "xctrace": "offline",
+    "usbMatch": false
+  },
+  "caseIDs": [
+    "UC07.12",
+    "UC11.5",
+    "UC11.6",
+    "UC12.1",
+    "UC12.2",
+    "UC12.4",
+    "UC12.5",
+    "UC13.3"
+  ],
+  "scope": "Targeted regressions only. No live billing, push, production writes or device execution.",
+  "regressionsBeforeFix": [
+    {
+      "scenario": "Interrupted plan feedback receipts, superseded private choices and ended access",
+      "failures": 4
+    },
+    {
+      "scenario": "Interrupted SEND, REPLY, IGNORE, BOOKMARK and UNBOOKMARK receipts",
+      "failures": 5
+    },
+    {
+      "scenario": "Repeat request after eligibility changed",
+      "failures": 2
+    },
+    {
+      "scenario": "Replay of a withdrawal first committed after contact ended",
+      "failures": 1
+    }
+  ],
+  "backend": {
+    "files": [
+      "tests/v2/plan-feedback-atomic-postgres.test.ts",
+      "tests/v2/direct-plan-atomic-postgres.test.ts",
+      "tests/v2/legacy-plan-commitment-compat-postgres.test.ts",
+      "tests/v2/legacy-plan-policy-boundary-contract.test.ts",
+      "tests/v2/mutual-opportunity-plan-closure-postgres.test.ts",
+      "tests/v2/mutual-opportunity-plan-closure.test.ts",
+      "tests/v2/bl-adr001-plan-safety-contract.test.ts",
+      "tests/v2/bl-adr001-plan-safety-postgres.test.ts",
+      "tests/v2/mutual-opportunity-v1.test.ts",
+      "tests/v2/mutual-opportunity-auto-match-postgres.test.ts",
+      "tests/v2/discovery-matching-postgres.test.ts",
+      "tests/v2/opportunity-interaction-atomic-postgres.test.ts",
+      "tests/v2/opportunity-message-requests-postgres.test.ts",
+      "tests/v2/mutual-opportunity-auto-match.test.ts",
+      "tests/v2/explore-interest-postgres.test.ts",
+      "tests/v2/discovery-fit.test.ts",
+      "tests/v2/weekly-intent-foundation.test.ts",
+      "tests/v2/meet-again-repeat-postgres.test.ts"
+    ],
+    "tests": 133,
+    "pass": 133,
+    "fail": 0,
+    "skipped": 0
+  },
+  "staticChecks": {
+    "targetedTypeScript": true,
+    "targetedESLint": true,
+    "openAPIV1Operations": 209,
+    "isolatedNextBuild": true
+  },
+  "nativeSourceChecks": {
+    "files": [
+      "tests/v2/bl-structured-message-delete-contract.test.ts",
+      "tests/v2/weekly-intent-foundation.test.ts",
+      "tests/v2/mutual-opportunity-v1.test.ts"
+    ],
+    "tests": 28,
+    "pass": 28,
+    "fail": 0,
+    "skipped": 0
+  },
+  "simulatorUnitSuites": {
+    "history26E": [
+      "SideSeatTests/ConversationPlansTests",
+      "SideSeatTests/PlanGuidanceTests",
+      "SideSeatTests/MeetAgainPrivateStateTests",
+      "SideSeatTests/DirectChatStoreTests",
+      "SideSeatTests/PlanPresentationTests",
+      "SideSeatTests/DirectChatPlanFocusTests",
+      "SideSeatTests/PlanRelativeTimeTests",
+      "SideSeatTests/PlanCancellationNoticeStoreTests"
+    ],
+    "history26F": [
+      "SideSeatTests/MVPPlanPresentationTests",
+      "SideSeatTests/ActionToPlanInheritanceTests",
+      "SideSeatTests/InboxNotificationsTests",
+      "SideSeatTests/ChatMessageGroupingTests",
+      "SideSeatTests/ChatScrollPolicyTests",
+      "SideSeatTests/ChatInitialViewportPolicyTests",
+      "SideSeatTests/TogetherMatchingSessionTests",
+      "SideSeatTests/TogetherPresentationTests",
+      "SideSeatTests/DiscoverPlanShareTests"
+    ]
+  },
+  "simulatorRuns": [
+    {
+      "totalTestCount": 45,
+      "passedTests": 45,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T02:35:33+00:00",
+      "finishTime": "2026-12-30T02:39:36+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testActivityPickerAtLargestDynamicType",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testIntentionExplainsTextLimitsAndPreservesInputWhileScrolling",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testTogetherCreatesPublicIntentionFromSectionHeading",
+          "result": "passed"
+        }
+      ],
+      "run": "history26A",
+      "unitTestsPassed": 42
+    },
+    {
+      "totalTestCount": 8,
+      "passedTests": 6,
+      "failedTests": 2,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T02:41:58+00:00",
+      "finishTime": "2026-12-30T02:49:08+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testCapturePlanInviteCard",
+          "result": "failed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testOutcomeDoesNotPromptMeetAgainLightAndDark",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testPlanFlowComposerAndOutcomeLightAndDark",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testPlansOverviewShowsNextMeetupWithoutIncomingInvitations",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testRepeatPlanEntryAndDraftLocalizedAppearance",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testTaskPagerAccessibleSelectorsAndReducedMotion",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testTaskPagerPlansNavigationInEmptyLoadingAndErrorStates",
+          "result": "failed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testTaskPagerPlansPinnedAndIndependentPositions",
+          "result": "passed"
+        }
+      ],
+      "run": "history26B"
+    },
+    {
+      "totalTestCount": 77,
+      "passedTests": 76,
+      "failedTests": 1,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T02:50:01+00:00",
+      "finishTime": "2026-12-30T02:52:04+00:00",
+      "uiTests": [
+        {
+          "test": "PlanCancellationUITests/testCancellationPopupAcknowledgedAcrossRelaunch",
+          "result": "failed"
+        },
+        {
+          "test": "PlanCancellationUITests/testLateCancellationAndFindNewCompany",
+          "result": "passed"
+        },
+        {
+          "test": "PlanCancellationUITests/testNoticeOpensCanceledPlanInChat",
+          "result": "passed"
+        },
+        {
+          "test": "PlanCancellationUITests/testNoticeStillOpensPlanWithoutWeeklyIntentEntry",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testCapturePlanInviteCard",
+          "result": "passed"
+        }
+      ],
+      "run": "history26C",
+      "unitTestsPassed": 72
+    },
+    {
+      "totalTestCount": 4,
+      "passedTests": 4,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T02:53:46+00:00",
+      "finishTime": "2026-12-30T02:55:03+00:00",
+      "uiTests": [
+        {
+          "test": "PlanCancellationUITests/testCancellationPopupAcknowledgedAcrossRelaunch",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testTaskPagerPlansNavigationInEmptyLoadingAndErrorStates",
+          "result": "passed"
+        }
+      ],
+      "run": "history26D",
+      "unitTestsPassed": 2
+    },
+    {
+      "totalTestCount": 86,
+      "passedTests": 86,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T02:57:56+00:00",
+      "finishTime": "2026-12-30T03:00:45+00:00",
+      "uiTests": [
+        {
+          "test": "PlanCancellationUITests/testCancellationPopupAcknowledgedAcrossRelaunch",
+          "result": "passed"
+        },
+        {
+          "test": "PlanCancellationUITests/testLateCancellationAndFindNewCompany",
+          "result": "passed"
+        },
+        {
+          "test": "PlanCancellationUITests/testNoticeOpensCanceledPlanInChat",
+          "result": "passed"
+        },
+        {
+          "test": "PlanCancellationUITests/testNoticeStillOpensPlanWithoutWeeklyIntentEntry",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testCapturePlanInviteCard",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testTaskPagerPlansPinnedAndIndependentPositions",
+          "result": "passed"
+        }
+      ],
+      "run": "history26E",
+      "unitTestsPassed": 80
+    },
+    {
+      "totalTestCount": 49,
+      "passedTests": 49,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T03:00:53+00:00",
+      "finishTime": "2026-12-30T03:06:22+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testOutcomeDoesNotPromptMeetAgainLightAndDark",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testPlanFlowComposerAndOutcomeLightAndDark",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testPlansOverviewShowsNextMeetupWithoutIncomingInvitations",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testRepeatPlanEntryAndDraftLocalizedAppearance",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testTaskPagerAccessibleSelectorsAndReducedMotion",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testTaskPagerPlansNavigationInEmptyLoadingAndErrorStates",
+          "result": "passed"
+        }
+      ],
+      "run": "history26F",
+      "unitTestsPassed": 43
+    },
+    {
+      "totalTestCount": 2,
+      "passedTests": 2,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T03:07:52+00:00",
+      "finishTime": "2026-12-30T03:11:00+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testPlanFlowComposerAndOutcomeLightAndDark",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testRepeatPlanEntryAndDraftLocalizedAppearance",
+          "result": "passed"
+        }
+      ],
+      "run": "history26G"
+    }
+  ],
+  "simulatorUILatest": {
+    "uniqueTests": 15,
+    "passed": 15,
+    "unresolved": []
+  },
+  "testedSource": "c7fbe27fda6278b38b4ce18fa374d54094d3fd35",
+  "screenshots": [
+    {
+      "path": "docs/qa/evidence/2026-12-30-plan-history/canceled-plan-chat.png",
+      "sha256": "c63609ed871d9e04d2fe79e603de5a1069675cb6f5a6c47e5d0a647e6a583d72"
+    },
+    {
+      "path": "docs/qa/evidence/2026-12-30-plan-history/late-cancellation-confirmation.png",
+      "sha256": "7cfa5ea24b1995225fe2caad384453ab66af468491ccec19423d2ff9d9e65314"
+    },
+    {
+      "path": "docs/qa/evidence/2026-12-30-plan-history/new-intention-from-canceled-plan.png",
+      "sha256": "3dc945fd75b18a786a8129b386e099c6ecb91ae3dc05b0f0277619d667e0720f"
+    },
+    {
+      "path": "docs/qa/evidence/2026-12-30-plan-history/plans-date-groups-light.png",
+      "sha256": "616dba2e33d8c31e13aeea2781f3e95ba4a0383a21912fbc158f65275a2449bd"
+    },
+    {
+      "path": "docs/qa/evidence/2026-12-30-plan-history/repeat-plan-entry-de-dark.png",
+      "sha256": "7a451396a2e8e4e1f870b3285b1afca21eb018204c497fb37da8563c1f9fcd26"
+    }
+  ]
+}
