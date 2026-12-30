@@ -151,6 +151,30 @@ for (const [scenario, title] of Object.entries(cases)) {
         assert.equal(error.data, undefined);
       }
       assert.deepEqual(await snapshot(), disconnected);
+      // Leaving a conversation does not remove a person's ability to withdraw
+      // consent or correct an outcome. A lost acknowledgement must be retryable.
+      const retries = [];
+      for (const [kind, field, value] of [
+        ["permission", "meetAgain", "WITHDRAWN"], ["outcome", "outcome", "DID_NOT_OCCUR"],
+      ] as const) {
+        const key = randomUUID();
+        const resend = () => submit(kind, value, key);
+        const first = await resend();
+        assert.equal(first.status, 200);
+        const saved = (await first.json()).data;
+        assert.deepEqual(saved, { [field]: { planId, value, updatedAt: saved[field].updatedAt } });
+        const beforeRetry = await snapshot();
+        const retry = await resend();
+        assert.equal(retry.status, 200);
+        assert.equal(retry.headers.get("Idempotency-Replayed"), "true");
+        assert.deepEqual((await retry.json()).data, saved);
+        assert.deepEqual(await snapshot(), beforeRetry);
+        retries.push(resend);
+      }
+      assert.equal((await submit("outcome", "OCCURRED", outcomeKey)).status, 404);
+      assert.equal((await submit("permission", "YES", permissionKey)).status, 404);
+      await db.block.create({ data: { blockerId: receiver, blockedId: proposer } });
+      for (const resend of retries) assert.equal((await resend()).status, 404);
     } else {
       assert.equal((await submit("outcome", "OCCURRED")).status, 200);
       assert.equal((await submit("permission", "YES")).status, 200);

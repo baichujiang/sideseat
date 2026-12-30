@@ -18,6 +18,8 @@ export async function runTransactionalV1Mutation<T extends Prisma.InputJsonValue
   finalizeExpired?: () => Promise<void>;
   execute: (tx: Prisma.TransactionClient) => Promise<T>;
   afterCommit?: (body: T) => Promise<void>;
+  /** Omit receipt-only context from the initial response. */
+  projectCompleted?: (body: T) => Prisma.InputJsonValue;
   onReplay?: (body: Prisma.JsonValue) => Promise<Prisma.JsonValue>;
 }) {
   const { request } = options;
@@ -43,7 +45,9 @@ export async function runTransactionalV1Mutation<T extends Prisma.InputJsonValue
   switch (result.kind) {
     case "completed":
       await options.afterCommit?.(result.body);
-      return v1Success(result.body, { request, status: result.status });
+      return v1Success(options.projectCompleted ? options.projectCompleted(result.body) : result.body, {
+        request, status: result.status,
+      });
     case "replay":
       return v1Success(options.onReplay ? await options.onReplay(result.body) : result.body, {
         request, status: result.status, headers: { "Idempotency-Replayed": "true" },

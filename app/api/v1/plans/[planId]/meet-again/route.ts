@@ -4,7 +4,7 @@ import { requireV1User } from "@/lib/api/v1/auth";
 import { requireV1Cuid } from "@/lib/api/v1/ids";
 import { runTransactionalV1Mutation } from "@/lib/api/v1/transactional-mutation";
 import { parseV1Json, v1Error } from "@/lib/api/v1/http";
-import { PlansServiceError, currentPlanFeedback, mapPlansError, recordPlanMeetAgain } from "@/lib/api/v1/plans-service";
+import { PlansServiceError, currentPlanFeedback, mapPlansError, planFeedbackContext, recordPlanMeetAgain } from "@/lib/api/v1/plans-service";
 
 export const dynamic = "force-dynamic";
 const schema = z.object({ value: z.enum(["YES", "NO", "WITHDRAWN"]) }).strict();
@@ -28,8 +28,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ pla
         meetAgain: await recordPlanMeetAgain({
           userId: auth.user.id, planId, value: parsed.data.value,
         }, { tx }),
+        ...await planFeedbackContext(tx, planId),
       }),
-      onReplay: async () => ({ meetAgain: await currentPlanFeedback(auth.user.id, planId, "meetAgain") }),
+      projectCompleted: ({ meetAgain }) => ({ meetAgain }),
+      onReplay: async body => ({ meetAgain: await currentPlanFeedback(auth.user.id, planId, "meetAgain", body) }),
     });
   } catch (cause) {
     if (cause instanceof PlansServiceError) return v1Error(request, mapPlansError(cause));

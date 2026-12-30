@@ -9,6 +9,7 @@ import {
   PlansServiceError,
   currentPlanFeedback,
   mapPlansError,
+  planFeedbackContext,
   recordPlanOutcome,
 } from "@/lib/api/v1/plans-service";
 
@@ -38,8 +39,10 @@ export async function POST(
         outcome: await recordPlanOutcome({
           userId: auth.user.id, planId, value: parsed.data.value,
         }, { tx }),
+        ...await planFeedbackContext(tx, planId),
       }),
-      onReplay: async () => ({ outcome: await currentPlanFeedback(auth.user.id, planId, "outcome") }),
+      projectCompleted: ({ outcome }) => ({ outcome }),
+      onReplay: async body => ({ outcome: await currentPlanFeedback(auth.user.id, planId, "outcome", body) }),
     });
   } catch (cause) {
     if (cause instanceof PlansServiceError) {

@@ -142,14 +142,14 @@ export async function listPlansForUser(userId: string) {
   return rows.map((row) => planRequestV1(row, userId));
 }
 
-function activePlanAccess(userId: string): Prisma.PlanRequestWhereInput {
+function participantPlanAccess(userId: string, endedAt?: Date): Prisma.PlanRequestWhereInput {
   const peer = {
     blocksInitiated: { none: { blockedId: userId } },
     blocksReceived: { none: { blockerId: userId } },
   };
   return {
     connection: {
-      status: ConnectionStatus.ACTIVE,
+      ...(endedAt ? { status: ConnectionStatus.ENDED, endedAt } : { status: ConnectionStatus.ACTIVE }),
       userA: { moderationBlocks: { none: { isActive: true } } },
       userB: { moderationBlocks: { none: { isActive: true } } },
       OR: [{ userAId: userId, userB: peer }, { userBId: userId, userA: peer }],
@@ -163,7 +163,7 @@ export async function getPlanRequest(options: {
   planId: string;
 }) {
   const plan = await prisma.planRequest.findFirst({
-    where: { id: options.planId, ...activePlanAccess(options.userId) },
+    where: { id: options.planId, ...participantPlanAccess(options.userId) },
     include: planRequestV1Include,
   });
   if (!plan) {
@@ -988,14 +988,30 @@ export async function counterProposePlanRequest(options: {
   return planRequestV1(counter, options.userId);
 }
 
+// The write still holds the connection lock. Record a terminal correction's
+// exact end event, never infer it by comparing wall clocks or client input.
+export async function planFeedbackContext(tx: Prisma.TransactionClient, planId: string) {
+  const { connection } = await tx.planRequest.findUniqueOrThrow({
+    where: { id: planId }, select: { connection: { select: { status: true, endedAt: true } } },
+  });
+  return connection.status === "ENDED" && connection.endedAt
+    ? { correctedAfterEnd: connection.endedAt.toISOString() } : {};
+}
+
 // A receipt acknowledges a command. It does not preserve prior consent or
 // access to a former contact. Read only the caller's current answer, in the
 // same query as its visibility and current-revision checks.
-export async function currentPlanFeedback(userId: string, planId: string, kind: "outcome" | "meetAgain") {
+export async function currentPlanFeedback(
+  userId: string, planId: string, kind: "outcome" | "meetAgain", receipt: Prisma.JsonValue,
+) {
+  const end = receipt && typeof receipt === "object" && !Array.isArray(receipt)
+    ? receipt.correctedAfterEnd : undefined;
+  const endedAt = typeof end === "string" ? new Date(end) : undefined;
+  if (endedAt && !Number.isFinite(endedAt.getTime())) throw new PlansServiceError("NOT_FOUND", "Plan response not found.");
   const where = {
     planId, userId,
     plan: {
-      ...activePlanAccess(userId),
+      ...participantPlanAccess(userId, endedAt),
       status: "ACCEPTED", endTime: { lte: new Date() }, cancellationNotice: null,
       OR: [
         { commitmentId: null },
