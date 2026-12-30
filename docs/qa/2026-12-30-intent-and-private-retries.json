@@ -1,0 +1,279 @@
+{
+  "date": "2026-12-30",
+  "production": false,
+  "physicalDeviceRuns": 0,
+  "physicalDevice": "iPhone 14 Plus, offline at 2026-12-30T01:40:29Z and 2026-12-30T01:54:02Z",
+  "runtime": "iOS 17.0 simulator",
+  "caseIDs": [
+    "UC11.3",
+    "UC11.5",
+    "UC12.5",
+    "UC14.10"
+  ],
+  "testSuites": [
+    {
+      "files": "tests/v2/weekly-intent-atomic-postgres.test.ts tests/v2/weekly-intent-edit-history-postgres.test.ts tests/v2/weekly-intent-expiry-timezone-postgres.test.ts tests/v2/weekly-intent-foundation.test.ts tests/v2/flexible-intent-timing.test.ts tests/v2/one-to-one-multi-intent-backend.test.ts tests/v2/together-open-access.test.ts tests/v2/mutual-opportunity-auto-match-postgres.test.ts tests/feedback/*.test.ts",
+      "tests": 60,
+      "pass": 60,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "files": "tests/v2/legacy-plan-commitment-compat-postgres.test.ts tests/v2/legacy-plan-policy-boundary-contract.test.ts tests/v2/mutual-opportunity-plan-closure-postgres.test.ts tests/v2/mutual-opportunity-plan-closure.test.ts",
+      "tests": 21,
+      "pass": 21,
+      "fail": 0,
+      "skipped": 0
+    },
+    {
+      "files": "tests/openapi/*.test.ts tests/web/*.test.ts",
+      "tests": 31,
+      "pass": 31,
+      "fail": 0,
+      "skipped": 0
+    }
+  ],
+  "iosSimulator": [
+    {
+      "totalTestCount": 649,
+      "passedTests": 649,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "startTime": "2026-12-30T01:46:38+00:00",
+      "finishTime": "2026-12-30T01:46:57+00:00",
+      "target": "SideSeatTests"
+    },
+    {
+      "totalTestCount": 5,
+      "passedTests": 4,
+      "failedTests": 1,
+      "skippedTests": 0,
+      "startTime": "2026-12-30T01:47:12+00:00",
+      "finishTime": "2026-12-30T01:51:30+00:00",
+      "uiTests": [
+        {
+          "test": "AuthenticationUITests/testPrivateFeedbackCreatesAndFollowsUpWithoutVotes",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testExpiredIntentionRepublishesWithNewTime",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testIntentionPauseResume",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testSportsIntentionSinglePageLifecycle",
+          "result": "failed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testTogetherDraftRestoreAndClear",
+          "result": "passed"
+        }
+      ]
+    },
+    {
+      "totalTestCount": 1,
+      "passedTests": 1,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "startTime": "2026-12-30T01:52:15+00:00",
+      "finishTime": "2026-12-30T01:53:44+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testSportsIntentionSinglePageLifecycle",
+          "result": "passed"
+        }
+      ]
+    }
+  ],
+  "referenceFaults": {
+    "feedbackWhenSavingReceiptFails": 1,
+    "intentionsWhenSavingReceiptFails": 5,
+    "initialSportsUIFailure": "The test tried a retired intentions tab. Retested through the current owner cards and action menu."
+  },
+  "parallelLocalRequests": {
+    "feedback": {
+      "postReplays": 5,
+      "replyReplays": 5,
+      "posts": 1,
+      "comments": 1
+    },
+    "cancellation": {
+      "invalid": 422,
+      "legacy": 200,
+      "notices": 1
+    }
+  },
+  "browsers": {
+    "chromium": {
+      "passed": 19,
+      "tests": [
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "lost invitation receipt never creates two identical chat plans"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "lost accept receipt preserves one choice and both calendars"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "lost decline receipt preserves one choice and both calendars"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "lost cancel receipt preserves one choice and both calendars"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "the pending withdrawal cannot cancel a meeting accepted on the other device"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "a counter on the other device retires the old open proposal and only the new time is booked"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "editing a failed invitation and starting another one use new keys"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "switching from an undelivered acceptance to decline is a new choice"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "an account change discards the original invitation and never retries on the new login"
+        },
+        {
+          "file": "e2e/private-support.spec.ts",
+          "name": "support conversations stay private across clients, historical comments and block changes"
+        },
+        {
+          "file": "e2e/private-support.spec.ts",
+          "name": "the newest visible comments stay in both support windows when a long conversation reopens"
+        },
+        {
+          "file": "e2e/private-support.spec.ts",
+          "name": "A stale feedback draft cannot cross accounts and a lost acknowledgement cannot duplicate it"
+        },
+        {
+          "file": "e2e/private-support.spec.ts",
+          "name": "a failed workspace check shields drafts and a confirmed same-account retry restores them"
+        },
+        {
+          "file": "e2e/private-support.spec.ts",
+          "name": "a second sign-in immediately shields a private draft and sign-out works without BroadcastChannel"
+        },
+        {
+          "file": "e2e/together-edit-preservation.spec.ts",
+          "name": "lost intention receipts survive an undelivered edit without duplicating a publication or version"
+        },
+        {
+          "file": "e2e/together-edit-preservation.spec.ts",
+          "name": "editing a paused intention preserves its other times, sport, time zone and matching setting"
+        },
+        {
+          "file": "e2e/together-edit-preservation.spec.ts",
+          "name": "classmates see the selected sport and only the published date and broad period"
+        },
+        {
+          "file": "e2e/together-edit-preservation.spec.ts",
+          "name": "owner timing on a Berlin device › midnight and the repeated hour stay distinct as earlier windows pass"
+        },
+        {
+          "file": "e2e/together-edit-preservation.spec.ts",
+          "name": "editing future availability leaves past and in-progress windows and a flexible start date intact"
+        }
+      ]
+    },
+    "webkit": {
+      "passed": 19,
+      "tests": [
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "lost invitation receipt never creates two identical chat plans"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "lost accept receipt preserves one choice and both calendars"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "lost decline receipt preserves one choice and both calendars"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "lost cancel receipt preserves one choice and both calendars"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "the pending withdrawal cannot cancel a meeting accepted on the other device"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "a counter on the other device retires the old open proposal and only the new time is booked"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "editing a failed invitation and starting another one use new keys"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "switching from an undelivered acceptance to decline is a new choice"
+        },
+        {
+          "file": "e2e/negotiation-retry.spec.ts",
+          "name": "an account change discards the original invitation and never retries on the new login"
+        },
+        {
+          "file": "e2e/private-support.spec.ts",
+          "name": "support conversations stay private across clients, historical comments and block changes"
+        },
+        {
+          "file": "e2e/private-support.spec.ts",
+          "name": "the newest visible comments stay in both support windows when a long conversation reopens"
+        },
+        {
+          "file": "e2e/private-support.spec.ts",
+          "name": "A stale feedback draft cannot cross accounts and a lost acknowledgement cannot duplicate it"
+        },
+        {
+          "file": "e2e/private-support.spec.ts",
+          "name": "a failed workspace check shields drafts and a confirmed same-account retry restores them"
+        },
+        {
+          "file": "e2e/private-support.spec.ts",
+          "name": "a second sign-in immediately shields a private draft and sign-out works without BroadcastChannel"
+        },
+        {
+          "file": "e2e/together-edit-preservation.spec.ts",
+          "name": "lost intention receipts survive an undelivered edit without duplicating a publication or version"
+        },
+        {
+          "file": "e2e/together-edit-preservation.spec.ts",
+          "name": "editing a paused intention preserves its other times, sport, time zone and matching setting"
+        },
+        {
+          "file": "e2e/together-edit-preservation.spec.ts",
+          "name": "classmates see the selected sport and only the published date and broad period"
+        },
+        {
+          "file": "e2e/together-edit-preservation.spec.ts",
+          "name": "owner timing on a Berlin device › midnight and the repeated hour stay distinct as earlier windows pass"
+        },
+        {
+          "file": "e2e/together-edit-preservation.spec.ts",
+          "name": "editing future availability leaves past and in-progress windows and a flexible start date intact"
+        }
+      ]
+    }
+  },
+  "verifiedSourceCommits": [
+    "adaa47b4db0ced541233958aba1e1ea29c4ff255",
+    "4dfc11ae704870554fa6ac35555577cbb53d6f36",
+    "e6090b55c135675fa5fa95533509d0facc5be317",
+    "b516c8626656043f6ad850b4b3764c9c6b7f45c0"
+  ]
+}
