@@ -8,6 +8,7 @@ export class WebApiError extends Error {
     public status: number,
     public code?: string,
     public field?: string,
+    public retryable?: boolean,
   ) {
     super(message);
   }
@@ -19,6 +20,7 @@ export async function webEnvelope<T>(
   body?: unknown,
   signal?: AbortSignal,
   idempotencyKey?: string,
+  options?: { replayOnly?: boolean },
 ): Promise<{
   data: T;
   meta?: {
@@ -36,6 +38,7 @@ export async function webEnvelope<T>(
   });
   bindRenderedWebSession(headers, path, method);
   if (method !== "GET") headers.set("Idempotency-Key", idempotencyKey ?? crypto.randomUUID());
+  if (options?.replayOnly) headers.set("Idempotency-Replay-Only", "true");
   if (body !== undefined) headers.set("Content-Type", "application/json");
   // Web sessions use the shared HttpOnly cookie; an expired in-memory native JWT
   // must never shadow a valid browser session or sign the user out after 15 min.
@@ -57,6 +60,7 @@ export async function webEnvelope<T>(
       response.status,
       error?.code,
       error?.field,
+      error?.retryable,
     );
   }
   return payload;
@@ -67,8 +71,9 @@ export async function webRequest<T>(
   body?: unknown,
   signal?: AbortSignal,
   idempotencyKey?: string,
+  options?: { replayOnly?: boolean },
 ): Promise<T> {
-  return (await webEnvelope<T>(path, method, body, signal, idempotencyKey)).data;
+  return (await webEnvelope<T>(path, method, body, signal, idempotencyKey, options)).data;
 }
 export function refreshWebData() {
   window.dispatchEvent(new Event("sideseat:web-refresh"));

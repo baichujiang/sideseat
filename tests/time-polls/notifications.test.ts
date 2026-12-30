@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import test from "node:test";
 import ts from "typescript";
+import { z } from "zod";
 import type { UserPushPayload } from "../../lib/push/apns-payload";
 import * as collaboration from "../../lib/time-polls/collaboration";
 
@@ -72,6 +73,7 @@ function fixture(phase = "CONFIRMED") {
     "@/lib/push/notify-user": { notifyUserPush: async (userId: string, payload: typeof deliveries[number]["payload"]) => { deliveries.push({ userId, payload }); } },
   });
   const service = loadModule<{ cancelPollPlan: (token: string, userId: string, version: number, appOrigin: string) => Promise<unknown> }>("lib/api/v1/time-poll-service.ts", {
+    zod: { z },
     "server-only": {}, "node:crypto": { createHash, randomBytes }, "@/lib/db/prisma": { prisma }, "@/lib/api/v1/http": {},
     "@/lib/time-polls/domain": { summarizePoll: () => ({}) },
     "@/lib/time-polls/collaboration": collaboration,

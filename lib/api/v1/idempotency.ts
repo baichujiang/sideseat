@@ -63,6 +63,11 @@ export async function claimIdempotency(
   // completes after the account has been removed. Keep it independent.
   const ownerKey = options.scope === "native-account-delete" ? null : sha256("receipt-owner\0" + options.actorId);
 
+  // Prisma binds Date parameters as instants, while these columns store UTC
+  // without a zone. Use the same clock for writes and the renewal boundary
+  // even when a pooled connection has a different local time or DST offset.
+  const utcNow = Prisma.sql`(${now}::timestamptz AT TIME ZONE 'UTC')`;
+  const utcExpiry = Prisma.sql`(${expiresAt}::timestamptz AT TIME ZONE 'UTC')`;
   const inserted = await db.$queryRaw<StoredIdempotencyRecord[]>(Prisma.sql`
     WITH owner AS (
       INSERT INTO "ApiIdempotencyOwner" ("key", "userId")
@@ -72,7 +77,7 @@ export async function claimIdempotency(
     INSERT INTO "ApiIdempotencyRecord"
       ("id", "ownerKey", "scope", "requestHash", "expiresAt", "createdAt", "updatedAt")
     VALUES
-      (${recordId}, ${ownerKey}, ${options.scope}, ${options.requestHash}, ${expiresAt}, ${now}, ${now})
+      (${recordId}, ${ownerKey}, ${options.scope}, ${options.requestHash}, ${utcExpiry}, ${utcNow}, ${utcNow})
     ON CONFLICT ("id") DO UPDATE SET
       "ownerKey" = EXCLUDED."ownerKey",
       "scope" = EXCLUDED."scope",
@@ -82,7 +87,7 @@ export async function claimIdempotency(
       "expiresAt" = EXCLUDED."expiresAt",
       "createdAt" = EXCLUDED."createdAt",
       "updatedAt" = EXCLUDED."updatedAt"
-    WHERE "ApiIdempotencyRecord"."expiresAt" <= ${now}
+    WHERE "ApiIdempotencyRecord"."expiresAt" <= ${utcNow}
     RETURNING "id", "requestHash", "responseStatus", "responseBody"
   `);
   if (inserted[0]) {

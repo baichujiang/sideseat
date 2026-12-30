@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { formatInTimeZone } from "date-fns-tz";
 import { collectionTimeError } from "@/lib/time-polls/local-time";
 import { focusClockGap, RepeatedPollTime, resolvePollTime } from "./poll-local-time";
@@ -19,14 +19,18 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { browserTimeZone, dateKey, messageOf, refreshWebData, webRequest } from "@/lib/web/client";
+import { browserTimeZone, dateKey, messageOf, refreshWebData, WebApiError, webRequest } from "@/lib/web/client";
+import { closeStaleWorkspace } from "@/lib/auth/workspace-change";
+import { Modal } from "./ui";
 import { useWebUser } from "./web-shell";
 import styles from "./activity-editor.module.css";
 
 type Topic = "activity" | "location" | "time";
 type OptionTopic = Exclude<Topic, "time">;
+type Attempt = { signature: string; key: string; startedAt: number };
 type Draft = {
   version: 1;
+  draftId?: string;
   title: string;
   timeZone: string;
   open: Record<Topic, boolean>;
@@ -46,6 +50,7 @@ type Draft = {
   limitAttendees: boolean;
   capacity: number;
   submissionKey?: string;
+  attempts?: Attempt[];
   startInstant?: string;
   endInstant?: string;
 };
@@ -64,6 +69,7 @@ function initialDraft(): Draft {
   later.setDate(later.getDate() + 6);
   return {
     version: 1,
+    draftId: crypto.randomUUID?.(),
     title: "",
     timeZone: browserTimeZone(),
     open: { activity: true, location: true, time: true },
@@ -89,10 +95,33 @@ function isDraft(value: unknown): value is Draft {
   if (!value || typeof value !== "object") return false;
   const draft = value as Partial<Draft>;
   return draft.version === 1
+    && (draft.draftId === undefined || /^[a-f0-9-]{36}$/i.test(draft.draftId))
     && stringFields.every((field) => typeof draft[field] === "string")
     && !!draft.open && topics.every(({ key }) => typeof draft.open?.[key] === "boolean")
     && [draft.activityOptions, draft.locationOptions].every((options) => Array.isArray(options) && options.length <= 20 && options.every((option) => typeof option === "string" && option.length <= 120))
-    && typeof draft.limitAttendees === "boolean" && typeof draft.capacity === "number" && Number.isFinite(draft.capacity);
+    && typeof draft.limitAttendees === "boolean" && typeof draft.capacity === "number" && Number.isFinite(draft.capacity)
+    && (draft.attempts === undefined || (Array.isArray(draft.attempts) && draft.attempts.every(attempt =>
+      /^[a-f0-9]{64}$/.test(attempt?.signature) && /^[a-f0-9-]{36}$/i.test(attempt.key) && Number.isFinite(attempt.startedAt))));
+}
+
+// Other tabs may have sent a request since this editor opened. Only combine
+// receipts from this draft, never from a later plan with the same title.
+function relatedDraft(raw: string | null, draft: Draft) {
+  if (!raw || !draft.draftId) return null;
+  const saved: unknown = JSON.parse(raw);
+  return isDraft(saved) && saved.draftId === draft.draftId ? saved : null;
+}
+
+function mergedAttempts(draft: Pick<Draft, "attempts">, latest: Draft | null, observed: Attempt[] = []) {
+  const merged = new Map((draft.attempts ?? []).map(attempt => [attempt.signature, attempt]));
+  for (const attempt of [...observed, ...(latest?.attempts ?? [])]) {
+    const prior = merged.get(attempt.signature);
+    // Keep the first use of a key. An explicit replacement is a new key.
+    if (!prior || (prior.key === attempt.key ? attempt.startedAt < prior.startedAt : attempt.startedAt >= prior.startedAt)) {
+      merged.set(attempt.signature, attempt);
+    }
+  }
+  return [...merged.values()];
 }
 
 function optionValues(draft: Draft, key: OptionTopic) {
@@ -139,11 +168,24 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
   const [expanded, setExpanded] = useState<Topic | null>(null);
   const [composing, setComposing] = useState<OptionTopic | null>(null);
   const [busy, setBusy] = useState(false);
-  const running = useRef(false);
+  const [replacement, setReplacement] = useState<{ key: string; reuse: boolean } | null>(null);
+  const running = useRef<AbortController | null>(null);
+  const stored = useRef<string | null>(null);
+  const observed = useRef<Attempt[]>([]);
+  const confirmButton = useRef<HTMLButtonElement>(null);
   const composer = useRef<HTMLInputElement>(null);
+
+  useLayoutEffect(() => () => {
+    running.current?.abort();
+    running.current = null;
+  }, [key]);
 
   useEffect(() => {
     let next = initialDraft();
+    stored.current = null;
+    setBusy(false);
+    setError("");
+    setReplacement(null);
     setEdited(false);
     setStorageError("");
     setStorageState("new");
@@ -152,7 +194,8 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
       if (raw) {
         const saved: unknown = JSON.parse(raw);
         if (!isDraft(saved)) throw new Error("Saved draft is invalid.");
-        next = saved;
+        next = { ...saved, draftId: saved.draftId ?? saved.submissionKey ?? next.draftId };
+        stored.current = raw;
         setStorageState("restored");
       }
     } catch {
@@ -164,12 +207,36 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
     setComposing(pending);
     setDraft(next);
     setLoadedKey(key);
+    // A sibling may send and retire the shared draft while this tab is open.
+    // Retain its request history in memory, without restoring its private fields.
+    observed.current = [];
+    function observe(event: StorageEvent) {
+      if (event.key !== key) return;
+      try {
+        const other = relatedDraft(event.newValue ?? event.oldValue, next);
+        if (other) observed.current = mergedAttempts({ attempts: observed.current }, other);
+      } catch { /* Invalid storage events cannot verify a submission. */ }
+    }
+    window.addEventListener("storage", observe);
+    return () => window.removeEventListener("storage", observe);
   }, [key]);
 
   useEffect(() => {
     if (!draft || loadedKey !== key || !edited) return;
+    // A submit has already persisted its own snapshot conditionally. Only
+    // explicit edits should replace a newer draft written in another tab.
+    if (draft.attempts?.some(attempt => attempt.key === draft.submissionKey)) return;
     try {
-      localStorage.setItem(key, JSON.stringify(draft));
+      const current = localStorage.getItem(key);
+      const related = relatedDraft(current, draft);
+      if (current && current !== stored.current && !related) {
+        setStorageState("failed");
+        setStorageError("另一页已有新计划草稿。这里的改动只保留在当前页。");
+        return;
+      }
+      const raw = JSON.stringify({ ...draft, attempts: mergedAttempts(draft, related, observed.current) });
+      localStorage.setItem(key, raw);
+      stored.current = raw;
       setStorageState("saved");
       setStorageError("");
     } catch {
@@ -190,15 +257,19 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
   }, [composing, expanded]);
 
   function change(patch: Partial<Draft>) {
+    if (running.current) return;
+    // Two tabs may reopen the same draft before either one presses Create.
+    const submissionKey = crypto.randomUUID?.();
     setDraft((current) => {
       if (!current) return current;
-      const next = { ...current, ...patch, submissionKey: undefined };
+      const next = { ...current, ...patch, submissionKey };
       const reset = next.timeZone !== current.timeZone || next.fixedDate !== current.fixedDate || next.open.time !== current.open.time;
       if (reset || next.fixedStart !== current.fixedStart) delete next.startInstant;
       if (reset || next.fixedEnd !== current.fixedEnd) delete next.endInstant;
       return next;
     });
     setEdited(true);
+    setReplacement(null);
     setError("");
   }
 
@@ -222,8 +293,12 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft || loadedKey !== key || running.current) return;
+    if (replacement && (event.nativeEvent as SubmitEvent).submitter !== confirmButton.current) return;
     setError("");
     if (focusClockGap(event.currentTarget)) return;
+    const request = new AbortController();
+    let lookup: Attempt | undefined;
+    let requiresTimeChange = false;
     try {
       if (!draft.title.trim()) throw new Error("请填写活动名称。");
       if (!draft.open.activity && !draft.activityType.trim()) throw new Error("请填写已确定的活动类型，或邀请朋友一起商量。");
@@ -232,30 +307,25 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
       if (activityOptions.length > 20 || locationOptions.length > 20) throw new Error("每项最多添加 20 个候选。");
       const openTime = draft.open.time;
       const dates = openTime ? candidateDates(draft.from, draft.through) : candidateDates(draft.fixedDate, draft.fixedDate);
-      if (dates[0] < formatInTimeZone(new Date(), draft.timeZone, "yyyy-MM-dd")) throw new Error("候选日期不能早于今天，请调整日期。");
+      // Check the plan's time zone here. Device-local date minima would block
+      // travel across time zones and receipt lookups after midnight.
+      const checkedAt = new Date();
       const startMinute = minutes(openTime ? draft.start : draft.fixedStart), endMinute = minutes(openTime ? draft.end : draft.fixedEnd);
       if (openTime && endMinute <= startMinute) throw new Error("结束时间需要晚于开始时间。");
-      const invalid = openTime ? collectionTimeError({ dates, startMinute, endMinute, timeZone: draft.timeZone }, new Date()) : null;
+      const invalid = openTime ? collectionTimeError({ dates, startMinute, endMinute, timeZone: draft.timeZone }, checkedAt) : null;
       if (invalid === "AMBIGUOUS_LOCAL_TIME") throw new Error("候选日期中有当地钟点出现两次，请手动更换开始或结束时间。");
-      if (invalid === "EXPIRED") throw new Error("候选时段已全部结束，请选择未来的结束时间或更换日期。");
-      if (invalid) throw new Error("所选日期的当地时间不存在，请核对时区和夏令时，改选起止时间。");
+      if (invalid === "INVALID_LOCAL_TIME") throw new Error("所选日期的当地时间不存在，请核对时区和夏令时，改选起止时间。");
       const form = new FormData(event.currentTarget);
       const fixedStart = openTime ? undefined : resolvePollTime(form, "start", `${draft.fixedDate}T${draft.fixedStart}`, draft.timeZone);
       const fixedEnd = openTime ? undefined : resolvePollTime(form, "end", `${draft.fixedDate}T${draft.fixedEnd}`, draft.timeZone);
       const durationMinutes = fixedStart && fixedEnd ? (fixedEnd.getTime() - fixedStart.getTime()) / 60000 : undefined;
-      if (fixedStart && (Number.isNaN(fixedStart.getTime()) || fixedStart <= new Date())) throw new Error("请选择未来的活动时间。");
+      const timeError = dates[0] < formatInTimeZone(checkedAt, draft.timeZone, "yyyy-MM-dd")
+        ? "候选日期不能早于今天，请调整日期。"
+        : invalid === "EXPIRED" ? "候选时段已全部结束，请选择未来的结束时间或更换日期。"
+        : fixedStart && fixedStart <= checkedAt ? "请选择未来的活动时间。" : "";
       if (durationMinutes !== undefined && durationMinutes <= 0) throw new Error("结束时间需要晚于开始时间，请核对时差。");
       if (durationMinutes !== undefined && (durationMinutes < 30 || durationMinutes > 480 || durationMinutes % 15 !== 0)) throw new Error("已确定的活动时长需为 30 分钟至 8 小时，以 15 分钟为单位。");
-      running.current = true;
-      setBusy(true);
-      // Persist before sending. A successful response may never reach this page.
-      const submissionKey = typeof draft.submissionKey === "string" && /^[a-f0-9-]{36}$/i.test(draft.submissionKey)
-        ? draft.submissionKey : crypto.randomUUID();
-      const submitting = { ...draft, submissionKey };
-      setDraft(submitting);
-      try { localStorage.setItem(key, JSON.stringify(submitting)); }
-      catch { setStorageError("请保持页面打开，以便在网络恢复后重试同一场活动。"); }
-      const result = await webRequest<{ token: string }>("/api/v1/time-polls", "POST", {
+      const body = {
         title: draft.title.trim(),
         location: draft.open.location ? "" : draft.location.trim(),
         timeZone: draft.timeZone,
@@ -273,17 +343,86 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
           activityOptions: draft.open.activity ? activityOptions : [],
           locationOptions: draft.open.location ? locationOptions : [],
         },
-      }, undefined, submissionKey);
+      };
+      running.current = request;
+      setBusy(true);
+      // Remember normalized requests across A → B → A edits and reloads without
+      // retaining a second copy of old titles, locations or participant choices.
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(body)));
+      if (request.signal.aborted) return;
+      const signature = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      let related: Draft | null = null;
+      try { related = relatedDraft(localStorage.getItem(key), draft); }
+      catch { /* Retry from the in-memory copy if browser storage is unavailable. */ }
+      const attempts = mergedAttempts(draft, related, observed.current);
+      const now = Date.now();
+      // Older drafts had a single key assigned only on submit, with no clock.
+      const prior = attempts.find(attempt => attempt.signature === signature) ??
+        (draft.submissionKey && draft.submissionKey === draft.draftId
+          ? { key: draft.submissionKey, signature, startedAt: now } : undefined);
+      const expired = prior && now - prior.startedAt >= 86_400_000;
+      const confirmed = replacement && replacement.key === prior?.key;
+      setReplacement(null);
+      if (timeError && (!prior || expired || confirmed)) throw new Error(timeError);
+      if (prior && expired && !confirmed) {
+        setReplacement({ key: prior.key, reuse: false });
+        throw new Error("重试期限已过。请先返回计划列表核对，另建可能会产生重复计划。");
+      }
+      // A receipt can expire in transit. A retry must never claim a new write.
+      // If the original is still in flight, an explicit resend uses its key.
+      if (prior && !confirmed) lookup = prior;
+      requiresTimeChange = !!timeError;
+      const savedKey = typeof draft.submissionKey === "string" && /^[a-f0-9-]{36}$/i.test(draft.submissionKey)
+        && !attempts.some(attempt => attempt.key === draft.submissionKey) ? draft.submissionKey : undefined;
+      const current = prior && (!confirmed || (replacement?.reuse && !expired)) ? prior : {
+        signature, startedAt: now, key: savedKey ?? crypto.randomUUID(),
+      };
+      const submitting = { ...draft, submissionKey: current.key,
+        attempts: [...attempts.filter(attempt => attempt.signature !== signature), current] };
+      const raw = JSON.stringify(submitting);
+      setDraft(submitting);
+      try {
+        const previous = localStorage.getItem(key);
+        const latest = relatedDraft(previous, draft);
+        if (previous === stored.current || (latest && latest.submissionKey === draft.submissionKey)) {
+          localStorage.setItem(key, raw);
+          stored.current = raw;
+        } else if (latest) {
+          // Keep the other editor's newer fields, but let it retry this request.
+          localStorage.setItem(key, JSON.stringify({ ...latest, attempts: mergedAttempts(submitting, latest) }));
+        }
+      } catch {
+        setStorageState("failed");
+        setStorageError("请保持页面打开，以便在网络恢复后重试同一场活动。");
+      }
+      const result = await webRequest<{ token: string }>("/api/v1/time-polls", "POST", body, request.signal, current.key, { replayOnly: !!lookup });
+      if (request.signal.aborted) return;
       try {
         // Another tab may already be drafting the next plan. Only retire
         // the exact draft acknowledged by this response.
-        if (localStorage.getItem(key) === JSON.stringify(submitting)) localStorage.removeItem(key);
+        if (localStorage.getItem(key) === raw) localStorage.removeItem(key);
       } catch { /* The created plan is now the authoritative copy. */ }
       refreshWebData();
       onCreated(result.token);
     } catch (cause) {
-      setError(messageOf(cause));
-      running.current = false;
+      if (request.signal.aborted) return;
+      if (cause instanceof WebApiError && cause.status === 401) closeStaleWorkspace();
+      if (cause instanceof WebApiError && cause.status === 404) {
+        const missingReceipt = cause.field === "Idempotency-Key";
+        if (!lookup || cause.code !== "NOT_FOUND" || cause.retryable !== false ||
+          (cause.field !== undefined && !missingReceipt)) {
+          setError("未能确认创建结果，请稍后重试。");
+        } else if (requiresTimeChange) {
+          setError("未找到上次创建的计划。原时间已过，请先核对计划列表，如需另建请调整时间。");
+        } else {
+          setReplacement({ key: lookup.key, reuse: missingReceipt });
+          setError(missingReceipt ? "未找到上次创建的回执。请先核对计划列表，另建可能会产生重复计划。"
+            : "上次创建的计划已删除或不可用。请核对后再决定是否另建。");
+        }
+      } else if (cause instanceof TypeError && running.current) {
+        setError("未能确认创建结果，请联网后重试。");
+      } else setError(messageOf(cause));
+      running.current = null;
       setBusy(false);
     }
   }
@@ -330,9 +469,9 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
             {topic === "time" ? <>
               <div className={styles.fieldGrid}>
                 {open ? <>
-                  <label className={styles.formField}>候选日期 · 从<input type="date" value={draft.from} onChange={(event) => change({ from: event.target.value })} min={dateKey(new Date())} required disabled={busy} /></label>
-                  <label className={styles.formField}>到<input type="date" value={draft.through} onChange={(event) => change({ through: event.target.value })} min={draft.from || dateKey(new Date())} required disabled={busy} /></label>
-                </> : <label className={`${styles.formField} ${styles.fullWidth}`}>活动日期<input type="date" value={draft.fixedDate} onChange={(event) => change({ fixedDate: event.target.value })} min={dateKey(new Date())} required disabled={busy} /></label>}
+                  <label className={styles.formField}>候选日期 · 从<input type="date" value={draft.from} onChange={(event) => change({ from: event.target.value })} required disabled={busy} /></label>
+                  <label className={styles.formField}>到<input type="date" value={draft.through} onChange={(event) => change({ through: event.target.value })} min={draft.from || undefined} required disabled={busy} /></label>
+                </> : <label className={`${styles.formField} ${styles.fullWidth}`}>活动日期<input type="date" value={draft.fixedDate} onChange={(event) => change({ fixedDate: event.target.value })} required disabled={busy} /></label>}
                 <label className={styles.formField}>{open ? "每天开始" : "开始时间"}<input type="time" step={900} value={open ? draft.start : draft.fixedStart} onChange={(event) => change({ [open ? "start" : "fixedStart"]: event.target.value })} required disabled={busy} /></label>
                 <label className={styles.formField}>{open ? "每天结束" : "结束时间"}<input type="time" step={900} value={open ? draft.end : draft.fixedEnd} onChange={(event) => change({ [open ? "end" : "fixedEnd"]: event.target.value })} required disabled={busy} /></label>
               </div>
@@ -358,15 +497,22 @@ export function ActivityCreateEditor({ onCreated, onCancel }: { onCreated: (toke
         {draft.limitAttendees ? <label className={styles.formField}>最多参加几人（包括你）<input type="number" min={2} max={20} step={1} value={draft.capacity} onChange={(event) => change({ capacity: Number(event.target.value) })} required disabled={busy} /></label> : null}
         <p className={styles.hint}>当前系统最多 20 人参加，包括发起人。</p>
       </details>
-      {!draft.open.time && <>
+      {!draft.open.time && <fieldset disabled={busy} style={{ display: "contents" }}>
         <RepeatedPollTime name="start" local={`${draft.fixedDate}T${draft.fixedStart}`} zone={draft.timeZone} initial={draft.startInstant} onChange={startInstant => change({ startInstant })} />
         <RepeatedPollTime name="end" local={`${draft.fixedDate}T${draft.fixedEnd}`} zone={draft.timeZone} initial={draft.endInstant} onChange={endInstant => change({ endInstant })} />
-      </>}
+      </fieldset>}
       {storageError ? <p className={styles.notice} role="alert">{storageError}</p> : null}
-      {error ? <p className={styles.error} role="alert">{error}</p> : null}
+      {error && !replacement ? <p className={styles.error} role="alert">{error}</p> : null}
     </div>
     <footer className={styles.footer}>
-      <button className={styles.primaryButton} disabled={busy} data-testid="activity-create-submit">{busy ? "创建中…" : allFixed ? "确认安排并邀请" : "创建并分享"}<ArrowUpRight size={16} aria-hidden /></button>
+      <button className={styles.primaryButton} disabled={busy || !!replacement} data-testid="activity-create-submit">{busy ? "创建中…" : allFixed ? "确认安排并邀请" : "创建并分享"}<ArrowUpRight size={16} aria-hidden /></button>
     </footer>
+    {replacement && <Modal title="另建计划？" onClose={() => setReplacement(null)}>
+      <p role="alert">{error}</p>
+      <div className="sw-form-actions">
+        <button type="button" className="sw-button" disabled={busy} onClick={() => setReplacement(null)}>返回修改</button>
+        <button type="submit" className="sw-button sw-primary" ref={confirmButton} disabled={busy}>确认另建计划</button>
+      </div>
+    </Modal>}
   </form>;
 }

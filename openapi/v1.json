@@ -11145,6 +11145,7 @@
       },
       "post": {
         "operationId": "createTimePoll",
+        "description": "Reusing the same key and request within 24 hours returns the organizer's current plan with Idempotency-Replayed set to true. A deleted plan returns 404. A different request under the same key returns 409.",
         "security": [
           {
             "bearerAuth": []
@@ -11200,6 +11201,13 @@
               "minLength": 8,
               "maxLength": 128
             }
+          },
+          {
+            "name": "Idempotency-Replay-Only",
+            "in": "header",
+            "required": false,
+            "description": "Check the existing receipt without creating a plan. Missing or expired receipts return 404 with error.field Idempotency-Key. An unavailable plan returns 404 without this field.",
+            "schema": { "type": "string", "enum": ["true"] }
           }
         ]
       }

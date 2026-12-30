@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import test from "node:test";
 import ts from "typescript";
+import { z } from "zod";
 import * as domain from "../../lib/time-polls/domain";
 import * as collaboration from "../../lib/time-polls/collaboration";
 
@@ -108,6 +109,7 @@ function fixture() {
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const loaded = { exports: {} as Service };
   const imports: Record<string, unknown> = {
+    zod: { z },
     "server-only": {}, "node:crypto": { createHash, randomBytes }, "@/lib/db/prisma": { prisma }, "@/lib/api/v1/http": {},
     "@/lib/time-polls/domain": domain, "@/lib/time-polls/collaboration": collaboration,
     "@/lib/time-polls/planning": { lockPollPlan: async () => poll, hasPlanningBlock: async () => false },

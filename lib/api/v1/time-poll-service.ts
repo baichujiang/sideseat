@@ -164,7 +164,8 @@ export async function listTimePolls(userId: string, appOrigin: string) {
   }) };
 }
 
-export async function createTimePoll(userId: string, input: z.infer<typeof createTimePollSchema>, appOrigin: string) {
+export async function createTimePoll(userId: string, input: z.infer<typeof createTimePollSchema>, appOrigin: string,
+  db: Prisma.TransactionClient = prisma) {
   const { fixedStart, chooseActivityTogether, collaboration, ...values } = input;
   const fixed = collaboration ? !collaboration.time : input.planningMode === "FIXED";
   const start = fixed && fixedStart ? new Date(fixedStart) : null;
@@ -179,8 +180,8 @@ export async function createTimePoll(userId: string, input: z.infer<typeof creat
   if (fixed && (!start || start <= new Date() || !input.durationMinutes || !expectedCount)) throw new TimePollError(422, "Choose a future time, duration and participant count.");
   if (collaboration && !collaboration.activity && !collaboration.activityType?.trim()) throw new TimePollError(422, "Enter the activity type or let friends suggest one.");
   const inviting = fixed && (collaboration ? !collaboration.activity && !collaboration.location : !chooseActivityTogether);
-  const viewer = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { username: true, nickname: true } });
-  const poll = await prisma.timePoll.create({ data: {
+  const viewer = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { username: true, nickname: true } });
+  const poll = await db.timePoll.create({ data: {
     ...values, ...(expectedCount === undefined ? {} : { expectedCount }), planningMode: collaboration ? fixed ? "FIXED" : "COLLECT" : input.planningMode ?? "COLLECT",
     dates: [...new Set(input.dates)].sort(), slots, token: randomBytes(24).toString("base64url"), creatorId: userId,
     linkJoinOpen: inviting, phase: inviting ? "INVITING" : "COLLECTING", invitationVersion: inviting ? 1 : 0,
@@ -193,7 +194,29 @@ export async function createTimePoll(userId: string, input: z.infer<typeof creat
     chosenStart: instants?.start ?? null, chosenEnd: instants?.end ?? null,
     ...(inviting ? { invitations: { create: { userId, displayName: viewer.nickname?.trim() || viewer.username, status: "ACCEPTED", version: 1 } } } : {}),
   } });
-  return getTimePoll(poll.token, userId, appOrigin);
+  return getTimePoll(poll.token, userId, appOrigin, db);
+}
+
+const createdPollReceipt = z.union([
+  z.object({ pollId: z.string().min(1) }).strict(),
+  // Previously completed requests stored a full detail response.
+  z.object({ token: z.string().min(1), supportReference: z.string().min(1).optional() }),
+]);
+
+export async function replayCreatedTimePoll(userId: string, body: Prisma.JsonValue, appOrigin: string) {
+  const saved = createdPollReceipt.safeParse(body);
+  if (!saved.success) throw new TimePollError(404, "Plan unavailable.");
+  const ref = saved.data;
+  const identity = "pollId" in ref ? { id: ref.pollId } : { token: ref.token, id: ref.supportReference };
+  // Resolve the receipt and read today's owner view from one snapshot. A
+  // deletion must neither revive the old link nor run creation a second time.
+  return prisma.$transaction(async tx => {
+    const poll = await tx.timePoll.findFirst({
+      where: { ...identity, creatorId: userId }, select: { token: true },
+    });
+    if (!poll) throw new TimePollError(404, "Plan unavailable.");
+    return getTimePoll(poll.token, userId, appOrigin, tx);
+  }, { isolationLevel: "RepeatableRead" });
 }
 
 export async function saveTimePollResponse(token: string, actor: TimePollActor, input: z.infer<typeof saveTimePollResponseSchema>, appOrigin: string) {
