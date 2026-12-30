@@ -436,6 +436,8 @@ export async function updateCalendarEventForUser(
       select: entrySelect,
     });
     checkRevision(existingOverride);
+    const nextStart = new Date(values.startAt);
+    const timeChanged = +nextStart !== +(existingOverride?.startAt ?? originalStartAt);
     const override = existingOverride
       ? await db.calendarEntry.update({
           where: { id: existingOverride.id },
@@ -444,9 +446,9 @@ export async function updateCalendarEventForUser(
             location: values.location?.trim() || null,
             note: values.note?.trim() || null,
             categoryId,
-            startAt: new Date(values.startAt),
+            startAt: nextStart,
             endAt: new Date(values.endAt),
-            reminder15mSentAt: null,
+            ...(timeChanged ? { reminder15mSentAt: null } : {}),
             companions: { deleteMany: {}, create: companions },
           },
           select: { id: true },
@@ -460,7 +462,7 @@ export async function updateCalendarEventForUser(
             location: values.location?.trim() || null,
             note: values.note?.trim() || null,
             categoryId,
-            startAt: new Date(values.startAt),
+            startAt: nextStart,
             endAt: new Date(values.endAt),
             recurrenceMasterId: master.id,
             recurrenceOriginalStartAt: originalStartAt,
@@ -468,6 +470,13 @@ export async function updateCalendarEventForUser(
           },
           select: { id: true },
         });
+    if (timeChanged) {
+      // The reminder claim is keyed by the original occurrence, even when
+      // its actual time moves. A title, location or end-only edit keeps it.
+      await db.calendarRecurrenceReminderReceipt.deleteMany({
+        where: { userId: options.userId, recurrenceMasterId: master.id, originalStartAt },
+      });
+    }
     return {
       id: calendarOccurrenceId(master.id, originalStartAt),
       scope: options.scope,

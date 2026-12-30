@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import Module from "node:module";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { PrismaClient } from "@prisma/client";
 import { calendarOccurrenceId } from "../../lib/calendar/calendar-occurrence-id";
 import { loadCalendarEntryOccurrences } from "../../lib/calendar/load-calendar-entry-occurrences";
@@ -252,11 +252,7 @@ test("calendar edits respect original dates, independent fields, cancellations a
   }
 });
 
-test("UC07.9 moved exceptions outside the series still load and claim only their new reminder", {
-  skip: !isolated && "requires an isolated local test database",
-}, async t => {
-  const { updateCalendarEventForUser, deleteCalendarEventForUser } =
-    await import("../../lib/api/v1/calendar-event-service");
+async function reminderFixture(t: TestContext) {
   const { default: webpush } = await import("web-push");
   const provider = t.mock.method(webpush, "sendNotification", async () => {});
   const { runCalendarReminderCron } = await import("../../lib/push/calendar-reminder-cron");
@@ -299,6 +295,16 @@ test("UC07.9 moved exceptions outside the series still load and claim only their
     loadCalendarEntryOccurrences(db, {
       userId: id, windowStart: new Date(+when - lead), windowEnd: new Date(+when + tail),
     });
+  return { db, master, peer, first, until, hour, day, userId, peerID, owner, around, provider, runCalendarReminderCron };
+}
+
+test("UC07.9 moved exceptions outside the series still load and claim only their new reminder", {
+  skip: !isolated && "requires an isolated local test database",
+}, async t => {
+  const { updateCalendarEventForUser, deleteCalendarEventForUser } =
+    await import("../../lib/api/v1/calendar-event-service");
+  const { db, master, peer, first, until, hour, day, userId, peerID, owner, around, provider, runCalendarReminderCron } =
+    await reminderFixture(t);
   const change = async (original: Date, destination: Date, scope: "this" | "all") => {
     const [event] = await around(original);
     assert.ok(event);
@@ -346,6 +352,74 @@ test("UC07.9 moved exceptions outside the series still load and claim only their
       assert.equal((await runCalendarReminderCron(new Date(+destination - 15 * 60000))).claimed, 0);
       assert.equal((await around(second))[0]?.title, "Renamed");
       assert.equal((await around(original, peerID))[0]?.title, "Seminar");
+    });
+  }
+  assert.equal(provider.mock.calls.length, 0);
+});
+
+test("UC07.9 postponing one occurrence re-arms only its own previously claimed reminder", {
+  skip: !isolated && "requires an isolated local test database",
+}, async t => {
+  const { updateCalendarEventForUser } = await import("../../lib/api/v1/calendar-event-service");
+  const { db, master, peer, first, until, hour, day, userId, owner, around, provider, runCalendarReminderCron } =
+    await reminderFixture(t);
+  const reminder = (start: Date, minutesBefore: number) =>
+    runCalendarReminderCron(new Date(+start - minutesBefore * 60000)).then(result => result.claimed);
+  const receipt = (id: string, original: Date) => db.calendarRecurrenceReminderReceipt.findUnique({
+    where: { recurrenceMasterId_originalStartAt: { recurrenceMasterId: id, originalStartAt: original } },
+  });
+  const edit = async (original: Date, current: Date, start: Date, title = "Seminar", location = "A",
+    scope: "this" | "all" = "this") => {
+    const eventId = calendarOccurrenceId(master.id, original);
+    const event = (await around(current)).find(row => row.id === eventId);
+    assert.ok(event);
+    const values = calendarEventSchema.parse({
+      title, location, repeat: "WEEKLY", repeatUntil: until.toISOString(),
+      startAt: start.toISOString(), endAt: new Date(+start + hour).toISOString(),
+    });
+    const result = await db.$transaction(tx => updateCalendarEventForUser(tx, {
+      userId, eventId, values, scope, editRevision: calendarEditRevision(eventId, event),
+    }));
+    assert.ok(result);
+  };
+
+  // Another date in the same series and another owner at the same time
+  // both have claims within the same 24-hour deduplication window.
+  const second = new Date(+first + 7 * day);
+  const third = new Date(+first + 14 * day);
+  const earlier = new Date(+first - 2 * hour);
+  await edit(second, second, earlier);
+  assert.equal(await reminder(earlier, 15), 1);
+  assert.equal(await reminder(first, 15), 2);
+  assert.equal(await reminder(first, 14), 0);
+  const neighbor = await receipt(master.id, second);
+  const otherOwner = await receipt(peer.id, first);
+  assert.ok(neighbor && otherOwner);
+
+  let current = first;
+  for (const [kind, offset] of [["generated date", 3], ["already moved exception", 6]] as const) {
+    await t.test(kind + " gets a new reminder only when the start changes", async () => {
+      const previous = await receipt(master.id, first);
+      assert.ok(previous);
+      const later = new Date(+first + offset * hour);
+      await edit(first, current, later);
+      current = later;
+      const early = await reminder(later, 30);
+      const due = await reminder(later, 15);
+      const next = await receipt(master.id, first);
+      await edit(first, later, later, "Lab");
+      await edit(first, later, later, "Lab", "B");
+      await edit(first, later, later, "Lab", "B");
+      await edit(third, third, third, "Renamed series", "A", "all");
+      const repeated = await reminder(later, 14);
+
+      assert.deepEqual({ early, due, repeated }, { early: 0, due: 1, repeated: 0 });
+      assert.ok(next && next.id !== previous.id);
+      assert.equal(+next.sentAt, +later - 15 * 60000);
+      assert.deepEqual(await receipt(master.id, first), next);
+      assert.deepEqual(await receipt(master.id, second), neighbor);
+      assert.deepEqual(await receipt(peer.id, first), otherOwner);
+      assert.equal(await db.calendarRecurrenceReminderReceipt.count({ where: owner }), 3);
     });
   }
   assert.equal(provider.mock.calls.length, 0);
