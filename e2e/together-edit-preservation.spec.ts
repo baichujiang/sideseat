@@ -5,6 +5,68 @@ import { assertLocalTestDatabase } from "./helpers/local-test-database";
 
 test.use({ locale: "zh-CN", timezoneId: "UTC", viewport: { width: 390, height: 844 } });
 
+test("lost intention receipts survive an undelivered edit without duplicating a publication or version", async ({ baseURL, page }) => {
+  assertLocalTestDatabase();
+  expect(new URL(baseURL!).hostname).toBe("127.0.0.1");
+  const db = new PrismaClient();
+  const username = "togetherqa_" + randomUUID().replaceAll("-", "").slice(0, 10);
+  let userId: string | undefined;
+  try {
+    const signup = await page.request.post("/api/auth/signup", { data: {
+      username, password: "QA-" + randomUUID() + "!", displayName: "小林",
+      school: "TUM", studentStatus: "CURRENT_STUDENT", degreeLevel: "MASTER", semester: 3,
+    } });
+    expect(signup.status()).toBe(201);
+    const id = (await signup.json()).data.userId as string;
+    expect(id).toBeTruthy();
+    userId = id;
+    const path = "/api/v1/me/weekly-intents";
+    const dialog = page.getByRole("dialog");
+    const note = dialog.locator("textarea[name=note]");
+    await page.goto("/web/together");
+    const add = page.locator('button[aria-label="添加意愿"]');
+    await add.click();
+    for (const action of ["POST", "PATCH"]) {
+      const creating = action === "POST";
+      if (!creating) await page.locator(".sw-intent-card").getByRole("button", { name: "编辑", exact: true }).click();
+      const title = creating ? "周四 Café" : "周五 Café";
+      const save = dialog.getByRole("button", { name: creating ? "发布意愿" : "保存修改" });
+      const keys: string[] = [];
+      await page.route("**" + path + (creating ? "" : "/*"), async route => {
+        if (route.request().method() !== action) return route.continue();
+        keys.push(route.request().headers()["idempotency-key"]);
+        if (keys.length === 1) {
+          expect((await route.fetch()).status()).toBe(creating ? 201 : 200);
+          return route.abort();
+        }
+        return keys.length === 2 ? route.abort() : route.continue();
+      });
+      await note.fill(title);
+      await save.click();
+      await expect(dialog.getByRole("alert")).toBeVisible();
+      await note.fill("不同的意愿");
+      await save.click();
+      await expect.poll(() => keys.length).toBe(2);
+      await expect(save).toBeEnabled();
+      await note.fill(" " + title.normalize("NFD") + "\n");
+      const replay = page.waitForResponse(r => r.url().includes(path) && r.request().method() === action);
+      await save.click();
+      const response = await replay;
+      expect(keys[0]).toBeTruthy();
+      expect(keys[0]).not.toBe(keys[1]);
+      expect(keys[2]).toBe(keys[0]);
+      expect(await response.headerValue("Idempotency-Replayed")).toBe("true");
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator(".sw-intent-card")).toContainText(title);
+      const rows = await db.weeklyIntent.findMany({ where: { userId: id }, select: { note: true, version: true } });
+      expect(rows).toEqual([{ note: title, version: creating ? 1 : 2 }]);
+    }
+  } finally {
+    if (userId) await db.user.deleteMany({ where: { id: userId, username } });
+    await db.$disconnect();
+  }
+});
+
 test("editing a paused intention preserves its other times, sport, time zone and matching setting", async ({ baseURL, page }) => {
   assertLocalTestDatabase();
   expect(["127.0.0.1", "localhost"]).toContain(new URL(baseURL!).hostname);

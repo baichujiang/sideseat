@@ -31,6 +31,7 @@ import {
   useWebResource,
   webRequest,
 } from "@/lib/web/client";
+import { FormRetries } from "@/lib/web/form-retries";
 import {
   Avatar,
   Empty,
@@ -204,6 +205,7 @@ function IntentForm({
   // Pin the slot and the editor clock for the lifetime of this draft. If a
   // slot starts while the dialog is open, never apply its edits to the next.
   const [editIndex] = useState(() => windows.findIndex(slot => Date.parse(slot.startAt) > now));
+  const [retries] = useState(() => new FormRetries());
   const [zone] = useState(browserTimeZone);
   const editable = windows[editIndex];
   const initialKind = preference?.kind ?? (windows.length ? "EXACT" : "UNDECIDED");
@@ -222,21 +224,21 @@ function IntentForm({
     setBusy(true);
     setError("");
     try {
-      const detail = String(data.get("detail") ?? "").trim();
-      const note = String(data.get("note") ?? "").trim() || null;
+      const detail = String(data.get("detail") ?? "").trim().normalize("NFC");
+      const note = String(data.get("note") ?? "").trim().normalize("NFC") || null;
       const visible = data.has("visible");
       // Editing a note must not opt in to matching, change a structured
       // sport, or replace a schedule created on another device.
       const body: Record<string, unknown> = {};
       if (!intent || topic !== initialTopic) body.topic = topic;
-      if (!intent || topic !== initialTopic || detail !== initialDetail) {
+      if (!intent || topic !== initialTopic || detail !== initialDetail.trim().normalize("NFC")) {
         if (topic === "STUDY") body.studyGoal = detail || null;
         else if (topic === "SPORTS") {
           body.sportTag = detail ? "OTHER" : null;
           body.sportOtherNote = detail || null;
         } else body.activityText = detail || null;
       }
-      if (!intent || note !== intent.note) body.note = note;
+      if (!intent || note !== (intent.note?.trim().normalize("NFC") || null)) body.note = note;
       if (!intent || visible !== intent.exploreVisible) body.exploreVisible = visible;
       if (!intent) { body.timeZone = zone; body.automaticMatching = true; }
       if (!intent || kind !== initialKind) body.timePreference = { kind };
@@ -263,13 +265,12 @@ function IntentForm({
         }
       } else if (!intent || windows.length) body.timeWindows = [];
       if (!Object.keys(body).length) { close(); return; }
-      await webRequest(
-        `/api/v1/me/weekly-intents${intent ? `/${intent.id}` : ""}`,
-        intent ? "PATCH" : "POST",
-        intent
-          ? { action: "EDIT", expectedVersion: intent.version, ...body }
-          : body,
-      );
+      const path = `/api/v1/me/weekly-intents${intent ? `/${intent.id}` : ""}`;
+      const payload = intent ? { action: "EDIT", expectedVersion: intent.version, ...body } : body;
+      const key = retries.key(JSON.stringify([path, payload]));
+      if (!key) throw new Error("重试期限已过，请先在我的意愿中核对是否已保存。");
+      await webRequest(path, intent ? "PATCH" : "POST", payload, undefined, key);
+      retries.clear();
       saved();
       close();
     } catch (cause) {

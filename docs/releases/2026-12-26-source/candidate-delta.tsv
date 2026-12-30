@@ -143,7 +143,7 @@ add	-	-	2d14d162d0c2e3d04c770d2e8948dd58b0f196e2	components/web/poll-local-time.
 add	-	-	32232b52cbefe6589ed2ad15be00e644122eb60a	components/web/recovery-email.tsx
 add	-	-	6db193d7ec0b0c1e28151e867061a097df4f9f39	components/web/recovery-transition.tsx
 add	-	-	977723a123bec8500a15e15299755bb7dc30b223	components/web/safety-actions.tsx
-replace	6e93eb4b723fd13c2a6f16773acc0efd718a0644	6e93eb4b723fd13c2a6f16773acc0efd718a0644	2247eaad0f99afea0767c86a2f5faa7b97e2c16f	components/web/together.tsx
+replace	6e93eb4b723fd13c2a6f16773acc0efd718a0644	6e93eb4b723fd13c2a6f16773acc0efd718a0644	6dbf54c172062e018a5a31eccf3964e1053605d6	components/web/together.tsx
 replace	7be329516e40c1ef755e046e42bb7c082da0535d	7be329516e40c1ef755e046e42bb7c082da0535d	90ebd622c8c7e5eeb58bced57543d38f2eb1d698	components/web/ui.tsx
 add	-	-	d08ed631a9637d4f11e5e34673c64605ca3f6a42	components/web/use-direct-plan-write.ts
 replace	15539189f38da8fc3367482838ab2fe0d8a1f67b	0cfcb00f79d93205a57e7d3f273a8a86ef89d387	fd177a3ff4e231edbfca1ff4826088a6275027bb	components/web/web-login.tsx
