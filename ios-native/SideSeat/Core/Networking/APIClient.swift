@@ -3,6 +3,7 @@ import Foundation
 actor APIClient {
     enum PollCreation: Sendable { case create, replayOnly }
     enum PollReceiptError: Error { case missing, deleted }
+    enum AvatarReceiptError: Error { case missing, changed }
 
     static let actionCoordinationCapability = "action-coordination-v2"
 
@@ -109,7 +110,8 @@ actor APIClient {
         file: MultipartUploadFile,
         fields: [String: String] = [:],
         accessToken: String? = nil,
-        idempotencyKey: String? = nil
+        idempotencyKey: String? = nil,
+        avatarReplayOnly: Bool = false
     ) async throws -> Response {
         let baseURL = environment.apiBaseURL.appending(
             path: path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -140,6 +142,10 @@ actor APIClient {
         if let idempotencyKey {
             request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
         }
+        let isAvatar = path == "api/v1/me/avatar"
+        if isAvatar && avatarReplayOnly {
+            request.setValue("true", forHTTPHeaderField: "Idempotency-Replay-Only")
+        }
         request.httpBody = Self.multipartBody(boundary: boundary, fields: fields, file: file)
 
         let data: Data
@@ -155,6 +161,14 @@ actor APIClient {
         }
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIClientError.invalidResponse
+        }
+        // A refresh-token failure or legacy 404 is not evidence that this receipt is gone.
+        if isAvatar, [404, 409].contains(httpResponse.statusCode),
+           let envelope = try? decoder.decode(APIErrorEnvelope.self, from: data) {
+            let error = envelope.error
+            if avatarReplayOnly, httpResponse.statusCode == 404, error.code == "NOT_FOUND",
+               !error.retryable, error.field == "Idempotency-Key" { throw AvatarReceiptError.missing }
+            if httpResponse.statusCode == 409, error.code == "STATE_CONFLICT" { throw AvatarReceiptError.changed }
         }
         try Self.throwIfFailed(status: httpResponse.statusCode, data: data, httpResponse: httpResponse, decoder: decoder)
         do {

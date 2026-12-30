@@ -27,7 +27,10 @@ struct MeRootView: View {
                             profile: profile,
                             isPlus: membershipStore.membership?.isPlus == true,
                             isPreparingAvatar: store.isSaving,
-                            onChangeAvatar: { isChoosingAvatar = true },
+                            onChangeAvatar: {
+                                store.clearAvatarIssue()
+                                isChoosingAvatar = true
+                            },
                             onEditProfile: { editingProfile = profile }
                         )
 
@@ -183,16 +186,13 @@ struct MeRootView: View {
                     }
             }
         }
-        .sheet(isPresented: $isChoosingAvatar) {
+        .sheet(isPresented: $isChoosingAvatar, onDismiss: {
+            guard store.avatarUnconfirmed else { return }
+            Task { await store.reconcileDismissedAvatar(using: session) }
+        }) {
             if let profile = store.profile {
-                SystemAvatarPickerSheet(
-                    profile: profile,
-                    onUpload: { await store.uploadAvatar($0, using: session) },
-                    issue: store.issue
-                ) { id in
-                    await store.saveSystemAvatar(id, using: session)
-                }
-                .dynamicTypeSize(dynamicTypeSize)
+                SystemAvatarPickerSheet(profile: profile, store: store, login: PlanLogin(session))
+                    .dynamicTypeSize(dynamicTypeSize)
             }
         }
         .sheet(item: $editingProfile) { profile in
@@ -234,12 +234,15 @@ struct MeRootView: View {
                 await store.load(using: session)
             }
         }
-        .task {
+        .task(id: PlanLogin(session)) {
             await loadProfile()
         }
     }
 
     private func loadProfile() async {
+        #if DEBUG
+        store.allowsLocalProfileTest = true
+        #endif
         await store.load(using: session)
         hasCompletedInitialProfileLoad = true
         await membershipStore.load(using: session)
@@ -331,6 +334,7 @@ struct ProfileAvatarSelection {
     private(set) var preview: NativeProfileAvatarDraft?
     private(set) var requestID: UUID?
     private(set) var unreadable = false
+    private var restoringOriginal = false
 
     init(originalPreset: String?) {
         self.originalPreset = originalPreset
@@ -338,16 +342,18 @@ struct ProfileAvatarSelection {
     }
 
     var canSave: Bool {
-        preview != nil || (presetID != nil && presetID != originalPreset)
+        preview != nil || (presetID != nil && (presetID != originalPreset || restoringOriginal))
     }
 
     mutating func cancel() {
         self = Self(originalPreset: originalPreset)
     }
 
-    mutating func choosePreset(_ id: String) {
+    mutating func choosePreset(_ id: String, afterUnconfirmedChange: Bool = false) {
         cancel()
         presetID = id
+        // The apparent original may already have been replaced on the server.
+        restoringOriginal = afterUnconfirmedChange && id == originalPreset
     }
 
     mutating func beginPhoto() {
@@ -376,30 +382,25 @@ struct ProfileAvatarSelection {
 private struct SystemAvatarPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(SessionStore.self) private var session
     let profile: NativeCurrentProfile
+    let store: CurrentProfileStore
+    @State private var login: PlanLogin
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var draft: ProfileAvatarSelection
-    let onUpload: (NativeProfileAvatarDraft) async -> Bool
-    let issue: String?
-    let onSave: (String) async -> Bool
     @State private var isSaving = false
 
-    init(
-        profile: NativeCurrentProfile,
-        onUpload: @escaping (NativeProfileAvatarDraft) async -> Bool,
-        issue: String?,
-        onSave: @escaping (String) async -> Bool
-    ) {
+    init(profile: NativeCurrentProfile, store: CurrentProfileStore, login: PlanLogin) {
         self.profile = profile
-        self.onUpload = onUpload
-        self.issue = issue
-        self.onSave = onSave
+        self.store = store
+        _login = State(initialValue: login)
         _draft = State(initialValue: ProfileAvatarSelection(originalPreset: NativeSystemAvatar.presetID(for: profile.avatarUrl)))
     }
 
     private var selection: String? { draft.presetID }
-    private var photoError: String? {
-        draft.unreadable ? AppLocalization.string("That photo could not be read.") : nil
+    private var needsRefresh: Bool { store.avatarIssue == .refreshRequired }
+    private var visibleIssue: String? {
+        draft.unreadable ? AppLocalization.string("That photo could not be read.") : store.avatarIssue?.message
     }
 
     private var previewName: String {
@@ -407,92 +408,51 @@ private struct SystemAvatarPickerSheet: View {
             ?? AppLocalization.string("Your current avatar")
     }
 
+    private func submit() {
+        guard !isSaving, login == PlanLogin(session), needsRefresh || draft.canSave else { return }
+        let attempt = draft
+        let refreshOnly = needsRefresh
+        isSaving = true
+        Task {
+            defer { isSaving = false }
+            guard login == PlanLogin(session) else { return }
+            if refreshOnly {
+                await store.retryAvatarRefresh(using: session)
+            } else if await attempt.save(
+                upload: { await store.uploadAvatar($0, using: session) },
+                preset: { await store.saveSystemAvatar($0, using: session) }
+            ) {
+                dismiss()
+                return
+            }
+            if refreshOnly || store.avatarIssue == .changed || store.avatarIssue == .missingReceipt || needsRefresh {
+                selectedPhoto = nil
+                draft = ProfileAvatarSelection(originalPreset: NativeSystemAvatar.presetID(for: store.profile?.avatarUrl))
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: SideSeatTheme.spaceXL) {
-                    VStack(spacing: SideSeatTheme.spaceSM) {
-                        if let pendingPhoto = draft.preview, let image = UIImage(data: pendingPhoto.data) {
-                            Image(uiImage: image)
-                                .resizable().scaledToFill().frame(width: 88, height: 88)
-                                .clipShape(Circle()).accessibilityIdentifier("pending-avatar-preview")
-                        } else {
-                            ProfileAvatar(url: selection ?? profile.avatarUrl, name: profile.displayName, size: 88)
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(spacing: SideSeatTheme.spaceXL) {
+                        if let issue = visibleIssue {
+                            Text(issue)
+                                .font(.footnote)
+                                .foregroundStyle(SideSeatTheme.statusDangerText)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityIdentifier("system-avatar-error")
+                                .id("system-avatar-error")
                         }
-                        Text(draft.preview == nil ? previewName : AppLocalization.string("Photo preview"))
-                            .font(.headline)
-                            .accessibilityIdentifier("system-avatar-preview-name")
-                        Text("Your avatar appears in chats, plans and your profile.")
-                            .font(.subheadline)
-                            .foregroundStyle(SideSeatTheme.textSecondaryStrong)
-                            .multilineTextAlignment(.center)
+                        if !needsRefresh { choices }
                     }
-                    .frame(maxWidth: .infinity)
-
-                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                        Label("Choose a photo", systemImage: "photo.on.rectangle")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(SideSeatTheme.surface, in: RoundedRectangle(cornerRadius: 14))
-                    }
-                    .disabled(isSaving)
-                    .accessibilityIdentifier("profile-choose-photo")
-
-                    VStack(alignment: .leading, spacing: SideSeatTheme.spaceMD) {
-                        Text("System avatars").font(.headline)
-                        LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 280 : 72), spacing: 12)],
-                            alignment: .center, spacing: 16
-                        ) {
-                            ForEach(NativeSystemAvatar.all) { avatar in
-                                Button {
-                                    selectedPhoto = nil
-                                    draft.choosePreset(avatar.id)
-                                } label: {
-                                    VStack(spacing: 8) {
-                                        Image(avatar.assetName)
-                                            .resizable().scaledToFit()
-                                            .frame(width: 64, height: 64)
-                                            .clipShape(Circle())
-                                            .padding(4)
-                                            .overlay {
-                                                if selection == avatar.id {
-                                                    Circle().strokeBorder(SideSeatTheme.utilityAction, lineWidth: 2)
-                                                }
-                                            }
-                                            .overlay(alignment: .bottomTrailing) {
-                                                if selection == avatar.id {
-                                                    Image(systemName: "checkmark.circle.fill")
-                                                        .symbolRenderingMode(.palette)
-                                                        .foregroundStyle(SideSeatTheme.ProductAction.foreground, SideSeatTheme.ProductAction.fill)
-                                                        .font(.system(size: 21, weight: .semibold))
-                                                }
-                                            }
-                                        Text(avatar.localizedName)
-                                            .font(.caption)
-                                            .foregroundStyle(SideSeatTheme.textPrimary)
-                                            .multilineTextAlignment(.center)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(SSPressButtonStyle())
-                                .disabled(isSaving)
-                                .accessibilityLabel(avatar.localizedName)
-                                .accessibilityAddTraits(selection == avatar.id ? .isSelected : [])
-                                .accessibilityIdentifier("system-avatar-\(avatar.id)")
-                            }
-                        }
-                    }
-                    if let issue = photoError ?? issue {
-                        Text(issue)
-                            .font(.footnote)
-                            .foregroundStyle(SideSeatTheme.danger)
-                            .accessibilityIdentifier("system-avatar-error")
-                    }
+                    .padding(20)
                 }
-                .padding(20)
+                .onChange(of: visibleIssue) { _, issue in
+                    if issue != nil { reader.scrollTo("system-avatar-error", anchor: .top) }
+                }
             }
             .navigationTitle("Choose an avatar")
             .navigationBarTitleDisplayMode(.inline)
@@ -503,36 +463,117 @@ private struct SystemAvatarPickerSheet: View {
                         selectedPhoto = nil
                         dismiss()
                     }.ssToolbarAction().disabled(isSaving)
+                        .accessibilityIdentifier("system-avatar-cancel")
                 }.ssStandaloneAction()
             }
             .safeAreaInset(edge: .bottom) {
                 SSFlowActionDock(
-                    title: AppLocalization.string(dynamicTypeSize.isAccessibilitySize ? "Save" : "Save avatar"),
-                    detail: dynamicTypeSize.isAccessibilitySize ? "" : AppLocalization.string("Your avatar appears in chats, plans and your profile."),
+                    title: needsRefresh ? AppLocalization.string("Try again") :
+                        AppLocalization.string(dynamicTypeSize.isAccessibilitySize ? "Save" : "Save avatar"),
+                    detail: "",
                     isLoading: isSaving || draft.requestID != nil,
-                    isEnabled: draft.canSave && !isSaving,
-                    accessibilityID: "system-avatar-save"
-                ) {
-                    guard draft.canSave, !isSaving else { return }
-                    isSaving = true
-                    Task { [draft] in
-                        defer { isSaving = false }
-                        if await draft.save(upload: onUpload, preset: onSave) { dismiss() }
-                    }
-                }
+                    isEnabled: (needsRefresh || draft.canSave) && !isSaving,
+                    accessibilityID: needsRefresh ? "system-avatar-refresh" : "system-avatar-save",
+                    action: submit
+                )
             }
             .interactiveDismissDisabled(isSaving)
+            .onChange(of: PlanLogin(session)) { _, current in
+                if current != login { dismiss() }
+            }
             .onChange(of: selectedPhoto) { _, item in
-                if item != nil { draft.beginPhoto() }
+                if item != nil {
+                    store.clearAvatarIssue()
+                    draft.beginPhoto()
+                }
             }
             .task(id: draft.requestID) { [request = draft.requestID, item = selectedPhoto] in
                 guard let request, let item else { return }
                 let data = try? await item.loadTransferable(type: Data.self)
-                guard !Task.isCancelled, draft.requestID == request, selectedPhoto == item else { return }
+                guard !Task.isCancelled, draft.requestID == request, selectedPhoto == item, login == PlanLogin(session) else { return }
                 draft.finishPhoto(data.flatMap { ProfileAvatarPreprocessor.makeDraft(from: $0) }, for: request)
                 selectedPhoto = nil
             }
             .ssFlowSheet()
+        }
+    }
+
+    @ViewBuilder
+    private var choices: some View {
+        VStack(spacing: SideSeatTheme.spaceSM) {
+            if let pendingPhoto = draft.preview, let image = UIImage(data: pendingPhoto.data) {
+                Image(uiImage: image)
+                    .resizable().scaledToFill().frame(width: 88, height: 88)
+                    .clipShape(Circle()).accessibilityIdentifier("pending-avatar-preview")
+            } else {
+                ProfileAvatar(url: selection ?? store.profile?.avatarUrl, name: store.profile?.displayName ?? profile.displayName, size: 88)
+            }
+            Text(draft.preview == nil ? previewName : AppLocalization.string("Photo preview"))
+                .font(.headline)
+                .accessibilityIdentifier("system-avatar-preview-name")
+            Text("Your avatar appears in chats, plans and your profile.")
+                .font(.subheadline)
+                .foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+
+        PhotosPicker(selection: $selectedPhoto, matching: .images) {
+            Label("Choose a photo", systemImage: "photo.on.rectangle")
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(SideSeatTheme.surface, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .disabled(isSaving)
+        .accessibilityIdentifier("profile-choose-photo")
+
+        VStack(alignment: .leading, spacing: SideSeatTheme.spaceMD) {
+            Text("System avatars").font(.headline)
+            LazyVGrid(
+                columns: [GridItem(dynamicTypeSize.isAccessibilitySize ? .flexible() : .adaptive(minimum: 72), spacing: 12)],
+                alignment: .center, spacing: 16
+            ) {
+                ForEach(NativeSystemAvatar.all) { avatar in
+                    Button {
+                        selectedPhoto = nil
+                        store.clearAvatarIssue()
+                        draft.choosePreset(avatar.id, afterUnconfirmedChange: store.avatarUnconfirmed)
+                    } label: {
+                        VStack(spacing: 8) {
+                            Image(avatar.assetName)
+                                .resizable().scaledToFit()
+                                .frame(width: 64, height: 64)
+                                .clipShape(Circle())
+                                .padding(4)
+                                .overlay {
+                                    if selection == avatar.id {
+                                        Circle().strokeBorder(SideSeatTheme.utilityAction, lineWidth: 2)
+                                    }
+                                }
+                                .overlay(alignment: .bottomTrailing) {
+                                    if selection == avatar.id {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .symbolRenderingMode(.palette)
+                                            .foregroundStyle(SideSeatTheme.ProductAction.foreground, SideSeatTheme.ProductAction.fill)
+                                            .font(.system(size: 21, weight: .semibold))
+                                    }
+                                }
+                            Text(avatar.localizedName)
+                                .font(.caption)
+                                .foregroundStyle(SideSeatTheme.textPrimary)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(SSPressButtonStyle())
+                    .disabled(isSaving)
+                    .accessibilityLabel(avatar.localizedName)
+                    .accessibilityAddTraits(selection == avatar.id ? .isSelected : [])
+                    .accessibilityIdentifier("system-avatar-\(avatar.id)")
+                }
+            }
         }
     }
 }

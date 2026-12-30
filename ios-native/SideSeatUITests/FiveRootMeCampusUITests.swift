@@ -475,40 +475,22 @@ import Darwin
         let forms = app.collectionViews.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
         try require(forms.count == 1, "Bind the one actual native appearance Form for read-only visibility and real scrolling.")
         let form = try XCTUnwrap(forms.first)
-        let rows = form.cells.containing(.image, identifier: "appearance-plus-required")
-        for up in [true, false] { for _ in 0..<8 {
-            let window = app.windows.firstMatch.frame
-            let bounds = form.frame.intersection(window)
-            let top = max(bounds.minY, app.navigationBars.allElementsBoundByIndex.filter {
-                $0.exists && !$0.frame.isEmpty && window.intersects($0.frame)
-            }.map { $0.frame.maxY }.max() ?? bounds.minY)
-            let viewport = CGRect(x: bounds.minX + 2, y: top + 2, width: bounds.width - 4, height: bounds.maxY - top - 4)
-            let visibleRows = rows.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty && viewport.contains($0.frame) }
-            let visibleMarks = marks.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty && viewport.contains($0.frame) }
-            if rows.count == 1 && marks.count == 1 && visibleRows.count == 1 && visibleMarks.count == 1 && !viewport.isEmpty {
-                let geometry = XCTAttachment(string: "readOnlyWarningRow=\(visibleRows[0].frame)\nlockMark=\(visibleMarks[0].frame)\nform=\(form.frame)\nwindow=\(window)\nvisibleViewport=\(viewport)")
-                geometry.name = "private-appearance-probe-readonly-banner-viewport"; geometry.lifetime = .keepAlways; add(geometry)
-                return
-            }
-            if marks.count > 0 { diagnostic("readonly-banner-not-yet-completely-visible") }
-            try require(form.exists && !form.frame.isEmpty && !viewport.isEmpty && viewport.height > 120
-                && app.navigationBars.containing(.button, identifier: "appearance-save").count == 1,
-                "Scroll only the unique current appearance Form with a valid visible viewport; its container need not be hittable.")
-            let x = viewport.minX + 6
-            let upper = CGPoint(x: x, y: viewport.minY + viewport.height * 0.25)
-            let lower = CGPoint(x: x, y: viewport.minY + viewport.height * 0.75)
-            let from = up ? lower : upper, to = up ? upper : lower
-            let route = CGRect(x: x - 1, y: upper.y, width: 2, height: lower.y - upper.y)
-            let buttons = form.buttons.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
-            try require(viewport.contains(route) && buttons.allSatisfy { !route.intersects($0.frame.insetBy(dx: -1, dy: -1)) },
-                "The fixed-window scroll route must stay inside the Form gutter, clear of navigation and actual buttons.")
-            let mainWindow = app.windows.firstMatch
-            try require(mainWindow.frame == window, "Keep the measured window geometry before the single genuine scroll.")
-            mainWindow.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: from.x-window.minX, dy: from.y-window.minY))
-                .press(forDuration: 0.05, thenDragTo: mainWindow.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: to.x-window.minX, dy: to.y-window.minY)))
-        } }
-        try require(false, "The unique exact Plus explanation row and lock mark must both be fully visible in the actual Form viewport.")
+        let text = app.staticTexts.matching(identifier: "appearance-plus-explanation")
+        try require(text.firstMatch.waitForExistence(timeout: 5)
+            && marks.count == 1 && text.count == 1 && !text.firstMatch.label.isEmpty
+            && app.navigationBars.containing(.button, identifier: "appearance-save").count == 1,
+            "The pinned Plus explanation must be present on the current form without scrolling.")
+        let window = app.windows.firstMatch.frame
+        let top = app.navigationBars.allElementsBoundByIndex.filter {
+            $0.exists && !$0.frame.isEmpty && window.intersects($0.frame)
+        }.map { $0.frame.maxY }.max() ?? window.minY
+        let viewport = CGRect(x: window.minX + 2, y: top + 2, width: window.width - 4, height: window.maxY - top - 4)
+        let lock = marks.firstMatch.frame, label = text.firstMatch.frame
+        try require(!form.frame.isEmpty && !lock.isEmpty && !label.isEmpty && !lock.intersects(label)
+            && viewport.contains(lock) && viewport.contains(label) && !viewport.intersection(form.frame).isEmpty,
+            "Both lock and explanation must be completely visible below the current navigation bar.")
+        let geometry = XCTAttachment(string: "readOnlyWarningRow=\(label)\nlockMark=\(lock)\nform=\(form.frame)\nwindow=\(window)\nvisibleViewport=\(viewport)")
+        geometry.name = "private-appearance-probe-readonly-banner-viewport"; geometry.lifetime = .keepAlways; add(geometry)
     }
     private func waitForBookmark(saved: Bool) throws {
         let labels = saved ? ["Remove bookmark", "取消收藏", "Lesezeichen entfernen"] : ["Save course", "收藏课程", "Kurs speichern"]

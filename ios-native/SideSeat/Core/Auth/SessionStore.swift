@@ -421,7 +421,8 @@ final class SessionStore {
         _ path: String,
         file: MultipartUploadFile,
         fields: [String: String] = [:],
-        idempotencyKey: String
+        idempotencyKey: String,
+        avatarReplayOnly: Bool = false
     ) async throws -> Response {
         try await authorizedRequest { token in
             try await apiClient.uploadMultipart(
@@ -429,7 +430,8 @@ final class SessionStore {
                 file: file,
                 fields: fields,
                 accessToken: token,
-                idempotencyKey: idempotencyKey
+                idempotencyKey: idempotencyKey,
+                avatarReplayOnly: avatarReplayOnly
             )
         }
     }

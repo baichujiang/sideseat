@@ -1828,6 +1828,10 @@
 "System avatars" = "系统头像";
 "Choose a photo" = "从相册选择照片";
 "Save avatar" = "保存头像";
+"No upload receipt was found. Check your avatar before choosing a photo again." = "未找到上传回执。请先核对当前头像，再决定是否重新选图。";
+"We couldn't confirm the avatar change. Retry or choose an avatar." = "暂未确认头像是否已更换。请重试或另选头像。";
+"Your avatar changed elsewhere. Review it before saving again." = "头像已在其他设备上更换。请先核对，再决定是否保存。";
+"Couldn't refresh your avatar. Try again." = "暂时无法刷新头像，请重试。";
 "Your current avatar" = "当前头像";
 "A little companion, a familiar face." = "选一位小伙伴，让彼此更好认。";
 "Your avatar appears in chats, plans and your profile." = "头像会显示在消息、计划和个人资料中。";

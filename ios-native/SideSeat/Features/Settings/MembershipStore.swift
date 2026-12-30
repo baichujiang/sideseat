@@ -14,8 +14,10 @@ struct NativeMembership: Decodable, Sendable {
         return formatter.date(from: plusExpiresAt) ?? ISO8601DateFormatter().date(from: plusExpiresAt)
     }
 
-    var isPlus: Bool {
-        tier == "PLUS" && (expirationDate ?? .distantPast) > Date()
+    var isPlus: Bool { hasPlus(at: Date()) }
+
+    func hasPlus(at date: Date) -> Bool {
+        tier == "PLUS" && (expirationDate ?? .distantPast) > date
     }
 
     var includesGift: Bool {
@@ -31,8 +33,34 @@ struct NativeMembership: Decodable, Sendable {
 @MainActor
 @Observable
 final class MembershipStore {
-    private(set) var membership: NativeMembership?
+    private(set) var membership: NativeMembership? {
+        didSet { scheduleExpiry() }
+    }
     private var revision: UInt64 = 0
+    @ObservationIgnored private var expiryTask: Task<Void, Never>?
+
+    deinit { expiryTask?.cancel() }
+
+    // isPlus depends on the clock. Invalidate its readers once at the deadline
+    // without replacing verified data, advancing revision or starting a purchase.
+    private func scheduleExpiry() {
+        expiryTask?.cancel()
+        expiryTask = nil
+        guard let membership, membership.tier == "PLUS",
+              let expiry = membership.expirationDate, expiry > Date() else { return }
+        expiryTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(max(0, expiry.timeIntervalSinceNow)), tolerance: .zero)
+            } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            if expiry > Date() {
+                // A backwards wall-clock change moved the deadline.
+                self.scheduleExpiry()
+                return
+            }
+            self.withMutation(keyPath: \.membership) {}
+        }
+    }
 
     // A GET that started before Apple delivery must not overwrite its newer projection.
     func applyVerifiedMembership(_ updated: NativeMembership) {

@@ -407,6 +407,337 @@ struct ProfileStoreTests {
         #expect(current.profile?.avatarUrl == "https://cdn.sideseat.test/avatars/user-1/avatar.jpg")
     }
 
+    @Test("A lost avatar receipt keeps its retry key and its error inside the avatar picker")
+    @MainActor
+    func avatarReceiptRetry() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        let draft = NativeProfileAvatarDraft(id: UUID(), data: Data([1]), mimeType: "image/jpeg", fileName: "a.jpg")
+        await transport.loseNextAvatarReceipt()
+        #expect(await current.uploadAvatar(draft, using: session) == false)
+        #expect(current.issue == nil)
+        #expect(await current.uploadAvatar(draft, using: session))
+        let other = NativeProfileAvatarDraft(id: UUID(), data: draft.data, mimeType: draft.mimeType, fileName: draft.fileName)
+        #expect(await current.uploadAvatar(other, using: session))
+        let keys = await transport.writeKeys
+        try #require(keys.count == 3)
+        #expect(keys[0] == keys[1])
+        #expect(keys[1] != keys[2])
+        #expect(await transport.avatarReplayHeaders == [nil, "true", nil])
+    }
+
+    @Test("An absent avatar receipt requires a new selection, keeping the key of a possible late commit")
+    @MainActor
+    func avatarExpiredReceipt() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        let draft = NativeProfileAvatarDraft(id: UUID(), data: Data([1]), mimeType: "image/jpeg", fileName: "a.jpg")
+        await transport.loseNextAvatarReceipt()
+        #expect(await current.uploadAvatar(draft, using: session) == false)
+        await transport.replyToAvatar(404, ProfileTestTransport.missingReceipt)
+        await transport.failFutureProfileLoads()
+        #expect(await current.uploadAvatar(draft, using: session) == false)
+        #expect(current.avatarIssue == .refreshRequired)
+        await transport.resumeProfileLoads()
+        await current.retryAvatarRefresh(using: session)
+        #expect(current.avatarIssue == .missingReceipt)
+        #expect(!current.avatarUnconfirmed)
+        #expect(await current.uploadAvatar(draft, using: session) == false)
+        #expect(await transport.profileReads == 3)
+        let next = NativeProfileAvatarDraft(id: UUID(), data: draft.data, mimeType: draft.mimeType, fileName: "renamed.jpg")
+        #expect(await current.uploadAvatar(next, using: session))
+        #expect(await transport.avatarReplayHeaders == [nil, "true", nil])
+        #expect(await transport.writeKeys == Array(repeating: draft.id.uuidString, count: 3))
+    }
+
+    @Test("Avatar reselection does not extend the initial 24-hour window or unlock an uncertain upload")
+    @MainActor
+    func avatarReselectionDeadline() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        let start = ContinuousClock.Instant.now
+        let nearExpiry = start.advanced(by: .seconds(86_390))
+        let deadline = start.advanced(by: .seconds(86_400))
+        func photo() -> NativeProfileAvatarDraft {
+            NativeProfileAvatarDraft(id: UUID(), data: Data([1]), mimeType: "image/jpeg", fileName: "a.jpg")
+        }
+        let first = photo(), second = photo(), third = photo(), fourth = photo(), fifth = photo()
+        await transport.loseNextAvatarReceipt()
+        #expect(await current.uploadAvatar(first, using: session, now: start) == false)
+        await transport.replyToAvatar(404, ProfileTestTransport.missingReceipt)
+        #expect(await current.uploadAvatar(second, using: session, now: nearExpiry) == false)
+        #expect(await current.uploadAvatar(first, using: session, now: nearExpiry) == false)
+        #expect(await current.uploadAvatar(second, using: session, now: nearExpiry) == false)
+        await transport.loseNextAvatarReceipt()
+        #expect(await current.uploadAvatar(third, using: session, now: nearExpiry) == false)
+        await transport.replyToAvatar(404, ProfileTestTransport.missingReceipt)
+        #expect(await current.uploadAvatar(fourth, using: session, now: deadline) == false)
+        #expect(await current.uploadAvatar(third, using: session, now: deadline) == false)
+        #expect(await current.uploadAvatar(fourth, using: session, now: deadline) == false)
+        #expect(await current.uploadAvatar(fifth, using: session, now: deadline))
+        #expect(await transport.avatarReplayHeaders == [nil, "true", nil, "true", nil])
+        #expect(await transport.writeKeys == Array(repeating: first.id.uuidString, count: 4) + [fifth.id.uuidString])
+    }
+
+    @Test("An avatar conflict retires the old draft without unlocking a different unresolved image")
+    @MainActor
+    func avatarReselectionPerImage() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        func photo(_ byte: UInt8, _ name: String) -> NativeProfileAvatarDraft {
+            NativeProfileAvatarDraft(id: UUID(), data: Data([byte]), mimeType: "image/jpeg", fileName: name)
+        }
+        let a = photo(1, "same.jpg"), b = photo(2, "same.jpg")
+        await transport.loseNextAvatarReceipt()
+        #expect(await current.uploadAvatar(a, using: session) == false)
+        await transport.loseNextAvatarReceipt()
+        #expect(await current.uploadAvatar(b, using: session) == false)
+        let again = photo(1, "renamed.jpg")
+        await transport.conflictNextAvatarReceipt()
+        #expect(await current.uploadAvatar(again, using: session) == false)
+        #expect(current.avatarIssue == .changed)
+        #expect(await current.uploadAvatar(a, using: session) == false)
+        #expect(await current.uploadAvatar(again, using: session) == false)
+        #expect(await current.uploadAvatar(photo(2, "different.jpg"), using: session))
+        #expect(await transport.avatarReplayHeaders == [nil, nil, "true", "true"])
+        #expect(await transport.writeKeys == [a.id.uuidString, b.id.uuidString, a.id.uuidString, b.id.uuidString])
+    }
+
+    @Test("Saving a preset or switching login separates a later selection of the same photo")
+    @MainActor
+    func avatarReselectionBoundaries() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        func photo() -> NativeProfileAvatarDraft {
+            NativeProfileAvatarDraft(id: UUID(), data: Data([1]), mimeType: "image/jpeg", fileName: "a.jpg")
+        }
+        let first = photo(), second = photo(), third = photo()
+        await transport.loseNextAvatarReceipt()
+        #expect(await current.uploadAvatar(first, using: session) == false)
+        #expect(await current.saveSystemAvatar("p05", using: session))
+        #expect(await current.uploadAvatar(first, using: session) == false)
+        await transport.loseNextAvatarReceipt()
+        #expect(await current.uploadAvatar(second, using: session) == false)
+        await session.login(identifier: "test_001", password: "Password123")
+        await current.load(using: session)
+        #expect(await current.uploadAvatar(third, using: session))
+        #expect(await transport.avatarReplayHeaders == [nil, nil, nil])
+        #expect(await transport.writeKeys == [first.id.uuidString, second.id.uuidString, third.id.uuidString])
+    }
+
+    @Test("Ambiguous 404s and a missing refresh endpoint never unlock a new avatar write")
+    @MainActor
+    func avatarAmbiguousReceipt() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        let draft = NativeProfileAvatarDraft(id: UUID(), data: Data([1]), mimeType: "image/jpeg", fileName: "a.jpg")
+        for reply in [
+            "Not found",
+            #"{"error":{"code":"NOT_FOUND","message":"Missing","retryable":false}}"#,
+            #"{"error":{"code":"NOT_FOUND","message":"Later","field":"Idempotency-Key","retryable":true}}"#,
+            #"{"error":{"code":"OTHER","message":"Missing","field":"Idempotency-Key","retryable":false}}"#
+        ] {
+            await transport.replyToAvatar(404, reply)
+            #expect(await current.uploadAvatar(draft, using: session) == false)
+            #expect(current.avatarUnconfirmed)
+            #expect(current.avatarIssue == .unconfirmed)
+        }
+        await transport.failNextRefreshWithMissingReceipt()
+        await transport.expireAvatarToken()
+        #expect(await current.uploadAvatar(draft, using: session) == false)
+        #expect(current.avatarUnconfirmed)
+        #expect(current.avatarIssue == .unconfirmed)
+        #expect(await current.uploadAvatar(draft, using: session))
+        #expect(await transport.profileReads == 1)
+        #expect(await transport.avatarReplayHeaders == [nil, "true", "true", "true", "true", "true"])
+        #expect(await transport.writeKeys == Array(repeating: draft.id.uuidString, count: 6))
+    }
+
+    @Test("An avatar replay remains read-only on both sides of access token refresh")
+    @MainActor
+    func avatarReplayThroughRefresh() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        let draft = NativeProfileAvatarDraft(id: UUID(), data: Data([1]), mimeType: "image/jpeg", fileName: "a.jpg")
+        await transport.loseNextAvatarReceipt()
+        #expect(await current.uploadAvatar(draft, using: session) == false)
+        await current.load(using: session)
+        await transport.expireAvatarToken()
+        #expect(await current.uploadAvatar(draft, using: session))
+        #expect(await transport.avatarReplayHeaders == [nil, "true", "true"])
+        #expect(await transport.writeKeys == Array(repeating: draft.id.uuidString, count: 3))
+    }
+
+    @Test("A superseded avatar receipt reads the actual profile without resending the photo")
+    @MainActor
+    func avatarReceiptConflict() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        #expect(await current.saveSystemAvatar("p05", using: session))
+        let draft = NativeProfileAvatarDraft(id: UUID(), data: Data([1]), mimeType: "image/jpeg", fileName: "a.jpg")
+        await transport.loseNextAvatarReceipt()
+        #expect(await current.uploadAvatar(draft, using: session) == false)
+        await transport.conflictNextAvatarReceipt()
+        #expect(await current.uploadAvatar(draft, using: session) == false)
+        #expect(await transport.writeKeys.count == 2)
+        #expect(await transport.profileReads == 2)
+        #expect(current.profile?.avatarUrl == nil)
+        #expect(current.issue == nil)
+    }
+
+    @Test("Only one avatar write starts and a delayed response cannot refill a reset profile")
+    @MainActor
+    func avatarLateResponse() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        let draft = NativeProfileAvatarDraft(id: UUID(), data: Data([1]), mimeType: "image/jpeg", fileName: "a.jpg")
+        await transport.pauseNextAvatarUpload()
+        let saving = Task { await current.uploadAvatar(draft, using: session) }
+        await transport.waitForRead()
+        #expect(await current.uploadAvatar(draft, using: session) == false)
+        current.reset()
+        await transport.releaseRead()
+        #expect(await saving.value == false)
+        #expect(await transport.writeKeys.count == 1)
+        #expect(current.profile == nil)
+        #expect(current.issue == nil)
+    }
+
+    @Test("Only an explicit tap after an uncertain save can restore the original preset")
+    @MainActor
+    func restoreAvatarAfterUnconfirmedChange() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        #expect(await current.saveSystemAvatar("p05", using: session))
+        var choice = ProfileAvatarSelection(originalPreset: "p05")
+        choice.choosePreset("p05", afterUnconfirmedChange: current.avatarUnconfirmed)
+        #expect(!choice.canSave)
+        await transport.pauseNextRead()
+        let oldRead = Task { await current.load(using: session) }
+        await transport.waitForRead()
+        await transport.loseNextAvatarReceipt()
+        #expect(await current.saveSystemAvatar("p02", using: session) == false)
+        await transport.releaseRead()
+        await oldRead.value
+        #expect(current.profile?.avatarUrl == "p05")
+        #expect(await transport.savedSystemAvatarID == "p02")
+        #expect(current.avatarIssue == .unconfirmed)
+        #expect(current.issue == nil)
+        current.clearAvatarIssue()
+        #expect(current.avatarIssue == nil)
+        #expect(!choice.canSave)
+        choice.choosePreset("p05", afterUnconfirmedChange: current.avatarUnconfirmed)
+        #expect(choice.canSave)
+        let saved = await choice.save(
+            upload: { _ in false },
+            preset: { await current.saveSystemAvatar($0, using: session) }
+        )
+        #expect(saved)
+        #expect(await transport.savedSystemAvatarID == "p05")
+        #expect(!current.avatarUnconfirmed)
+        choice.choosePreset("p05", afterUnconfirmedChange: current.avatarUnconfirmed)
+        #expect(!choice.canSave)
+    }
+
+    @Test("After an avatar conflict only a profile read can be retried until the current avatar is known")
+    @MainActor
+    func avatarConflictReadRetry() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        let draft = NativeProfileAvatarDraft(id: UUID(), data: Data([1]), mimeType: "image/jpeg", fileName: "a.jpg")
+        await transport.conflictNextAvatarReceipt()
+        await transport.failFutureProfileLoads()
+        #expect(await current.uploadAvatar(draft, using: session) == false)
+        current.clearAvatarIssue()
+        #expect(current.avatarIssue == .refreshRequired)
+        #expect(await current.uploadAvatar(draft, using: session) == false)
+        #expect(await current.saveSystemAvatar("p05", using: session) == false)
+        await transport.resumeProfileLoads()
+        await current.retryAvatarRefresh(using: session)
+        #expect(current.avatarIssue == .changed)
+        #expect(current.issue == nil)
+        #expect(await transport.profileReads == 3)
+        #expect(await transport.writeKeys.count == 1)
+        #expect(await transport.savedSystemAvatarID == nil)
+    }
+
+    @Test("An avatar error from the previous login cannot affect the new session")
+    @MainActor
+    func avatarChangedLogin() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        let draft = NativeProfileAvatarDraft(id: UUID(), data: Data([1]), mimeType: "image/jpeg", fileName: "a.jpg")
+        await transport.pauseNextAvatarUpload()
+        await transport.loseNextAvatarReceipt()
+        let first = Task { await current.uploadAvatar(draft, using: session) }
+        await transport.waitForRead()
+        await session.login(identifier: "test_001", password: "Password123")
+        await transport.releaseRead()
+        #expect(await first.value == false)
+        #expect(current.avatarIssue == nil)
+        #expect(!current.avatarUnconfirmed)
+        #expect(await current.uploadAvatar(draft, using: session) == false)
+        #expect(await transport.writeKeys.count == 1)
+        await current.load(using: session)
+        #expect(await current.saveSystemAvatar("p05", using: session))
+    }
+
+    @Test("Dismissing an uncertain photo reads the actual avatar before reopening without a second upload")
+    @MainActor
+    func avatarDismissedAfterLostReceipt() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let current = CurrentProfileStore()
+        await current.load(using: session)
+        #expect(await current.saveSystemAvatar("p05", using: session))
+        let draft = NativeProfileAvatarDraft(id: UUID(), data: Data([1]), mimeType: "image/jpeg", fileName: "a.jpg")
+        await transport.loseNextAvatarReceipt()
+        #expect(await current.uploadAvatar(draft, using: session) == false)
+        await current.reconcileDismissedAvatar(using: session)
+        #expect(current.profile?.avatarUrl == nil)
+        #expect(current.avatarIssue == nil)
+        #expect(!current.avatarUnconfirmed)
+        #expect(await transport.profileReads == 2)
+        #expect(await transport.writeKeys.count == 1)
+    }
+
     @Test("Uploads the current profile avatar")
     @MainActor
     func uploadCurrentAvatar() async throws {
@@ -989,6 +1320,22 @@ private actor ProfileTestTransport: APITransport {
     private(set) var updatedUsernamePath: String?
     private(set) var updatedUsername: String?
     private(set) var writeKeys: [String] = []
+    private(set) var profileReads = 0
+    static let missingReceipt = #"{"error":{"code":"NOT_FOUND","message":"Missing","field":"Idempotency-Key","retryable":false}}"#
+    private(set) var avatarReplayHeaders: [String?] = []
+    private var avatarReply: (Int, String)?
+    private var missingRefresh = false
+    func failNextRefreshWithMissingReceipt() { missingRefresh = true }
+    func replyToAvatar(_ status: Int, _ body: String) { avatarReply = (status, body) }
+    func expireAvatarToken() {
+        avatarReply = (401, #"{"error":{"code":"UNAUTHORIZED","message":"Expired","retryable":false}}"#)
+    }
+    private var loseAvatarReceipt = false
+    private var conflictAvatarReceipt = false
+    private var pauseAvatar = false
+    func loseNextAvatarReceipt() { loseAvatarReceipt = true }
+    func conflictNextAvatarReceipt() { conflictAvatarReceipt = true }
+    func pauseNextAvatarUpload() { pauseAvatar = true }
     private var shouldFailProfileLoads = false
     private var loseFeedbackReceipt = false
     private var feedbackIDs: [String: String] = [:]
@@ -1024,11 +1371,16 @@ private actor ProfileTestTransport: APITransport {
         shouldFailProfileLoads = true
     }
 
+    func resumeProfileLoads() {
+        shouldFailProfileLoads = false
+    }
+
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         let blockSnapshot = blockIDs
         let feedback = feedbackDetail
-        if request.httpMethod == "GET" && pauseRead {
+        if (request.httpMethod == "GET" && pauseRead) || (request.url?.path == "/api/v1/me/avatar" && pauseAvatar) {
             pauseRead = false
+            pauseAvatar = false
             await withCheckedContinuation { continuation in
                 blockedRead = continuation
                 reading?.resume()
@@ -1109,7 +1461,10 @@ private actor ProfileTestTransport: APITransport {
                 #"{"id":"support-\#(index)","body":"Reply \#(index)","isOfficial":true,"createdAt":"2026-12-29T12:00:00Z","author":{"id":"support","username":"Support"}}"#
             }.joined(separator: ",")
             return response(request, 200, #"{"data":{"post":{"id":"ticket-1","topic":"idea","title":"Calendar","message":"Show the time zone","createdAt":"2026-12-28T12:00:00Z","score":0,"commentCount":\#(feedback.total),"comments":[\#(comments)],"author":\#(author)}}}"#)
-        case "/api/v1/auth/login":
+        case "/api/v1/auth/refresh" where missingRefresh:
+            missingRefresh = false
+            return response(request, 404, Self.missingReceipt)
+        case "/api/v1/auth/login", "/api/v1/auth/refresh":
             return response(
                 request,
                 200,
@@ -1117,6 +1472,7 @@ private actor ProfileTestTransport: APITransport {
             )
         case "/api/v1/me":
             loadedMe = true
+            profileReads += 1
             if shouldFailProfileLoads {
                 throw URLError(.timedOut)
             }
@@ -1147,8 +1503,13 @@ private actor ProfileTestTransport: APITransport {
             #expect(request.httpMethod == "POST")
             savedSystemAvatarID = try bodyJSON(request)["avatarId"] as? String
             systemAvatarAuthorization = request.value(forHTTPHeaderField: "Authorization")
+            if loseAvatarReceipt {
+                loseAvatarReceipt = false
+                throw URLError(.networkConnectionLost)
+            }
             return response(request, 200, #"{"success":true,"data":{"avatarId":"p05"}}"#)
         case "/api/v1/me/avatar":
+            avatarReplayHeaders.append(request.value(forHTTPHeaderField: "Idempotency-Replay-Only"))
             uploadedAvatarPath = request.url?.path
             uploadedAvatarContentType = request.value(forHTTPHeaderField: "Content-Type")?
                 .split(separator: ";")
@@ -1159,6 +1520,18 @@ private actor ProfileTestTransport: APITransport {
                 String(data: body, encoding: .utf8)?.contains(#"filename="avatar-test.jpg""#)
             } ?? false
             recordKey(request)
+            if let (status, body) = avatarReply {
+                avatarReply = nil
+                return response(request, status, body)
+            }
+            if loseAvatarReceipt {
+                loseAvatarReceipt = false
+                throw URLError(.networkConnectionLost)
+            }
+            if conflictAvatarReceipt {
+                conflictAvatarReceipt = false
+                return response(request, 409, #"{"error":{"code":"STATE_CONFLICT","message":"Avatar changed","retryable":false}}"#)
+            }
             return response(
                 request,
                 201,

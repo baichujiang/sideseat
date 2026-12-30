@@ -15,6 +15,10 @@ struct NativeProfileAppearance: Codable, Equatable, Sendable {
         ["ocean", "forest"].contains(theme) || ["moon", "leaf", "sparkles"].contains(icon) || style != "classic"
     }
 
+    func canSave(over saved: Self, membership: NativeMembership?, at date: Date = Date()) -> Bool {
+        self != saved && (!requiresPlus || membership?.hasPlus(at: date) == true)
+    }
+
     func effective(isPlus: Bool) -> Self {
         guard !isPlus else { return self }
         var result = self
@@ -118,6 +122,9 @@ struct ProfileAppearanceSheet: View {
 
     private var isPlus: Bool { membershipStore.membership?.isPlus == true }
     private var changed: Bool { selection != (profile.appearance ?? .standard) }
+    private var canSave: Bool {
+        selection.canSave(over: profile.appearance ?? .standard, membership: membershipStore.membership)
+    }
 
     var body: some View {
         NavigationStack {
@@ -180,16 +187,38 @@ struct ProfileAppearanceSheet: View {
                 }
                 if let membershipIssue = membershipStore.issue {
                     Section {
-                        Text(membershipIssue).foregroundStyle(SideSeatTheme.danger)
+                        Text(membershipIssue).foregroundStyle(SideSeatTheme.statusDangerText)
                         Button("Try again") { Task { await membershipStore.load(using: session) } }
                     }
                 }
-                if let issue { Section { Text(issue).foregroundStyle(SideSeatTheme.danger) } }
-                if selection.requiresPlus && !isPlus {
-                    Section { Label("This selection requires Plus", systemImage: "lock.fill") }
-                        .accessibilityIdentifier("appearance-plus-required")
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if issue != nil || (selection.requiresPlus && !isPlus) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Divider()
+                        Group {
+                            if let issue {
+                                Text(issue)
+                                    .foregroundStyle(SideSeatTheme.statusDangerText)
+                                    .accessibilityIdentifier("appearance-save-issue")
+                            } else {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Image(systemName: "lock.fill")
+                                        .accessibilityIdentifier("appearance-plus-required")
+                                    Text("This selection requires Plus")
+                                        .accessibilityIdentifier("appearance-plus-explanation")
+                                }
+                            }
+                        }
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                    }
+                    .background(SideSeatTheme.surface)
                 }
             }
+            .onChange(of: selection) { _, _ in issue = nil }
             .disabled(isSaving)
             .navigationTitle("Personalization")
             .navigationBarTitleDisplayMode(.inline)
@@ -200,19 +229,23 @@ struct ProfileAppearanceSheet: View {
                 }.ssStandaloneAction()
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
+                        guard !isSaving, canSave else { return }
+                        isSaving = true
+                        issue = nil
                         Task {
-                            isSaving = true
-                            issue = nil
+                            defer { isSaving = false }
+                            // The gift can expire between the tap and this task.
+                            // Keep the preview intact so the user can edit or cancel.
+                            guard canSave else { return }
                             var request = NativeProfileUpdateRequest()
                             request.appearance = selection
                             if await onSave(request) { dismiss() }
                             else { issue = AppLocalization.string("Could not save your style. Check your connection and membership, then try again.") }
-                            isSaving = false
                         }
                     } label: {
                         if isSaving { ProgressView() } else { Text("Save") }
                     }
-                    .disabled(!changed || isSaving || (selection.requiresPlus && !isPlus))
+                    .disabled(isSaving || !canSave)
                     .accessibilityIdentifier("appearance-save")
                 }
             }

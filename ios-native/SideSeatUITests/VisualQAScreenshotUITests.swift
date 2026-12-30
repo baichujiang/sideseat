@@ -2914,6 +2914,162 @@ final class VisualQAScreenshotUITests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    /// Dedicated, freshly seeded simulator and isolated loopback API only.
+    @MainActor
+    func testLocalProfileRecovery() throws {
+        let env = ProcessInfo.processInfo.environment
+        let action = env["SIDESEAT_QA_AVATAR_ACTION"]
+        let marker = env["SIDESEAT_QA_AVATAR_TOKEN"]
+        try XCTSkipIf(action == nil && marker == nil, "Requires a disposable simulator and local profile fixture.")
+        guard let action, ["retry", "restore", "conflict", "late", "issue", "gift"].contains(action),
+              let marker, marker.hasPrefix("local-qa:") else {
+            return XCTFail("Provide the complete local fixture.")
+        }
+        let token = String(marker.dropFirst("local-qa:".count))
+        guard !token.isEmpty, !token.contains(where: \.isWhitespace), token != "ui-test-access-token" else {
+            return XCTFail("Use a synthetic local session.")
+        }
+        let app = XCUIApplication()
+        let large = action == "restore"
+        app.launchArguments = [
+            "--ui-testing-authenticated", "--ui-testing-ephemeral-credentials", "--ui-testing-skip-tutorial",
+            "--ui-testing-local-api", "--ui-testing-time-poll-live", "--ui-testing-profile-live",
+            large ? "--ui-testing-language=de" : "--ui-testing-language=en",
+            large ? "--ui-testing-appearance=dark" : "--ui-testing-appearance=light"
+        ]
+        if large {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        }
+        app.launchEnvironment = [
+            "SIDESEAT_API_BASE_URL_OVERRIDE": "http://127.0.0.1:3942",
+            "SIDESEAT_QA_ACCESS_TOKEN": token
+        ]
+        app.launch()
+        defer { app.terminate() }
+        let me = app.tabBars.buttons.element(boundBy: 4)
+        XCTAssertTrue(me.waitForExistence(timeout: 15))
+        me.tap()
+        let edit = app.buttons["profile-change-photo"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 15))
+        if action == "gift" || action == "issue" {
+            let appearance = app.buttons["me-personalization"]
+            for _ in 0..<6 where !appearance.isHittable { app.swipeUp() }
+            XCTAssertTrue(appearance.isHittable)
+            appearance.tap()
+            let save = app.buttons["appearance-save"]
+            let free = app.buttons["appearance-theme-rose"]
+            XCTAssertTrue(save.waitForExistence(timeout: 8))
+            if action == "gift" {
+                let paid = app.buttons["appearance-theme-ocean"]
+                for _ in 0..<4 where !paid.isHittable { app.swipeUp() }
+                paid.tap()
+                XCTAssertTrue(save.isEnabled)
+                saveScreenshot(app: app, name: "profile-gift-active")
+                let expired = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: save)
+                XCTAssertEqual(XCTWaiter.wait(for: [expired], timeout: 42), .completed)
+                XCTAssertTrue(paid.isSelected)
+                let explanation = app.staticTexts["appearance-plus-explanation"]
+                XCTAssertTrue(explanation.waitForExistence(timeout: 3))
+                XCTAssertTrue(app.windows.firstMatch.frame.contains(explanation.frame))
+                XCTAssertTrue(app.images["appearance-plus-required"].exists)
+                saveScreenshot(app: app, name: "profile-gift-expired")
+            }
+            for _ in 0..<4 where !free.isHittable { app.swipeUp() }
+            free.tap()
+            XCTAssertTrue(save.isEnabled)
+            save.tap()
+            if action == "gift" {
+                XCTAssertTrue(appearance.waitForExistence(timeout: 12))
+                appearance.tap()
+                XCTAssertTrue(free.waitForExistence(timeout: 8))
+                XCTAssertTrue(free.isSelected)
+                XCTAssertFalse(save.isEnabled)
+                saveScreenshot(app: app, name: "profile-gift-free")
+                return
+            }
+            let failure = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Could not save your style")).firstMatch
+            XCTAssertTrue(failure.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(failure.frame))
+            saveScreenshot(app: app, name: "profile-style-save-error")
+            app.buttons["Cancel"].firstMatch.tap()
+            let discard = app.buttons["appearance-discard"]
+            XCTAssertTrue(discard.waitForExistence(timeout: 5))
+            discard.tap()
+            XCTAssertTrue(appearance.waitForExistence(timeout: 10))
+            for _ in 0..<5 where !edit.isHittable { app.swipeDown() }
+        }
+        edit.tap()
+        let choose = app.buttons["profile-choose-photo"]
+        let save = app.buttons["system-avatar-save"]
+        let issue = app.staticTexts["system-avatar-error"]
+        XCTAssertTrue(save.waitForExistence(timeout: 8))
+        XCTAssertFalse(issue.exists)
+        if action == "issue" {
+            XCTAssertFalse(save.isEnabled)
+            saveScreenshot(app: app, name: "profile-avatar-no-stale-error")
+            return
+        }
+        @MainActor func selectTestPhoto() {
+            for _ in 0..<4 where !choose.isHittable { app.swipeUp() }
+            guard choose.isHittable else { return XCTFail("Photo chooser is not visible.") }
+            choose.tap()
+            // The newest library item on this disposable simulator is the QA asset.
+            let photo = app.images.matching(identifier: "PXGGridLayout-Info").firstMatch
+            guard photo.waitForExistence(timeout: 12) else { return XCTFail("Missing the seeded library asset.") }
+            // Photos exposes its remote grid items as images without a hit point.
+            // The first grid item can start a fraction of a point left of x=0.
+            let frame = photo.frame
+            let window = app.windows.firstMatch
+            guard frame.width > 44, frame.height > 44, window.frame.contains(frame.insetBy(dx: 1, dy: 1)) else {
+                return XCTFail("Asset \(frame) outside the picker \(window.frame).")
+            }
+            window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX - window.frame.minX, dy: frame.midY - window.frame.minY)).tap()
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed)
+        }
+        selectTestPhoto()
+        saveScreenshot(app: app, name: "profile-avatar-\(action)-preview")
+        save.tap()
+        XCTAssertTrue(issue.waitForExistence(timeout: 12))
+        XCTAssertTrue(issue.label.contains(large ? "bestätigt" : "couldn't confirm"))
+        XCTAssertTrue(issue.isHittable)
+        XCTAssertTrue(save.isEnabled)
+        saveScreenshot(app: app, name: "profile-avatar-\(action)-lost")
+        if action == "restore" {
+            let original = app.buttons["system-avatar-p02"]
+            revealSystemAvatar(original, in: app)
+            original.tap()
+            XCTAssertTrue(original.isSelected)
+            XCTAssertTrue(save.isEnabled)
+            XCTAssertFalse(issue.exists)
+            saveScreenshot(app: app, name: "profile-avatar-restore-original")
+        }
+        save.tap()
+        if action == "late" {
+            let missing = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "No upload receipt")).firstMatch
+            XCTAssertTrue(missing.waitForExistence(timeout: 12))
+            XCTAssertFalse(save.isEnabled)
+            saveScreenshot(app: app, name: "profile-avatar-late-review")
+            selectTestPhoto()
+            XCTAssertFalse(missing.exists)
+            save.tap()
+        }
+        if action == "conflict" {
+            let changed = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "changed elsewhere")).firstMatch
+            XCTAssertTrue(changed.waitForExistence(timeout: 12))
+            XCTAssertFalse(save.isEnabled)
+            saveScreenshot(app: app, name: "profile-avatar-conflict-review")
+            let latest = app.buttons["system-avatar-p08"]
+            revealSystemAvatar(latest, in: app)
+            XCTAssertTrue(latest.isSelected)
+            return
+        }
+        XCTAssertTrue(save.waitForNonExistence(timeout: 12))
+        XCTAssertTrue(edit.waitForExistence(timeout: 8))
+        saveScreenshot(app: app, name: "profile-avatar-\(action)-complete")
+    }
+
     // The test runner supplies a temporary local account. Its loopback fixture
     // intercepts the first 201 and edits or deletes the just-created plan.
     @MainActor

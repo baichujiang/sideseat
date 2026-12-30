@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -45,9 +46,70 @@ final class CurrentProfileStore {
     private(set) var isSaving = false
     private(set) var issue: String?
     @ObservationIgnored private var activeLoad: UUID?
+    @ObservationIgnored private var loadedLogin: PlanLogin?
+    @ObservationIgnored private var activeAvatar: UUID?
+    // Store identifiers and a digest of the final JPEG, never the asset or upload bytes.
+    private struct AvatarAttempt {
+        let digest: SHA256.Digest
+        let key: UUID
+        let deadline: ContinuousClock.Instant
+        var unconfirmedDraft: UUID?
+    }
+    @ObservationIgnored private var avatarAttempts: [SHA256.Digest: AvatarAttempt] = [:]
+    @ObservationIgnored private var retiredAvatarDrafts = Set<UUID>()
+    @ObservationIgnored private var avatarRefreshNotice: AvatarIssue?
+    private(set) var avatarIssue: AvatarIssue?
+    private(set) var avatarUnconfirmed = false
+
+    enum AvatarIssue: Equatable {
+        case unconfirmed, changed, missingReceipt, refreshRequired, failure(String)
+
+        var message: String {
+            switch self {
+            case .unconfirmed: AppLocalization.string("We couldn't confirm the avatar change. Retry or choose an avatar.")
+            case .changed: AppLocalization.string("Your avatar changed elsewhere. Review it before saving again.")
+            case .missingReceipt: AppLocalization.string("No upload receipt was found. Check your avatar before choosing a photo again.")
+            case .refreshRequired: AppLocalization.string("Couldn't refresh your avatar. Try again.")
+            case .failure(let message): message
+            }
+        }
+    }
+
+    func clearAvatarIssue() {
+        if avatarIssue != .refreshRequired { avatarIssue = nil }
+    }
+
+    #if DEBUG
+    // Keep the shell's readiness check and all other profile consumers on fixtures.
+    @ObservationIgnored var allowsLocalProfileTest = false
+
+    private func usesProfileFixture(_ session: SessionStore) -> Bool {
+        let process = ProcessInfo.processInfo
+        guard process.arguments.contains("--ui-testing-authenticated") else { return false }
+        #if targetEnvironment(simulator)
+        let required = ["--ui-testing-profile-live", "--ui-testing-time-poll-live",
+                        "--ui-testing-local-api", "--ui-testing-ephemeral-credentials"]
+        let endpoint = "http://127.0.0.1:3942"
+        if allowsLocalProfileTest, required.allSatisfy(process.arguments.contains),
+           process.environment["SIDESEAT_API_BASE_URL_OVERRIDE"] == endpoint,
+           let configuration = try? AppEnvironment.load(from: .main),
+           configuration.deployment == .development, configuration.apiBaseURL.absoluteString == endpoint,
+           let token = process.environment["SIDESEAT_QA_ACCESS_TOKEN"], !token.isEmpty,
+           token != "ui-test-access-token", session.accessToken == token { return false }
+        #endif
+        return true
+    }
+    #endif
 
     func reset() {
         activeLoad = nil
+        loadedLogin = nil
+        activeAvatar = nil
+        avatarAttempts.removeAll()
+        retiredAvatarDrafts.removeAll()
+        avatarRefreshNotice = nil
+        avatarIssue = nil
+        avatarUnconfirmed = false
         profile = nil
         lastSchoolChange = nil
         isLoading = false
@@ -56,6 +118,10 @@ final class CurrentProfileStore {
     }
 
     func load(using session: SessionStore) async {
+        let login = PlanLogin(session)
+        if let loadedLogin, loadedLogin != login { reset() }
+        guard activeAvatar == nil else { return }
+        loadedLogin = login
         let request = UUID()
         activeLoad = request
         isLoading = true
@@ -68,7 +134,7 @@ final class CurrentProfileStore {
         }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if usesProfileFixture(session) {
             let arguments = ProcessInfo.processInfo.arguments
             if arguments.contains("--ui-testing-required-setup") {
                 install(.uiTestingRequiredSetupFixture)
@@ -89,10 +155,14 @@ final class CurrentProfileStore {
             let response: APIEnvelope<NativeCurrentProfile> = try await session.sendAuthorized(
                 "api/v1/me"
             )
-            guard activeLoad == request else { return }
+            guard activeLoad == request, login == PlanLogin(session) else { return }
+            guard response.data.id == login.userID else { throw APIClientError.invalidResponse }
             install(response.data)
+            avatarUnconfirmed = false
+            avatarRefreshNotice = nil
+            avatarIssue = nil
         } catch {
-            guard activeLoad == request else { return }
+            guard activeLoad == request, login == PlanLogin(session) else { return }
             issue = error.localizedDescription
         }
     }
@@ -105,7 +175,7 @@ final class CurrentProfileStore {
         defer { isSaving = false }
 
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+        if usesProfileFixture(session) {
             let current = profile ?? .uiTestingFixture
             if ProcessInfo.processInfo.arguments.contains("--ui-testing-slow-profile-save") {
                 try? await Task.sleep(for: .seconds(5))
@@ -313,63 +383,157 @@ final class CurrentProfileStore {
     }
 
     func saveSystemAvatar(_ id: String, using session: SessionStore) async -> Bool {
-        guard !isSaving, let current = profile,
-              NativeSystemAvatar.all.contains(where: { $0.id == id }) else { return false }
-        isSaving = true
-        issue = nil
-        defer { isSaving = false }
-
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
-            install(current.applyingAvatar(url: id))
-            return true
-        }
-        #endif
-
-        struct Selection: Codable, Sendable { let avatarId: String }
-        do {
-            // Existing authenticated endpoint accepts the same access bearer as v1.
-            let response: APIEnvelope<Selection> = try await session.sendAuthorized(
-                "api/profile/avatar", method: .post, body: Selection(avatarId: id)
-            )
-            install((profile ?? current).applyingAvatar(url: response.data.avatarId))
-            return true
-        } catch {
-            issue = error.localizedDescription
-            return false
-        }
+        guard NativeSystemAvatar.all.contains(where: { $0.id == id }) else { return false }
+        return await performAvatarAction(.preset(id), using: session)
     }
 
-    func uploadAvatar(_ draft: NativeProfileAvatarDraft, using session: SessionStore) async -> Bool {
-        guard !isSaving else { return false }
-        isSaving = true
-        issue = nil
-        defer { isSaving = false }
-
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
-            install((profile ?? .uiTestingFixture).applyingAvatar(url: "https://cdn.sideseat.test/avatars/ui-avatar.jpg"))
-            return true
+    func uploadAvatar(
+        _ draft: NativeProfileAvatarDraft, using session: SessionStore, now: ContinuousClock.Instant = .now
+    ) async -> Bool {
+        guard !isSaving, !retiredAvatarDrafts.contains(draft.id) else { return false }
+        let digest = SHA256.hash(data: draft.data)
+        let attempt: AvatarAttempt
+        // A missing receipt may still be in flight. A fresh selection may write with
+        // its original key until the initial deadline. An uncertain request only reads.
+        if let prior = avatarAttempts[digest], prior.unconfirmedDraft != nil || now < prior.deadline {
+            attempt = prior
+        } else {
+            attempt = AvatarAttempt(digest: digest, key: draft.id, deadline: now.advanced(by: .seconds(86_400)))
         }
-        #endif
+        return await performAvatarAction(.photo(draft, attempt), using: session)
+    }
+
+    func retryAvatarRefresh(using session: SessionStore) async {
+        guard avatarIssue == .refreshRequired else { return }
+        _ = await performAvatarAction(.refresh, using: session)
+    }
+
+    func reconcileDismissedAvatar(using session: SessionStore) async {
+        guard avatarUnconfirmed, avatarIssue != .refreshRequired else { return }
+        _ = await performAvatarAction(.refresh, using: session)
+    }
+
+    private enum AvatarAction {
+        case preset(String), photo(NativeProfileAvatarDraft, AvatarAttempt), refresh
+    }
+
+    private func performAvatarAction(_ action: AvatarAction, using session: SessionStore) async -> Bool {
+        let login = PlanLogin(session)
+        guard !isSaving, loadedLogin == login, let current = profile, current.id == login.userID else { return false }
+        if avatarIssue == .refreshRequired {
+            guard case .refresh = action else { return false }
+        }
+
+        // Even a lost receipt can mean a committed write. Discard pre-write reads now.
+        activeLoad = nil
+        isLoading = false
+        let request = UUID()
+        activeAvatar = request
+        isSaving = true
+        clearAvatarIssue()
+        defer {
+            if activeAvatar == request {
+                activeAvatar = nil
+                isSaving = false
+            }
+        }
+        @MainActor func isCurrent() -> Bool { activeAvatar == request && login == PlanLogin(session) }
+
+        @MainActor func refreshActualAvatar() async {
+            do {
+                let response: APIEnvelope<NativeCurrentProfile> = try await session.sendAuthorized("api/v1/me")
+                guard isCurrent() else { return }
+                guard response.data.id == current.id else { throw APIClientError.invalidResponse }
+                install(response.data)
+                avatarIssue = avatarRefreshNotice
+                avatarRefreshNotice = nil
+                avatarUnconfirmed = false
+            } catch {
+                guard isCurrent() else { return }
+                avatarIssue = .refreshRequired
+            }
+        }
 
         do {
-            let response: APIEnvelope<NativeProfileAvatarUpload> = try await session.uploadAuthorized(
-                "api/v1/me/avatar",
-                file: MultipartUploadFile(
-                    fieldName: "file",
-                    fileName: draft.fileName,
-                    mimeType: draft.mimeType,
-                    data: draft.data
-                ),
-                idempotencyKey: UUID().uuidString
-            )
-            install(response.data.profile)
+            let updated: NativeCurrentProfile
+            switch action {
+            case .refresh:
+                await refreshActualAvatar()
+                return false
+            case .preset(let id):
+                #if DEBUG
+                if usesProfileFixture(session) {
+                    updated = current.applyingAvatar(url: id)
+                    break
+                }
+                #endif
+                struct Selection: Codable, Sendable { let avatarId: String }
+                let response: APIEnvelope<Selection> = try await session.sendAuthorized(
+                    "api/profile/avatar", method: .post, body: Selection(avatarId: id)
+                )
+                updated = current.applyingAvatar(url: response.data.avatarId)
+            case .photo(let draft, let attempt):
+                if let previous = attempt.unconfirmedDraft, previous != draft.id {
+                    retiredAvatarDrafts.insert(previous)
+                }
+                #if DEBUG
+                if usesProfileFixture(session) {
+                    updated = current.applyingAvatar(url: "https://cdn.sideseat.test/avatars/ui-avatar.jpg")
+                    break
+                }
+                #endif
+                let response: APIEnvelope<NativeProfileAvatarUpload> = try await session.uploadAuthorized(
+                    "api/v1/me/avatar",
+                    file: MultipartUploadFile(
+                        fieldName: "file",
+                        fileName: draft.fileName,
+                        mimeType: draft.mimeType,
+                        data: draft.data
+                    ),
+                    idempotencyKey: attempt.key.uuidString,
+                    avatarReplayOnly: attempt.unconfirmedDraft != nil
+                )
+                updated = response.data.profile
+            }
+            guard isCurrent() else { return false }
+            guard updated.id == current.id else { throw APIClientError.invalidResponse }
+            if case .photo(let draft, _) = action { retiredAvatarDrafts.insert(draft.id) }
+            // A confirmed change ends the previous intent, including a return to a preset.
+            retiredAvatarDrafts.formUnion(avatarAttempts.values.compactMap(\.unconfirmedDraft))
+            avatarAttempts.removeAll()
+            install(updated)
+            avatarUnconfirmed = false
             return true
+        } catch let error as APIClient.AvatarReceiptError {
+            guard isCurrent(), case .photo(let draft, var attempt) = action else { return false }
+            retiredAvatarDrafts.insert(draft.id)
+            attempt.unconfirmedDraft = nil
+            avatarAttempts[attempt.digest] = error == .missing ? attempt : nil
+            avatarRefreshNotice = error == .missing ? .missingReceipt : .changed
+            avatarUnconfirmed = false
+            await refreshActualAvatar()
         } catch {
-            issue = error.localizedDescription
-            return false
+            guard isCurrent() else { return false }
+            let apiError = error as? APIClientError
+            var uncertain = error is CancellationError || apiError?.shouldPreserveIdempotencyKey == true
+            if case .photo(let draft, var attempt) = action {
+                if attempt.unconfirmedDraft != nil || apiError?.statusCode == 404 ||
+                    apiError?.statusCode == 401 || apiError?.statusCode == 403 || session.isOffline {
+                    uncertain = true
+                }
+                if uncertain {
+                    attempt.unconfirmedDraft = draft.id
+                    avatarAttempts[attempt.digest] = attempt
+                }
+            }
+            if uncertain {
+                avatarUnconfirmed = true
+                avatarIssue = .unconfirmed
+            } else {
+                avatarIssue = .failure(error.localizedDescription)
+            }
         }
+        return false
     }
 
     private func install(_ nextProfile: NativeCurrentProfile) {

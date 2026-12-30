@@ -1828,6 +1828,10 @@
 "System avatars" = "System avatars";
 "Choose a photo" = "Choose a photo";
 "Save avatar" = "Save avatar";
+"No upload receipt was found. Check your avatar before choosing a photo again." = "No upload receipt was found. Check your avatar before choosing a photo again.";
+"We couldn't confirm the avatar change. Retry or choose an avatar." = "We couldn't confirm the avatar change. Retry or choose an avatar.";
+"Your avatar changed elsewhere. Review it before saving again." = "Your avatar changed elsewhere. Review it before saving again.";
+"Couldn't refresh your avatar. Try again." = "Couldn't refresh your avatar. Try again.";
 "Your current avatar" = "Your current avatar";
 "A little companion, a familiar face." = "A little companion, a familiar face.";
 "Your avatar appears in chats, plans and your profile." = "Your avatar appears in chats, plans and your profile.";

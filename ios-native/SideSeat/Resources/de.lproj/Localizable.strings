@@ -1827,6 +1827,10 @@
 "System avatars" = "Systemavatare";
 "Choose a photo" = "Foto auswählen";
 "Save avatar" = "Avatar speichern";
+"No upload receipt was found. Check your avatar before choosing a photo again." = "Keine Upload-Bestätigung gefunden. Prüfe deinen Avatar, bevor du erneut ein Foto auswählst.";
+"We couldn't confirm the avatar change. Retry or choose an avatar." = "Die Änderung konnte nicht bestätigt werden. Versuche es erneut oder wähle einen Avatar.";
+"Your avatar changed elsewhere. Review it before saving again." = "Dein Avatar wurde auf einem anderen Gerät geändert. Prüfe ihn vor dem Speichern.";
+"Couldn't refresh your avatar. Try again." = "Der Avatar konnte nicht aktualisiert werden. Versuche es erneut.";
 "Your current avatar" = "Dein aktueller Avatar";
 "A little companion, a familiar face." = "Ein kleiner Begleiter, ein vertrautes Gesicht.";
 "Your avatar appears in chats, plans and your profile." = "Dein Avatar erscheint in Chats, Plänen und deinem Profil.";
