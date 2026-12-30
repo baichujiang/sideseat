@@ -322,6 +322,105 @@ struct WeeklyIntentModelsTests {
         #expect(intent.relevantTimeWindows(now: now) == [sooner, later])
     }
 
+    @Test("An edit keeps both Berlin fold occurrences and changes only future availability")
+    func preservesStartedWindowsOnlyOnEdit() throws {
+        typealias Rules = NativeWeeklyIntentTimeRules
+        let now = try Date("2026-10-25T01:45:00Z", strategy: Date.ISO8601FormatStyle())
+        func slot(_ offset: TimeInterval) -> NativeWeeklyIntentTimeWindow {
+            let start = now.addingTimeInterval(offset)
+            return .init(startAt: start, endAt: start.addingTimeInterval(3_600))
+        }
+        let ended = slot(-5_400)
+        let ongoing = slot(-1_800)
+        let future = slot(7_200)
+        let intent = makeIntent(timeWindows: [future, ongoing, ended])
+        let zone = Rules.timeZone(editing: intent)
+        #expect(zone.identifier == "Europe/Berlin")
+        let drafts = Rules.initialDrafts(editing: intent, now: now)
+        #expect(drafts.map(\.value) == [ended, ongoing, future])
+        #expect(!drafts.contains { $0.needsReview(in: zone) })
+        #expect(Rules.hasValidExactWindows([ended, ongoing, slot(9_000)], editing: intent, now: now))
+        #expect(!Rules.hasValidExactWindows([ended, ongoing, future], now: now))
+        #expect(!Rules.hasValidExactWindows([ended], editing: intent, now: now))
+        #expect(!Rules.hasValidExactWindows([slot(-1_799.999), future], editing: intent, now: now))
+        let changedEnd = NativeWeeklyIntentTimeWindow(startAt: ongoing.startAt, endAt: ongoing.endAt.addingTimeInterval(0.001))
+        #expect(!Rules.hasValidExactWindows([changedEnd, future], editing: intent, now: now))
+        #expect(!Rules.hasValidExactWindows([ongoing, slot(900)], editing: intent, now: now))
+
+        let last = makeIntent(timeWindows: [ongoing], status: "PAUSED")
+        let only = Rules.initialDrafts(editing: last, now: now).map(\.value)
+        #expect(only == [ongoing])
+        #expect(Rules.hasValidExactWindows(only, editing: last, now: now))
+        #expect(!Rules.hasValidExactWindows(only, editing: last, now: ongoing.endAt))
+        let expired = makeIntent(timeWindows: [ongoing], status: "EXPIRED")
+        #expect(!Rules.hasValidExactWindows(only, editing: expired, now: now))
+    }
+
+    @Test("Only an edit can keep yesterday's flexible start in the intention's original zone")
+    func preservesFlexibleStartAcrossMidnight() throws {
+        typealias Rules = NativeWeeklyIntentTimeRules
+        // Still the 24th in UTC, already the 25th in Berlin.
+        let now = try Date("2026-10-24T23:30:00Z", strategy: Date.ISO8601FormatStyle())
+        var range = NativeIntentTimePreference(kind: "FLEXIBLE", startDate: "2026-10-24",
+                                               endDate: "2026-10-25", period: "MORNING")
+        var intent = makeIntent(timeWindows: [])
+        intent.timePreference = range
+        #expect(Rules.hasValidFlexiblePreference(range, editing: intent, now: now))
+        let afterFold = try Date("2026-10-25T22:30:00Z", strategy: Date.ISO8601FormatStyle())
+        #expect(Rules.hasValidFlexiblePreference(range, editing: intent, now: afterFold))
+        #expect(!Rules.hasValidFlexiblePreference(range, editing: intent, now: afterFold.addingTimeInterval(1_800)))
+        let midday = try Date("2026-10-25T12:00:00Z", strategy: Date.ISO8601FormatStyle())
+        #expect(!Rules.hasValidFlexiblePreference(range, now: midday))
+        range.period = "EVENING"
+        range.endDate = "2026-10-26"
+        #expect(Rules.hasValidFlexiblePreference(range, editing: intent, now: now))
+        range.startDate = "2026-10-23"
+        #expect(!Rules.hasValidFlexiblePreference(range, editing: intent, now: now))
+        range.startDate = "2026-10-25"
+        #expect(Rules.hasValidFlexiblePreference(range, editing: intent, now: now))
+        range.startDate = "2026-10-24"
+        range.endDate = "2026-10-24"
+        #expect(!Rules.hasValidFlexiblePreference(range, editing: intent, now: now))
+    }
+
+    @Test("Edit retains the exact backend millisecond instants through draft storage and API encoding")
+    func editPreservesWindowMilliseconds() throws {
+        let start = "2026-10-25T01:15:00.001Z"
+        let end = "2026-10-25T01:45:00.999Z"
+        let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let window = try NativeWeeklyIntentTimeWindow(startAt: Date(start, strategy: style), endAt: Date(end, strategy: style))
+        let intent = makeIntent(timeWindows: [window])
+        let stored = try JSONEncoder().encode(NativeWeeklyIntentTimeRules.initialDrafts(editing: intent))
+        let draft = try JSONDecoder().decode([WeeklyIntentWindowDraft].self, from: stored)
+        let request = NativeWeeklyIntentEditRequest(
+            expectedVersion: intent.version, topic: intent.topic, activityText: nil,
+            sportTag: nil, sportOtherNote: nil, togetherMode: intent.effectiveTogetherMode,
+            studyGoal: intent.studyGoal, courseId: nil, timeWindows: draft.map(\.value),
+            timeZone: intent.timeZone, note: "Updated"
+        )
+        for strategy in [JSONEncoder.DateEncodingStrategy.deferredToDate, .iso8601] {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = strategy
+            let object = try #require(JSONSerialization.jsonObject(with: encoder.encode(request)) as? [String: Any])
+            let windows = try #require(object["timeWindows"] as? [[String: String]])
+            #expect(windows == [["startAt": start, "endAt": end]])
+        }
+    }
+
+    @Test("A note-only edit preserves a translated sport title or a custom name matching a suggestion")
+    func sportIdentitySurvivesEdits() {
+        let football = makeIntent(timeWindows: [], topic: .sports, sportTag: .football)
+        for text in ["Fußball", "足球", "Football"] {
+            #expect(NativeSportInput.normalized(text, editing: football).tag == .football)
+        }
+        #expect(NativeSportInput.normalized("Tennis", editing: football).tag == .tennis)
+        let custom = makeIntent(timeWindows: [], topic: .sports, sportTag: .other, sportOtherNote: "Tennis")
+        let kept = NativeSportInput.normalized("Tennis", editing: custom)
+        #expect(kept == NativeSportInput(tag: .other, otherNote: "Tennis"))
+        #expect(NativeSportInput.normalized("Tennis").tag == .tennis)
+        #expect(NativeSportInput.normalized("Basketball", editing: custom).tag == .basketball)
+    }
+
     @Test("Edit explicitly clears course scope and preserves multiple times")
     func editEncodesNullableCourseAndAllWindows() throws {
         let now = Date(timeIntervalSince1970: 10_000)
@@ -690,15 +789,16 @@ struct WeeklyIntentModelsTests {
     }
 
     private func makeIntent(
-        timeWindows: [NativeWeeklyIntentTimeWindow]
+        timeWindows: [NativeWeeklyIntentTimeWindow], status: String = "ACTIVE",
+        topic: NativeWeeklyIntentTopic = .study, sportTag: NativeSportTag? = nil, sportOtherNote: String? = nil
     ) -> NativeWeeklyIntent {
         let now = Date(timeIntervalSince1970: 10_000)
         return NativeWeeklyIntent(
             id: "intent-1",
-            topic: .study,
+            topic: topic,
             activityText: nil,
-            sportTag: nil,
-            sportOtherNote: nil,
+            sportTag: sportTag,
+            sportOtherNote: sportOtherNote,
             togetherMode: .sameActivity,
             studyGoal: "Review for an exam",
             courseId: nil,
@@ -706,7 +806,7 @@ struct WeeklyIntentModelsTests {
             timeWindows: timeWindows,
             timeZone: "Europe/Berlin",
             note: nil,
-            status: "ACTIVE",
+            status: status,
             policyVersion: 1,
             version: 1,
             expiresAt: now.addingTimeInterval(604_800),

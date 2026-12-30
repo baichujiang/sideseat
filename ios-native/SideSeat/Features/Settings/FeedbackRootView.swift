@@ -67,9 +67,10 @@ struct NativeFeedbackPost: Decodable, Identifiable, Hashable, Sendable {
 
     func appending(_ comment: NativeFeedbackComment) -> NativeFeedbackPost {
         var nextComments = comments ?? []
-        if !nextComments.contains(where: { $0.id == comment.id }) {
-            nextComments.append(comment)
-        }
+        guard !nextComments.contains(where: { $0.id == comment.id }) else { return self }
+        // The API returns a window of recent replies and a separate total.
+        let total = max(commentCount, nextComments.count) + 1
+        nextComments.append(comment)
         return NativeFeedbackPost(
             id: id,
             topic: topic,
@@ -77,11 +78,11 @@ struct NativeFeedbackPost: Decodable, Identifiable, Hashable, Sendable {
             message: message,
             createdAt: createdAt,
             score: score,
-            commentCount: nextComments.count,
+            commentCount: total,
             up: up,
             down: down,
             myVote: myVote,
-            comments: nextComments,
+            comments: Array(nextComments.suffix(50)),
             author: author
         )
     }
@@ -103,7 +104,7 @@ struct NativeFeedbackCommentPayload: Decodable, Sendable {
     let comment: NativeFeedbackComment
 }
 
-struct NativeFeedbackCreateRequest: Encodable, Equatable, Sendable {
+struct NativeFeedbackCreateRequest: Encodable, Hashable, Sendable {
     let topic: String
     let title: String?
     let message: String
@@ -120,7 +121,7 @@ struct NativeFeedbackVoteRequest: Encodable, Sendable {
     }
 }
 
-struct NativeFeedbackCommentRequest: Encodable, Sendable {
+struct NativeFeedbackCommentRequest: Encodable, Hashable, Sendable {
     static let maximumLength = 1_200
     let body: String
 
@@ -132,12 +133,61 @@ struct NativeFeedbackCommentRequest: Encodable, Sendable {
     var isValid: Bool { (2...Self.maximumLength).contains(body.unicodeScalars.count) }
 }
 
+private struct FeedbackEditorID: Hashable {
+    let sessionID: ObjectIdentifier
+    let generation: UInt64
+    let userID: String?
+    let postID: String?
+
+    @MainActor init(_ session: SessionStore, postID: String? = nil) {
+        sessionID = ObjectIdentifier(session)
+        generation = session.authorizationGeneration
+        userID = session.currentUser?.id
+        self.postID = postID
+    }
+}
+
+/// Keep uncertain writes in memory only for this form or conversation. Swift
+/// treats equivalent accents as equal, but a replay needs the original scalars.
+@MainActor
+private final class FeedbackAttempts<Request: Hashable> {
+    struct Attempt {
+        let request: Request
+        let key: UUID
+        let started: Date
+    }
+
+    let owner: FeedbackEditorID
+    private var pending: [Request: Attempt] = [:]
+    var hasPending: Bool { !pending.isEmpty }
+    init(owner: FeedbackEditorID) { self.owner = owner }
+
+    func attempt(for request: Request, key: UUID = UUID(), now: Date) -> Attempt? {
+        guard let prior = pending[request] else { return Attempt(request: request, key: key, started: now) }
+        return now.timeIntervalSince(prior.started) < 86_400 ? prior : nil
+    }
+
+    func failed(_ attempt: Attempt, error: Error) {
+        if (error as? APIClientError)?.shouldPreserveIdempotencyKey != false {
+            pending[attempt.request] = attempt
+        }
+    }
+
+    func acknowledge(_ attempt: Attempt) { pending[attempt.request] = nil }
+}
+
+private var feedbackRetryExpired: String {
+    AppLocalization.string("The retry window has expired. Check your feedback before sending again.")
+}
+
 @MainActor
 @Observable
 final class FeedbackStore {
     private(set) var posts: [NativeFeedbackPost] = []
     private(set) var detail: NativeFeedbackPost?
     private var activeLoad: UUID?
+    @ObservationIgnored private var detailRevision: UInt64 = 0
+    @ObservationIgnored private var commentAttempts: FeedbackAttempts<NativeFeedbackCommentRequest>?
     var isLoading: Bool { activeLoad != nil }
     private(set) var hasLoaded = false
     private(set) var isMutating = false
@@ -152,6 +202,7 @@ final class FeedbackStore {
     }
     #endif
     private(set) var issue: String?
+    private(set) var detailRefreshIssue: String?
 
     func clearIssue() {
         issue = nil
@@ -216,10 +267,21 @@ final class FeedbackStore {
     }
 
     func loadDetail(id: String, using session: SessionStore) async {
-        guard !isLoading else { return }
+        let owner = FeedbackEditorID(session, postID: id)
+        if commentAttempts?.owner != owner {
+            commentAttempts = FeedbackAttempts(owner: owner)
+            detail = nil
+            isMutating = false
+        }
+        // Returning to the foreground can supersede an earlier, suspended read.
         let request = UUID()
+        let revision = detailRevision
         activeLoad = request
-        issue = nil
+        if detail?.id != id {
+            detail = nil
+            issue = nil
+        }
+        detailRefreshIssue = nil
         defer {
             if activeLoad == request {
                 activeLoad = nil
@@ -228,6 +290,7 @@ final class FeedbackStore {
         }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
+            guard detail == nil else { return }
             detail = NativeFeedbackPost(
                 id: id,
                 topic: "idea",
@@ -267,8 +330,26 @@ final class FeedbackStore {
             let response: APIEnvelope<NativeFeedbackDetailPayload> = try await session.sendAuthorized(
                 "api/v1/feedback/\(id)"
             )
+            guard activeLoad == request, revision == detailRevision else { return }
             detail = response.data.post
         } catch {
+            guard activeLoad == request else { return }
+            handleDetailError(error, refreshRevision: revision)
+        }
+    }
+
+    private func handleDetailError(_ error: Error, refreshRevision: UInt64? = nil) {
+        let status = (error as? APIClientError)?.statusCode
+        if error is SessionError || [401, 403, 404, 410].contains(status ?? 0) {
+            // A private ticket which was removed or is no longer accessible
+            // must disappear even if a replayed receipt arrived in the meantime.
+            activeLoad = nil
+            detail = nil
+            detailRefreshIssue = nil
+        }
+        if let refreshRevision, detail != nil {
+            if refreshRevision == detailRevision { detailRefreshIssue = error.localizedDescription }
+        } else {
             issue = error.localizedDescription
         }
     }
@@ -294,17 +375,29 @@ final class FeedbackStore {
                 body: NativeFeedbackVoteRequest(value: value),
                 idempotencyKey: UUID().uuidString
             )
+            guard detail?.id == id else { return }
+            detailRevision &+= 1
             detail = response.data.post
         } catch {
-            issue = error.localizedDescription
+            guard detail?.id == id else { return }
+            handleDetailError(error)
         }
     }
 
-    func comment(id: String, request: NativeFeedbackCommentRequest, requestID: UUID, using session: SessionStore) async -> Bool {
-        guard request.isValid, !isMutating else { return false }
+    func comment(id: String, request: NativeFeedbackCommentRequest, requestID: UUID,
+                 using session: SessionStore, now: Date = Date()) async -> Bool {
+        guard request.isValid, !isMutating, detail?.id == id else { return false }
+        guard let attempts = commentAttempts, attempts.owner == FeedbackEditorID(session, postID: id) else {
+            handleDetailError(SessionError.authenticationRequired)
+            return false
+        }
+        guard let attempt = attempts.attempt(for: request, key: requestID, now: now) else {
+            issue = feedbackRetryExpired
+            return false
+        }
         isMutating = true
         issue = nil
-        defer { isMutating = false }
+        defer { if attempts === commentAttempts { isMutating = false } }
 
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
@@ -312,12 +405,13 @@ final class FeedbackStore {
                 // Let the test finish typing the next draft before acknowledging.
                 await withCheckedContinuation { heldComment = $0 }
             }
+            guard attempts === commentAttempts, attempts.owner == FeedbackEditorID(session, postID: id) else { return false }
             if let post = detail {
                 let user = session.currentUser
                 detail = post.appending(
                     NativeFeedbackComment(
-                        id: "ui-comment-\(requestID.uuidString)",
-                        body: request.body,
+                        id: "ui-comment-\(attempt.key.uuidString)",
+                        body: attempt.request.body,
                         isOfficial: false,
                         createdAt: Date().ISO8601Format(),
                         author: NativeFeedbackAuthor(
@@ -336,15 +430,20 @@ final class FeedbackStore {
             let response: APIEnvelope<NativeFeedbackCommentPayload> = try await session.sendAuthorized(
                 "api/v1/feedback/\(id)/comments",
                 method: .post,
-                body: request,
-                idempotencyKey: requestID.uuidString
+                body: attempt.request,
+                idempotencyKey: attempt.key.uuidString
             )
-            if let post = detail {
-                detail = post.appending(response.data.comment)
-            }
+            guard attempts === commentAttempts, let post = detail, post.id == id else { return false }
+            attempts.acknowledge(attempt)
+            // A snapshot requested before this acknowledgement can lack it.
+            detailRevision &+= 1
+            detail = post.appending(response.data.comment)
             return true
         } catch {
-            issue = error.localizedDescription
+            guard attempts === commentAttempts else { return false }
+            attempts.failed(attempt, error: error)
+            guard detail?.id == id else { return false }
+            handleDetailError(error)
             return false
         }
     }
@@ -454,7 +553,7 @@ struct FeedbackRootView: View {
                 showCompose = false
                 Task { await store.load(using: session) }
             }
-            .id(session.currentUser?.id)
+            .id(FeedbackEditorID(session))
         }
         .refreshable { await store.load(using: session) }
         .onAppear {
@@ -489,6 +588,17 @@ struct FeedbackRootView: View {
 struct FeedbackDetailView: View {
     @Environment(SessionStore.self) private var session
     let feedbackID: String
+
+    var body: some View {
+        FeedbackConversationView(feedbackID: feedbackID)
+            .id(FeedbackEditorID(session, postID: feedbackID))
+    }
+}
+
+private struct FeedbackConversationView: View {
+    @Environment(SessionStore.self) private var session
+    @Environment(\.scenePhase) private var scenePhase
+    let feedbackID: String
     @State private var store = FeedbackStore()
     @State private var commentDraft = ""
     @State private var draftID = UUID()
@@ -519,9 +629,9 @@ struct FeedbackDetailView: View {
             TextField("Write a comment", text: Binding(
                 get: { commentDraft },
                 set: { value in
-                    guard value != commentDraft else { return }
-                    // Retry an unchanged draft with its original idempotency key.
-                    // Even typing and reverting during a send creates a new draft.
+                    guard !value.utf8.elementsEqual(commentDraft.utf8) else { return }
+                    // This revision protects newer edits from a delayed success.
+                    // The store recovers uncertain writes by their original content.
                     draftID = UUID()
                     commentDraft = value
                 }
@@ -559,6 +669,13 @@ struct FeedbackDetailView: View {
         ScrollViewReader { reader in
             if let post = store.detail {
                 List {
+                    if let issue = store.detailRefreshIssue {
+                        Section {
+                            Text(issue).foregroundStyle(.secondary)
+                            Button("Try again") { Task { await store.loadDetail(id: feedbackID, using: session) } }
+                                .accessibilityIdentifier("feedback-detail-refresh-retry")
+                        }
+                    }
                     Section {
                         HStack(spacing: 8) {
                             Text(post.author.displayName)
@@ -576,6 +693,15 @@ struct FeedbackDetailView: View {
                     }
 
                     Section("Comments") {
+                        if let count = post.comments?.count, count < post.commentCount {
+                            Text(verbatim: String(
+                                format: AppLocalization.string("Showing the latest %lld of %lld comments."),
+                                count, post.commentCount
+                            ))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("feedback-comments-window")
+                        }
                         if (post.comments ?? []).isEmpty {
                             Text("No comments yet")
                                 .font(.footnote)
@@ -609,6 +735,7 @@ struct FeedbackDetailView: View {
                 // on the reader also replaces the field and button identifiers.
                 .accessibilityIdentifier("feedback-detail")
                 .scrollDismissesKeyboard(.interactively)
+                .refreshable { await store.loadDetail(id: feedbackID, using: session) }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
                         if commentRequest.exceedsLimit {
@@ -643,7 +770,11 @@ struct FeedbackDetailView: View {
         }
         .navigationTitle("Feedback")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await store.loadDetail(id: feedbackID, using: session) }
+        .task(id: feedbackID) { await store.loadDetail(id: feedbackID, using: session) }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await store.loadDetail(id: feedbackID, using: session) }
+        }
         .ssActionPrompt(
             isPresented: Binding(
                 get: { store.issue != nil && store.detail != nil },
@@ -678,18 +809,21 @@ final class FeedbackDraft {
     private(set) var isSubmitting = false
     private var submitted = false
     private(set) var issue: String?
-    @ObservationIgnored private var pending: (userID: String, request: NativeFeedbackCreateRequest, key: String)?
+    @ObservationIgnored private var attempts: FeedbackAttempts<NativeFeedbackCreateRequest>?
 
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedMessage: String { message.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var hasChanges: Bool { topic != "idea" || !trimmedTitle.isEmpty || !trimmedMessage.isEmpty || attempts?.hasPending == true }
     // The feedback API counts Unicode code points in trimmed strings.
     var titleIsValid: Bool { trimmedTitle.isEmpty || (3...120).contains(trimmedTitle.unicodeScalars.count) }
     var messageLength: Int { trimmedMessage.unicodeScalars.count }
     var canSubmit: Bool { titleIsValid && (10...4000).contains(messageLength) && !isSubmitting && !submitted }
 
-    func submit(using session: SessionStore) async -> NativeFeedbackPost? {
+    func submit(using session: SessionStore, now: Date = Date()) async -> NativeFeedbackPost? {
         guard canSubmit, let user = session.currentUser else { return nil }
-        guard pending == nil || pending?.userID == user.id else {
+        let owner = FeedbackEditorID(session)
+        if attempts == nil { attempts = FeedbackAttempts(owner: owner) }
+        guard let attempts, attempts.owner == owner else {
             issue = SessionError.authenticationRequired.localizedDescription
             return nil
         }
@@ -697,29 +831,23 @@ final class FeedbackDraft {
         issue = nil
         defer { isSubmitting = false }
 
-        var request = NativeFeedbackCreateRequest(
+        let current = NativeFeedbackCreateRequest(
             topic: topic,
             title: trimmedTitle.isEmpty ? nil : trimmedTitle,
             message: trimmedMessage
         )
-        let key: String
-        if let pending, pending.request == request {
-            // Swift considers composed and decomposed strings equal. The API
-            // fingerprints their original scalars, so replay the exact draft.
-            request = pending.request
-            key = pending.key
-        } else {
-            key = UUID().uuidString
+        guard let attempt = attempts.attempt(for: current, now: now) else {
+            issue = feedbackRetryExpired
+            return nil
         }
+        let request = attempt.request
         let id: String
         do {
-            id = try await create(request, key: key, using: session)
-            pending = nil
+            id = try await create(request, key: attempt.key.uuidString, using: session)
+            self.attempts = nil
             submitted = true
         } catch {
-            // A lost response may follow a committed support ticket.
-            pending = (error as? APIClientError)?.shouldPreserveIdempotencyKey == false
-                ? nil : (user.id, request, key)
+            attempts.failed(attempt, error: error)
             issue = error.localizedDescription
             return nil
         }
@@ -771,6 +899,7 @@ private struct FeedbackComposeSheet: View {
     let onSubmitted: (NativeFeedbackPost) -> Void
 
     @State private var draft = FeedbackDraft()
+    @State private var showsDiscard = false
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable {
@@ -834,8 +963,11 @@ private struct FeedbackComposeSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark") { dismiss() }.ssToolbarAction()
+                    Button("Cancel", systemImage: "xmark") {
+                        if draft.hasChanges { showsDiscard = true } else { dismiss() }
+                    }.ssToolbarAction()
                         .disabled(draft.isSubmitting)
+                        .accessibilityIdentifier("feedback-cancel")
                 }.ssStandaloneAction()
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
@@ -852,8 +984,20 @@ private struct FeedbackComposeSheet: View {
                 }
             }
             .accessibilityIdentifier("feedback-compose-sheet")
+            .ssActionPrompt(
+                isPresented: $showsDiscard,
+                title: AppLocalization.string("Discard changes?"),
+                systemImage: "arrow.uturn.backward.circle.fill",
+                tint: SideSeatTheme.danger,
+                accessibilityIdentifier: "feedback-discard-prompt"
+            ) {
+                [
+                    SSActionPromptAction(id: "feedback-keep-editing", title: AppLocalization.string("Keep editing"), role: .cancel) {},
+                    SSActionPromptAction(id: "feedback-discard", title: AppLocalization.string("Discard changes"), role: .destructive) { dismiss() }
+                ]
+            }
         }
-        .interactiveDismissDisabled(draft.isSubmitting)
+        .interactiveDismissDisabled(draft.hasChanges || draft.isSubmitting)
     }
 
     private func submit() async {

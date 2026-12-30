@@ -1363,31 +1363,48 @@ final class DirectChatStore {
         await mutatePlan(plan, action: "decline", method: .post, using: session)
     }
 
+    func invalidateCancellation() {
+        planIssue = AppLocalization.string("This plan changed. Review it before cancelling.")
+    }
+
     @discardableResult
     func cancelPlan(_ plan: NativePlanRequest, reasonCode: String?, note: String, using session: SessionStore) async -> Bool {
+        guard !isActingOnPlan else { return false }
+        let latest = messages.last(where: { $0.planRequest?.id == plan.id })?.planRequest
+        guard let input = DirectPlanCancellationInput(shown: plan, latest: latest, reasonCode: reasonCode, note: note) else {
+            invalidateCancellation()
+            return false
+        }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-authenticated") {
             return await mutatePlan(plan, action: "withdraw", method: .delete, using: session)
         }
         #endif
-        guard !isActingOnPlan else { return false }
         isActingOnPlan = true
         planIssue = nil
         defer { isActingOnPlan = false }
-        struct Input: Encodable { let reasonCode: String?; let note: String }
-        let key = "cancel:\(plan.id):\(reasonCode ?? ""):\(note)"
+        let epoch = session.authorizationGeneration
+        let key = input.retryKey(for: plan.id)
         let token = planMutationKeys[key] ?? UUID().uuidString
         planMutationKeys[key] = token
         do {
             let _: APIEnvelope<NativePlanEnvelopePayload> = try await session.sendAuthorized(
                 "api/v1/plans/\(plan.id)/cancel", method: .post,
-                body: Input(reasonCode: reasonCode, note: note), idempotencyKey: token)
+                body: input, idempotencyKey: token)
+            guard epoch == session.authorizationGeneration else { return false }
             await reloadHistory(using: session)
+            guard epoch == session.authorizationGeneration else { return false }
             await publishPlanMutationEffects(didAccept: true)
             planMutationKeys[key] = nil
             return true
         } catch {
+            guard epoch == session.authorizationGeneration else { return false }
             if let error = error as? APIClientError, !error.shouldPreserveIdempotencyKey { planMutationKeys[key] = nil }
+            if case APIClientError.server(409, _) = error {
+                await reloadHistory(using: session)
+                if epoch == session.authorizationGeneration { invalidateCancellation() }
+                return false
+            }
             planIssue = error.localizedDescription
             return false
         }

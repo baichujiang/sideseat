@@ -18,6 +18,23 @@ struct ConversationPlansTests {
             meetAgainAvailable: false, createdAt: now.ISO8601Format(), updatedAt: now.ISO8601Format())
     }
 
+    @Test("Accepting a proposal invalidates its old withdrawal and starts a distinct cancellation")
+    func staleWithdrawal() throws {
+        let pending = plan("first", receiver: "peer")
+        let accepted = plan("first", status: "ACCEPTED", receiver: "peer")
+        let withdrawal = try #require(DirectPlanCancellationInput(shown: pending, latest: nil, reasonCode: nil, note: " Later "))
+        #expect(DirectPlanCancellationInput(shown: pending, latest: accepted, reasonCode: nil, note: "Later") == nil)
+        #expect(DirectPlanCancellationInput(shown: pending, latest: plan("another"), reasonCode: nil, note: "Later") == nil)
+        #expect(DirectPlanCancellationInput(shown: plan("first", status: "CANCELED"), latest: nil, reasonCode: nil, note: "") == nil)
+        let cancel = try #require(DirectPlanCancellationInput(shown: accepted, latest: accepted, reasonCode: nil, note: "Later"))
+        #expect(withdrawal.retryKey(for: pending.id) != cancel.retryKey(for: accepted.id))
+        #expect(withdrawal.note == "Later")
+        for request in [withdrawal, cancel] {
+            let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: String])
+            #expect(json["expectedStatus"] == request.expectedStatus)
+        }
+    }
+
     @Test("An ended plan seeds a new invitation without reusing time, origin or requiring feedback")
     func repeatDraft() {
         let first = plan("first", status: "ACCEPTED", hours: -3, commitment: "old")

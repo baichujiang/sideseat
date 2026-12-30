@@ -1,6 +1,38 @@
 import Foundation
 import Observation
 
+/// Lives only as long as a single intention editor. A failed edit B must not
+/// discard the key for A if the user goes back to A after losing its receipt.
+@MainActor
+final class IntentionSaveAttempts {
+    private struct Submission: Hashable {
+        let epoch: UInt64
+        let owner: String?
+        let path: String
+        let body: Data
+    }
+
+    private var pending: [Submission: (key: String, started: Date)] = [:]
+
+    func key(for payload: any Encodable, path: String, session: SessionStore, now: Date = Date()) throws -> String? {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = .sortedKeys
+        let signature = Submission(
+            epoch: session.authorizationGeneration, owner: session.currentUser?.id,
+            path: path, body: try encoder.encode(payload)
+        )
+        if let attempt = pending[signature] {
+            return now.timeIntervalSince(attempt.started) < 86_400 ? attempt.key : nil
+        }
+        let key = UUID().uuidString
+        pending[signature] = (key, now)
+        return key
+    }
+
+    func acknowledge() { pending.removeAll() }
+}
+
 @MainActor
 @Observable
 final class WeeklyIntentStore {
@@ -111,6 +143,7 @@ final class WeeklyIntentStore {
         automaticMatching: Bool = false,
         exploreVisible: Bool? = nil,
         note: String,
+        attempts: IntentionSaveAttempts,
         using session: SessionStore
     ) async -> Bool {
         if let existingIntent {
@@ -129,12 +162,12 @@ final class WeeklyIntentStore {
             }
         }
 
-        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedActivityText = activityText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedNote = NativeWeeklyIntentSubmissionRules.submittedText(note)
+        let trimmedActivityText = NativeWeeklyIntentSubmissionRules.submittedText(activityText)
         let submittedActivityText: String? = topic == .study || topic == .sports
             ? nil
             : trimmedActivityText.isEmpty ? nil : trimmedActivityText
-        let trimmedSportOtherNote = sportOtherNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSportOtherNote = NativeWeeklyIntentSubmissionRules.submittedText(sportOtherNote)
         let submittedSportTag = topic == .sports ? sportTag : nil
         let submittedSportOtherNote = submittedSportTag == .other && !trimmedSportOtherNote.isEmpty
             ? trimmedSportOtherNote
@@ -142,7 +175,7 @@ final class WeeklyIntentStore {
         let submittedTogetherDetails = NativeTogetherIntentDetails.normalized(
             topic: topic,
             togetherMode: togetherMode,
-            studyGoal: studyGoal
+            studyGoal: NativeWeeklyIntentSubmissionRules.submittedText(studyGoal)
         )
         let submittedCourseID = NativeWeeklyIntentSubmissionRules.normalizedCourseID(
             topic: topic,
@@ -172,14 +205,14 @@ final class WeeklyIntentStore {
                 togetherMode: submittedTogetherDetails.togetherMode, studyGoal: submittedTogetherDetails.studyGoal,
                 courseId: submittedCourseID,
                 course: submittedCourse,
-                timeWindows: timeWindows, timeZone: TimeZone.current.identifier,
+                timeWindows: timeWindows, timeZone: existingIntent?.timeZone ?? TimeZone.current.identifier,
                 note: trimmedNote.isEmpty ? nil : trimmedNote,
                 status: existingIntent?.status ?? "ACTIVE", policyVersion: existingIntent?.policyVersion ?? 1,
                 version: (existingIntent?.version ?? 0) + 1, expiresAt: existingIntent?.expiresAt,
                 pausedAt: existingIntent?.pausedAt, endedAt: existingIntent?.endedAt,
                 createdAt: existingIntent?.createdAt ?? now, updatedAt: now,
                 timePreference: timePreference,
-                automaticMatching: automaticMatching || existingIntent?.automaticMatching == true,
+                automaticMatching: existingIntent.map { $0.automaticMatching == true } ?? automaticMatching,
                 exploreVisible: exploreVisible ?? existingIntent?.exploreVisible ?? false
             ))
             lastSavedIntentID = id
@@ -187,59 +220,53 @@ final class WeeklyIntentStore {
         }
         #endif
 
+        let epoch = session.authorizationGeneration
         do {
-            let response: APIEnvelope<NativeWeeklyIntentPayload>
+            let path: String
+            let payload: any Encodable & Sendable
             if let existingIntent {
-                response = try await session.sendAuthorized(
-                    "api/v1/me/weekly-intents/\(existingIntent.id)",
-                    method: .patch,
-                    body: NativeWeeklyIntentEditRequest(
-                        expectedVersion: existingIntent.version,
-                        topic: topic,
-                        activityText: submittedActivityText,
-                        sportTag: submittedSportTag,
-                        sportOtherNote: submittedSportOtherNote,
-                        togetherMode: submittedTogetherDetails.togetherMode,
-                        studyGoal: submittedTogetherDetails.studyGoal,
-                        courseId: submittedCourseID,
-                        timeWindows: timeWindows,
-                        timeZone: TimeZone.current.identifier,
-                        note: trimmedNote.isEmpty ? nil : trimmedNote,
-                        timePreference: timePreference,
-                        automaticMatching: automaticMatching ? true : nil,
-                        exploreVisible: exploreVisible
-                    ),
-                    idempotencyKey: UUID().uuidString
+                path = "api/v1/me/weekly-intents/\(existingIntent.id)"
+                // A form edit does not opt a paused intention back into
+                // automatic matching, even when the global feature is on.
+                payload = NativeWeeklyIntentEditRequest(
+                    expectedVersion: existingIntent.version,
+                    topic: topic, activityText: submittedActivityText,
+                    sportTag: submittedSportTag, sportOtherNote: submittedSportOtherNote,
+                    togetherMode: submittedTogetherDetails.togetherMode, studyGoal: submittedTogetherDetails.studyGoal,
+                    courseId: submittedCourseID, timeWindows: timeWindows,
+                    timeZone: existingIntent.timeZone,
+                    note: trimmedNote.isEmpty ? nil : trimmedNote, timePreference: timePreference,
+                    automaticMatching: nil, exploreVisible: exploreVisible
                 )
             } else {
-                response = try await session.sendAuthorized(
-                    "api/v1/me/weekly-intents",
-                    method: .post,
-                    body: NativeWeeklyIntentCreateRequest(
-                        topic: topic,
-                        activityText: submittedActivityText,
-                        sportTag: submittedSportTag,
-                        sportOtherNote: submittedSportOtherNote,
-                        togetherMode: submittedTogetherDetails.togetherMode,
-                        studyGoal: submittedTogetherDetails.studyGoal,
-                        courseId: submittedCourseID,
-                        timeWindows: timeWindows,
-                        timeZone: TimeZone.current.identifier,
-                        note: trimmedNote.isEmpty ? nil : trimmedNote,
-                        timePreference: timePreference,
-                        automaticMatching: automaticMatching ? true : nil,
-                        exploreVisible: exploreVisible
-                    ),
-                    idempotencyKey: UUID().uuidString
+                path = "api/v1/me/weekly-intents"
+                payload = NativeWeeklyIntentCreateRequest(
+                    topic: topic, activityText: submittedActivityText,
+                    sportTag: submittedSportTag, sportOtherNote: submittedSportOtherNote,
+                    togetherMode: submittedTogetherDetails.togetherMode, studyGoal: submittedTogetherDetails.studyGoal,
+                    courseId: submittedCourseID, timeWindows: timeWindows,
+                    timeZone: TimeZone.current.identifier,
+                    note: trimmedNote.isEmpty ? nil : trimmedNote, timePreference: timePreference,
+                    automaticMatching: automaticMatching ? true : nil, exploreVisible: exploreVisible
                 )
             }
+            guard let key = try attempts.key(for: payload, path: path, session: session) else {
+                issue = AppLocalization.string("The retry window has expired. Check your intentions before submitting again.")
+                return false
+            }
+            let response: APIEnvelope<NativeWeeklyIntentPayload> = try await session.sendAuthorized(
+                path, method: existingIntent == nil ? .post : .patch, body: payload, idempotencyKey: key
+            )
+            guard epoch == session.authorizationGeneration else { return false }
+            attempts.acknowledge()
             if let changedIntent = response.data.intent {
                 upsert(changedIntent)
                 lastSavedIntentID = changedIntent.id
             }
             await refresh(using: session)
-            return true
+            return epoch == session.authorizationGeneration
         } catch {
+            guard epoch == session.authorizationGeneration else { return false }
             issue = error.localizedDescription
             return false
         }

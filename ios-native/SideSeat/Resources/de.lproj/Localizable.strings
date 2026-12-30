@@ -788,6 +788,7 @@
 "Delete this reply?" = "Diese Antwort löschen?";
 "Reply as organizer" = "Als Organisator antworten";
 "Showing the latest %lld comments" = "Die neuesten %lld Kommentare werden angezeigt";
+"Showing the latest %lld of %lld comments." = "Die neuesten %lld von %lld Kommentaren werden angezeigt.";
 "Comment actions" = "Kommentaraktionen";
 "Organizer: %@" = "Organisator: %@";
 
@@ -3324,6 +3325,7 @@
 "Choose a future end time for at least one candidate date." = "Wähle für mindestens einen Terminvorschlag eine Endzeit in der Zukunft.";
 "The selected time does not exist in this time zone. Choose another time." = "Diese Uhrzeit gibt es in dieser Zeitzone nicht. Wähle eine andere Uhrzeit.";
 "The invitation list changed. Reopen it before sending." = "Die Einladungsliste hat sich geändert. Öffne sie vor dem Senden erneut.";
+"This plan changed. Review it before cancelling." = "Dieser Plan hat sich geändert. Prüfe ihn vor der Absage.";
 "This plan changed or started. Review it before cancelling." = "Dieser Plan hat sich geändert oder bereits begonnen. Prüfe ihn vor der Absage.";
 "Your response or invitation changed. Review the current plan before replying." = "Deine Antwort oder die Einladung hat sich geändert. Prüfe den aktuellen Plan, bevor du antwortest.";
 "Confirm link access in the latest invitation editor before reopening this plan." = "Bestätige die Teilnahme per Link in der aktuellen Version der Einladung.";
@@ -3392,3 +3394,5 @@
 "Review the selected times." = "Prüfe die ausgewählten Zeiten.";
 "Status and benefits" = "Status und Vorteile";
 "Free tier" = "Kostenlos";
+"The retry window has expired. Check your intentions before submitting again." = "Die Frist für einen erneuten Versuch ist abgelaufen. Prüfe vor dem erneuten Senden deine Vorhaben.";
+"The retry window has expired. Check your feedback before sending again." = "Die Frist für einen erneuten Versuch ist abgelaufen. Prüfe vor dem erneuten Senden dein Feedback.";

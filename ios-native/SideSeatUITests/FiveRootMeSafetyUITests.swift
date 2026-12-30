@@ -61,6 +61,7 @@ import Darwin
         try writeEmpty("feedback-title", "Cancelled " + fixture.runID)
         try writeEmpty("feedback-message", "This owned draft is cancelled without submitting " + fixture.runID)
         try tap(app.navigationBars.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "取消"])).firstMatch)
+        try tap(app.buttons.matching(identifier: "feedback-discard").firstMatch)
         try require(element("feedback-compose-sheet").waitForNonExistence(timeout: 10) && !feedbackRows.firstMatch.exists,
                     "Cancel must not create a feedback post.")
         try phase("draft-cancelled")

@@ -1564,9 +1564,13 @@ final class VisualQAScreenshotUITests: XCTestCase {
     @MainActor
     private func verifySinglePageIntention(topic: String, initial: String, edited: String) {
         let app = togetherApp(["--ui-testing-language=en", "--ui-testing-appearance=light",
+            "--ui-testing-drafts=\(UUID().uuidString)",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"])
         defer { app.terminate() }
-        selectTogetherSection(1, in: app)
+        // Creation and the owner's cards now live above the recommendations.
+        let feed = app.scrollViews["together-section-recommendations"].firstMatch
+        XCTAssertTrue(feed.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["together-add-first-intent"].waitForExistence(timeout: 5))
         let topicTitle = ["coffee": "Coffee", "study": "Study", "sports": "Sports",
                           "explore": "Explore", "food": "Food", "events": "Events"][topic]!
         let editor = app.descendants(matching: .any)["intent-editor"].firstMatch
@@ -1603,7 +1607,7 @@ final class VisualQAScreenshotUITests: XCTestCase {
         XCTAssertEqual(input.value as? String, edited)
         save.tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
-        app.scrollViews["together-section-intentions"].swipeDown()
+        feed.swipeDown()
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
         edit.tap()
         XCTAssertTrue(save.waitForExistence(timeout: 5))
@@ -1616,12 +1620,16 @@ final class VisualQAScreenshotUITests: XCTestCase {
         XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
 
         saveScreenshot(app: app, name: "one-page-\(topic)-edited")
-        app.buttons["weekly-intent-delete-ui-intent-created"].tap()
+        app.buttons["weekly-intent-menu-ui-intent-created"].tap()
+        let delete = app.buttons["weekly-intent-delete-ui-intent-created"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
         XCTAssertFalse(editor.exists, "Delete must not open the editor")
-        let confirm = app.buttons["Delete"].firstMatch
+        let confirm = app.buttons["weekly-intent-delete-confirm-ui-intent-created"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 3))
         confirm.tap()
         XCTAssertTrue(edit.waitForNonExistence(timeout: 5), "Deleting must remove the intention")
+        XCTAssertTrue(app.buttons["together-add-first-intent"].waitForExistence(timeout: 5))
     }
 
     @MainActor

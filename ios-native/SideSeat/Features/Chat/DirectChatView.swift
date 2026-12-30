@@ -406,6 +406,12 @@ struct DirectChatView: View {
                     await store.cancelPlan(plan, reasonCode: reason, note: note, using: session)
                 }
             }
+            .onChange(of: cancellationStatus) { _, latest in
+                guard let shown = cancelingPlan, let latest, latest != shown.status,
+                      !store.isActingOnPlan else { return }
+                cancelingPlan = nil
+                store.invalidateCancellation()
+            }
             .sheet(item: $counterPlan) { plan in
                 PlanCreateSheet(
                     target: .counter(for: plan),
@@ -1246,6 +1252,11 @@ struct DirectChatView: View {
             retryHeaderPlan = plan
             planNavigationIssue = AppLocalization.string("Plan could not be opened. Try again.")
         }
+    }
+
+    private var cancellationStatus: String? {
+        guard let shown = cancelingPlan else { return nil }
+        return store.messages.last(where: { $0.planRequest?.id == shown.id })?.planRequest?.status
     }
 
     private func returnToCurrentPlan(_ plan: NativePlanRequest) async {

@@ -5523,6 +5523,13 @@ final class AuthenticationUITests: XCTestCase {
         guidance.name = "Feedback explains why Send is unavailable"
         guidance.lifetime = .keepAlways
         add(guidance)
+        app.buttons["feedback-cancel"].tap()
+        let keepEditing = app.buttons.matching(identifier: "feedback-keep-editing").firstMatch
+        XCTAssertTrue(keepEditing.waitForExistence(timeout: 3))
+        keepEditing.tap()
+        XCTAssertTrue(keepEditing.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(title.value as? String, "UI")
+        XCTAssertEqual(message.value as? String, "Too short to explain what happened.")
         title.tap()
         title.typeText(" feedback")
         XCTAssertTrue(send.isEnabled)
@@ -5593,6 +5600,14 @@ final class AuthenticationUITests: XCTestCase {
         followUp.name = "Private comment delivered once and newer draft retained"
         followUp.lifetime = .keepAlways
         add(followUp)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
+        XCTAssertTrue(comment.waitForExistence(timeout: 5))
+        XCTAssertEqual(comment.value as? String, second + " pending")
+        XCTAssertTrue(submitComment.isEnabled)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", second)).count, 1)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(created.waitForExistence(timeout: 3))
     }

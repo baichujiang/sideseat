@@ -586,6 +586,107 @@ struct ProfileStoreTests {
         #expect(store.issue == nil)
     }
 
+    @Test("A delayed refresh cannot undo a follow-up or reset a truncated support thread's total")
+    @MainActor
+    func feedbackRefreshAfterComment() async {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = FeedbackStore()
+        let id = "ticket-1"
+        await store.loadDetail(id: id, using: session)
+        #expect(store.detail?.commentCount == 51)
+        await transport.pauseNextRead()
+        let stale = Task { await store.loadDetail(id: id, using: session) }
+        await transport.waitForRead()
+        let key = UUID()
+        let reply = NativeFeedbackCommentRequest(body: "More details")
+        #expect(await store.comment(id: id, request: reply, requestID: key, using: session))
+        await transport.releaseRead()
+        await stale.value
+        #expect(store.detail?.commentCount == 52)
+        #expect(store.detail?.comments?.count == 50)
+        #expect(store.detail?.comments?.last?.body == reply.body)
+        #expect(await store.comment(id: id, request: reply, requestID: key, using: session))
+        #expect(store.detail?.commentCount == 52)
+        #expect(store.detail?.comments?.filter { $0.body == reply.body }.count == 1)
+        #expect(!store.isLoading && store.issue == nil)
+    }
+
+    @Test("Refresh keeps the current conversation offline, receives new replies and hides removed content")
+    @MainActor
+    func feedbackRefreshAfterRemoval() async {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = FeedbackStore()
+        let id = "ticket-1"
+        await store.loadDetail(id: id, using: session)
+        let original = store.detail
+        #expect(original != nil)
+        await transport.setFeedbackDetail(status: 503)
+        await store.loadDetail(id: id, using: session)
+        #expect(store.detail == original)
+        #expect(store.detailRefreshIssue != nil && store.issue == nil)
+        await transport.setFeedbackDetail(status: 200, total: 52)
+        await store.loadDetail(id: id, using: session)
+        #expect(store.detail?.comments?.last?.id == "support-52")
+        #expect(store.detailRefreshIssue == nil)
+
+        await transport.pauseNextRead()
+        let stale = Task { await store.loadDetail(id: id, using: session) }
+        await transport.waitForRead()
+        await transport.setFeedbackDetail(status: 404)
+        await store.loadDetail(id: id, using: session)
+        await transport.releaseRead()
+        await stale.value
+        #expect(store.detail == nil && store.issue != nil)
+        #expect(!store.isLoading)
+
+        await transport.setFeedbackDetail(status: 200)
+        await store.loadDetail(id: id, using: session)
+        // A replay of an old accepted write is not evidence that the thread
+        // still exists. Do not ignore a pending read proving its removal.
+        await transport.setFeedbackDetail(status: 404)
+        await transport.pauseNextRead()
+        let removal = Task { await store.loadDetail(id: id, using: session) }
+        await transport.waitForRead()
+        await transport.setFeedbackDetail(status: 200)
+        let reply = NativeFeedbackCommentRequest(body: "More details")
+        #expect(await store.comment(id: id, request: reply, requestID: UUID(), using: session))
+        await transport.releaseRead()
+        await removal.value
+        #expect(store.detail == nil && store.issue != nil)
+
+        await store.loadDetail(id: id, using: session)
+        await transport.setFeedbackDetail(status: 403)
+        #expect(await store.comment(id: id, request: reply, requestID: UUID(), using: session) == false)
+        #expect(store.detail == nil && store.issue != nil)
+    }
+
+    @Test("A changed feedback topic, partially typed text and an uncertain receipt need discard confirmation")
+    @MainActor
+    func feedbackDiscardProtection() async {
+        let draft = FeedbackDraft()
+        #expect(!draft.hasChanges)
+        draft.topic = "bug"
+        #expect(draft.hasChanges)
+        draft.topic = "idea"
+        draft.title = "UI"
+        #expect(draft.hasChanges && !draft.canSubmit)
+        draft.title = ""
+        #expect(!draft.hasChanges)
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        draft.message = "Show the time zone"
+        #expect(draft.hasChanges)
+        await transport.loseNextFeedbackReceipt()
+        #expect(await draft.submit(using: session) == nil)
+        draft.message = ""
+        #expect(draft.hasChanges)
+    }
+
     @Test("An unchanged feedback retry recovers the first receipt, while an edited ticket uses a fresh key")
     @MainActor
     func retryFeedbackAfterLostAcknowledgement() async throws {
@@ -649,6 +750,99 @@ struct ProfileStoreTests {
             let created = await next.submit(using: session)
             #expect(created?.title == "Café")
         }
+    }
+
+    @Test("Returning to an earlier ticket after two lost responses recovers its original receipt and content")
+    @MainActor
+    func feedbackRetryAfterTwoLostReceipts() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let draft = FeedbackDraft()
+        let original = "Café 👋🏽 after class"
+        draft.message = original
+        await transport.loseNextFeedbackReceipt()
+        #expect(await draft.submit(using: session) == nil)
+        draft.title = "Another issue"
+        await transport.loseNextFeedbackReceipt()
+        #expect(await draft.submit(using: session) == nil)
+        draft.title = " "
+        draft.message = " \nCafe\u{301} 👋🏽 after class "
+        let restored = await draft.submit(using: session)
+        #expect(restored?.id == "ticket-1")
+        #expect(await transport.feedbackTicketCount == 2)
+        let keys = await transport.writeKeys
+        try #require(keys.count == 3)
+        #expect(keys[0] != keys[1] && keys[0] == keys[2])
+    }
+
+    @Test("Comment retries survive edits and refresh, and only a confirmed receipt permits a new identical message")
+    @MainActor
+    func feedbackCommentRetryAfterEdits() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = FeedbackStore()
+        let id = "ticket-1"
+        await store.loadDetail(id: id, using: session)
+        func send(_ text: String) async -> Bool {
+            // A new edit gets a new UI revision, including when reverting to a previous draft.
+            await store.comment(id: id, request: .init(body: text), requestID: UUID(), using: session)
+        }
+        let first = "Café ☕"
+        await transport.loseNextFeedbackReceipt()
+        #expect(await send(first) == false)
+        await transport.loseNextFeedbackReceipt()
+        #expect(await send("Another reply") == false)
+        await store.loadDetail(id: id, using: session)
+        #expect(await send("  Cafe\u{301} ☕\n"))
+        let delivered = try #require(store.detail?.comments?.last)
+        #expect(Data(delivered.body.utf8) == Data(first.utf8))
+        #expect(await send(first))
+        #expect(store.detail?.comments?.last?.id != delivered.id)
+        #expect(await send("Another reply"))
+        let keys = await transport.writeKeys
+        try #require(keys.count == 5)
+        #expect(keys[0] == keys[2] && keys[1] == keys[4])
+        #expect(Set(keys).count == 3)
+        #expect(await transport.feedbackCommentCount == 3)
+    }
+
+    @Test("An expired ticket or reply cannot silently post again or cross a sign-in")
+    @MainActor
+    func feedbackRetryLifetimeAndLogin() async throws {
+        let transport = ProfileTestTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let draft = FeedbackDraft()
+        draft.message = "Show the time zone"
+        let store = FeedbackStore()
+        await store.loadDetail(id: "ticket-1", using: session)
+        let start = Date()
+        func send(_ date: Date) async -> Bool {
+            await store.comment(id: "ticket-1", request: .init(body: "A private reply"),
+                                requestID: UUID(), using: session, now: date)
+        }
+        for offset in [0.0, 86_399.0] {
+            let date = start.addingTimeInterval(offset)
+            await transport.loseNextFeedbackReceipt()
+            #expect(await draft.submit(using: session, now: date) == nil)
+            await transport.loseNextFeedbackReceipt()
+            #expect(await send(date) == false)
+        }
+        let expired = start.addingTimeInterval(86_400)
+        #expect(await draft.submit(using: session, now: expired) == nil)
+        #expect(await send(expired) == false)
+        #expect(draft.issue != nil && store.issue != nil && store.detail != nil)
+        #expect(draft.message == "Show the time zone")
+        await session.login(identifier: "test_001", password: "Password123")
+        #expect(await draft.submit(using: session) == nil)
+        #expect(await send(start) == false)
+        let keys = await transport.writeKeys
+        try #require(keys.count == 4)
+        #expect(keys[0] == keys[2] && keys[1] == keys[3])
+        #expect(await transport.feedbackTicketCount == 1)
+        #expect(await transport.feedbackCommentCount == 1)
     }
 
     @Test("Feedback form limits count emoji the same way as the API")
@@ -799,9 +993,13 @@ private actor ProfileTestTransport: APITransport {
     private var loseFeedbackReceipt = false
     private var feedbackIDs: [String: String] = [:]
     private var feedbackBodies: [String: [String: Data]] = [:]
+    private var feedbackReplies: [String: Data] = [:]
     var feedbackTicketCount: Int { feedbackIDs.count }
+    var feedbackCommentCount: Int { feedbackReplies.count }
 
     func loseNextFeedbackReceipt() { loseFeedbackReceipt = true }
+    private var feedbackDetail = (status: 200, total: 51)
+    func setFeedbackDetail(status: Int, total: Int = 51) { feedbackDetail = (status, total) }
 
     private var blockIDs = ["peer-a": "a", "peer-b": "b"]
     private var unblockReceipts: [String: String] = [:]
@@ -828,6 +1026,7 @@ private actor ProfileTestTransport: APITransport {
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         let blockSnapshot = blockIDs
+        let feedback = feedbackDetail
         if request.httpMethod == "GET" && pauseRead {
             pauseRead = false
             await withCheckedContinuation { continuation in
@@ -884,6 +1083,32 @@ private actor ProfileTestTransport: APITransport {
             return response(request, 201, #"{"data":{"id":"\#(id)"}}"#)
         case "/api/v1/feedback" where request.httpMethod == "GET":
             return response(request, 200, #"{"data":{"posts":[]}}"#)
+        case "/api/v1/feedback/ticket-1", "/api/v1/feedback/ticket-1/comments":
+            guard feedback.status == 200 else {
+                return response(request, feedback.status, #"{"error":{"code":"NOT_FOUND","message":"Unavailable","retryable":false}}"#)
+            }
+            let author = #"{"id":"user-1","username":"test_001"}"#
+            if request.httpMethod == "POST" {
+                let key = try #require(request.value(forHTTPHeaderField: "Idempotency-Key"))
+                recordKey(request)
+                let fields = try JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data())
+                let text = try #require(fields["body"])
+                let bytes = Data(text.utf8)
+                if let original = feedbackReplies[key], original != bytes {
+                    return response(request, 409, #"{"error":{"code":"IDEMPOTENCY_CONFLICT","message":"Different payload","retryable":false}}"#)
+                }
+                feedbackReplies[key] = bytes
+                if loseFeedbackReceipt {
+                    loseFeedbackReceipt = false
+                    throw URLError(.networkConnectionLost)
+                }
+                let quoted = String(decoding: try JSONEncoder().encode(text), as: UTF8.self)
+                return response(request, 201, #"{"data":{"comment":{"id":"\#(key)","body":\#(quoted),"isOfficial":false,"createdAt":"2026-12-30T12:00:00Z","author":\#(author)}}}"#)
+            }
+            let comments = (1...feedback.total).suffix(50).map { index in
+                #"{"id":"support-\#(index)","body":"Reply \#(index)","isOfficial":true,"createdAt":"2026-12-29T12:00:00Z","author":{"id":"support","username":"Support"}}"#
+            }.joined(separator: ",")
+            return response(request, 200, #"{"data":{"post":{"id":"ticket-1","topic":"idea","title":"Calendar","message":"Show the time zone","createdAt":"2026-12-28T12:00:00Z","score":0,"commentCount":\#(feedback.total),"comments":[\#(comments)],"author":\#(author)}}}"#)
         case "/api/v1/auth/login":
             return response(
                 request,

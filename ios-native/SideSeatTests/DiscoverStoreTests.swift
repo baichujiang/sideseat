@@ -1576,6 +1576,195 @@ struct DiscoverStoreTests {
         #expect(!matching.isLoading)
     }
 
+    @Test("An intention retry expires exactly 24 hours after the original request and never silently sends a new POST")
+    @MainActor
+    func intentionRetryExpiresAt24Hours() async throws {
+        let transport = IntentionReceiptTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let attempts = IntentionSaveAttempts()
+        let started = Date().addingTimeInterval(-2 * 86_400)
+        let payload = NativeWeeklyIntentCreateRequest(
+            topic: .coffee, activityText: "Coffee", sportTag: nil, sportOtherNote: nil, togetherMode: .sameActivity,
+            studyGoal: nil, courseId: nil, timeWindows: [], timeZone: TimeZone.current.identifier, note: nil,
+            timePreference: .init(kind: "UNDECIDED")
+        )
+        func key(after seconds: TimeInterval) throws -> String? {
+            try attempts.key(for: payload, path: "api/v1/me/weekly-intents",
+                             session: session, now: started.addingTimeInterval(seconds))
+        }
+        let first = try #require(try key(after: 0))
+        #expect(try key(after: 86_399) == first)
+        #expect(try key(after: 86_400) == nil)
+        #expect(try key(after: 86_401) == nil)
+        let store = WeeklyIntentStore()
+        let saved = await store.save(
+            intent: nil, topic: .coffee, activityText: "Coffee", sportTag: nil, sportOtherNote: "",
+            togetherMode: .sameActivity, studyGoal: "", courseId: nil, timeWindows: [],
+            timePreference: payload.timePreference, note: "", attempts: attempts, using: session
+        )
+        #expect(!saved && store.issue != nil && !store.isMutating)
+        #expect(await transport.writeKeys.isEmpty)
+    }
+
+    @Test("A new login to the same account cannot inherit an uncertain intention request")
+    @MainActor
+    func intentionRetryBoundToLoginGeneration() async throws {
+        let session = makeSession(transport: IntentionReceiptTransport())
+        await session.login(identifier: "test_001", password: "Password123")
+        let owner = try #require(session.currentUser?.id)
+        let generation = session.authorizationGeneration
+        let attempts = IntentionSaveAttempts()
+        func key() throws -> String? {
+            try attempts.key(for: ["activityText": "Coffee"], path: "api/v1/me/weekly-intents", session: session)
+        }
+        let original = try #require(try key())
+        await session.login(identifier: "test_001", password: "Password123")
+        #expect(session.currentUser?.id == owner)
+        #expect(session.authorizationGeneration != generation)
+        let next = try #require(try key())
+        #expect(next != original)
+        #expect(try key() == next)
+    }
+
+    @Test("The same editor can recover a lost POST receipt after another submission fails",
+          arguments: [422, 503])
+    @MainActor
+    func intentionRetryAfterAnotherFailedDraft(status: Int) async throws {
+        let transport = IntentionReceiptTransport(rejectedStatus: status)
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = WeeklyIntentStore()
+        let editor = IntentionSaveAttempts()
+        func create(_ text: String, attempts: IntentionSaveAttempts) async -> Bool {
+            await store.save(
+                intent: nil, topic: .coffee, activityText: text, sportTag: nil, sportOtherNote: "",
+                togetherMode: .sameActivity, studyGoal: "", courseId: nil, timeWindows: [],
+                timePreference: .init(kind: "UNDECIDED"), note: "", attempts: attempts, using: session
+            )
+        }
+
+        #expect(await create("Café after class", attempts: editor) == false)
+        #expect(store.issue != nil && !store.isMutating)
+        #expect(await transport.receiptCount == 1)
+        #expect(await create("Another idea", attempts: editor) == false)
+        #expect(await create("  Cafe\u{301} after class\n", attempts: editor))
+        #expect(store.issue == nil)
+        #expect(store.lastSavedIntentID == "created-1")
+        #expect(store.intents.map(\.id) == ["created-1"])
+        #expect(await transport.receiptCount == 1)
+
+        // A separate editor may intentionally publish identical details.
+        #expect(await create("Café after class", attempts: IntentionSaveAttempts()))
+        #expect(store.lastSavedIntentID == "created-2")
+        #expect(store.intents.count == 2)
+        let keys = await transport.writeKeys
+        try #require(keys.count == 4)
+        #expect(keys[0] == keys[2])
+        #expect(Set(keys).count == 3)
+    }
+
+    @Test("A retried EDIT preserves the source time zone and cannot opt a paused intention into matching")
+    @MainActor
+    func intentionEditRetainsZoneAndMatching() async throws {
+        let transport = IntentionReceiptTransport()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let store = WeeklyIntentStore()
+        let zone = TimeZone.current.identifier == "Europe/Berlin" ? "America/New_York" : "Europe/Berlin"
+        let day = NativeIntentTimePreference.dateKey(Date().addingTimeInterval(2 * 86_400), timeZone: try #require(TimeZone(identifier: zone)))
+        let timing = NativeIntentTimePreference(kind: "FLEXIBLE", startDate: day, endDate: day, period: "MORNING")
+        let source = NativeWeeklyIntent(id: "coffee", topic: .coffee, activityText: "Coffee",
+            sportTag: nil, sportOtherNote: nil, togetherMode: nil, studyGoal: nil, courseId: nil, course: nil,
+            timeWindows: [], timeZone: zone, note: nil, status: "PAUSED", policyVersion: 1,
+            version: 3, expiresAt: nil, pausedAt: Date(), endedAt: nil, createdAt: Date(), updatedAt: Date(),
+            timePreference: timing, automaticMatching: false)
+        let editor = IntentionSaveAttempts()
+        func edit() async -> Bool {
+            await store.save(
+                intent: source, topic: .coffee, activityText: "Coffee", sportTag: nil, sportOtherNote: "",
+                togetherMode: .sameActivity, studyGoal: "", courseId: nil, timeWindows: [], timePreference: timing,
+                automaticMatching: true, note: "Bring a book", attempts: editor, using: session
+            )
+        }
+        #expect(await edit() == false)
+        #expect(await edit())
+        let keys = await transport.writeKeys
+        #expect(keys.count == 2 && Set(keys).count == 1)
+        let saved = try #require(store.intents.first)
+        #expect(saved.id == source.id && saved.version == source.version + 1)
+        #expect(saved.isPaused && saved.automaticMatching == false)
+        #expect(saved.timeZone == source.timeZone && saved.timePreference == timing)
+        #expect(saved.note == "Bring a book")
+    }
+
+    @Test("Publishing clears the intention before dismissing, even while the recommendation refresh is suspended")
+    @MainActor
+    func togetherDraftClearsBeforeRecommendationRefresh() async throws {
+        let transport = DelayedTogetherRead()
+        let session = makeSession(transport: transport)
+        await session.login(identifier: "test_001", password: "Password123")
+        let scope = "intention.new." + UUID().uuidString
+        let key = "sideseat.together.draft.user-1." + scope
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let first = try #require(TogetherDraftStorage(session: session, context: scope))
+        first.write("Coffee")
+        #expect(first.read(String.self) == "Coffee")
+        let opportunities = MutualOpportunityStore()
+        let publishing = Task {
+            await first.finish {
+                // A dismissed editor's onDisappear must not restore the submitted draft.
+                first.write("Coffee")
+                await opportunities.load(using: session)
+            }
+        }
+        try await transport.waitForSnapshot()
+        #expect(UserDefaults.standard.data(forKey: key) == nil)
+        let second = try #require(TogetherDraftStorage(session: session, context: scope))
+        #expect(second.read(String.self) == nil)
+        second.write("Study")
+        await transport.release()
+        await publishing.value
+        #expect(second.read(String.self) == "Study")
+        #expect(opportunities.hasLoaded)
+    }
+
+    @Test("A previous Together sheet cannot write or erase another account's draft or a reopened sheet",
+          arguments: ["intention.new", "message.match.false", "message.match.true"])
+    @MainActor
+    func togetherDraftBoundToOriginalLogin(context: String) async throws {
+        let session = makeSession(transport: DelayedTogetherRead())
+        await session.login(identifier: "test_001", password: "Password123")
+        let scope = context + "." + UUID().uuidString
+        defer {
+            for id in ["user-1", "user-2"] {
+                UserDefaults.standard.removeObject(forKey: "sideseat.together.draft." + id + "." + scope)
+            }
+        }
+        let first = try #require(TogetherDraftStorage(session: session, context: scope))
+        first.write("First user")
+        let other = try JSONDecoder().decode(CurrentUser.self, from: Data(
+            #"{"id":"user-2","username":"other","gender":"UNSPECIFIED","onboardingComplete":true,"isGuest":false,"verifiedStudent":true,"studentVerificationStatus":"VERIFIED","locale":"en"}"#.utf8
+        ))
+        await session.applyCurrentUser(other)
+        let second = try #require(TogetherDraftStorage(session: session, context: scope))
+        #expect(second.read(String.self) == nil)
+        second.write("Second user")
+        first.write("Stale disappearance")
+        await first.finish { Issue.record("An old sheet cannot navigate the new account.") }
+        #expect(second.read(String.self) == "Second user")
+
+        await session.login(identifier: "test_001", password: "Password123")
+        #expect(!first.isCurrent)
+        let restored = try #require(TogetherDraftStorage(session: session, context: scope))
+        #expect(restored.read(String.self) == "First user")
+        let reopened = try #require(TogetherDraftStorage(session: session, context: scope))
+        reopened.write("Another draft")
+        restored.write("Old sheet")
+        await restored.finish { Issue.record("A stale receipt cannot dismiss a reopened sheet.") }
+        #expect(reopened.read(String.self) == "Another draft")
+    }
+
     @Test("A pre-pause snapshot cannot republish an intention in the current screen")
     @MainActor
     func olderIntentReadDoesNotUndoPause() async throws {
@@ -1657,6 +1846,62 @@ enum TogetherTestCancellation: CaseIterable, Sendable {
         case .task: throw CancellationError()
         case .url: throw URLError(.cancelled)
         }
+    }
+}
+
+// Commit the first write but lose its response. A matching key and body replay
+// the original receipt. A new POST key creates a second row, just as on the API.
+private actor IntentionReceiptTransport: APITransport {
+    private let auth = AssignmentTestTransport(responses: [])
+    private let rejectedStatus: Int
+    private var receipts: [String: (payload: Data, row: [String: Any])] = [:]
+    private(set) var writeKeys: [String] = []
+    var receiptCount: Int { receipts.count }
+
+    init(rejectedStatus: Int = 422) { self.rejectedStatus = rejectedStatus }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let url = try #require(request.url)
+        if url.path == "/api/v1/auth/login" { return try await auth.data(for: request) }
+        func response(_ status: Int, _ body: [String: Any]) throws -> (Data, URLResponse) {
+            (try JSONSerialization.data(withJSONObject: body), HTTPURLResponse(
+                url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!)
+        }
+        let path = "/api/v1/me/weekly-intents"
+        if request.httpMethod == "GET" && url.path == path {
+            return try response(200, ["data": ["intents": receipts.values.map { $0.row }]])
+        }
+        let edit = request.httpMethod == "PATCH" && url.path == path + "/coffee"
+        try #require(edit || (request.httpMethod == "POST" && url.path == path))
+        let key = try #require(request.value(forHTTPHeaderField: "Idempotency-Key"))
+        try #require(!key.isEmpty)
+        writeKeys.append(key)
+        let data = try #require(request.httpBody)
+        var row = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let payload = try JSONSerialization.data(withJSONObject: row, options: [.sortedKeys])
+        if let receipt = receipts[key] {
+            try #require(receipt.payload == payload)
+            return try response(edit ? 200 : 201, ["data": ["intent": receipt.row]])
+        }
+        if row["activityText"] as? String == "Another idea" {
+            return try response(rejectedStatus, ["error": ["code": "INVALID_REQUEST", "message": "Rejected", "retryable": rejectedStatus == 503]])
+        }
+        if edit {
+            #expect(row["action"] as? String == "EDIT")
+            #expect(row["expectedVersion"] as? Int == 3)
+            // PATCH accepts true or omission, never an explicit false.
+            #expect(row["automaticMatching"] == nil)
+        }
+        row["id"] = edit ? "coffee" : "created-\(receipts.count + 1)"
+        row["version"] = edit ? 4 : 1
+        row["status"] = edit ? "PAUSED" : "ACTIVE"
+        row["policyVersion"] = 1
+        row["automaticMatching"] = row["automaticMatching"] as? Bool ?? false
+        row["createdAt"] = "2026-03-01T00:00:00Z"
+        row["updatedAt"] = row["createdAt"]
+        receipts[key] = (payload, row)
+        if writeKeys.count == 1 { throw URLError(.networkConnectionLost) }
+        return try response(edit ? 200 : 201, ["data": ["intent": row]])
     }
 }
 

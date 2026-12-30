@@ -1600,31 +1600,31 @@ struct InboxStoreTests {
         #expect(await cache.load(accountID: "user-1") != nil)
         #expect(await cache.load(accountID: "user-2") == nil)
     }
+}
 
-    @MainActor
-    private func chatSession(transport: ChatTestTransport) async throws -> SessionStore {
-        let session = SessionStore(
-            apiClient: APIClient(
-                environment: AppEnvironment(
-                    deployment: .development,
-                    apiBaseURL: URL(string: "https://api.sideseat.test")!,
-                    bundleIdentifier: "app.sideseat.mobile.tests",
-                    appVersion: "1.0.0",
-                    buildNumber: "1"
-                ),
-                transport: transport
-            ),
-            credentialStore: ChatMemoryCredentialStore(),
-            device: NativeDevice(
-                id: "chat-device",
-                name: "Chat iPhone",
+@MainActor
+private func chatSession(transport: ChatTestTransport) async throws -> SessionStore {
+    let session = SessionStore(
+        apiClient: APIClient(
+            environment: AppEnvironment(
+                deployment: .development,
+                apiBaseURL: URL(string: "https://api.sideseat.test")!,
+                bundleIdentifier: "app.sideseat.mobile.tests",
                 appVersion: "1.0.0",
-                platformVersion: "26.5"
-            )
+                buildNumber: "1"
+            ),
+            transport: transport
+        ),
+        credentialStore: ChatMemoryCredentialStore(),
+        device: NativeDevice(
+            id: "chat-device",
+            name: "Chat iPhone",
+            appVersion: "1.0.0",
+            platformVersion: "26.5"
         )
-        await session.login(identifier: "test_001", password: "Password123")
-        return session
-    }
+    )
+    await session.login(identifier: "test_001", password: "Password123")
+    return session
 }
 
 @Suite("Inbox chat search")
@@ -2605,6 +2605,50 @@ struct DirectChatStoreTests {
         }
     }
 
+    @Test("A pending withdrawal cannot silently cancel a plan accepted by the peer")
+    @MainActor
+    func staleWithdrawalRequiresConfirmedCancellation() async throws {
+        let transport = ChatTestTransport()
+        await transport.showOutgoingProposal()
+        let session = try await chatSession(transport: transport)
+        let store = DirectChatStore(cache: DirectChatCache(inMemoryOnly: true))
+        await store.load(
+            connectionID: "connection-1", using: session,
+            apiBaseURL: URL(string: "https://api.sideseat.test")!, enableRealtime: false
+        )
+        let pending = try #require(store.messages.last?.planRequest)
+        #expect(pending.proposer.id == "user-1")
+        #expect(pending.status == "PENDING")
+        let path = "POST /api/v1/plans/\(pending.id)/cancel"
+        let initialReads = await transport.directHistoryRequestCount
+
+        // The peer accepts between presentation and the first POST. A 409 must
+        // reload the card and wait for an explicit, newly informed decision.
+        #expect(await store.cancelPlan(pending, reasonCode: nil, note: " Later ", using: session) == false)
+        #expect(await transport.directHistoryRequestCount == initialReads + 1)
+        let accepted = try #require(store.messages.last?.planRequest)
+        #expect(accepted.id == pending.id)
+        #expect(accepted.status == "ACCEPTED")
+        #expect(store.planIssue == AppLocalization.string("This plan changed. Review it before cancelling."))
+        #expect(!store.isActingOnPlan)
+        #expect(await transport.planMutationRequests == [path])
+        #expect(await transport.cancellationInputs == [["expectedStatus": "PENDING", "note": "Later"]])
+
+        // Even another tap in the old sheet cannot submit the changed state.
+        #expect(await store.cancelPlan(pending, reasonCode: nil, note: "Later", using: session) == false)
+        #expect(await transport.planMutationRequests == [path])
+        #expect(await store.cancelPlan(accepted, reasonCode: nil, note: "Later", using: session) == true)
+        #expect(await transport.planMutationRequests == [path, path])
+        #expect(await transport.cancellationInputs == [
+            ["expectedStatus": "PENDING", "note": "Later"],
+            ["expectedStatus": "ACCEPTED", "note": "Later"],
+        ])
+        let keys = await transport.planMutationIdempotencyKeys
+        #expect(keys.count == 2 && Set(keys).count == 2 && !keys.contains(""))
+        #expect(store.messages.last?.planRequest?.status == "CANCELED")
+        #expect(store.planIssue == nil)
+    }
+
     @Test("Retryable Plan conflicts preserve the original idempotency key")
     @MainActor
     func retryablePlanConflictKeepsIdempotencyKey() async {
@@ -2996,6 +3040,20 @@ private actor ChatTestTransport: APITransport {
     private(set) var acceptedPlanIDs: [String] = []
     private(set) var planMutationRequests: [String] = []
     private(set) var planMutationIdempotencyKeys: [String] = []
+    private(set) var cancellationInputs: [[String: String]] = []
+    private var cancellationStatus: String?
+
+    func showOutgoingProposal() { cancellationStatus = "PENDING" }
+
+    private func cancellationPlan(_ status: String) -> String {
+        #"""
+        {"id":"outgoing-plan","connectionId":"connection-1","status":"\#(status)",
+        "planType":"STUDY","title":"Review","startTime":"2099-09-01T10:00:00Z","endTime":"2099-09-01T11:00:00Z",
+        "proposer":{"id":"user-1","username":"viewer"},"receiver":{"id":"peer-1","username":"peer"},
+        "createdAt":"2026-08-31T10:00:00Z","updatedAt":"2026-08-31T10:00:00Z"}
+        """#
+    }
+
     private(set) var directHistoryRequestCount = 0
     private var messageCounter = 2
     private var courseMessageCounter = 1
@@ -3037,11 +3095,22 @@ private actor ChatTestTransport: APITransport {
         let path = request.url?.path ?? ""
         let isLegacyMutation = path == "/api/v1/plans/revision-legacy/accept"
             || path == "/api/v1/plans/revision-legacy/decline"
-        if path.hasPrefix("/api/v1/action-coordination/v2/plans/") || isLegacyMutation
+        let isCancellation = path == "/api/v1/plans/outgoing-plan/cancel" && cancellationStatus != nil
+        if path.hasPrefix("/api/v1/action-coordination/v2/plans/") || isLegacyMutation || isCancellation
         {
             planMutationRequests.append("\(request.httpMethod ?? "") \(path)")
             if let key = request.value(forHTTPHeaderField: "Idempotency-Key") {
                 planMutationIdempotencyKeys.append(key)
+            }
+            if isCancellation {
+                let input = try JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data())
+                cancellationInputs.append(input)
+                if cancellationStatus == "PENDING" { cancellationStatus = "ACCEPTED" }
+                guard input["expectedStatus"] == cancellationStatus else {
+                    return response(request, 409, #"{"error":{"code":"INVALID_REQUEST","message":"This plan changed. Review it before cancelling.","retryable":false}}"#)
+                }
+                cancellationStatus = "CANCELED"
+                return response(request, 200, #"{"data":{"plan":\#(cancellationPlan("CANCELED"))}}"#)
             }
             if remainingPlanMutationRetryableConflicts > 0 {
                 remainingPlanMutationRetryableConflicts -= 1
@@ -3165,6 +3234,14 @@ private actor ChatTestTransport: APITransport {
                 )
             }
             directHistoryRequestCount += 1
+            if let cancellationStatus {
+                return response(request, 200, #"""
+                {"data":{"connection":{"id":"connection-1","isSelfNotes":false,"displayName":"Peer","peer":{"id":"peer-1","username":"peer"}},
+                "messages":[{"id":"outgoing-card","connectionId":"connection-1","sender":{"id":"user-1","username":"viewer"},
+                "type":"PLAN_REQUEST_CARD","planRequestId":"outgoing-plan","planRequest":\#(cancellationPlan(cancellationStatus)),
+                "createdAt":"2026-08-31T10:00:00Z"}]},"meta":{"hasMore":false,"realtimeCursor":"cursor-1"}}
+                """#)
+            }
             if paginatePlanHistory {
                 let cursor = URLComponents(
                     url: request.url!,

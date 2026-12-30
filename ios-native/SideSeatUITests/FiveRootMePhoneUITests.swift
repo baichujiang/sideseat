@@ -157,6 +157,7 @@ import Darwin
         try replaceText(input("feedback-title"), with: "QA cancelled " + fixture.runID.prefix(6))
         try replaceText(input("feedback-message"), with: "This disposable QA draft is cancelled without sending.")
         try cancelNavigationSheet()
+        try tapPrompt("feedback-discard")
         try require(element("feedback-compose-sheet").waitForNonExistence(timeout: 10), "Cancel must dismiss the feedback draft without sending it.")
         // Do not screenshot or inspect other people's feedback rows.
         try back(to: "settings-root"); try phase("feedback-cancelled")

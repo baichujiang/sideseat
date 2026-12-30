@@ -7,6 +7,28 @@ final class PlanRebookingLaunch {
     var plan: NativePlanRequest?
 }
 
+/// Withdrawing a proposal and cancelling a confirmed plan use the same path
+/// and id. Bind the request and retry key to what the person actually saw.
+struct DirectPlanCancellationInput: Encodable, Sendable {
+    let expectedStatus: String
+    let reasonCode: String?
+    let note: String
+
+    init?(shown: NativePlanRequest, latest: NativePlanRequest?, reasonCode: String?, note: String) {
+        guard ["PENDING", "ACCEPTED"].contains(shown.status) else { return nil }
+        if let latest {
+            guard latest.id == shown.id, latest.connectionId == shown.connectionId, latest.status == shown.status else { return nil }
+        }
+        expectedStatus = shown.status
+        self.reasonCode = reasonCode
+        self.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func retryKey(for id: String) -> String {
+        "cancel:\(id):\(expectedStatus):\(reasonCode ?? ""):\(note)"
+    }
+}
+
 struct PlanCancellationSheet: View {
     @Environment(\.dismiss) private var dismiss
     let plan: NativePlanRequest

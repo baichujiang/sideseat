@@ -82,6 +82,13 @@ enum NativeSportTag: String, Codable, CaseIterable, Identifiable, Sendable {
         ]
     }
 
+    fileprivate func hasTitle(_ text: String) -> Bool {
+        AppLanguage.allCases.contains { language in
+            text == String(localized: localizationKey, bundle: AppLocalization.localizationBundle(for: language),
+                           locale: language.locale)
+        }
+    }
+
     private var localizationKey: String.LocalizationValue {
         switch self {
         case .basketball: "Basketball"
@@ -107,10 +114,18 @@ struct NativeSportInput: Equatable, Sendable {
     let tag: NativeSportTag?
     let otherNote: String?
 
-    static func normalized(_ text: String) -> Self {
+    static func normalized(_ text: String, editing intent: NativeWeeklyIntent? = nil) -> Self {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return Self(tag: nil, otherNote: nil)
+        }
+        // An edit draft can contain the title from a previous app language.
+        // A custom sport can also happen to share a name with a suggestion.
+        if let intent, intent.topic == .sports, let tag = intent.sportTag {
+            if tag == .other, trimmed == displayText(tag: tag, otherNote: intent.sportOtherNote) {
+                return Self(tag: .other, otherNote: trimmed)
+            }
+            if tag != .other, tag.hasTitle(trimmed) { return Self(tag: tag, otherNote: nil) }
         }
         let normalizedInput = normalizedText(trimmed)
         if let known = NativeSportTag.commonSuggestions.first(where: { sport in
@@ -268,16 +283,64 @@ enum NativeWeeklyIntentTimeRules {
         return NativeWeeklyIntentTimeWindow(startAt: start, endAt: minimumEnd(after: start))
     }
 
+    static func initialDrafts(editing intent: NativeWeeklyIntent?, now: Date = Date()) -> [WeeklyIntentWindowDraft] {
+        // Editing must round-trip every slot, even if the last one is already in progress.
+        if let intent, !intent.timeWindows.isEmpty {
+            return intent.timeWindows.sorted { $0.startAt < $1.startAt }.map {
+                WeeklyIntentWindowDraft(startAt: $0.startAt, endAt: $0.endAt, existing: true)
+            }
+        }
+        let window = defaultWindow(startingAt: now)
+        return [WeeklyIntentWindowDraft(startAt: window.startAt, endAt: window.endAt)]
+    }
+
+    static func timeZone(editing intent: NativeWeeklyIntent?) -> TimeZone {
+        intent.flatMap { TimeZone(identifier: $0.timeZone) } ?? .current
+    }
+
+    // The backend compares both instants using Date.parse (millisecond precision).
+    fileprivate static func milliseconds(_ date: Date) -> Double {
+        (date.timeIntervalSince1970 * 1_000).rounded()
+    }
+
+    static func isSaved(_ window: NativeWeeklyIntentTimeWindow, editing intent: NativeWeeklyIntent?) -> Bool {
+        guard let intent, intent.status == "ACTIVE" || intent.status == "PAUSED",
+              (intent.timePreference?.kind ?? "EXACT") == "EXACT" else { return false }
+        return intent.timeWindows.contains {
+            milliseconds($0.startAt) == milliseconds(window.startAt)
+                && milliseconds($0.endAt) == milliseconds(window.endAt)
+        }
+    }
+
     /// Shared by the time picker and publication, so both accept the same schedule.
-    static func hasValidExactWindows(_ windows: [NativeWeeklyIntentTimeWindow], now: Date = Date()) -> Bool {
-        guard !windows.isEmpty, windows.count <= 7 else { return false }
+    static func hasValidExactWindows(_ windows: [NativeWeeklyIntentTimeWindow],
+                                     editing intent: NativeWeeklyIntent? = nil, now: Date = Date()) -> Bool {
+        guard windows.count <= 7, windows.contains(where: { $0.endAt > now }) else { return false }
         let ordered = windows.sorted { $0.startAt < $1.startAt }
         for window in ordered {
-            let duration = window.endAt.timeIntervalSince(window.startAt)
-            guard window.startAt > now, duration >= minimumDuration,
-                  duration <= 12 * 60 * 60, window.endAt <= .distantFuture else { return false }
+            let duration = (milliseconds(window.endAt) - milliseconds(window.startAt)) / 1_000
+            guard window.startAt > now || isSaved(window, editing: intent),
+                  duration >= minimumDuration, duration <= 12 * 60 * 60,
+                  window.endAt <= .distantFuture else { return false }
         }
         return ordered.indices.dropFirst().allSatisfy { ordered[$0].startAt >= ordered[$0 - 1].endAt }
+    }
+
+    static func hasValidFlexiblePreference(_ preference: NativeIntentTimePreference,
+                                           editing intent: NativeWeeklyIntent? = nil, now: Date = Date()) -> Bool {
+        let zone = timeZone(editing: intent)
+        guard preference.kind == "FLEXIBLE",
+              let start = NativeIntentTimePreference.date(preference.startDate, timeZone: zone),
+              let end = NativeIntentTimePreference.date(preference.endDate, timeZone: zone),
+              start <= end else { return false }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        guard let endExclusive = calendar.dateInterval(of: .day, for: end)?.end,
+              endExclusive.addingTimeInterval(-0.001) > now else { return false }
+        if start >= calendar.startOfDay(for: now) { return true }
+        guard let intent, intent.status == "ACTIVE" || intent.status == "PAUSED",
+              intent.timePreference?.kind == "FLEXIBLE" else { return false }
+        return intent.timePreference?.startDate == preference.startDate
     }
 
     /// Start the repeated schedule next week, retaining weekdays, local times and durations.
@@ -326,9 +389,13 @@ enum NativeWeeklyIntentTimeRules {
 }
 
 enum NativeWeeklyIntentSubmissionRules {
+    static func submittedText(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+    }
+
     static func normalizedTextLength(_ text: String) -> Int {
         // The API's Zod string limits use JavaScript UTF-16 length.
-        text.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
+        submittedText(text).utf16.count
     }
 
     static func normalizedCourseID(
@@ -362,14 +429,15 @@ struct NativeIntentTimePreference: Codable, Hashable, Sendable {
         return formatter.string(from: date)
     }
 
-    static func date(_ key: String?) -> Date? {
+    static func date(_ key: String?, timeZone: TimeZone = .current) -> Date? {
         guard let key else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = .current
+        formatter.timeZone = timeZone
         formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.date(from: key)
+        guard let date = formatter.date(from: key), formatter.string(from: date) == key else { return nil }
+        return date
     }
 
     var summary: String {
@@ -561,7 +629,18 @@ struct NativeWeeklyIntentEditRequest: Encodable, Sendable {
             // EDIT uses an explicit null to remove an existing course scope.
             try container.encodeNil(forKey: .courseId)
         }
-        try container.encode(timeWindows, forKey: .timeWindows)
+        // APIClient's .iso8601 strips milliseconds. Dropping them makes a
+        // previously started slot look like a changed, invalid past slot.
+        func instant(_ date: Date) -> String {
+            let milliseconds = NativeWeeklyIntentTimeRules.milliseconds(date)
+            let seconds = floor(milliseconds / 1_000)
+            let whole = Date(timeIntervalSince1970: seconds).ISO8601Format()
+            let fraction = Int(milliseconds - seconds * 1_000)
+            return fraction == 0 ? whole : String(whole.dropLast()) + String(format: ".%03dZ", fraction)
+        }
+        try container.encode(timeWindows.map {
+            ["startAt": instant($0.startAt), "endAt": instant($0.endAt)]
+        }, forKey: .timeWindows)
         try container.encodeIfPresent(timePreference, forKey: .timePreference)
         try container.encodeIfPresent(automaticMatching, forKey: .automaticMatching)
         try container.encodeIfPresent(exploreVisible, forKey: .exploreVisible)

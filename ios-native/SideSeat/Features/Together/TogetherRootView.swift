@@ -52,11 +52,13 @@ struct CompletedPlanIntentionSheet: View {
     let onPublished: (String) -> Void
 
     var body: some View {
-        WeeklyIntentEditorView(intent: nil, completedPlanDraft: draft, saveIssue: store.issue) {
+        WeeklyIntentEditorView(intent: nil, completedPlanDraft: draft, saveIssue: store.issue, onSaved: {
+            if let id = store.lastSavedIntentID { onPublished(id) }
+        }) {
             topic, activityText, sportTag, sportOtherNote, togetherMode, studyGoal,
-            courseId, timeWindows, timePreference, exploreVisible, note in
+            courseId, timeWindows, timePreference, exploreVisible, note, attempts in
             let config = clientConfiguration.configuration
-            let saved = await store.save(
+            return await store.save(
                 intent: nil, topic: topic, activityText: activityText,
                 sportTag: sportTag, sportOtherNote: sportOtherNote,
                 togetherMode: togetherMode, studyGoal: studyGoal, courseId: courseId,
@@ -64,10 +66,8 @@ struct CompletedPlanIntentionSheet: View {
                 automaticMatching: config?.isFeatureEnabled("v2AutomaticMatching") == true
                     && ActionToPlanV2Store.shared.isMutualOpportunityEnabled,
                 exploreVisible: config?.isFeatureEnabled("v2ExploreIntents") == true ? exploreVisible : nil,
-                note: note, using: session
+                note: note, attempts: attempts, using: session
             )
-            if saved, let id = store.lastSavedIntentID { onPublished(id) }
-            return saved
         }
     }
 }
@@ -396,26 +396,25 @@ private struct TogetherHomeView: View {
             }
         }
         .sheet(item: $presentedEditor) { presentation in
-            WeeklyIntentEditorView(intent: presentation.intent, template: presentation.template, rebookingPlan: presentation.rebookingPlan, saveIssue: store.issue) {
+            WeeklyIntentEditorView(intent: presentation.intent, template: presentation.template,
+                                   rebookingPlan: presentation.rebookingPlan, saveIssue: store.issue, onSaved: {
+                selectedSection = .recommendations
+                if presentation.intent == nil {
+                    publishedIntentID = store.lastSavedIntentID
+                    intentionFocusRevision += 1
+                }
+                presentedEditor = nil
+                await refreshOpportunitiesAfterIntentChange()
+            }) {
                 topic, activityText, sportTag, sportOtherNote, togetherMode, studyGoal,
-                courseId, timeWindows, timePreference, exploreVisible, note in
-                let saved = await store.save(
+                courseId, timeWindows, timePreference, exploreVisible, note, attempts in
+                await store.save(
                     intent: presentation.intent, topic: topic, activityText: activityText,
                     sportTag: sportTag, sportOtherNote: sportOtherNote, togetherMode: togetherMode,
                     studyGoal: studyGoal, courseId: courseId, timeWindows: timeWindows,
                     timePreference: timePreference, automaticMatching: automaticMatchingEnabled,
-                    exploreVisible: exploreEnabled ? exploreVisible : nil, note: note, using: session
+                    exploreVisible: exploreEnabled ? exploreVisible : nil, note: note, attempts: attempts, using: session
                 )
-                if saved {
-                    selectedSection = .recommendations
-                    if presentation.intent == nil {
-                        publishedIntentID = store.lastSavedIntentID
-                        intentionFocusRevision += 1
-                    }
-                    presentedEditor = nil
-                    await refreshOpportunitiesAfterIntentChange()
-                }
-                return saved
             }
             .dynamicTypeSize(dynamicTypeSize)
         }
@@ -1358,13 +1357,9 @@ struct OpportunityMessageComposer: View {
     @State private var bodyText = ""
     @State private var isSending = false
     @State private var failed = false
-    @State private var hasLoadedDraft = false
-    @State private var didSend = false
+    @State private var draft: TogetherDraftStorage?
     @FocusState private var isFocused: Bool
 
-    private var messageDraftKey: String? {
-        session.currentUser.map { "sideseat.together.draft.\($0.id).message.\(opportunity.id).\(isReply)" }
-    }
     private var isReply: Bool { opportunity.messageRequest?.isIncoming == true }
     private var greeting: GreetingText { GreetingText(bodyText) }
 
@@ -1406,6 +1401,7 @@ struct OpportunityMessageComposer: View {
                     TextField(isReply ? "Write a reply…" : "Say hello and share what you have in mind…", text: $bodyText, axis: .vertical)
                         .focused($isFocused)
                         .lineLimit(4...8)
+                        .disabled(isSending)
                         .accessibilityIdentifier("opportunity-message-body")
                         .contentShape(Rectangle())
                         .onTapGesture { isFocused = true }
@@ -1430,17 +1426,19 @@ struct OpportunityMessageComposer: View {
                 }.ssStandaloneAction()
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
+                        guard let draft, draft.isCurrent, !isSending, greeting.canSubmit else { return }
+                        let text = greeting.value
                         isSending = true
                         failed = false
                         Task {
-                            let result = await onSend(greeting.value)
-                            isSending = false
-                            if let result {
-                                didSend = true
-                                TogetherDraftStorage.remove(messageDraftKey)
-                                dismiss()
-                                onConversation(result)
-                            } else { failed = true }
+                            defer { isSending = false }
+                            guard draft.isCurrent else { return }
+                            if let result = await onSend(text) {
+                                await draft.finish {
+                                    dismiss()
+                                    onConversation(result)
+                                }
+                            } else if draft.isCurrent { failed = true }
                         }
                     } label: {
                         if isSending { ProgressView() } else { Text("Send") }
@@ -1452,22 +1450,12 @@ struct OpportunityMessageComposer: View {
             .interactiveDismissDisabled(isSending)
         }
         .task {
-            if !hasLoadedDraft {
-                bodyText = TogetherDraftStorage.read(String.self, key: messageDraftKey) ?? ""
-                hasLoadedDraft = true
-            }
+            guard !Task.isCancelled, draft == nil else { return }
+            draft = TogetherDraftStorage(session: session, context: "message.\(opportunity.id).\(isReply)")
+            bodyText = draft?.read(String.self) ?? ""
         }
-        .onChange(of: bodyText) { _, text in
-            guard hasLoadedDraft, !didSend else { return }
-            if text.isEmpty { TogetherDraftStorage.remove(messageDraftKey) }
-            else { TogetherDraftStorage.write(text, key: messageDraftKey) }
-        }
-        .onDisappear {
-            if hasLoadedDraft && !didSend {
-                if bodyText.isEmpty { TogetherDraftStorage.remove(messageDraftKey) }
-                else { TogetherDraftStorage.write(bodyText, key: messageDraftKey) }
-            }
-        }
+        .onChange(of: bodyText) { _, text in draft?.write(text.isEmpty ? nil : text) }
+        .onDisappear { draft?.write(bodyText.isEmpty ? nil : bodyText) }
 
     }
 }
@@ -1534,11 +1522,14 @@ struct IntentionHistoryView: View {
             routers.router(for: .discover).reset()
             deepLinkRouter.handleAppPath("/together")
         }) { presentation in
-            WeeklyIntentEditorView(intent: nil, template: presentation.template, saveIssue: store.issue) {
+            WeeklyIntentEditorView(intent: nil, template: presentation.template, saveIssue: store.issue, onSaved: {
+                publishedIntentID = store.lastSavedIntentID
+                presentedEditor = nil
+            }) {
                 topic, activityText, sportTag, sportOtherNote, togetherMode, studyGoal,
-                courseId, timeWindows, timePreference, exploreVisible, note in
+                courseId, timeWindows, timePreference, exploreVisible, note, attempts in
                 let config = clientConfiguration.configuration
-                let saved = await store.save(
+                return await store.save(
                     intent: nil, topic: topic, activityText: activityText,
                     sportTag: sportTag, sportOtherNote: sportOtherNote,
                     togetherMode: togetherMode, studyGoal: studyGoal, courseId: courseId,
@@ -1546,13 +1537,8 @@ struct IntentionHistoryView: View {
                     automaticMatching: ActionToPlanV2Store.shared.isMutualOpportunityEnabled
                         && config?.isFeatureEnabled("v2AutomaticMatching") == true,
                     exploreVisible: config?.isFeatureEnabled("v2ExploreIntents") == true ? exploreVisible : nil,
-                    note: note, using: session
+                    note: note, attempts: attempts, using: session
                 )
-                if saved {
-                    publishedIntentID = store.lastSavedIntentID
-                    presentedEditor = nil
-                }
-                return saved
             }
             .dynamicTypeSize(dynamicTypeSize)
         }
@@ -1984,10 +1970,11 @@ private struct WeeklyIntentCard: View {
     }
 }
 
-private func weeklyIntentClockLabel(_ date: Date, locale: Locale, includeDay: Bool = false) -> String {
+private func weeklyIntentClockLabel(_ date: Date, locale: Locale, includeDay: Bool = false,
+                                    zone: TimeZone = .current) -> String {
     let formatter = DateFormatter()
     formatter.locale = locale
-    formatter.timeZone = .current
+    formatter.timeZone = zone
     formatter.setLocalizedDateFormatFromTemplate(includeDay ? "MMMdjm" : "jm")
     return WallClock.label(date, using: formatter)
 }
@@ -2066,8 +2053,8 @@ private struct WeeklyIntentEditorView: View {
     @State private var timeIsUndecided: Bool
     @State private var exploreVisible: Bool
     @State private var note: String
-    @State private var hasLoadedDraft = false
-    @State private var didSave = false
+    @State private var draftStorage: TogetherDraftStorage?
+    @State private var saveAttempts = IntentionSaveAttempts()
     @State private var restoredDraft = false
     @State private var initialDraftSnapshot: WeeklyIntentEditorDraft?
     @State private var isSaving = false
@@ -2084,6 +2071,7 @@ private struct WeeklyIntentEditorView: View {
     let rebookingPlan: NativePlanRequest?
     let completedPlanDraft: CompletedPlanIntentDraft?
     let saveIssue: String?
+    let onSaved: @MainActor () async -> Void
     let onSave:
         (
             NativeWeeklyIntentTopic,
@@ -2096,7 +2084,8 @@ private struct WeeklyIntentEditorView: View {
             [NativeWeeklyIntentTimeWindow],
             NativeIntentTimePreference?,
             Bool,
-            String
+            String,
+            IntentionSaveAttempts
         ) async -> Bool
 
     init(
@@ -2105,6 +2094,7 @@ private struct WeeklyIntentEditorView: View {
         rebookingPlan: NativePlanRequest? = nil,
         completedPlanDraft: CompletedPlanIntentDraft? = nil,
         saveIssue: String?,
+        onSaved: @escaping @MainActor () async -> Void,
         onSave:
             @escaping (
                 NativeWeeklyIntentTopic,
@@ -2117,7 +2107,8 @@ private struct WeeklyIntentEditorView: View {
                 [NativeWeeklyIntentTimeWindow],
                 NativeIntentTimePreference?,
                 Bool,
-                String
+                String,
+                IntentionSaveAttempts
             ) async -> Bool
     ) {
         self.intent = intent
@@ -2125,6 +2116,7 @@ private struct WeeklyIntentEditorView: View {
         self.rebookingPlan = rebookingPlan
         self.completedPlanDraft = completedPlanDraft
         self.saveIssue = saveIssue
+        self.onSaved = onSaved
         self.onSave = onSave
         let proposed: [WeeklyIntentWindowDraft]
         if let rebookingPlan, let start = rebookingPlan.startDate, let end = rebookingPlan.endDate, start > Date() {
@@ -2132,10 +2124,7 @@ private struct WeeklyIntentEditorView: View {
         } else if let template {
             proposed = NativeWeeklyIntentTimeRules.repeatedDrafts(from: template.timeWindows)
         } else {
-            proposed = Self.defaultWindows(intent: intent).map { value in
-                WeeklyIntentWindowDraft(startAt: value.startAt, endAt: value.endAt,
-                                        existing: intent?.timeWindows.contains(value) == true)
-            }
+            proposed = NativeWeeklyIntentTimeRules.initialDrafts(editing: intent)
         }
         let source = intent ?? template
         _topic = State(initialValue: completedPlanDraft?.topic ?? source?.topic ?? (rebookingPlan.map { ["MEAL": NativeWeeklyIntentTopic.food, "STUDY": .study, "LANGUAGE": .study, "SPORTS": .sports][$0.planType] ?? .events } ?? .coffee))
@@ -2262,9 +2251,10 @@ private struct WeeklyIntentEditorView: View {
         }
         .ssFlowSheet(isSaving: isSaving)
         .task {
-            guard !hasLoadedDraft else { return }
+            guard !Task.isCancelled, draftStorage == nil else { return }
+            draftStorage = TogetherDraftStorage(session: session, context: intentionDraftContext)
             initialDraftSnapshot = draftSnapshot
-            if let draft = TogetherDraftStorage.read(WeeklyIntentEditorDraft.self, key: intentionDraftKey) {
+            if let draft = draftStorage?.read(WeeklyIntentEditorDraft.self) {
                 topic = draft.topic; hasChosenTopic = draft.hasChosenTopic; activityText = draft.activityText
                 timeWindows = draft.timeWindows; preservedTimePreference = draft.timePreference
                 timeIsUndecided = draft.timeIsUndecided
@@ -2274,7 +2264,6 @@ private struct WeeklyIntentEditorView: View {
                 note = draft.note
                 restoredDraft = true
             }
-            hasLoadedDraft = true
         }
         .onChange(of: draftSnapshot) { _, _ in persistIntentionDraft() }
         .onDisappear { persistIntentionDraft() }
@@ -2282,6 +2271,7 @@ private struct WeeklyIntentEditorView: View {
         .sheet(isPresented: $showingTimePicker) {
             WeeklyIntentTimePickerSheet(
                 windows: timeWindows,
+                editing: intent,
                 timePreference: effectiveTimingKind == "FLEXIBLE" ? preservedTimePreference : nil,
                 allowsUndecided: supportsFlexibleTiming && rebookingPlan == nil,
                 onSave: { windows, preference in
@@ -2411,6 +2401,9 @@ private struct WeeklyIntentEditorView: View {
                                      bottom: SideSeatTheme.spaceXS, trailing: SideSeatTheme.spaceMD))
             .listRowSeparator(.hidden)
 
+            if intent != nil && effectiveTimingKind != "UNDECIDED" && editingZone != .current {
+                Text(editingZone.identifier).font(.footnote).foregroundStyle(SideSeatTheme.textSecondaryStrong)
+            }
             if let preference = preservedTimePreference, effectiveTimingKind == "FLEXIBLE" {
                 Text(preference.summary)
                     .foregroundStyle(SideSeatTheme.textPrimary)
@@ -2418,7 +2411,7 @@ private struct WeeklyIntentEditorView: View {
             } else if effectiveTimingKind == "EXACT" {
                 VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
                     ForEach(timeWindows.sorted { $0.startAt < $1.startAt }) { window in
-                        if window.needsReview() {
+                        if window.needsReview(in: editingZone) {
                             Text("Review the selected times.")
                                 .foregroundStyle(SideSeatTheme.danger)
                         } else {
@@ -2433,9 +2426,13 @@ private struct WeeklyIntentEditorView: View {
         }
     }
 
+    private var editingZone: TimeZone { NativeWeeklyIntentTimeRules.timeZone(editing: intent) }
+
     private func selectedTimeRow(_ window: WeeklyIntentWindowDraft) -> some View {
-        let date = window.startAt.formatted(.dateTime.month(.abbreviated).day().weekday(.abbreviated)
-            .locale(AppLocalization.selectedLanguage.locale))
+        var style = Date.FormatStyle.dateTime.month(.abbreviated).day().weekday(.abbreviated)
+            .locale(AppLocalization.selectedLanguage.locale)
+        style.timeZone = editingZone
+        let date = window.startAt.formatted(style)
         return ViewThatFits(in: .horizontal) {
             if !dynamicTypeSize.isAccessibilitySize {
                 HStack(spacing: SideSeatTheme.spaceMD) {
@@ -2461,9 +2458,12 @@ private struct WeeklyIntentEditorView: View {
 
     private func timeRange(for window: WeeklyIntentWindowDraft) -> String {
         let locale = AppLocalization.selectedLanguage.locale
-        let start = weeklyIntentClockLabel(window.startAt, locale: locale)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = editingZone
+        let start = weeklyIntentClockLabel(window.startAt, locale: locale, zone: editingZone)
         let end = weeklyIntentClockLabel(window.endAt, locale: locale,
-                                        includeDay: !Calendar.current.isDate(window.startAt, inSameDayAs: window.endAt))
+                                        includeDay: !calendar.isDate(window.startAt, inSameDayAs: window.endAt),
+                                        zone: editingZone)
         return "\(start)–\(end)"
     }
 
@@ -2500,35 +2500,33 @@ private struct WeeklyIntentEditorView: View {
     }
 
     private func save() async {
-        guard hasValidDetails, hasValidTimeWindows, !isSaving else { return }
+        guard let draftStorage, draftStorage.isCurrent, hasValidDetails, hasValidTimeWindows, !isSaving else { return }
         focusedInput = nil
         isSaving = true
-        defer { isSaving = false }
-        let sportSelection = NativeSportInput.normalized(activityText)
+        let sportSelection = NativeSportInput.normalized(activityText, editing: intent)
         // The editor shares one description; the existing API still uses topic-specific fields.
         let saved = await onSave(
             topic, activityText, sportSelection.tag, sportSelection.otherNote ?? "",
             (intent ?? template)?.effectiveTogetherMode ?? .sameActivity, activityText, intent?.courseId,
-            normalizedTimeWindows, submittedTiming, exploreVisible, note
+            normalizedTimeWindows, submittedTiming, exploreVisible, note, saveAttempts
         )
-        if saved { didSave = true; TogetherDraftStorage.remove(intentionDraftKey) }
+        isSaving = false
+        if saved { await draftStorage.finish(then: onSaved) }
     }
 
     private func persistIntentionDraft() {
-        guard hasLoadedDraft, !didSave else { return }
-        if restoredDraft || draftSnapshot != initialDraftSnapshot { TogetherDraftStorage.write(draftSnapshot, key: intentionDraftKey) }
-        else { TogetherDraftStorage.remove(intentionDraftKey) }
+        let snapshot = draftSnapshot
+        draftStorage?.write(restoredDraft || snapshot != initialDraftSnapshot ? snapshot : nil)
     }
 
-    private var intentionDraftKey: String? {
-        guard let userID = session.currentUser?.id else { return nil }
+    private var intentionDraftContext: String {
         let context: String
         if let intent { context = "edit.\(intent.id).v\(intent.version)" }
         else if let template { context = "repeat.\(template.id).v\(template.version)" }
         else if let rebookingPlan { context = "plan.\(rebookingPlan.id)" }
         else if let completedPlanDraft { context = "completed.\(completedPlanDraft.sourcePlanID)" }
         else { context = "new" }
-        return "sideseat.together.draft.\(userID).intention.\(context)"
+        return "intention.\(context)"
     }
     private var draftSnapshot: WeeklyIntentEditorDraft {
         WeeklyIntentEditorDraft(topic: topic, hasChosenTopic: hasChosenTopic, activityText: activityText,
@@ -2550,24 +2548,10 @@ private struct WeeklyIntentEditorView: View {
     private var hasValidTimeWindows: Bool {
         if effectiveTimingKind == "UNDECIDED" { return rebookingPlan == nil }
         if let preservedTimePreference, effectiveTimingKind == "FLEXIBLE" {
-            guard let start = NativeIntentTimePreference.date(preservedTimePreference.startDate),
-                  let end = NativeIntentTimePreference.date(preservedTimePreference.endDate) else { return false }
-            return start <= end && start >= Calendar.current.startOfDay(for: Date())
+            return NativeWeeklyIntentTimeRules.hasValidFlexiblePreference(preservedTimePreference, editing: intent)
         }
-        return !timeWindows.contains { $0.needsReview() }
-            && NativeWeeklyIntentTimeRules.hasValidExactWindows(normalizedTimeWindows)
-    }
-
-    private static func defaultWindows(intent: NativeWeeklyIntent?) -> [NativeWeeklyIntentTimeWindow] {
-        if let intent {
-            let future = intent.timeWindows
-                .filter { $0.startAt > Date() }
-                .sorted { $0.startAt < $1.startAt }
-            if !future.isEmpty {
-                return future
-            }
-        }
-        return [NativeWeeklyIntentTimeRules.defaultWindow(startingAt: Date())]
+        return !timeWindows.contains { $0.needsReview(in: editingZone) }
+            && NativeWeeklyIntentTimeRules.hasValidExactWindows(normalizedTimeWindows, editing: intent)
     }
 }
 
@@ -2577,14 +2561,18 @@ private struct WeeklyIntentTimePickerSheet: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var timeWindows: [WeeklyIntentWindowDraft]
     @State private var preservedTimePreference: NativeIntentTimePreference?
+    let intent: NativeWeeklyIntent?
+    private var editingZone: TimeZone { NativeWeeklyIntentTimeRules.timeZone(editing: intent) }
     let allowsUndecided: Bool
     let onSave: ([WeeklyIntentWindowDraft], NativeIntentTimePreference?) -> Void
     let onClear: () -> Void
 
-    init(windows: [WeeklyIntentWindowDraft], timePreference: NativeIntentTimePreference?,
+    init(windows: [WeeklyIntentWindowDraft], editing intent: NativeWeeklyIntent?,
+         timePreference: NativeIntentTimePreference?,
          allowsUndecided: Bool,
          onSave: @escaping ([WeeklyIntentWindowDraft], NativeIntentTimePreference?) -> Void,
          onClear: @escaping () -> Void) {
+        self.intent = intent
         _timeWindows = State(initialValue: windows)
         _preservedTimePreference = State(initialValue: timePreference)
         self.allowsUndecided = allowsUndecided
@@ -2596,6 +2584,9 @@ private struct WeeklyIntentTimePickerSheet: View {
         NavigationStack {
             Form {
                 Section {
+                    if intent != nil && editingZone != .current {
+                        Text(editingZone.identifier).font(.footnote).foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                    }
                     if let preference = preservedTimePreference {
                         Text(preference.summary)
                         Button("Choose a time") { preservedTimePreference = nil }
@@ -2643,46 +2634,55 @@ private struct WeeklyIntentTimePickerSheet: View {
 
     private var hasValidTimeWindows: Bool {
         if let preference = preservedTimePreference {
-            guard let start = NativeIntentTimePreference.date(preference.startDate),
-                  let end = NativeIntentTimePreference.date(preference.endDate) else { return false }
-            return start <= end && start >= Calendar.current.startOfDay(for: Date())
+            return NativeWeeklyIntentTimeRules.hasValidFlexiblePreference(preference, editing: intent)
         }
-        return !timeWindows.contains { $0.needsReview() }
-            && NativeWeeklyIntentTimeRules.hasValidExactWindows(timeWindows.map(\.value))
+        return !timeWindows.contains { $0.needsReview(in: editingZone) }
+            && NativeWeeklyIntentTimeRules.hasValidExactWindows(timeWindows.map(\.value), editing: intent)
     }
 
     private var exactTimeFields: some View {
         Group {
             ForEach($timeWindows) { $window in
                 VStack(alignment: .leading, spacing: SideSeatTheme.spaceSM) {
-                    WallClockField(
-                        instant: Binding(get: { window.startAt }, set: { window.moveStart(to: $0) }),
-                        choice: $window.clock.start, zone: .current, identifier: "intent-time-start-\(window.id)"
-                    ) { digits in
-                        timeRowLayout {
-                            Text("Start").fixedSize().layoutPriority(2)
-                            if !dynamicTypeSize.isAccessibilitySize { Spacer() }
-                            WeeklyIntentDateTimePicker(
-                                selection: digits, range: pickerLowerBound...pickerUpperBound,
-                                accessibilityLabel: AppLocalization.string("Start"),
-                                accessibilityIdentifier: "intent-time-start-\(window.id)"
-                            )
-                            .frame(minHeight: 44)
-                            .layoutPriority(1)
+                    if window.startAt <= Date(), !window.needsReview(in: editingZone),
+                       NativeWeeklyIntentTimeRules.isSaved(window.value, editing: intent) {
+                        let locale = AppLocalization.selectedLanguage.locale
+                        let start = weeklyIntentClockLabel(window.startAt, locale: locale, includeDay: true, zone: editingZone)
+                        let end = weeklyIntentClockLabel(window.endAt, locale: locale, includeDay: true, zone: editingZone)
+                        Text(AppLocalization.string(window.endAt <= Date() ? "Ended" : "In progress"))
+                            .font(.footnote).foregroundStyle(SideSeatTheme.textSecondaryStrong)
+                        Text("\(start) – \(end)")
+                            .accessibilityIdentifier("intent-time-preserved-\(window.id)")
+                    } else {
+                        WallClockField(
+                            instant: Binding(get: { window.startAt }, set: { window.moveStart(to: $0, in: editingZone) }),
+                            choice: $window.clock.start, zone: editingZone, identifier: "intent-time-start-\(window.id)"
+                        ) { digits in
+                            timeRowLayout {
+                                Text("Start").fixedSize().layoutPriority(2)
+                                if !dynamicTypeSize.isAccessibilitySize { Spacer() }
+                                WeeklyIntentDateTimePicker(
+                                    selection: digits, range: pickerLowerBound...pickerUpperBound,
+                                    accessibilityLabel: AppLocalization.string("Start"),
+                                    accessibilityIdentifier: "intent-time-start-\(window.id)"
+                                )
+                                .frame(minHeight: 44)
+                                .layoutPriority(1)
+                            }
                         }
-                    }
-                    WallClockField(instant: $window.endAt, choice: $window.clock.end,
-                                   zone: .current, identifier: "intent-time-end-\(window.id)") { digits in
-                        timeRowLayout {
-                            Text("End").fixedSize().layoutPriority(2)
-                            if !dynamicTypeSize.isAccessibilitySize { Spacer() }
-                            WeeklyIntentDateTimePicker(
-                                selection: digits, range: pickerLowerBound...latestSelectableDate,
-                                accessibilityLabel: AppLocalization.string("End"),
-                                accessibilityIdentifier: "intent-time-end-\(window.id)"
-                            )
-                            .frame(minHeight: 44)
-                            .layoutPriority(1)
+                        WallClockField(instant: $window.endAt, choice: $window.clock.end,
+                                       zone: editingZone, identifier: "intent-time-end-\(window.id)") { digits in
+                            timeRowLayout {
+                                Text("End").fixedSize().layoutPriority(2)
+                                if !dynamicTypeSize.isAccessibilitySize { Spacer() }
+                                WeeklyIntentDateTimePicker(
+                                    selection: digits, range: pickerLowerBound...latestSelectableDate,
+                                    accessibilityLabel: AppLocalization.string("End"),
+                                    accessibilityIdentifier: "intent-time-end-\(window.id)"
+                                )
+                                .frame(minHeight: 44)
+                                .layoutPriority(1)
+                            }
                         }
                     }
                     if timeWindows.count > 1 {
@@ -2730,11 +2730,11 @@ private struct WeeklyIntentTimePickerSheet: View {
     private var pickerLowerBound: Date {
         // A later instant may have earlier local digits when clocks go back.
         // Leave the entire day available, validating real instants at save.
-        WallClock.pickerCalendar.startOfDay(for: WallClock.digits(Date(), in: .current))
+        WallClock.pickerCalendar.startOfDay(for: WallClock.digits(Date(), in: editingZone))
     }
 
     private var nextTimeWindow: NativeWeeklyIntentTimeWindow? {
-        guard timeWindows.count < 7, !timeWindows.contains(where: { $0.needsReview() }) else { return nil }
+        guard timeWindows.count < 7, !timeWindows.contains(where: { $0.needsReview(in: editingZone) }) else { return nil }
         let latestEnd = timeWindows.map(\.endAt).max() ?? Date()
         let window = NativeWeeklyIntentTimeRules.defaultWindow(
             startingAt: max(Date(), latestEnd)
@@ -2868,7 +2868,30 @@ private struct WeeklyIntentEditorDraft: Codable, Equatable {
     let note: String
 }
 
-private enum TogetherDraftStorage {
+/// A sheet may disappear after a new editor opens or after the login changes.
+/// Only the most recent sheet for the original account and context can write.
+@MainActor
+final class TogetherDraftStorage {
+    private static let editors = NSMapTable<NSString, TogetherDraftStorage>.strongToWeakObjects()
+    private let session: SessionStore
+    private let generation: UInt64
+    private let userID: String
+    private let key: String
+
+    init?(session: SessionStore, context: String) {
+        guard let userID = session.currentUser?.id else { return nil }
+        self.session = session
+        generation = session.authorizationGeneration
+        self.userID = userID
+        key = Self.storageKey("sideseat.together.draft.\(userID).\(context)")
+        Self.editors.setObject(self, forKey: key as NSString)
+    }
+
+    var isCurrent: Bool {
+        session.authorizationGeneration == generation && session.currentUser?.id == userID
+            && Self.editors.object(forKey: key as NSString) === self
+    }
+
     private static func storageKey(_ key: String) -> String {
         #if DEBUG && targetEnvironment(simulator)
         // Keep a test's draft across relaunches, isolated from interrupted runs.
@@ -2881,15 +2904,26 @@ private enum TogetherDraftStorage {
         return key
     }
 
-    static func read<Value: Decodable>(_ type: Value.Type, key: String?) -> Value? {
-        guard let key, let data = UserDefaults.standard.data(forKey: storageKey(key)) else { return nil }
+    func read<Value: Decodable>(_ type: Value.Type) -> Value? {
+        guard isCurrent, let data = UserDefaults.standard.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
     }
-    static func write<Value: Encodable>(_ value: Value, key: String?) {
-        guard let key, let data = try? JSONEncoder().encode(value) else { return }
-        UserDefaults.standard.set(data, forKey: storageKey(key))
+
+    func write<Value: Encodable>(_ value: Value?) {
+        guard isCurrent else { return }
+        guard let value else {
+            UserDefaults.standard.removeObject(forKey: key)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        UserDefaults.standard.set(data, forKey: key)
     }
-    static func remove(_ key: String?) {
-        if let key { UserDefaults.standard.removeObject(forKey: storageKey(key)) }
+
+    func finish(then onSaved: @MainActor () async -> Void) async {
+        guard isCurrent else { return }
+        // Retire this sheet before dismissal and any slow recommendations read.
+        Self.editors.removeObject(forKey: key as NSString)
+        UserDefaults.standard.removeObject(forKey: key)
+        await onSaved()
     }
 }
