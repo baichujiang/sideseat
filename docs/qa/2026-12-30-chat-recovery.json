@@ -1,0 +1,446 @@
+{
+  "date": "2026-12-30",
+  "production": false,
+  "physicalDeviceRuns": 0,
+  "deviceCheck": {
+    "time": "2026-12-30T03:44:59Z",
+    "model": "iPhone 14 Plus",
+    "coreDevice": "unavailable",
+    "xctrace": "offline",
+    "usbMatch": false
+  },
+  "caseIDs": [
+    "UC12.1",
+    "UC12.2",
+    "UC12.3",
+    "UC12.4",
+    "UC12.6",
+    "UC12.7"
+  ],
+  "server": {
+    "before": {
+      "files": [
+        "tests/chat/direct-retry-postgres.test.ts"
+      ],
+      "tests": 4,
+      "pass": 0,
+      "fail": 4,
+      "skipped": 0
+    },
+    "after": {
+      "files": [
+        "tests/chat/direct-retry-postgres.test.ts",
+        "tests/chat/direct-read-postgres.test.ts",
+        "tests/chat/direct-history.test.ts",
+        "tests/chat/unreplied-direct-message-limit.test.ts",
+        "tests/v2/bl-structured-message-delete-contract.test.ts",
+        "tests/v2/bl-db03-direct-context-sync-postgres.test.ts"
+      ],
+      "tests": 31,
+      "pass": 31,
+      "fail": 0,
+      "skipped": 0
+    },
+    "apiHTTP": [
+      {
+        "file": "e2e/api-v1-direct-messages.spec.ts",
+        "name": "API v1 direct messages › requires authentication and validates the idempotency key"
+      },
+      {
+        "file": "e2e/api-v1-direct-messages.spec.ts",
+        "name": "API v1 direct messages › creates one message for concurrent retries and rejects key reuse with another body"
+      },
+      {
+        "file": "e2e/api-v1-direct-messages.spec.ts",
+        "name": "API v1 direct messages › creates a location message through the v1 send contract"
+      },
+      {
+        "file": "e2e/api-v1-direct-messages.spec.ts",
+        "name": "API v1 direct messages › reports a peer direct message through the legacy reports route"
+      },
+      {
+        "file": "e2e/api-v1-direct-messages.spec.ts",
+        "name": "API v1 direct messages › returns chronological cursor pages and reply metadata"
+      },
+      {
+        "file": "e2e/api-v1-direct-messages.spec.ts",
+        "name": "API v1 direct messages › blocks a third unreplied message until the peer replies"
+      }
+    ],
+    "contractOperations": 209,
+    "localBuildPages": 132,
+    "expiryDecision": {
+      "scope": "disposable isolated chat",
+      "ttlSeconds": 86400,
+      "simulatedExpiry": true,
+      "sameIdBeforeExpiry": true,
+      "replayFlagBeforeExpiry": true,
+      "sameIdAfterExpiry": false,
+      "replayFlagAfterExpiry": false,
+      "persistedMessages": 2
+    }
+  },
+  "web": {
+    "failuresBefore": [
+      "Lost response and reply limit when switching peers",
+      "Leaving during an unresolved send"
+    ],
+    "browsers": {
+      "Chromium": [
+        {
+          "file": "e2e/web-calendar-conversation.spec.ts",
+          "name": "a background chat retries a failed receipt on return without marking another chat read"
+        },
+        {
+          "file": "e2e/web-calendar-conversation.spec.ts",
+          "name": "a covered chat waits until the plan dialog closes before acknowledging a new arrival"
+        },
+        {
+          "file": "e2e/web-calendar-conversation.spec.ts",
+          "name": "older chat stays contiguous, drafts survive late replies and time fields fit"
+        },
+        {
+          "file": "e2e/web-calendar-conversation.spec.ts",
+          "name": "legacy direct receipts explain the upgrade while sending and receiving remain available"
+        },
+        {
+          "file": "e2e/web-calendar-conversation.spec.ts",
+          "name": "direct read reconnects after bounded retries and stops on leaving the chat"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "lost receipt and reply limit keep the correct draft and retry when switching contacts"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "leaving during a send preserves its retry even after sending the next draft"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "a committed send interrupted by a contact switch stays distinct from a new identical draft"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "foreground read recovery preserves an in-progress Chinese draft across contact switches"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "text 401 hides the workspace immediately and keeps the original retry after verification"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "text 404 removes the conversation and cancels a late authorized read"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "upload 401 hides the workspace immediately and keeps the original retry after verification"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "upload 404 removes the conversation and cancels a late authorized read"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "a late block cannot leave another contact or interrupt their send"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "a later reply limit leaves the earlier retry accessible and image attempts distinguishable"
+        }
+      ],
+      "WebKit": [
+        {
+          "file": "e2e/web-calendar-conversation.spec.ts",
+          "name": "a background chat retries a failed receipt on return without marking another chat read"
+        },
+        {
+          "file": "e2e/web-calendar-conversation.spec.ts",
+          "name": "a covered chat waits until the plan dialog closes before acknowledging a new arrival"
+        },
+        {
+          "file": "e2e/web-calendar-conversation.spec.ts",
+          "name": "older chat stays contiguous, drafts survive late replies and time fields fit"
+        },
+        {
+          "file": "e2e/web-calendar-conversation.spec.ts",
+          "name": "legacy direct receipts explain the upgrade while sending and receiving remain available"
+        },
+        {
+          "file": "e2e/web-calendar-conversation.spec.ts",
+          "name": "direct read reconnects after bounded retries and stops on leaving the chat"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "lost receipt and reply limit keep the correct draft and retry when switching contacts"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "leaving during a send preserves its retry even after sending the next draft"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "a committed send interrupted by a contact switch stays distinct from a new identical draft"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "foreground read recovery preserves an in-progress Chinese draft across contact switches"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "text 401 hides the workspace immediately and keeps the original retry after verification"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "text 404 removes the conversation and cancels a late authorized read"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "upload 401 hides the workspace immediately and keeps the original retry after verification"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "upload 404 removes the conversation and cancels a late authorized read"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "a late block cannot leave another contact or interrupt their send"
+        },
+        {
+          "file": "e2e/web-chat-recovery.spec.ts",
+          "name": "a later reply limit leaves the earlier retry accessible and image attempts distinguishable"
+        }
+      ]
+    }
+  },
+  "native": {
+    "before": "Typing 71829, Return, then 71829 in one event sequence yielded 7182971829 in the second draft.",
+    "unitSuites": [
+      "MeetAgainPrivateStateTests",
+      "InboxPreviewTests",
+      "ChatInitialViewportPolicyTests",
+      "DirectChatPlanFocusTests",
+      "ActionContextMessageAttributionTests",
+      "FlexibleIntentTimingTests",
+      "ActionToPlanInheritanceTests",
+      "ChatMessageGroupingTests",
+      "ChatComposerReturnKeyTests",
+      "ChatComposerDraftTests",
+      "ChatComposerSubmissionTests",
+      "DirectChatRetractionProjectionTests",
+      "ChatDateParsingTests",
+      "ChatScrollPolicyTests",
+      "ScheduleShareCompositionTests",
+      "UnrepliedDirectMessageLimitTests",
+      "ChatSSEClientTests",
+      "InboxStoreTests",
+      "InboxChatSearchTests",
+      "ChatThreadSearchRowTests",
+      "ContactRemarkRequestContractTests",
+      "ContactExchangePresentationStateTests",
+      "DirectChatStoreTests",
+      "CommunityChatStoreTests",
+      "PlanRelativeTimeTests",
+      "PlanCancellationNoticeStoreTests",
+      "ConversationPlansTests"
+    ],
+    "unit": {
+      "totalTestCount": 148,
+      "passedTests": 148,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T03:31:10+00:00",
+      "finishTime": "2026-12-30T03:31:16+00:00",
+      "target": "SideSeatTests"
+    },
+    "composerAfterFix": {
+      "totalTestCount": 2,
+      "passedTests": 2,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T03:29:30+00:00",
+      "finishTime": "2026-12-30T03:30:10+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testCaptureChatBubbles",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testDirectChatReturnKeepsNextDraftAndSendsSameTextTwice",
+          "result": "passed"
+        }
+      ]
+    },
+    "uiBeforeCorrectingNestedDoneLocator": {
+      "totalTestCount": 7,
+      "passedTests": 6,
+      "failedTests": 1,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T03:31:27+00:00",
+      "finishTime": "2026-12-30T03:34:54+00:00",
+      "uiTests": [
+        {
+          "test": "ChatEntryButtonPhoneUITests/testLocalChatEntriesAcrossAppearanceAndTextSizes",
+          "result": "failed"
+        },
+        {
+          "test": "ChatEntryButtonPhoneUITests/testLocalUnreadAndLatestMessageButtons",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testCaptureChatBubbles",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testDirectChatReturnKeepsNextDraftAndSendsSameTextTwice",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testInboxManualUnreadPersistsAndClearsOnOpen",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testIncomingOpportunityMessageReplyAndIgnore",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testOpportunityMessageRetryPreservesText",
+          "result": "passed"
+        }
+      ]
+    },
+    "nestedSheets": {
+      "totalTestCount": 1,
+      "passedTests": 1,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T03:39:27+00:00",
+      "finishTime": "2026-12-30T03:44:03+00:00",
+      "uiTests": [
+        {
+          "test": "ChatEntryButtonPhoneUITests/testLocalChatEntriesAcrossAppearanceAndTextSizes",
+          "result": "passed"
+        }
+      ]
+    },
+    "composerBeforeJumpLayout": {
+      "totalTestCount": 1,
+      "passedTests": 1,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T03:38:56+00:00",
+      "finishTime": "2026-12-30T03:39:20+00:00",
+      "uiTests": [
+        {
+          "test": "VisualQAScreenshotUITests/testDirectChatReturnKeepsNextDraftAndSendsSameTextTwice",
+          "result": "passed"
+        }
+      ]
+    },
+    "composerWithEvidence": {
+      "totalTestCount": 2,
+      "passedTests": 2,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T03:44:50+00:00",
+      "finishTime": "2026-12-30T03:45:44+00:00",
+      "uiTests": [
+        {
+          "test": "ChatEntryButtonPhoneUITests/testLocalUnreadAndLatestMessageButtons",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testDirectChatReturnKeepsNextDraftAndSendsSameTextTwice",
+          "result": "passed"
+        }
+      ]
+    },
+    "latestByUITest": {
+      "ChatEntryButtonPhoneUITests/testLocalChatEntriesAcrossAppearanceAndTextSizes": "passed",
+      "ChatEntryButtonPhoneUITests/testLocalUnreadAndLatestMessageButtons": "passed",
+      "VisualQAScreenshotUITests/testCaptureChatBubbles": "passed",
+      "VisualQAScreenshotUITests/testDirectChatReturnKeepsNextDraftAndSendsSameTextTwice": "passed",
+      "VisualQAScreenshotUITests/testInboxManualUnreadPersistsAndClearsOnOpen": "passed",
+      "VisualQAScreenshotUITests/testIncomingOpportunityMessageReplyAndIgnore": "passed",
+      "VisualQAScreenshotUITests/testOpportunityMessageRetryPreservesText": "passed"
+    },
+    "devicePasses": 0,
+    "initialUI": {
+      "totalTestCount": 7,
+      "passedTests": 3,
+      "failedTests": 4,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T03:26:00+00:00",
+      "finishTime": "2026-12-30T03:27:56+00:00",
+      "uiTests": [
+        {
+          "test": "ChatEntryButtonPhoneUITests/testLocalChatEntriesAcrossAppearanceAndTextSizes",
+          "result": "failed"
+        },
+        {
+          "test": "ChatEntryButtonPhoneUITests/testLocalUnreadAndLatestMessageButtons",
+          "result": "failed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testCaptureChatBubbles",
+          "result": "failed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testDirectChatReturnKeepsNextDraftAndSendsSameTextTwice",
+          "result": "failed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testInboxManualUnreadPersistsAndClearsOnOpen",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testIncomingOpportunityMessageReplyAndIgnore",
+          "result": "passed"
+        },
+        {
+          "test": "VisualQAScreenshotUITests/testOpportunityMessageRetryPreservesText",
+          "result": "passed"
+        }
+      ]
+    },
+    "beforeScrollingLazyRows": {
+      "totalTestCount": 1,
+      "passedTests": 0,
+      "failedTests": 1,
+      "skippedTests": 0,
+      "simulator": "iPhone 14 Plus",
+      "runtime": "iOS 26.5",
+      "startTime": "2026-12-30T03:35:33+00:00",
+      "finishTime": "2026-12-30T03:38:03+00:00",
+      "uiTests": [
+        {
+          "test": "ChatEntryButtonPhoneUITests/testLocalChatEntriesAcrossAppearanceAndTextSizes",
+          "result": "failed"
+        }
+      ]
+    },
+    "verifiedBuilds": [
+      "dmSyncD",
+      "dmSyncE",
+      "dmSyncF",
+      "dmSyncG"
+    ]
+  },
+  "sources": {
+    "web": "5ac061f9866f36c8289f560016556b504f2587c0",
+    "native": "6a35ffd0e036cf1c1937c18f968b851f1586f614"
+  }
+}
